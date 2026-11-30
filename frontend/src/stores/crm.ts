@@ -1875,11 +1875,14 @@ export const useCrmStore = defineStore("crm", () => {
       : true
   );
   const autoRefreshEnabled = ref(true);
+  const ordersConnectionState = ref<'connecting' | 'connected' | 'disconnected'>('connecting');
   let pollingTimer: ReturnType<typeof setInterval> | null = null;
   let pollingInitialized = false;
   const POLLING_INTERVAL_MS = 15000;
   const latestOrderActivityAt = ref<string | null>(null);
-  const orderActivityListeners = new Set<(activitySince: string) => void>();
+  let latestBoardRevision: string | undefined;
+  let latestSummarySample: OrderPollSummary['sample'];
+  const orderActivityListeners = new Set<(activitySince: string | null) => void>();
 
   function setNotificationsEnabled(enabled: boolean) {
     notificationsEnabled.value = enabled;
@@ -1906,46 +1909,47 @@ export const useCrmStore = defineStore("crm", () => {
     autoRefreshEnabled.value = enabled;
     if (enabled) {
       startRealtime();
-      // Страховка: если SSE не подключится, polling остаётся рабочим путём.
-      startPolling();
     } else {
       stopRealtime();
-      stopPolling();
     }
   }
 
   // Pre-created audio context for Safari (needs user gesture to unlock)
-  let audioContextUnlocked = false;
   let cachedAudioContext: AudioContext | null = null;
   
   function unlockAudioContext() {
-    if (audioContextUnlocked) return;
     try {
-      cachedAudioContext = new AudioContext();
+      if (cachedAudioContext?.state === 'running') return;
+      if (!cachedAudioContext || cachedAudioContext.state === 'closed') {
+        cachedAudioContext = new AudioContext();
+      }
+      if (cachedAudioContext.state === 'suspended') {
+        void cachedAudioContext.resume().catch(() => {});
+      }
       // Create a silent buffer to unlock
       const buffer = cachedAudioContext.createBuffer(1, 1, 22050);
       const source = cachedAudioContext.createBufferSource();
       source.buffer = buffer;
       source.connect(cachedAudioContext.destination);
       source.start(0);
-      audioContextUnlocked = true;
     } catch (e) {
       // ignore
     }
   }
 
-  function playNotificationSound() {
+  async function playNotificationSound() {
     if (typeof window === "undefined") return;
     try {
       // Try to use cached context or create new one
-      const ctx = cachedAudioContext && cachedAudioContext.state !== 'closed' 
-        ? cachedAudioContext 
-        : new AudioContext();
+      const ctx = cachedAudioContext && cachedAudioContext.state !== 'closed'
+        ? cachedAudioContext
+        : (cachedAudioContext = new AudioContext());
       
       // Resume if suspended (Safari)
       if (ctx.state === 'suspended') {
-        ctx.resume().catch(() => {});
+        await ctx.resume();
       }
+      if (ctx.state !== 'running') return;
       
       const oscillator = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -1963,10 +1967,6 @@ export const useCrmStore = defineStore("crm", () => {
       oscillator.start(now);
       oscillator.stop(now + 1);
 
-      // Don't close cached context
-      if (ctx !== cachedAudioContext) {
-        setTimeout(() => ctx.close().catch(() => null), 1500);
-      }
     } catch (error) {
       console.warn("[CRM] Notification sound failed:", error);
     }
@@ -2052,6 +2052,8 @@ export const useCrmStore = defineStore("crm", () => {
     actionRequiredIds: string[];
     newCardRequestIds?: string[];
     latestOrderActivityAt: string | null;
+    boardRevision?: string;
+    sample?: { epoch: string; sequence: number };
     pendingReviewCount?: number;
     latestMonthlyDraw?: MonthlyDrawAlert | null;
   };
@@ -2066,7 +2068,7 @@ export const useCrmStore = defineStore("crm", () => {
     return draw.id !== acknowledgedDrawId.value;
   });
 
-  function notifyOrderActivityListeners(activitySince: string) {
+  function notifyOrderActivityListeners(activitySince: string | null) {
     for (const listener of orderActivityListeners) {
       try {
         listener(activitySince);
@@ -2076,7 +2078,7 @@ export const useCrmStore = defineStore("crm", () => {
     }
   }
 
-  function subscribeOrderActivity(listener: (activitySince: string) => void) {
+  function subscribeOrderActivity(listener: (activitySince: string | null) => void) {
     orderActivityListeners.add(listener);
     return () => {
       orderActivityListeners.delete(listener);
@@ -2084,6 +2086,11 @@ export const useCrmStore = defineStore("crm", () => {
   }
 
   function applyOrderPollSummary(summary: OrderPollSummary) {
+    if (summary.sample) {
+      if (latestSummarySample?.epoch === summary.sample.epoch &&
+          summary.sample.sequence < latestSummarySample.sequence) return;
+      latestSummarySample = summary.sample;
+    }
     const currentNewOrders = summary.newOrderIds || [];
     const currentIds = new Set(currentNewOrders);
 
@@ -2128,8 +2135,12 @@ export const useCrmStore = defineStore("crm", () => {
 
     const previousActivity = latestOrderActivityAt.value;
     latestOrderActivityAt.value = summary.latestOrderActivityAt || null;
-    if (previousActivity && latestOrderActivityAt.value && previousActivity !== latestOrderActivityAt.value) {
-      notifyOrderActivityListeners(previousActivity);
+    const boardChanged = summary.boardRevision !== undefined && summary.boardRevision !== latestBoardRevision;
+    latestBoardRevision = summary.boardRevision;
+    const activityChanged = previousActivity !== latestOrderActivityAt.value;
+    if (boardChanged || (pollingInitialized && (activityChanged || newIds.length > 0 || newActionIds.length > 0))) {
+      const activity = latestOrderActivityAt.value;
+      notifyOrderActivityListeners(previousActivity && activity && activity > previousActivity ? previousActivity : null);
     }
 
     const currentPendingReviews = Number(summary.pendingReviewCount || 0);
@@ -2245,16 +2256,32 @@ export const useCrmStore = defineStore("crm", () => {
   }
 
   async function fetchOrderPollSummary() {
-    return await fetchAPI<OrderPollSummary>(`${API_BASE}/orders/poll-summary`);
+    return await fetchAPI<OrderPollSummary>(`${API_BASE}/orders/poll-summary`, {
+      signal: AbortSignal.timeout?.(10_000),
+    });
   }
 
+  let pollSummaryInFlight: Promise<void> | null = null;
+  let summaryGeneration = 0;
+
   async function pollOrderSummary() {
-    try {
-      const summary = await fetchOrderPollSummary();
-      applyOrderPollSummary(summary);
-    } catch (error) {
-      console.error("[CRM] Poll order summary failed:", error);
-    }
+    if (pollSummaryInFlight) return pollSummaryInFlight;
+    const generation = summaryGeneration;
+    const request = fetchOrderPollSummary().then((summary) => {
+      if (generation === summaryGeneration) {
+        applyOrderPollSummary(summary);
+        ordersConnectionState.value = 'connected';
+      }
+    }).catch((error) => {
+      if (generation === summaryGeneration) {
+        ordersConnectionState.value = 'disconnected';
+        console.error("[CRM] Poll order summary failed:", error);
+      }
+    }).finally(() => {
+      if (pollSummaryInFlight === request) pollSummaryInFlight = null;
+    });
+    pollSummaryInFlight = request;
+    return request;
   }
 
   async function ensureNotificationPermission() {
@@ -2280,7 +2307,7 @@ export const useCrmStore = defineStore("crm", () => {
   }
 
   function startPolling() {
-    if (pollingTimer) return;
+    if (!autoRefreshEnabled.value || pollingTimer) return;
     void pollOrderSummary();
     // Низкий приоритет — индикатор сайдбара. Ловим .catch чтобы не валить
     // основные опросы заказов.
@@ -2298,117 +2325,126 @@ export const useCrmStore = defineStore("crm", () => {
     }
   }
 
-  // ========== Realtime (SSE): живой канбан вместо 15-секундного polling ==========
-  //
-  // EventSource получает poll-summary событиями (~2.5 с после изменения) и
-  // подаёт их в ту же applyOrderPollSummary — уведомления, звук и
-  // syncKanbanBoardSince работают без изменений. Транспорт не умеет заголовки
-  // авторизации, поэтому сначала берётся одноразовый тикет. Любая проблема
-  // (нет EventSource, тикет не выдан, соединение оборвалось) откатывает к
-  // обычному polling: событие summary по SSE подавляет polling до reconnect.
+  // SSE закрывается при потере связи. Для каждого подключения нужен новый тикет.
+  const REALTIME_BACKOFF_MS = [5000, 10_000, 20_000, 30_000];
+  const REALTIME_HEARTBEAT_TIMEOUT_MS = 40_000;
+  let realtimeActive = false;
+  let realtimeGeneration = 0;
   let realtimeEventSource: EventSource | null = null;
   let realtimeReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let realtimeHealthTimer: ReturnType<typeof setTimeout> | null = null;
   let realtimeReconnectAttempt = 0;
-  let realtimeStoppedByUser = false;
-  const REALTIME_BACKOFF_MS = [5000, 10000, 20000];
+  let realtimeConfirmed = false;
 
-  function stopRealtime() {
-    realtimeStoppedByUser = true;
-    if (realtimeReconnectTimer) {
-      clearTimeout(realtimeReconnectTimer);
-      realtimeReconnectTimer = null;
-    }
-    if (realtimeEventSource) {
-      // close() без onerror-обработки: сначала отключаем колбэки.
-      realtimeEventSource.onmessage = null;
-      realtimeEventSource.onerror = null;
-      realtimeEventSource.close();
-      realtimeEventSource = null;
-    }
+  function closeRealtimeConnection() {
+    realtimeGeneration += 1;
+    if (realtimeReconnectTimer) clearTimeout(realtimeReconnectTimer);
+    if (realtimeHealthTimer) clearTimeout(realtimeHealthTimer);
+    realtimeReconnectTimer = null;
+    realtimeHealthTimer = null;
+    realtimeConfirmed = false;
+    realtimeEventSource?.close();
+    realtimeEventSource = null;
   }
 
-  function scheduleRealtimeReconnect() {
-    if (realtimeStoppedByUser || realtimeEventSource) return;
-    if (realtimeReconnectAttempt >= REALTIME_BACKOFF_MS.length) {
-      // SSE недоступен (прокси не настроен, сервер старой версии) —
-      // работаем как раньше: обычный polling.
-      console.warn("[CRM] SSE unavailable, falling back to polling");
-      stopPolling();
-      startPolling();
-      return;
-    }
-    const delay = REALTIME_BACKOFF_MS[realtimeReconnectAttempt];
-    realtimeReconnectAttempt += 1;
+  function stopRealtime() {
+    realtimeActive = false;
+    closeRealtimeConnection();
+    stopPolling();
+    summaryGeneration += 1;
+    pollSummaryInFlight = null;
+    latestSummarySample = undefined;
+    window.removeEventListener("online", resumeRealtime);
+    window.removeEventListener("offline", handleRealtimeOffline);
+    document.removeEventListener("pointerdown", unlockAudioContext, true);
+    document.removeEventListener("keydown", unlockAudioContext, true);
+  }
+
+  function handleRealtimeOffline() {
+    ordersConnectionState.value = 'disconnected';
+  }
+
+  function recoverRealtime() {
+    closeRealtimeConnection();
+    ordersConnectionState.value = 'connecting';
+    startPolling();
+    const attempt = Math.min(realtimeReconnectAttempt, REALTIME_BACKOFF_MS.length - 1);
+    realtimeReconnectAttempt = attempt + 1;
     realtimeReconnectTimer = setTimeout(() => {
       realtimeReconnectTimer = null;
       void connectRealtime();
-    }, delay);
+    }, REALTIME_BACKOFF_MS[attempt]);
+  }
+
+  function watchRealtimeHealth(delay: number) {
+    if (realtimeHealthTimer) clearTimeout(realtimeHealthTimer);
+    realtimeHealthTimer = setTimeout(recoverRealtime, delay);
   }
 
   async function connectRealtime() {
-    if (realtimeStoppedByUser || realtimeEventSource) return;
-
-    let ticket: string | null = null;
+    const generation = realtimeGeneration;
     try {
-      const response = await fetchAPI<{ ticket: string }>(
+      watchRealtimeHealth(10_000);
+      const { ticket } = await fetchAPI<{ ticket: string }>(
         `${API_BASE}/events/ticket`,
-        { method: "POST" },
+        { method: "POST", signal: AbortSignal.timeout?.(10_000) },
       );
-      ticket = response?.ticket || null;
+      if (generation !== realtimeGeneration) return;
+
+      const source = new EventSource(`${API_BASE}/events?ticket=${encodeURIComponent(ticket)}`);
+      realtimeEventSource = source;
+      watchRealtimeHealth(10_000);
+
+      source.addEventListener("summary", (event) => {
+        if (realtimeEventSource !== source) return;
+        try {
+          const summary = JSON.parse((event as MessageEvent).data) as OrderPollSummary;
+          if (!Array.isArray(summary.newOrderIds) || !Array.isArray(summary.actionRequiredIds)) return;
+          summaryGeneration += 1;
+          pollSummaryInFlight = null;
+          applyOrderPollSummary(summary);
+          ordersConnectionState.value = 'connected';
+          if (!realtimeConfirmed) {
+            realtimeConfirmed = true;
+            realtimeReconnectAttempt = 0;
+            notifyOrderActivityListeners(null);
+            stopPolling();
+          }
+          watchRealtimeHealth(REALTIME_HEARTBEAT_TIMEOUT_MS);
+        } catch (error) {
+          console.error("[CRM] SSE summary failed:", error);
+        }
+      });
+      source.addEventListener("heartbeat", () => {
+        if (realtimeEventSource === source && realtimeConfirmed) {
+          watchRealtimeHealth(REALTIME_HEARTBEAT_TIMEOUT_MS);
+        }
+      });
+      source.onerror = () => {
+        if (realtimeEventSource === source) recoverRealtime();
+      };
     } catch {
-      ticket = null;
+      if (generation === realtimeGeneration) recoverRealtime();
     }
-    if (!ticket || realtimeStoppedByUser) {
-      scheduleRealtimeReconnect();
-      return;
-    }
+  }
 
-    let source: EventSource;
-    try {
-      source = new EventSource(
-        `${API_BASE}/events?ticket=${encodeURIComponent(ticket)}`,
-      );
-    } catch {
-      scheduleRealtimeReconnect();
-      return;
-    }
-    realtimeEventSource = source;
-
-    source.addEventListener("summary", (event) => {
-      try {
-        const summary = JSON.parse((event as MessageEvent).data) as OrderPollSummary;
-        applyOrderPollSummary(summary);
-        // Живой канал подтверждён: polling больше не нужен.
-        stopPolling();
-      } catch (error) {
-        console.error("[CRM] SSE summary parse failed:", error);
-      }
-    });
-
-    source.onopen = () => {
-      realtimeReconnectAttempt = 0;
-    };
-
-    source.onerror = () => {
-      // EventSource сам реконнектит, но с тем же (уже потраченным) тикетом —
-      // это 401 и вечный цикл. Закрываем и берём новый тикет с backoff.
-      if (realtimeEventSource === source) {
-        realtimeEventSource = null;
-        source.close();
-        scheduleRealtimeReconnect();
-      }
-    };
+  function resumeRealtime() {
+    if (!realtimeActive) return;
+    closeRealtimeConnection();
+    realtimeReconnectAttempt = 0;
+    startPolling();
+    void pollOrderSummary();
+    if (typeof EventSource !== "undefined") void connectRealtime();
   }
 
   function startRealtime() {
-    if (!autoRefreshEnabled.value) return;
-    if (realtimeEventSource) return; // уже подключено
-    realtimeStoppedByUser = false;
-    realtimeReconnectAttempt = 0;
-    // Страховка на время подключения: пока SSE не подтверждён первым
-    // сообщением, polling продолжает работать (stopPolling вызывается из
-    // обработчика summary). Полностью остановим его после коннекта.
-    void connectRealtime();
+    if (!autoRefreshEnabled.value || realtimeActive) return;
+    realtimeActive = true;
+    window.addEventListener("online", resumeRealtime);
+    window.addEventListener("offline", handleRealtimeOffline);
+    document.addEventListener("pointerdown", unlockAudioContext, true);
+    document.addEventListener("keydown", unlockAudioContext, true);
+    resumeRealtime();
   }
 
   function markOrderAsSeen(orderId: string) {
@@ -4015,13 +4051,6 @@ export const useCrmStore = defineStore("crm", () => {
         result.customer.id,
         result.notes ?? result.customer.notes ?? null,
       );
-      if (latestOrderActivityAt.value) {
-        try {
-          await syncKanbanBoardSince(latestOrderActivityAt.value);
-        } catch {
-          /* board-sync best-effort */
-        }
-      }
     }
     return result;
   }
@@ -4246,21 +4275,10 @@ export const useCrmStore = defineStore("crm", () => {
   }
 
   type KanbanBoardSyncResponse = {
-    latestOrderActivityAt: string | null;
     boardOrderIds: string[];
-    changedOrderIds: string[];
-    removedOrderIds: string[];
     orders: Order[];
+    reset?: boolean;
   };
-
-  function upsertOrdersInList(updated: Order[]) {
-    if (!updated.length) return;
-    const byId = new Map(orders.value.map((order) => [order.id, order]));
-    for (const order of updated) {
-      byId.set(order.id, order);
-    }
-    orders.value = Array.from(byId.values());
-  }
 
   function removeOrdersFromList(orderIds: string[]) {
     if (!orderIds.length) return;
@@ -4271,6 +4289,7 @@ export const useCrmStore = defineStore("crm", () => {
   async function fetchKanbanBoard(params?: {
     background?: boolean;
     limit?: number;
+    signal?: AbortSignal;
   }) {
     const background = params?.background === true;
     if (!background) {
@@ -4282,7 +4301,8 @@ export const useCrmStore = defineStore("crm", () => {
       const response = await fetchAPI<{
         orders: Order[];
         pagination: typeof ordersPagination.value;
-      }>(`${API_BASE}/orders/board?${query}`);
+      }>(`${API_BASE}/orders/board?${query}`, { signal: params?.signal });
+      if (params?.signal?.aborted) return;
       orders.value = response.orders;
       ordersPagination.value = response.pagination;
     } finally {
@@ -4292,17 +4312,21 @@ export const useCrmStore = defineStore("crm", () => {
     }
   }
 
-  async function syncKanbanBoardSince(activitySince: string) {
+  async function syncKanbanBoardSince(activitySince: string, signal?: AbortSignal) {
     const query = new URLSearchParams();
     query.append("since", activitySince);
     const sync = await fetchAPI<KanbanBoardSyncResponse>(
       `${API_BASE}/orders/board-sync?${query}`,
+      { signal },
     );
-    removeOrdersFromList(sync.removedOrderIds || []);
-    upsertOrdersInList(sync.orders || []);
-    if (sync.latestOrderActivityAt) {
-      latestOrderActivityAt.value = sync.latestOrderActivityAt;
+    if (signal?.aborted) return;
+    const byId = new Map((sync.reset ? [] : orders.value).map((order) => [order.id, order]));
+    for (const order of sync.orders) byId.set(order.id, order);
+    if (sync.boardOrderIds.some((id) => !byId.has(id))) {
+      await fetchKanbanBoard({ background: true, signal });
+      return;
     }
+    orders.value = sync.boardOrderIds.map((id) => byId.get(id)!);
   }
 
   async function fetchOrders(params?: {
@@ -4312,6 +4336,7 @@ export const useCrmStore = defineStore("crm", () => {
     search?: string;
     /** Не скрывать канбан спиннером — фоновое обновление (poll, кнопка «Обновить»). */
     background?: boolean;
+    signal?: AbortSignal;
   }) {
     const background = params?.background === true;
     if (!background) {
@@ -4327,7 +4352,8 @@ export const useCrmStore = defineStore("crm", () => {
       const response = await fetchAPI<{
         orders: Order[];
         pagination: typeof ordersPagination.value;
-      }>(`${API_BASE}/orders?${query}`);
+      }>(`${API_BASE}/orders?${query}`, { signal: params?.signal });
+      if (params?.signal?.aborted) return;
       orders.value = response.orders;
       ordersPagination.value = response.pagination;
     } finally {
@@ -6055,6 +6081,7 @@ export const useCrmStore = defineStore("crm", () => {
     notificationsEnabled,
     soundEnabled,
     autoRefreshEnabled,
+    ordersConnectionState,
     setNotificationsEnabled,
     setSoundEnabled,
     setAutoRefreshEnabled,

@@ -27,6 +27,7 @@ let heartbeatTimer = null;
 
 /** Последний отправленный summary: сравнение решает, рассылать ли снова. */
 let lastSentSummary = null;
+let lastSuccessfulTickAt = -Infinity;
 
 function summariesEqual(a, b) {
   if (a === b) return true;
@@ -36,6 +37,7 @@ function summariesEqual(a, b) {
     'actionRequiredIds',
     'newCardRequestIds',
     'latestOrderActivityAt',
+    'boardRevision',
     'pendingReviewCount',
   ];
   for (const key of keys) {
@@ -70,19 +72,23 @@ function tick(db) {
   let summary;
   try {
     summary = buildCrmOrderPollSummary({ db });
+    lastSuccessfulTickAt = performance.now();
   } catch (error) {
     console.error('[crm-events] poll summary tick failed:', error?.message || error);
-    return;
+    return false;
   }
 
   if (!summariesEqual(summary, lastSentSummary)) {
     lastSentSummary = summary;
     broadcastSummary(summary);
   }
+  return true;
 }
 
 function ensureTimers(db) {
   if (clients.size === 0) {
+    lastSentSummary = null;
+    lastSuccessfulTickAt = -Infinity;
     if (tickTimer) {
       clearInterval(tickTimer);
       tickTimer = null;
@@ -103,9 +109,9 @@ function ensureTimers(db) {
     heartbeatTimer = setInterval(() => {
       for (const res of clients) {
         try {
-          // Комментарий-keepalive: держит соединение через прокси и не
-          // доходит до клиента как событие.
-          res.write(': ping\n\n');
+          if (performance.now() - lastSuccessfulTickAt < HEARTBEAT_INTERVAL_MS) {
+            writeSseEvent(res, 'heartbeat', {});
+          }
         } catch {
           /* close-обработчик уберёт */
         }
@@ -130,9 +136,12 @@ export function addCrmEventsClient(db, res) {
 
   // Первое сообщение: клиент стартует с актуальным состоянием, а не с пустым.
   try {
-    const summary = buildCrmOrderPollSummary({ db });
-    lastSentSummary = summary;
-    writeSseEvent(res, 'summary', summary);
+    // Новый подписчик может подключиться между изменением заказа и тиком.
+    // Если он увидел свежий снимок, отправляем его и остальным подписчикам.
+    const previous = lastSentSummary;
+    if (tick(db) && previous === lastSentSummary) {
+      writeSseEvent(res, 'summary', lastSentSummary);
+    }
   } catch (error) {
     console.error('[crm-events] initial summary failed:', error?.message || error);
   }

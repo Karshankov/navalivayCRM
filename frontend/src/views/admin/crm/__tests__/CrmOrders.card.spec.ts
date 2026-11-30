@@ -108,6 +108,55 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('показывает последнее обновление, потерю связи и отключённое автообновление', async () => {
+  const { store } = await setup();
+  store.ordersConnectionState = 'connected';
+  await wrapper!.vm.$nextTick();
+  expect(wrapper!.get('[data-test="orders-sync-status"]').text()).toContain('Обновлено в');
+  store.ordersConnectionState = 'disconnected';
+  await wrapper!.vm.$nextTick();
+  expect(wrapper!.get('[data-test="orders-sync-status"]').text()).toContain('Нет обновления · данные на');
+  store.autoRefreshEnabled = false;
+  await wrapper!.vm.$nextTick();
+  expect(wrapper!.get('[data-test="orders-sync-status"]').text()).toContain('Автообновление выключено');
+});
+
+it('повторяет неудачное обновление карточек с исходной отметки после нового сигнала', async () => {
+  let onActivity: (since: string | null) => void = () => {};
+  const store = useCrmStore();
+  vi.spyOn(store, 'subscribeOrderActivity').mockImplementation((listener) => {
+    onActivity = listener;
+    return () => {};
+  });
+  const visibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+  try {
+    await setup();
+    vi.useFakeTimers();
+    const firstSince = '2026-07-23 07:00:00';
+    const nextSince = '2026-07-23 07:01:00';
+    const sync = vi.spyOn(store, 'syncKanbanBoardSince')
+      .mockRejectedValueOnce(new Error('Соединение прервано'))
+      .mockImplementationOnce(async () => {
+        store.orders = [...store.orders, makeOrder({ id: 'order-2', order_number: 1002 })];
+      });
+
+    onActivity(firstSince);
+    onActivity(nextSince);
+    await vi.advanceTimersByTimeAsync(800);
+    expect(sync.mock.calls.map(([since]) => since)).toEqual([firstSince]);
+    expect(wrapper!.text()).not.toContain('1002');
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sync.mock.calls.map(([since]) => since)).toEqual([firstSince, firstSince]);
+    expect(wrapper!.text()).toContain('1002');
+  } finally {
+    if (visibility) Object.defineProperty(document, 'visibilityState', visibility);
+    else Reflect.deleteProperty(document, 'visibilityState');
+    vi.useRealTimers();
+  }
+});
+
 describe('CrmOrders: toolbar inviter lookup', () => {
   it('renders financial closing once inside the staff header, not the order toolbar', async () => {
     await setup();

@@ -9,6 +9,7 @@
  *  - выдача тикета требует авторизацию.
  */
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,6 +22,7 @@ process.env.BOT_TOKEN = '';
 const { initDb, db } = await import('../db.js');
 const { issueToken } = await import('../auth.js');
 const { crmOperationsRouter } = await import('../routes/crm-operations.js');
+const { addCrmEventsClient } = await import('../utils/crm-events-hub.js');
 
 initDb();
 
@@ -29,7 +31,7 @@ app.use(express.json());
 app.use(crmOperationsRouter);
 
 const server = await new Promise((resolve) => {
-  const instance = app.listen(0, () => resolve(instance));
+  const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
 });
 const baseUrl = `http://127.0.0.1:${server.address().port}`;
 const authToken = issueToken('test-admin');
@@ -97,6 +99,28 @@ function insertNewOrder() {
     VALUES (?, ?, 'new', datetime('now'), datetime('now'), 0)
   `).run(id, `SSE${Math.floor(Math.random() * 100000)}`);
   return id;
+}
+
+// Новый подписчик между тиками не должен перехватить обновление у открытой вкладки.
+{
+  const first = new EventEmitter();
+  const second = new EventEmitter();
+  const firstMessages = [];
+  const secondMessages = [];
+  first.write = (message) => firstMessages.push(message);
+  second.write = (message) => secondMessages.push(message);
+  try {
+    addCrmEventsClient(db, first);
+    const orderId = insertNewOrder();
+    addCrmEventsClient(db, second);
+    assert.equal(firstMessages.length, 2);
+    assert.equal(secondMessages.length, 1);
+    assert.ok(firstMessages[1].includes(orderId));
+    assert.equal(firstMessages[1], secondMessages[0]);
+  } finally {
+    first.emit('close');
+    second.emit('close');
+  }
 }
 
 // 1) Тикет без авторизации не выдаётся.

@@ -234,6 +234,8 @@
             </span>
           </button>
         <span class="crm-orders-toolbar-spacer" aria-hidden="true" />
+          <div class="crm-refresh-control">
+          <span class="crm-sync-status" :class="{ 'crm-sync-status--warning': !syncHealthy }" role="status" aria-live="polite" data-test="orders-sync-status"><span class="crm-sync-status-dot" aria-hidden="true"></span>{{ syncStatus }}</span>
           <!-- Обновить -->
           <CrmButton
             class="crm-reference-button crm-reference-button--gray"
@@ -242,16 +244,17 @@
             refresh-icon
             :loading="isRefreshing"
             loading-label="Обновляем..."
-            @click="deferClick(() => refreshOrders())"
+            @click="deferClick(refreshOrdersManually)"
           >
             <span>Обновить</span>
           </CrmButton>
+          </div>
 
           <!-- Dropdown: Настройки -->
           <div class="crm-orders-disclosure crm-orders-other" ref="settingsDropdownRef" @keydown.esc.stop="settingsDropdownOpen = false; settingsDropdownRef?.querySelector('button')?.focus()">
             <button
               type="button"
-              @click.stop="settingsDropdownOpen = !settingsDropdownOpen"
+              @click.stop="settingsDropdownOpen = !settingsDropdownOpen; refreshNotificationPermission()"
               title="Остальное"
               aria-controls="crm-orders-settings"
               :aria-expanded="settingsDropdownOpen"
@@ -298,6 +301,8 @@
 
                 <!-- Автообновление -->
                 <button
+                  type="button"
+                  :aria-pressed="autoRefreshEnabled"
                   @click="crmStore.setAutoRefreshEnabled(!autoRefreshEnabled)"
                   class="flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition-all duration-200 hover:-translate-y-0.5 focus:outline-none"
                   :class="autoRefreshEnabled
@@ -315,7 +320,6 @@
                     </span>
                     <div>
                       <div class="text-sm font-semibold text-slate-800">Автообновление</div>
-                      <div class="text-xs text-slate-400">Каждые 15 секунд</div>
                     </div>
                   </div>
                   <div
@@ -2631,12 +2635,24 @@ const {
   notificationsEnabled,
   soundEnabled,
   autoRefreshEnabled,
+  ordersConnectionState,
   unseenOrderIds: storeUnseenOrderIds,
   newOrdersCount
 } = storeToRefs(crmStore);
 
 const lastUpdateAt = ref<Date | null>(null);
 const isRefreshing = ref(false);
+const boardSyncFailed = ref(false);
+const boardSyncing = ref(false);
+const syncWarning = computed(() => boardSyncFailed.value || ordersConnectionState.value === 'disconnected');
+const syncHealthy = computed(() => autoRefreshEnabled.value && !syncWarning.value && !boardSyncing.value && ordersConnectionState.value === 'connected' && lastUpdateAt.value !== null);
+const syncStatus = computed(() => {
+  const time = lastUpdateAt.value ? lastUpdateLabel.value : null;
+  if (!autoRefreshEnabled.value) return time ? `Автообновление выключено · данные на ${time}` : 'Автообновление выключено';
+  if (syncWarning.value) return time ? `Нет обновления · данные на ${time}` : 'Нет обновления';
+  if (boardSyncing.value || ordersConnectionState.value === 'connecting') return 'Синхронизация…';
+  return time ? `Обновлено в ${time}` : 'Загрузка…';
+});
 const newOrderHighlight = ref(false);
 // Local unseenOrderIds synced with store
 const unseenOrderIds = computed(() => storeUnseenOrderIds.value);
@@ -2645,7 +2661,10 @@ const notificationsSupported =
   typeof window !== "undefined" && "Notification" in window;
 
 let unsubscribeOrderActivity: (() => void) | null = null;
-let pollActivityRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+let boardRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingBoardRefresh: string | null | undefined;
+let ordersRefreshInFlight: Promise<boolean> | null = null;
+let ordersRefreshController: AbortController | null = null;
 let highlightTimer: ReturnType<typeof setTimeout> | null = null;
 
 const previewLimit = 4;
@@ -2976,23 +2995,19 @@ const lastUpdateLabel = computed(() => {
   });
 });
 
-const notificationPermissionDenied = computed(() => {
-  if (!notificationsSupported || typeof Notification === "undefined")
-    return false;
-  return Notification.permission === "denied";
-});
-
-const notificationPermissionStatus = computed(() => {
-  if (!notificationsSupported || typeof Notification === "undefined")
-    return "not supported";
-  return Notification.permission;
-});
+const notificationPermissionStatus = ref<string>('not supported');
+function refreshNotificationPermission() {
+  notificationPermissionStatus.value = notificationsSupported ? Notification.permission : 'not supported';
+}
+const notificationPermissionDenied = computed(() => notificationPermissionStatus.value === 'denied');
+refreshNotificationPermission();
 
 // Request notification permission (used in settings dropdown)
 async function requestNotificationPermission() {
   if (typeof Notification !== "undefined" && Notification.permission === "default") {
     try {
       await Notification.requestPermission();
+      refreshNotificationPermission();
     } catch (e) {
       console.error("Failed to request notification permission:", e);
     }
@@ -3437,12 +3452,69 @@ function handleSearch() {
   }, 400);
 }
 
-async function refreshOrders(
-  options: { skipNotify?: boolean; trigger?: string; showBoardLoader?: boolean } = {},
-) {
-  if (isRefreshing.value) return;
-  isRefreshing.value = true;
+function queueBoardRefresh(activitySince: string | null, delay = 800) {
+  if (!unsubscribeOrderActivity || !autoRefreshEnabled.value) return;
+  // Keep the oldest unapplied change. A full refresh covers any pending delta.
+  if (pendingBoardRefresh === undefined || activitySince === null ||
+      (pendingBoardRefresh !== null && activitySince < pendingBoardRefresh)) {
+    pendingBoardRefresh = activitySince;
+  }
+  boardSyncing.value = true;
+  if (document.visibilityState !== 'visible') return;
+  if (boardRefreshTimer) {
+    if (delay !== 0) return;
+    clearTimeout(boardRefreshTimer);
+  }
 
+  boardRefreshTimer = setTimeout(async () => {
+    boardRefreshTimer = null;
+    if (!autoRefreshEnabled.value || document.visibilityState !== 'visible') return;
+    const since = pendingBoardRefresh;
+    if (since === undefined) return;
+    if (ordersRefreshInFlight) {
+      queueBoardRefresh(since);
+      return;
+    }
+    pendingBoardRefresh = undefined;
+    const updated = await refreshOrders({ skipNotify: true, activitySince: since });
+    if (!updated) queueBoardRefresh(since, 5000);
+    else if (pendingBoardRefresh === undefined) boardSyncing.value = false;
+  }, delay);
+}
+
+async function refreshOrdersManually() {
+  isRefreshing.value = true;
+  try {
+    await refreshOrders();
+  } finally {
+    isRefreshing.value = false;
+  }
+}
+
+async function refreshOrders(
+  options: { skipNotify?: boolean; showBoardLoader?: boolean; activitySince?: string | null } = {},
+) {
+  while (ordersRefreshInFlight) await ordersRefreshInFlight;
+  if (!unsubscribeOrderActivity) return false;
+
+  const controller = new AbortController();
+  ordersRefreshController = controller;
+  const timeout = setTimeout(() => controller.abort(), 10_000);
+  const request = loadOrders(options, controller.signal);
+  ordersRefreshInFlight = request;
+  try {
+    return await request;
+  } finally {
+    clearTimeout(timeout);
+    ordersRefreshController = null;
+    ordersRefreshInFlight = null;
+  }
+}
+
+async function loadOrders(
+  options: { skipNotify?: boolean; showBoardLoader?: boolean; activitySince?: string | null },
+  signal: AbortSignal,
+) {
   const previousIds = new Set<string>(orders.value.map((order) => order.id));
 
   try {
@@ -3453,14 +3525,19 @@ async function refreshOrders(
         limit: 200,
         search: searchParam,
         background,
+        signal,
       });
+    } else if (options.activitySince) {
+      await crmStore.syncKanbanBoardSince(options.activitySince, signal);
     } else {
-      await crmStore.fetchKanbanBoard({ limit: 200, background });
+      await crmStore.fetchKanbanBoard({ limit: 200, background, signal });
     }
+    if (signal.aborted) return false;
     lastUpdateAt.value = new Date();
+    boardSyncFailed.value = false;
 
     if (options.skipNotify) {
-      return;
+      return true;
     }
 
     const newOrders = orders.value.filter(
@@ -3469,10 +3546,11 @@ async function refreshOrders(
     if (newOrders.length > 0) {
       handleNewOrders(newOrders);
     }
+    return true;
   } catch (error) {
-    console.error("[CRM] Failed to refresh orders:", error);
-  } finally {
-    isRefreshing.value = false;
+    if (unsubscribeOrderActivity) boardSyncFailed.value = true;
+    if (unsubscribeOrderActivity) console.error("[CRM] Failed to refresh orders:", error);
+    return false;
   }
 }
 
@@ -3530,21 +3608,11 @@ onMounted(async () => {
   userbotStatusTimer = setInterval(() => {
     void refreshUserbotStatus();
   }, 30_000);
-  await refreshOrders({ skipNotify: true, trigger: 'initial', showBoardLoader: true });
-  void loadPickupCells();
-  if (cashAccounts.value.length === 0) {
-    await crmStore.fetchCashAccounts();
-  }
   unsubscribeOrderActivity = crmStore.subscribeOrderActivity((activitySince) => {
-    if (!autoRefreshEnabled.value) return;
-    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-    if (pollActivityRefreshTimer) clearTimeout(pollActivityRefreshTimer);
-    pollActivityRefreshTimer = setTimeout(() => {
-      pollActivityRefreshTimer = null;
-      void crmStore.syncKanbanBoardSince(activitySince);
-    }, 800);
+    queueBoardRefresh(activitySince);
   });
   document.addEventListener('visibilitychange', handleVisibilityChange);
+  window.addEventListener('online', handleOrdersOnline);
   // Don't auto-mark as seen - user should interact with orders to mark them seen
 
   // Unlock AudioContext on first user interaction (required for Safari)
@@ -3559,6 +3627,14 @@ onMounted(async () => {
   // Close dropdowns on click outside
   document.addEventListener('click', handleClickOutside);
   window.addEventListener('keydown', handleGlobalKeydown);
+
+  const updated = await refreshOrders({ skipNotify: true, showBoardLoader: true });
+  if (!unsubscribeOrderActivity) return;
+  if (!updated) queueBoardRefresh(null, 5000);
+  void loadPickupCells();
+  if (cashAccounts.value.length === 0) {
+    await crmStore.fetchCashAccounts();
+  }
 });
 
 onUnmounted(() => {
@@ -3575,7 +3651,9 @@ onUnmounted(() => {
     unsubscribeOrderActivity();
     unsubscribeOrderActivity = null;
   }
+  ordersRefreshController?.abort();
   document.removeEventListener('visibilitychange', handleVisibilityChange);
+  window.removeEventListener('online', handleOrdersOnline);
   window.removeEventListener('keydown', handleGlobalKeydown);
   if (highlightTimer) {
     clearTimeout(highlightTimer);
@@ -3593,9 +3671,9 @@ onUnmounted(() => {
     clearTimeout(dotaOverlayTimer);
     dotaOverlayTimer = null;
   }
-  if (pollActivityRefreshTimer) {
-    clearTimeout(pollActivityRefreshTimer);
-    pollActivityRefreshTimer = null;
+  if (boardRefreshTimer) {
+    clearTimeout(boardRefreshTimer);
+    boardRefreshTimer = null;
   }
   document.removeEventListener('click', handleClickOutside);
 });
@@ -3615,8 +3693,11 @@ function handleVisibilityChange() {
   void refreshToolbarCardLimit();
   // Значок пополнения пересчитывается раз в сутки в 9:00 (и после действий
   // с перемещениями), поэтому переключение вкладок его не перезапрашивает.
-  if (!autoRefreshEnabled.value) return;
-  void refreshOrders({ skipNotify: true });
+  queueBoardRefresh(null, 0);
+}
+
+function handleOrdersOnline() {
+  queueBoardRefresh(null, 0);
 }
 
 function markOrderSeen(orderId: string) {
@@ -3654,9 +3735,13 @@ watch(() => deliveredSearch.value, () => {
 });
 
 watch(autoRefreshEnabled, (enabled) => {
-  if (!enabled) return;
-  if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-  void refreshOrders({ skipNotify: true });
+  if (enabled) {
+    queueBoardRefresh(null, 0);
+  } else {
+    if (boardRefreshTimer) clearTimeout(boardRefreshTimer);
+    boardRefreshTimer = null;
+    pendingBoardRefresh = undefined;
+  }
 });
 
 function openDeliveredModal(preset: DeliveredFilter = "all") {
@@ -3845,6 +3930,35 @@ async function confirmCancelOrder() {
 <style src="@/styles/crm-orders-reference.css"></style>
 
 <style scoped>
+.crm-refresh-control {
+  position: relative;
+  flex: none;
+}
+
+.crm-sync-status {
+  position: absolute;
+  bottom: calc(100% + 2px);
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  color: #64748b;
+  font-size: 10px;
+  line-height: 1.3;
+}
+
+.crm-sync-status-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: #16a34a;
+}
+
+.crm-sync-status--warning .crm-sync-status-dot {
+  background: #dc2626;
+}
 .order-card {
   --order-primary: linear-gradient(100deg, #05b8ff, #185dff);
   --order-danger: linear-gradient(115deg, #ff685a, #fa104f);

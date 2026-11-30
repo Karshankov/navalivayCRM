@@ -3407,6 +3407,8 @@ async function handlePasswordChange() {
   }
 }
 
+let adminViewDisposed = false
+
 // Init
 onMounted(async () => {
   // Check lock state
@@ -3418,21 +3420,19 @@ onMounted(async () => {
   resetLoadedState()
   // @ts-ignore - checkAuth method exists in adminStore
   await adminStore.checkAuth()
+  if (adminViewDisposed) return
   if (adminStore.isAuthenticated) {
+    crmStore.startRealtime()
     // Загружаем данные для текущей вкладки
     await ensureTabData(activeTab.value)
     updateManagerForm()
-    // Запускаем живые обновления: SSE, с откатом к polling
-    crmStore.startRealtime()
-    // Страховка: пока SSE не подтверждён первым сообщением, polling работает
-    crmStore.startPolling()
   }
 })
 
 onUnmounted(() => {
+  adminViewDisposed = true
   // Останавливаем realtime и polling при выходе из админки
   crmStore.stopRealtime()
-  crmStore.stopPolling()
   // Чистим debounce-таймер поиска по топ-линейкам, чтобы callback
   // не выполнился на размонтированном компоненте
   if (topGroupsSearchDebounceTimer !== null) {
@@ -3443,9 +3443,11 @@ onUnmounted(() => {
 
 watch(() => adminStore.isAuthenticated, async (loggedIn, wasLoggedIn) => {
   if (loggedIn && !wasLoggedIn) {
+    crmStore.startRealtime()
     // Пользователь только что авторизовался - загружаем данные для текущей вкладки
     await ensureTabData(activeTab.value)
   } else if (!loggedIn) {
+    crmStore.stopRealtime()
     crmStore.lockProfitAccess()
     resetLoadedState()
   }

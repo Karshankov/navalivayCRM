@@ -14,6 +14,7 @@ const {
   buildKanbanBoardSync,
   KANBAN_BOARD_SQL_FILTER,
   fetchEnrichedOrdersByIds,
+  getKanbanBoardRevision,
 } = await import('../utils/crm-kanban-board.js');
 
 const results = { passed: 0, failed: 0 };
@@ -88,6 +89,15 @@ console.log('\n=== board-sync: changed + removed since timestamp ===');
     'boardOrderIds lists current kanban orders',
     JSON.stringify(sync.boardOrderIds),
   );
+  const reset = buildKanbanBoardSync({ db, since: '2026-06-03 10:00:00', changeLimit: 1 });
+  assert(reset.reset === true, 'delta includes the boundary timestamp and detects overflow');
+  assert(
+    JSON.stringify(reset.changedOrderIds) === JSON.stringify(reset.boardOrderIds),
+    'overflow returns the entire board instead of a partial delta',
+  );
+  const revision = getKanbanBoardRevision(db);
+  db.prepare("UPDATE orders SET audit_revision = audit_revision + 1 WHERE id = 'o_stay'").run();
+  assert(getKanbanBoardRevision(db) !== revision, 'audited edits change the revision even within the same second');
 }
 
 console.log('\n=== fetchEnrichedOrdersByIds returns items and card permission for batch ===');
