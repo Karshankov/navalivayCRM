@@ -1,6 +1,14 @@
 @import './fonts.css';
 @import './base.css';
 
+@font-face {
+  font-family: 'Montserrat';
+  src: url('./profile/montserrat-profile.woff') format('woff');
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
 /* Global typography setup */
 html {
   -webkit-font-smoothing: antialiased;

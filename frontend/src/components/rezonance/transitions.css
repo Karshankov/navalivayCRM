@@ -1,0 +1,5 @@
+/* Original approved entry animation. Apply to actual main application layer. */
+@keyframes rzEntered{from{transform:translate3d(0,100%,0);opacity:0}to{transform:translate3d(0,0,0);opacity:1}}
+.rz-entering{animation:rzEntered .65s cubic-bezier(.22,.8,.2,1) both;}
+@media(prefers-reduced-motion:reduce){.rz-entering{animation:none;opacity:1;transform:none;}}
+/* For 03 -> 02, mount 02 with .is-direct on #stage-full-2 from the first render. */

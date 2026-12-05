@@ -6,6 +6,235 @@
     :style="pageMinHeight !== null ? { minHeight: `${pageMinHeight}px` } : undefined"
     @click="handlePageClick"
   >
+    <DefineOrderDetails v-slot="{ close }">
+      <div class="checkout-order-details">
+        <template v-if="useRezonance">
+          <div v-if="form.deliveryType === 'delivery'" class="checkout-delivery-inputs">
+            <label>
+              <span>Адрес доставки</span>
+              <input v-model.trim="form.address" class="user-info-input" autocomplete="street-address" @input="errors.address = ''" />
+            </label>
+            <label>
+              <span>Телефон</span>
+              <input v-model.trim="form.phone" type="tel" class="user-info-input" autocomplete="tel" @input="errors.phone = ''" />
+            </label>
+          </div>
+          <button v-if="!discountBlocked" type="button" class="rezonance-details-button" @click="close?.(); openPromoModal()">
+            {{ promoResult ? 'Изменить промокод' : 'Ввести промокод' }}
+          </button>
+        </template>
+        <!-- Промокод: ВСЁ внутри модалки (ввод, применённый код,
+             описание, снятие). На странице — только кнопка открытия
+             над «Оформить заказ» и скидка в итогах summary. -->
+        <div v-if="!wholesaleStore.isWholesale && promoResult" class="summary-row">
+          <span class="summary-label">Скидка по промокоду</span>
+          <span class="summary-discount">-{{ formatPrice(promoResult.calculated_discount) }} BYN</span>
+        </div>
+
+        <section
+          v-if="!wholesaleStore.isWholesale && availableCheckoutLoyaltyCategories.length"
+          class="loyalty-section"
+        >
+          <article class="loyalty-card loyalty-card--checkout" :class="{ 'loyalty-card--frozen': discountBlocked }">
+            <div v-if="discountBlocked" class="loyalty-frozen-overlay loyalty-frozen-overlay--checkout" role="status">
+              <div class="loyalty-frozen-icon loyalty-frozen-icon--checkout" aria-hidden="true">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="9.2" />
+                  <path d="M8.6 8.6l6.8 6.8M15.4 8.6l-6.8 6.8" />
+                </svg>
+              </div>
+              <h3 class="loyalty-frozen-title">Скидки по бонусной карте заблокированы</h3>
+              <p class="loyalty-frozen-date">до {{ discountBlockedUntilLabel }}</p>
+              <p class="loyalty-frozen-note">Накопленные бонусы сохранятся</p>
+            </div>
+
+            <div class="loyalty-card-header">
+              <h2 class="loyalty-card-title-main">Доступны скидки по бонусной карте</h2>
+            </div>
+
+            <div class="loyalty-available-list">
+              <section
+                v-for="choice in availableCheckoutLoyaltyChoices"
+                :key="choice.key"
+                class="loyalty-available-category"
+              >
+                <div class="loyalty-available-heading">
+                  <div class="loyalty-available-copy">
+                    <h3 class="loyalty-available-title">
+                      {{ choice.label }}
+                    </h3>
+                    <p class="loyalty-available-discount">
+                      Скидка на товар: {{ formatPrice(choice.category.discount_amount) }} BYN
+                    </p>
+                  </div>
+
+                  <div class="loyalty-line-action">
+                    <button
+                      v-if="canToggleLoyaltyLine(choice.category, choice.line)"
+                      type="button"
+                      class="loyalty-line-button"
+                      :class="{ 'loyalty-line-button--applied': isLoyaltyAppliedToLine(choice.line) }"
+                      :aria-pressed="isLoyaltyAppliedToLine(choice.line)"
+                      :disabled="loyaltyStore.loadingPreview || (discountBlocked && !isLoyaltyAppliedToLine(choice.line))"
+                      @click="toggleLoyaltyLine(choice.category, choice.line)"
+                    >
+                      {{ isLoyaltyAppliedToLine(choice.line) ? "Применено" : "Применить" }}
+                    </button>
+                    <span v-else class="loyalty-line-state">
+                      {{ loyaltyLineStateText(choice.category, choice.line) }}
+                    </span>
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            <button
+              type="button"
+              class="loyalty-rules-link loyalty-rules-link--static"
+              @click="close?.(); showLoyaltyRulesModal = true"
+            >
+              <span>Как работают скидки за покупки</span>
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                <path
+                  d="M3 1.5L7.5 6L3 10.5"
+                  stroke="white"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </button>
+          </article>
+        </section>
+
+        <div v-if="wholesaleStore.isWholesale" class="summary-row">
+          <span class="summary-label">Минимум для опта</span>
+          <span v-if="wholesaleMinimumQuantity">
+            {{ wholesaleMinimumQuantity }} {{ pluralPositions(wholesaleMinimumQuantity) }}
+          </span>
+          <span v-else>{{ wholesaleStore.minOrderAmount.toFixed(0) }} BYN</span>
+        </div>
+
+        <div v-if="wholesaleStore.isWholesale && wholesaleRemaining > 0" class="summary-row">
+          <span class="summary-label">Осталось добрать</span>
+          <span v-if="wholesaleMinimumQuantity">
+            {{ wholesaleRemaining }} {{ accusativePositions(wholesaleRemaining) }}
+          </span>
+          <span v-else>{{ wholesaleRemaining.toFixed(2) }} BYN</span>
+        </div>
+
+        <div v-if="!wholesaleStore.isWholesale && loyaltyDiscountAmount > 0" class="summary-row">
+          <span class="summary-label">Скидка за покупки</span>
+          <span class="summary-discount">-{{ formatPrice(loyaltyDiscountAmount) }} BYN</span>
+        </div>
+
+        <div
+          v-if="shouldShowOpenInTelegramForWholesale"
+          class="user-info-card user-info-card-warning"
+        >
+          <p class="user-info-label">Откройте в Telegram</p>
+          <p class="username-warning-text">
+            Оптовый заказ оформляется только в Telegram Mini App, чтобы использовать ваш профиль и @username.
+          </p>
+          <div class="username-warning-actions">
+            <a
+              v-if="wholesaleTelegramOpenUrl"
+              :href="wholesaleTelegramOpenUrl"
+              class="username-warning-primary"
+              style="display: inline-block; text-align: center; text-decoration: none"
+            >
+              Открыть в Telegram
+            </a>
+            <p v-else class="username-warning-text" style="margin-top: 8px">
+              Задайте TELEGRAM_BOT_USERNAME на сервере или откройте ту же ссылку из чата Telegram.
+            </p>
+          </div>
+        </div>
+
+        <!-- Вне Telegram Mini App даём ввести username вручную (розница) -->
+        <div
+          v-else-if="shouldShowManualUsernameInput"
+          class="user-info-card"
+        >
+          <p class="user-info-label">Ваши данные</p>
+          <div class="user-info-input-row">
+            <input
+              v-model.trim="form.telegramUsername"
+              type="text"
+              class="user-info-input"
+              placeholder="@username"
+              aria-label="Telegram username"
+              :aria-invalid="Boolean(errors.telegramUsername)"
+              :aria-describedby="errors.telegramUsername ? 'checkout-username-error' : undefined"
+              @input="errors.telegramUsername = ''"
+            />
+          </div>
+          <p v-if="errors.telegramUsername" id="checkout-username-error" class="user-info-error" role="alert">{{ errors.telegramUsername }}</p>
+        </div>
+
+        <div
+          v-else-if="shouldShowUsernameWarning"
+          class="user-info-card user-info-card-warning"
+        >
+          <p class="user-info-label">Нужен Telegram username</p>
+          <p class="username-warning-text">
+            Без username мы не сможем связаться с вами по заказу в Telegram.
+          </p>
+          <div class="username-warning-actions">
+            <button
+              type="button"
+              class="username-warning-primary"
+              @click="close?.(); openUsernameRequiredModal()"
+            >
+              Как поставить username
+            </button>
+          </div>
+        </div>
+
+        <div v-if="errors.phone" class="submit-error">{{ errors.phone }}</div>
+        <div v-if="errors.address" class="submit-error">{{ errors.address }}</div>
+      </div>
+    </DefineOrderDetails>
+
+    <RezonanceCheckout
+      v-if="useRezonance"
+      :stage="rezonanceStage"
+      :items="cartStore.items"
+      :total="finalTotal"
+      :cart-total="cartStore.totalAmount"
+      :delivery="rezonancePreview ? rezonancePreviewDelivery : form.deliveryType === 'delivery'"
+      :payment="rezonancePreview ? rezonancePreviewPayment : effectivePaymentMethod"
+      :card-available="rezonancePreview ? rezonancePreviewDelivery : rezonanceCardAvailable"
+      :preview="rezonancePreview"
+      :card-unavailable-text="canChooseCheckoutPayment && isCardBlockedForOrder ? cardBlockToast : undefined"
+      :busy="!rezonancePreview && (isSubmitting || isConfirmingOrder || isCheckingCardPaymentStatus)"
+      :disabled="rezonancePreview ? !cartStore.items.length : isSubmitting || isConfirmingOrder || isCheckingCardPaymentStatus || checkoutCalculationPending || !cartStore.items.length"
+      :has-details="!rezonancePreview && hasRezonanceDetails"
+      :details-request="rezonanceDetailsRequest"
+      :submit-label="rezonancePreview ? 'Оформить заказ' : checkoutCalculationPending ? 'Рассчитываем скидку…' : isSubmitting || isConfirmingOrder ? 'Оформляем…' : 'Оформить заказ'"
+      :error="rezonancePreview ? '' : submitError"
+      :delivery-conditions-image="settingsStore.settings.delivery_conditions_image"
+      :can-increment="canIncrement"
+      :entry-origin="rezonanceEntryOrigin"
+      @back="handleBack"
+      @next="rezonanceStage = 'method'"
+      @review="rezonanceStage = 'review'"
+      @delivery="rezonancePreview ? (rezonancePreviewDelivery = $event, rezonancePreviewPayment = $event ? 'card' : 'cash') : chooseRezonanceDelivery($event)"
+      @payment="rezonancePreview ? rezonancePreviewPayment = $event : chooseRezonancePayment($event)"
+      @increment="incrementQuantity($event.productId, $event.variantId)"
+      @decrement="decrementQuantity($event.productId, $event.variantId)"
+      @submit="rezonancePreview ? rezonanceStage = 'accepted' : submitRezonance()"
+    >
+      <template v-if="!rezonancePreview" #agreement>
+        <div class="rezonance-agreement">
+          <label v-if="loadedAgreements.length"><input v-model="rezonanceAgreementsConfirmed" type="checkbox" :disabled="isConfirmingOrder || isSubmitting" /> Согласен с условиями: </label>
+          <button v-for="agreement in loadedAgreements" :key="agreement.id" type="button" @click="activeAgreement = agreement">{{ agreement.title }}</button>
+        </div>
+      </template>
+      <template v-if="!rezonancePreview" #details="{ close }"><ReuseOrderDetails :close="close" /></template>
+    </RezonanceCheckout>
+
+    <template v-else>
     <!-- Хедер из демо: сетка назад / заголовок / очистить. -->
     <div class="header-area">
       <div class="checkout-header">
@@ -478,173 +707,7 @@
           </p>
         </div>
 
-        <!-- Промокод: ВСЁ внутри модалки (ввод, применённый код,
-             описание, снятие). На странице — только кнопка открытия
-             над «Оформить заказ» и скидка в итогах summary. -->
-        <div v-if="!wholesaleStore.isWholesale && promoResult" class="summary-row">
-          <span class="summary-label">Скидка по промокоду</span>
-          <span class="summary-discount">-{{ formatPrice(promoResult.calculated_discount) }} BYN</span>
-        </div>
-
-        <section
-          v-if="!wholesaleStore.isWholesale && availableCheckoutLoyaltyCategories.length"
-          class="loyalty-section"
-        >
-          <article class="loyalty-card loyalty-card--checkout" :class="{ 'loyalty-card--frozen': discountBlocked }">
-            <div v-if="discountBlocked" class="loyalty-frozen-overlay loyalty-frozen-overlay--checkout" role="status">
-              <div class="loyalty-frozen-icon loyalty-frozen-icon--checkout" aria-hidden="true">
-                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <circle cx="12" cy="12" r="9.2" />
-                  <path d="M8.6 8.6l6.8 6.8M15.4 8.6l-6.8 6.8" />
-                </svg>
-              </div>
-              <h3 class="loyalty-frozen-title">Скидки по бонусной карте заблокированы</h3>
-              <p class="loyalty-frozen-date">до {{ discountBlockedUntilLabel }}</p>
-              <p class="loyalty-frozen-note">Накопленные бонусы сохранятся</p>
-            </div>
-
-            <div class="loyalty-card-header">
-              <h2 class="loyalty-card-title-main">Доступны скидки по бонусной карте</h2>
-            </div>
-
-            <div class="loyalty-available-list">
-              <section
-                v-for="choice in availableCheckoutLoyaltyChoices"
-                :key="choice.key"
-                class="loyalty-available-category"
-              >
-                <div class="loyalty-available-heading">
-                  <div class="loyalty-available-copy">
-                    <h3 class="loyalty-available-title">
-                      {{ choice.label }}
-                    </h3>
-                    <p class="loyalty-available-discount">
-                      Скидка на товар: {{ formatPrice(choice.category.discount_amount) }} BYN
-                    </p>
-                  </div>
-
-                  <div class="loyalty-line-action">
-                    <button
-                      v-if="canToggleLoyaltyLine(choice.category, choice.line)"
-                      type="button"
-                      class="loyalty-line-button"
-                      :class="{ 'loyalty-line-button--applied': isLoyaltyAppliedToLine(choice.line) }"
-                      :aria-pressed="isLoyaltyAppliedToLine(choice.line)"
-                      :disabled="loyaltyStore.loadingPreview || (discountBlocked && !isLoyaltyAppliedToLine(choice.line))"
-                      @click="toggleLoyaltyLine(choice.category, choice.line)"
-                    >
-                      {{ isLoyaltyAppliedToLine(choice.line) ? "Применено" : "Применить" }}
-                    </button>
-                    <span v-else class="loyalty-line-state">
-                      {{ loyaltyLineStateText(choice.category, choice.line) }}
-                    </span>
-                  </div>
-                </div>
-              </section>
-            </div>
-
-            <button
-              type="button"
-              class="loyalty-rules-link loyalty-rules-link--static"
-              @click="showLoyaltyRulesModal = true"
-            >
-              <span>Как работают скидки за покупки</span>
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                <path
-                  d="M3 1.5L7.5 6L3 10.5"
-                  stroke="white"
-                  stroke-width="1.6"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                />
-              </svg>
-            </button>
-          </article>
-        </section>
-
-        <div v-if="wholesaleStore.isWholesale" class="summary-row">
-          <span class="summary-label">Минимум для опта</span>
-          <span v-if="wholesaleMinimumQuantity">
-            {{ wholesaleMinimumQuantity }} {{ pluralPositions(wholesaleMinimumQuantity) }}
-          </span>
-          <span v-else>{{ wholesaleStore.minOrderAmount.toFixed(0) }} BYN</span>
-        </div>
-
-        <div v-if="wholesaleStore.isWholesale && wholesaleRemaining > 0" class="summary-row">
-          <span class="summary-label">Осталось добрать</span>
-          <span v-if="wholesaleMinimumQuantity">
-            {{ wholesaleRemaining }} {{ accusativePositions(wholesaleRemaining) }}
-          </span>
-          <span v-else>{{ wholesaleRemaining.toFixed(2) }} BYN</span>
-        </div>
-
-        <div v-if="!wholesaleStore.isWholesale && loyaltyDiscountAmount > 0" class="summary-row">
-          <span class="summary-label">Скидка за покупки</span>
-          <span class="summary-discount">-{{ formatPrice(loyaltyDiscountAmount) }} BYN</span>
-        </div>
-
-        <div
-          v-if="shouldShowOpenInTelegramForWholesale"
-          class="user-info-card user-info-card-warning"
-        >
-          <p class="user-info-label">Откройте в Telegram</p>
-          <p class="username-warning-text">
-            Оптовый заказ оформляется только в Telegram Mini App, чтобы использовать ваш профиль и @username.
-          </p>
-          <div class="username-warning-actions">
-            <a
-              v-if="wholesaleTelegramOpenUrl"
-              :href="wholesaleTelegramOpenUrl"
-              class="username-warning-primary"
-              style="display: inline-block; text-align: center; text-decoration: none"
-            >
-              Открыть в Telegram
-            </a>
-            <p v-else class="username-warning-text" style="margin-top: 8px">
-              Задайте TELEGRAM_BOT_USERNAME на сервере или откройте ту же ссылку из чата Telegram.
-            </p>
-          </div>
-        </div>
-
-        <!-- Вне Telegram Mini App даём ввести username вручную (розница) -->
-        <div
-          v-else-if="shouldShowManualUsernameInput"
-          class="user-info-card"
-        >
-          <p class="user-info-label">Ваши данные</p>
-          <div class="user-info-input-row">
-            <input
-              v-model.trim="form.telegramUsername"
-              type="text"
-              class="user-info-input"
-              placeholder="@username"
-              @input="errors.telegramUsername = ''"
-            />
-          </div>
-          <p v-if="errors.telegramUsername" class="user-info-error">{{ errors.telegramUsername }}</p>
-        </div>
-
-        <div
-          v-else-if="shouldShowUsernameWarning"
-          class="user-info-card user-info-card-warning"
-        >
-          <p class="user-info-label">Нужен Telegram username</p>
-          <p class="username-warning-text">
-            Без username мы не сможем связаться с вами по заказу в Telegram.
-          </p>
-          <div class="username-warning-actions">
-            <button
-              type="button"
-              class="username-warning-primary"
-              @click="openUsernameRequiredModal"
-            >
-              Как поставить username
-            </button>
-          </div>
-        </div>
-
-        <div v-if="errors.phone" class="submit-error">{{ errors.phone }}</div>
-        <div v-if="errors.address" class="submit-error">{{ errors.address }}</div>
+        <ReuseOrderDetails />
       </div>
     </div>
     </main>
@@ -666,6 +729,8 @@
         </button>
       </div>
     </div>
+
+    </template>
 
     <MinDeliveryBanner
       :isOpen="showMinDeliveryBanner"
@@ -951,6 +1016,8 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onBeforeUnmount, watch, nextTick } from "vue";
 import { useRouter } from "vue-router";
+import { createReusableTemplate } from "@vueuse/core";
+import RezonanceCheckout from "@/components/rezonance/RezonanceCheckout.vue";
 /* Иконки шаговых кнопок — те же, что в «Нашем ассортименте»
    (см. SingleProductCard.vue), чтобы управление количеством
    выглядело одинаково на обоих экранах. */
@@ -1006,6 +1073,19 @@ interface TelegramMiniAppUser {
 }
 
 const router = useRouter();
+const [DefineOrderDetails, ReuseOrderDetails] = createReusableTemplate<{ close?: () => void }>();
+const rezonanceStage = ref<"review" | "method" | "accepted">("review");
+const rezonancePreview = import.meta.env.MODE === "development";
+// TODO: connect the approved REZONANCE delivery flow to the order API.
+// Preview choices remain local and never submit or alter a real order.
+const rezonancePreviewDelivery = ref(false);
+const rezonancePreviewPayment = ref<"cash" | "card">("cash");
+const rezonanceAgreementsConfirmed = ref(false);
+const rezonanceDetailsRequest = ref(0);
+const rezonanceEntryOrigin = window.history.state?.rezonanceCheckoutOrigin as
+  Pick<DOMRect, "left" | "top" | "width" | "height"> | undefined;
+let checkoutMounted = true;
+onBeforeUnmount(() => { checkoutMounted = false; });
 const cartStore = useCartStore();
 const settingsStore = useSettingsStore();
 const catalogStore = useCatalogStore();
@@ -1307,10 +1387,9 @@ const isSharedCardLimitExhausted = computed(
   () => Boolean(cardPaymentStatus.value?.limits)
     && remainingDailyCardLimitMinor.value <= 0,
 );
-// Общий дневной лимит — жёсткий потолок: если корзина дороже остатка дня,
-// картой этот заказ оплатить нельзя (сервер тоже отклонит).
+// Как и сервер, проверяем лимиты по сумме после промокода и скидок за покупки.
 const cardOrderTotalMinor = computed(() => {
-  const amount = Number(cartStore.totalAmount || 0);
+  const amount = Number(finalTotal.value || 0);
   return Number.isFinite(amount) ? Math.round(amount * 100) : 0;
 });
 const cardOrderExceedsDailyMinor = computed(() => {
@@ -1520,6 +1599,17 @@ const availableCheckoutLoyaltyChoices = computed<CheckoutLoyaltyChoice[]>(() =>
 );
 
 const isEditingOrder = computed(() => Boolean(cartStore.editingOrderId));
+const useRezonance = computed(() => !isEditingOrder.value && !wholesaleStore.isWholesale);
+const rezonanceCardAvailable = computed(() => canChooseCheckoutPayment.value && !isCardBlockedForOrder.value);
+const hasRezonanceDetails = computed(() =>
+  form.deliveryType === "delivery" ||
+  !discountBlocked.value ||
+  Boolean(promoResult.value) ||
+  availableCheckoutLoyaltyCategories.value.length > 0 ||
+  loyaltyDiscountAmount.value > 0 ||
+  shouldShowManualUsernameInput.value ||
+  shouldShowUsernameWarning.value,
+);
 const checkoutCalculationPending = computed(
   () => promoValidating.value || loyaltyStore.loadingPreview,
 );
@@ -2135,6 +2225,7 @@ watch(
         form.deliveryType = "pickup";
         showMinDeliveryBanner.value = true;
       } else if (
+        !useRezonance.value &&
         !deliveryConditionsShown.value &&
         settingsStore.settings.delivery_conditions_image
       ) {
@@ -2337,7 +2428,8 @@ function formatCashback(amount: number): string {
 function handleBack() {
   showMinDeliveryBanner.value = false;
   showDeliveryConditionsBanner.value = false;
-  router.push("/");
+  if (useRezonance.value && rezonanceEntryOrigin) router.back();
+  else router.push("/");
 }
 
 function handleClearCart() {
@@ -2482,6 +2574,64 @@ async function selectCheckoutPayment(method: "cash" | "card") {
   if (isCardBlockedForOrder.value) {
     // Плашка у способа оплаты вместо всплывашки снизу (демо-образец).
     showCardError(cardBlockToast.value);
+  }
+}
+
+watch(rezonanceCardAvailable, (available) => {
+  if (!useRezonance.value) return;
+  if (!available) selectedPaymentMethod.value = "cash";
+  else if (form.deliveryType === "delivery") selectedPaymentMethod.value = "card";
+});
+
+function chooseRezonanceDelivery(delivery: boolean) {
+  submitError.value = "";
+  if (delivery && !canUseDelivery.value) {
+    showMinDeliveryBanner.value = true;
+    return;
+  }
+  form.deliveryType = delivery ? "delivery" : "pickup";
+  if (delivery && rezonanceCardAvailable.value) selectedPaymentMethod.value = "card";
+}
+
+function chooseRezonancePayment(method: "cash" | "card") {
+  if (method === "card" && !rezonanceCardAvailable.value) return;
+  if (method === "cash" && form.deliveryType === "delivery") return;
+  selectedPaymentMethod.value = method;
+  submitError.value = "";
+}
+
+async function submitRezonance() {
+  if (isSubmitting.value || isConfirmingOrder.value || isCheckingCardPaymentStatus.value || checkoutCalculationPending.value || !cartStore.items.length) return;
+  if (loadedAgreements.value.length && !rezonanceAgreementsConfirmed.value) {
+    submitError.value = "Подтвердите согласие с условиями оформления заказа.";
+    return;
+  }
+  const confirmedIds = loadedAgreements.value.map(({ id }) => id);
+  if (!validateForm()) {
+    if ((shouldShowManualUsernameInput.value && errors.telegramUsername) || errors.address || errors.phone) {
+      rezonanceDetailsRequest.value += 1;
+    }
+    return;
+  }
+  const payment = effectivePaymentMethod.value;
+  isConfirmingOrder.value = true;
+  try {
+    await loadCardPaymentStatus();
+    if (!checkoutMounted) return;
+    if ((payment === "card" || form.deliveryType === "delivery") && !rezonanceCardAvailable.value) {
+      selectedPaymentMethod.value = "cash";
+      submitError.value = canChooseCheckoutPayment.value ? cardBlockToast.value : "Оплата картой больше недоступна.";
+      return;
+    }
+    if (JSON.stringify(confirmedIds) !== JSON.stringify(loadedAgreements.value.map(({ id }) => id))) {
+      rezonanceAgreementsConfirmed.value = false;
+      submitError.value = "Условия изменились. Ознакомьтесь с ними и подтвердите согласие.";
+      return;
+    }
+    acceptedAgreementIds.value = confirmedIds;
+    await submitOrder(payment);
+  } finally {
+    isConfirmingOrder.value = false;
   }
 }
 
@@ -2696,7 +2846,20 @@ async function submitOrder(paymentMethod: "cash" | "card" = "cash") {
     }
 
     if (!response.ok) {
+      if (
+        useRezonance.value && shouldShowManualUsernameInput.value &&
+        (result?.error === "telegram_username_required" || result?.error === "telegram_username_invalid")
+      ) {
+        errors.telegramUsername = result.message || "Проверьте ваш Telegram username";
+        rezonanceDetailsRequest.value += 1;
+        return;
+      }
       if (result?.error === "agreements_required") {
+        if (useRezonance.value) {
+          rezonanceAgreementsConfirmed.value = false;
+          acceptedAgreementIds.value = [];
+          await fetchCheckoutAgreements();
+        }
         // Бэк прислал список конкретных непринятых соглашений — подсвечиваем
         // именно их и показываем точное сообщение от сервера. Это покрывает
         // race-условие, когда между загрузкой /api/agreements и сабмитом
@@ -2815,14 +2978,20 @@ async function submitOrder(paymentMethod: "cash" | "card" = "cash") {
       throw new Error(result?.message || "Не удалось создать заказ");
     }
 
-    const wasEditingOrder = isEditingOrder.value;
+    if (useRezonance.value && (!result?.success || !result?.order_id)) {
+      throw new Error("Сервер не подтвердил создание заказа. Проверьте раздел «Мой заказ».");
+    }
+    const playAcceptance = useRezonance.value && checkoutMounted;
+    if (playAcceptance) rezonanceStage.value = "accepted";
     cartStore.clearCart();
     cartStore.finishOrderEdit();
     // Смешанной оплаты больше нет: заказ либо целиком картой в пределах
     // лимита, либо целиком наличными. Отдельное уведомление о «наличной
     // части» не требуется.
-    void wasEditingOrder;
-    await router.push("/my-order");
+    if (playAcceptance && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 1650));
+    }
+    if (checkoutMounted) await router.push("/my-order");
   } catch (error: any) {
     console.error("[Checkout] Submit error", error);
     submitError.value =
@@ -2845,6 +3014,23 @@ async function submitOrder(paymentMethod: "cash" | "card" = "cash") {
   min-height: 100vh;
   background: #f2f3f6;
 }
+
+.checkout-order-details { display: grid; gap: 12px; }
+.checkout-delivery-inputs { display: grid; gap: 10px; }
+.checkout-delivery-inputs label { display: grid; gap: 5px; font-size: 13px; font-weight: 650; }
+.checkout-delivery-inputs input { width: 100%; }
+.rezonance-agreement { color: #777780; font-size: 10px; line-height: 1.4; }
+.rezonance-agreement .order-confirmation__title, .rezonance-agreement .order-confirmation__small-text { font: inherit; margin: 0; color: inherit; }
+.rezonance-agreement button, .rezonance-details-button {
+  background: none;
+  color: #075bcb;
+  border: 0;
+  padding: 0 2px;
+  cursor: pointer;
+  text-decoration: underline;
+  font: inherit;
+}
+.rezonance-details-button { justify-self: start; font-size: 13px; }
 
 .header-area {
   position: relative;

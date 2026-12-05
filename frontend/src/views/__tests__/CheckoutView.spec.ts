@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
 import CheckoutView from "@/views/CheckoutView.vue";
-import LottiePlayer from "@/components/LottiePlayer.vue";
 import { useCartStore } from "@/stores/cart";
 import { useCatalogStore } from "@/stores/catalog";
 import { useSettingsStore } from "@/stores/settings";
@@ -467,8 +466,10 @@ function buildVariantChoicePreview() {
 
 describe("CheckoutView order flows", () => {
   beforeEach(() => {
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true })));
     setActivePinia(createPinia());
     localStorage.clear();
+    sessionStorage.clear();
     routerPush.mockReset();
 
     (window as any).Telegram = {
@@ -553,25 +554,20 @@ describe("CheckoutView order flows", () => {
     });
 
     await flushPromises();
-    const totalBefore = wrapper.find(".total-amount").text();
-    const paymentSwitch = wrapper.find(".payment-switch input[role='switch']");
-    expect(paymentSwitch.attributes("aria-checked")).toBe("false");
-
-    await paymentSwitch.setValue(true);
-    await flushPromises();
-    expect(paymentSwitch.attributes("aria-checked")).toBe("true");
-    // Сумма итога не меняется при смене способа оплаты.
-    expect(wrapper.find(".total-amount").text()).toBe(totalBefore);
-
-    await wrapper.find(".submit-button").trigger("click");
-    await flushPromises();
-    await wrapper.find(".submit-button").trigger("click");
+    await wrapper.get(".rz-review .rz-action").trigger("click");
+    const totalBefore = wrapper.get(".rz-total").text();
+    expect(wrapper.get(".rz-payment button:first-child").attributes("aria-pressed")).toBe("true");
+    await wrapper.get(".rz-payment button[aria-label=Картой]").trigger("click");
+    expect(wrapper.get(".rz-payment button[aria-label=Картой]").attributes("aria-pressed")).toBe("true");
+    expect(wrapper.get(".rz-total").text()).toBe(totalBefore);
+    await wrapper.get(".rz-method > .rz-action").trigger("click");
     await flushPromises();
     expect(submittedBody.payment_method).toBe("card");
+    expect(wrapper.get(".rz-accepted").text()).toContain("Заказ принят");
     wrapper.unmount();
   });
 
-  it("показывает кэшбэк за заказ строкой над итогом", async () => {
+  it("показывает демонстрационный кэшбэк без данных API", async () => {
     const cartStore = useCartStore();
     cartStore.replaceItemsFromOrder([{
       productId: "p-cashback", title: "Cashback item", productTitle: "Cashback item",
@@ -606,28 +602,10 @@ describe("CheckoutView order flows", () => {
 
     await flushPromises();
 
-    // Строка кэшбэка стоит выше «Итого».
-    const blocks = wrapper.findAll(".total-block");
-    const cashbackRow = blocks.find((b) => b.text().includes("Кэшбек за этот заказ"));
-    expect(cashbackRow).toBeDefined();
-    expect(blocks.indexOf(cashbackRow!)).toBeLessThan(
-      blocks.findIndex((b) => b.text().includes("Итого")),
-    );
-
-    // NumberFlow отвечает за пересчёт цифр начисления; BYN и знак
-    // остаются суффиксом/префиксом компонента.
-    const amount = cashbackRow!.find(".total-amount--cashback");
-    const numberFlow = amount.find("number-flow-vue");
-    expect(amount.exists()).toBe(true);
-    expect(amount.classes()).toContain("total-amount");
-    expect(numberFlow.exists()).toBe(true);
-    // NumberFlow renders the animated value in its own shadow DOM; the
-    // component presence is the stable contract for this view test.
-    expect(numberFlow.exists()).toBe(true);
-    // Итог выводится без подписи способа оплаты.
-    expect(wrapper.text()).not.toContain("Наличными");
-    expect(wrapper.text()).not.toContain("Картой");
-
+    await wrapper.get(".rz-review .rz-action").trigger("click");
+    expect(wrapper.find(".rz-redeem").exists()).toBe(true);
+    expect(wrapper.get(".rz-totals").text()).toContain("Кэшбэк");
+    expect(wrapper.get(".rz-total").text()).toMatch(/79[,.]8 BYN/);
     wrapper.unmount();
   });
 
@@ -646,9 +624,9 @@ describe("CheckoutView order flows", () => {
       if (url === "/api/card-payment/status") {
         statusCalls += 1;
         return createJsonResponse({
-          enabled: statusCalls <= 2,
+          enabled: statusCalls <= 1,
           max_order_minor: 50000,
-          card_available: statusCalls <= 2,
+          card_available: statusCalls <= 1,
         });
       }
       if (url.startsWith("/api/loyalty/me")) return createJsonResponse(buildLoyaltySnapshot());
@@ -669,13 +647,13 @@ describe("CheckoutView order flows", () => {
       LoyaltyBonusPopup: { template: "<div />" },
     } } });
     await flushPromises();
-    const paymentSwitch = wrapper.find(".payment-switch input[role='switch']");
-    await paymentSwitch.setValue(true);
+    await wrapper.get(".rz-review .rz-action").trigger("click");
+    await wrapper.get(".rz-payment button[aria-label=Картой]").trigger("click");
+    await wrapper.get(".rz-method > .rz-action").trigger("click");
     await flushPromises();
-    await wrapper.find(".submit-button").trigger("click");
-    await flushPromises();
-    expect(wrapper.find(".order-confirmation").exists()).toBe(true);
-    await wrapper.find(".submit-button").trigger("click");
+    expect(submittedBody).toBeNull();
+    expect(wrapper.get(".rz-payment button:first-child").attributes("aria-pressed")).toBe("true");
+    await wrapper.get(".rz-method > .rz-action").trigger("click");
     await flushPromises();
     expect(submittedBody.payment_method).toBe("cash");
     wrapper.unmount();
@@ -734,45 +712,19 @@ describe("CheckoutView order flows", () => {
     });
 
     await flushPromises();
-    const paymentSwitch = wrapper.find(".payment-switch input[role='switch']");
-    expect(paymentSwitch.exists()).toBe(true);
-    expect(paymentSwitch.attributes("aria-checked")).toBe("false");
-    expect(wrapper.find(".payment-note__label").text()).toBe("Оплатить заказ картой");
-    expect(wrapper.find(".payment-note__finance").exists()).toBe(true);
-    expect(wrapper.find(".payment-modal").exists()).toBe(false);
-
-    // Дневной остаток 15 BYN меньше заказа 45 BYN — карта выбрать нельзя.
-    expect(paymentSwitch.attributes("disabled")).toBeUndefined();
-
-    // Включение тумблера раскрывает плашку-поповер рядом с ним.
-    await paymentSwitch.setValue(true);
-    await flushPromises();
-    let errorPlate = document.querySelector(".payment-note__popover");
-    expect(errorPlate).not.toBeNull();
-    errorPlate = errorPlate as HTMLElement;
-    expect((errorPlate as HTMLElement).getAttribute("role")).toBe("alert");
-    const strong = (errorPlate as HTMLElement).querySelector(".payment-note__popover-copy strong");
-    expect(strong?.textContent).toBe("Дневной лимит карты исчерпан");
-    expect((errorPlate as HTMLElement).textContent).toContain("дневного остатка");
-    expect((errorPlate as HTMLElement).textContent).toContain("15.00");
-    expect((errorPlate as HTMLElement).querySelector(".payment-note__popover-close")).not.toBeNull();
-
-    // Выключение тумблера возвращает наличные и убирает плашку.
-    await paymentSwitch.setValue(false);
-    await flushPromises();
-    expect(document.querySelector(".payment-note__popover")).toBeNull();
-
-    await wrapper.find(".submit-button").trigger("click");
-    await flushPromises();
-    expect(wrapper.find(".order-confirmation").exists()).toBe(true);
-    await wrapper.find(".submit-button").trigger("click");
+    await wrapper.get(".rz-review .rz-action").trigger("click");
+    const unavailable = wrapper.get(".rz-payment .rz-choice--unavailable");
+    expect(unavailable.attributes("aria-pressed")).toBe("false");
+    await unavailable.trigger("click");
+    expect(wrapper.text()).toContain("дневного остатка");
+    expect(wrapper.text()).toContain("15.00");
+    await wrapper.get(".rz-method > .rz-action").trigger("click");
     await flushPromises();
     expect(submittedBody.payment_method).toBe("cash");
-
     wrapper.unmount();
   });
 
-  it("hides inline payment choices when card payment is not enabled for the customer", async () => {
+  it("marks card unavailable when card payment is not enabled for the customer", async () => {
     const cartStore = useCartStore();
     cartStore.replaceItemsFromOrder([{
       productId: "p-1", title: "Liquid Cherry", productTitle: "Liquid Cherry", groupName: "Жидкости",
@@ -800,18 +752,19 @@ describe("CheckoutView order flows", () => {
     });
     await flushPromises();
 
-    expect(wrapper.find(".payment-note").exists()).toBe(false);
-    expect(wrapper.find(".payment-modal").exists()).toBe(false);
+    await wrapper.get(".rz-review .rz-action").trigger("click");
+    expect(wrapper.get(".rz-payment .rz-choice--unavailable").text()).toContain("Недоступно");
+    expect(wrapper.get(".rz-payment button:first-child").attributes("aria-pressed")).toBe("true");
     wrapper.unmount();
   });
 
-  it("shows the animated dollar sticker instead of the question mark next to the payment method", async () => {
+  it.each([1, 5, 8, 12])("opens a review gallery for %i real cart items", async (count) => {
     const cartStore = useCartStore();
-    cartStore.replaceItemsFromOrder([{
-      productId: "p-1", title: "Liquid Cherry", productTitle: "Liquid Cherry", groupName: "Жидкости",
+    cartStore.replaceItemsFromOrder(Array.from({ length: count }, (_, index) => ({
+      productId: `p-${index + 1}`, title: "Liquid Cherry", productTitle: "Liquid Cherry", groupName: "Жидкости",
       priceRub: 15, quantity: 1, image: "/img/liquid.png", variantId: null, variantName: null,
       groupId: "group-1", categoryId: "c_liquids_salt",
-    }]);
+    })));
 
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -834,20 +787,19 @@ describe("CheckoutView order flows", () => {
     });
     await flushPromises();
 
-    const mark = wrapper.find(".payment-note__mark");
-    expect(mark.exists()).toBe(true);
-    // Знак «?» больше не выводится — в слоте живёт Lottie-стикер доллара.
-    expect(mark.text()).toBe("");
-    const finance = mark.findComponent(LottiePlayer);
-    expect(finance.exists()).toBe(true);
-    expect(finance.props("src")).toBe("/lottie/finance-emoji-15.json");
-    expect(finance.props("speed")).toBe(1);
-    expect(mark.attributes("aria-hidden")).toBe("true");
-    expect(wrapper.find(".payment-note__label").text()).toBe("Оплатить заказ картой");
+    expect(wrapper.get(".rz-gallery").attributes("aria-haspopup")).toBe("dialog");
+    expect(wrapper.get(".rz-thumb img").attributes("src")).toBe("/img/liquid.png");
+    expect(wrapper.findAll(".rz-thumb")).toHaveLength(Math.min(count, 5));
+    if (count > 5) expect(wrapper.get(".rz-overflow").text()).toBe(`+${count - 4}`);
+    await wrapper.get(".rz-gallery").trigger("click");
+    expect(wrapper.findAll(".rz-item")).toHaveLength(count);
+    expect(wrapper.get(".rz-item-copy").text()).toContain("Liquid Cherry");
+    await wrapper.findAll(".rz-counter button:last-child")[0].trigger("click");
+    expect(cartStore.items[0].quantity).toBe(2);
     wrapper.unmount();
   });
 
-  it("exposes card payment as an accessible switch and toggles between cash and card", async () => {
+  it("exposes the selected payment method as an accessible button", async () => {
     const cartStore = useCartStore();
     cartStore.replaceItemsFromOrder([{
       productId: "p-1", title: "Liquid Cherry", productTitle: "Liquid Cherry", groupName: "Жидкости",
@@ -875,23 +827,18 @@ describe("CheckoutView order flows", () => {
     });
     await flushPromises();
 
-    const paymentSwitch = wrapper.find(".payment-switch input[role='switch']");
-    expect(paymentSwitch.exists()).toBe(true);
-    expect(paymentSwitch.attributes("aria-checked")).toBe("false");
-    expect(paymentSwitch.attributes("aria-label")).toBe("Оплата картой");
-    expect(paymentSwitch.attributes("tabindex")).not.toBe("-1");
-
-    await paymentSwitch.setValue(true);
-    await flushPromises();
-    expect(paymentSwitch.attributes("aria-checked")).toBe("true");
-
-    await paymentSwitch.setValue(false);
-    await flushPromises();
-    expect(paymentSwitch.attributes("aria-checked")).toBe("false");
+    await wrapper.get(".rz-review .rz-action").trigger("click");
+    const cash = wrapper.get(".rz-payment button:first-child");
+    expect(cash.attributes("aria-pressed")).toBe("true");
+    await wrapper.get(".rz-payment button[aria-label=Картой]").trigger("click");
+    expect(wrapper.get(".rz-payment button[aria-label=Картой]").attributes("aria-pressed")).toBe("true");
+    expect(cash.attributes("aria-pressed")).toBe("false");
+    await cash.trigger("click");
+    expect(cash.attributes("aria-pressed")).toBe("true");
     wrapper.unmount();
   });
 
-  it("переключает способ получения под итогами и не меняет сумму заказа", async () => {
+  it("сохраняет доставку при возврате на проверку и держит сумму заказа", async () => {
     const cartStore = useCartStore();
     cartStore.replaceItemsFromOrder([{
       productId: "p-1", title: "Liquid Cherry", productTitle: "Liquid Cherry", groupName: "Жидкости",
@@ -899,13 +846,18 @@ describe("CheckoutView order flows", () => {
       groupId: "group-1", categoryId: "c_liquids_salt",
     }]);
 
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    let submittedBody: Record<string, unknown> | undefined;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.startsWith("/api/product/")) return createJsonResponse({ id: "p-1", hasVariants: false, stock: 10 });
-      if (url === "/api/card-payment/status") return createJsonResponse({ enabled: false, card_available: false });
+      if (url === "/api/card-payment/status") return createJsonResponse({ enabled: true, card_available: true, max_order_minor: 50000 });
       if (url.startsWith("/api/loyalty/me")) return createJsonResponse(buildLoyaltySnapshot());
       if (url === "/api/loyalty/checkout-preview") return createJsonResponse(buildLoyaltyPreview(0));
       if (url === "/api/agreements") return createJsonResponse({ items: [] });
+      if (url === "/api/orders" && init?.method === "POST") {
+        submittedBody = JSON.parse(String(init.body));
+        return createJsonResponse({ success: true, order_id: "delivery-order" });
+      }
       throw new Error(`Unexpected fetch: ${url}`);
     }));
 
@@ -919,46 +871,31 @@ describe("CheckoutView order flows", () => {
     });
     await flushPromises();
 
-    // Блок стоит отдельной карточкой под итогами, а не внутри .order-card.
-    expect(wrapper.find(".order-card .delivery-choice").exists()).toBe(false);
-    expect(wrapper.find(".checkout-content > .delivery-choice").exists()).toBe(true);
-
-    const options = wrapper.findAll(".delivery-choice__input");
-    expect(options).toHaveLength(3);
-
-    // Каждый инпут лежит внутри своего label: связь родная, клик по
-    // любой кнопке выбирает именно её, а не первую.
-    for (const option of options) {
-      expect(option.element.closest("label")).not.toBeNull();
-    }
-
-    const checkedValue = () =>
-      (wrapper.find(".delivery-choice__input:checked").element as HTMLInputElement).value;
-
-    expect(checkedValue()).toBe("pickup");
-
-    const totalBefore = wrapper.find(".total-block--total .total-amount").text();
-
-    // happy-dom не активирует radio кликом по label (ни через for/id, ни
-    // через вложенность), поэтому переключение проверяем через v-model:
-    // setValue здесь и есть «нажали на эту кнопку».
-    await options.find((o) => (o.element as HTMLInputElement).value === "yandex")!.setValue(true);
+    await wrapper.get(".rz-review .rz-action").trigger("click");
+    await wrapper.get(".rz-yandex .rz-choice").trigger("click");
+    expect(wrapper.get(".rz-payment").classes()).toContain("rz-payment--card-only");
+    expect(wrapper.get(".rz-payment button[aria-label=Картой]").attributes("aria-pressed")).toBe("true");
+    await wrapper.get(".rz-back").trigger("click");
+    await wrapper.get(".rz-review .rz-action").trigger("click");
+    expect(wrapper.get(".rz-yandex .rz-choice").attributes("aria-pressed")).toBe("true");
+    expect(wrapper.get(".rz-total").text()).toContain("15 BYN");
+        await wrapper.get(".rz-method > .rz-action").trigger("click");
+    expect(submittedBody).toBeUndefined();
+    await wrapper.get("input[autocomplete=street-address]").setValue("Тестовая улица, 1");
+    await wrapper.get("input[autocomplete=tel]").setValue("+375291234567");
+    await wrapper.get(".rz-redeem").trigger("click");
+    expect(wrapper.get(".rz-method > .rz-action").attributes("disabled")).toBeDefined();
+    await wrapper.get(".rz-redeem").trigger("click");
+    await wrapper.get(".rz-method > .rz-action").trigger("click");
     await flushPromises();
-    expect(checkedValue()).toBe("yandex");
-
-    await options.find((o) => (o.element as HTMLInputElement).value === "courier")!.setValue(true);
-    await flushPromises();
-    expect(checkedValue()).toBe("courier");
-
-    await options.find((o) => (o.element as HTMLInputElement).value === "pickup")!.setValue(true);
-    await flushPromises();
-    expect(checkedValue()).toBe("pickup");
-
-    // Ровно один вариант выбран в любой момент.
-    expect(wrapper.findAll(".delivery-choice__input:checked")).toHaveLength(1);
-
-    // Сумма заказа от выбора способа получения не зависит.
-    expect(wrapper.find(".total-block--total .total-amount").text()).toBe(totalBefore);
+    expect(submittedBody).toMatchObject({
+      delivery_type: "delivery",
+      delivery_address: "Тестовая улица, 1",
+      phone: "+375291234567",
+      payment_method: "card",
+    });
+    expect(submittedBody).not.toHaveProperty("cashback");
+    expect(submittedBody).not.toHaveProperty("discount_amount");
     wrapper.unmount();
   });
 
@@ -998,32 +935,21 @@ describe("CheckoutView order flows", () => {
     });
     await flushPromises();
 
-    // Первый клик — экран подтверждения.
-    await wrapper.find(".submit-button").trigger("click");
+    await wrapper.get(".rz-review .rz-action").trigger("click");
+    const confirmation = wrapper.get(".rz-method > .rz-action");
+    await confirmation.trigger("click");
+    await confirmation.trigger("click");
     await flushPromises();
-    expect(wrapper.find(".order-confirmation").exists()).toBe(true);
-
-    // Второй клик запускает отправку; третий приходит, пока заказ летит.
-    await wrapper.find(".submit-button").trigger("click");
-    await Promise.resolve();
-    await wrapper.find(".submit-button").trigger("click");
-    await Promise.resolve();
-    await wrapper.find(".submit-button").trigger("click");
-    await Promise.resolve();
-
-    // Пока подтверждение в работе, кнопка заблокирована и экран
-    // подтверждения не возвращается — заказ не уходит дважды.
-    expect(wrapper.find(".submit-button").attributes("disabled")).toBeDefined();
-    expect(wrapper.find(".order-confirmation").exists()).toBe(false);
-
+    expect(confirmation.attributes("disabled")).toBeDefined();
+    expect(wrapper.find(".rz-accepted").exists()).toBe(false);
     releaseOrder?.();
     await flushPromises();
     expect(orderPosts).toBe(1);
-    expect(wrapper.find(".order-confirmation").exists()).toBe(false);
+    expect(wrapper.get(".rz-accepted").text()).toContain("Заказ принят");
     wrapper.unmount();
   });
 
-  it("keeps the submit button enabled while the payment method switch re-checks the card status", async () => {
+  it("rechecks card status on submission before it sends the order", async () => {
     const cartStore = useCartStore();
     cartStore.replaceItemsFromOrder([{
       productId: "p-1", title: "Liquid Cherry", productTitle: "Liquid Cherry", groupName: "Жидкости",
@@ -1037,7 +963,7 @@ describe("CheckoutView order flows", () => {
     let statusCalls = 0;
     let releaseStatus: (() => void) | null = null;
     let gate: Promise<void> | null = null;
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.startsWith("/api/product/")) return createJsonResponse({ id: "p-1", hasVariants: false, stock: 10 });
       if (url === "/api/card-payment/status") {
@@ -1048,6 +974,9 @@ describe("CheckoutView order flows", () => {
       if (url.startsWith("/api/loyalty/me")) return createJsonResponse(buildLoyaltySnapshot());
       if (url === "/api/loyalty/checkout-preview") return createJsonResponse(buildLoyaltyPreview(0));
       if (url === "/api/agreements") return createJsonResponse({ items: [] });
+      if (url === "/api/orders" && init?.method === "POST") {
+        return createJsonResponse({ message: "Товар закончился" }, false, 409);
+      }
       throw new Error(`Unexpected fetch: ${url}`);
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -1061,23 +990,16 @@ describe("CheckoutView order flows", () => {
       } },
     });
     await flushPromises();
-    expect(statusCalls).toBeGreaterThan(0);
-    expect(wrapper.find(".submit-button").attributes("disabled")).toBeUndefined();
-
-    // Со следующего запроса статус «висит», пока тест не отпустит его.
+    await wrapper.get(".rz-review .rz-action").trigger("click");
+    expect(statusCalls).toBe(1);
+    await wrapper.get(".rz-payment button[aria-label=Картой]").trigger("click");
+    expect(statusCalls).toBe(1);
     gate = new Promise<void>((resolve) => { releaseStatus = resolve; });
-    const paymentSwitch = wrapper.find(".payment-switch input[role='switch']");
-    await paymentSwitch.setValue(true);
-    await Promise.resolve();
-
-    // Пока сверка статуса в пути, кнопка остаётся активной и с прежней подписью.
-    expect(wrapper.find(".submit-button").attributes("disabled")).toBeUndefined();
-    expect(wrapper.find(".submit-button").text()).toBe("Оформить заказ");
-
+    await wrapper.get(".rz-method > .rz-action").trigger("click");
+    expect(statusCalls).toBe(2);
+    expect(wrapper.get(".rz-method > .rz-action").attributes("disabled")).toBeDefined();
     releaseStatus?.();
     await flushPromises();
-    expect(paymentSwitch.attributes("aria-checked")).toBe("true");
-    expect(wrapper.find(".submit-button").attributes("disabled")).toBeUndefined();
     wrapper.unmount();
   });
 
@@ -1125,16 +1047,17 @@ describe("CheckoutView order flows", () => {
     });
     await flushPromises();
 
-    await wrapper.find(".submit-button").trigger("click");
+    await wrapper.get(".rz-review .rz-action").trigger("click");
     await flushPromises();
 
-    const confirmation = wrapper.find(".order-confirmation");
+    const confirmation = wrapper.find(".rezonance-agreement");
     expect(confirmation.exists()).toBe(true);
-    expect(confirmation.find(".order-confirmation__title").text()).toBe("Основной текст соглашения из CRM.");
-    expect(confirmation.find(".order-confirmation__small-text").text()).toBe("Мелкий текст из CRM.");
-    expect(wrapper.find(".submit-button").text()).toBe("Принимаю условия, отправить заказ");
+    expect(confirmation.find(".order-confirmation__title").exists()).toBe(false);
+    expect(confirmation.find(".order-confirmation__small-text").exists()).toBe(false);
+    expect(wrapper.get(".rz-method > .rz-action").text()).toBe("Оформить заказ");
 
-    await wrapper.find(".submit-button").trigger("click");
+    await confirmation.get('input[type="checkbox"]').setValue(true);
+    await wrapper.get(".rz-method > .rz-action").trigger("click");
     await flushPromises();
     expect(submittedBody.accepted_agreement_ids).toEqual([7]);
     wrapper.unmount();
@@ -1176,11 +1099,11 @@ describe("CheckoutView order flows", () => {
     });
     await flushPromises();
 
-    await wrapper.find(".submit-button").trigger("click");
+    await wrapper.get(".rz-review .rz-action").trigger("click");
     await flushPromises();
 
-    expect(wrapper.find(".order-confirmation__title").text()).toBe("Текст подтверждения из настроек.");
-    expect(wrapper.find(".order-confirmation__small-text").text()).toBe("Проверьте состав заказа перед отправкой.");
+    expect(wrapper.find(".order-confirmation__title").exists()).toBe(false);
+    expect(wrapper.find(".order-confirmation__small-text").exists()).toBe(false);
     wrapper.unmount();
   });
 
@@ -1333,10 +1256,10 @@ describe("CheckoutView order flows", () => {
     });
 
     await flushPromises();
-    await wrapper.find(".submit-button").trigger("click");
+    await wrapper.get(".rz-review .rz-action").trigger("click");
     await flushPromises();
-    expect(wrapper.find(".order-confirmation").exists()).toBe(true);
-    await wrapper.find(".submit-button").trigger("click");
+    expect(wrapper.find(".rezonance-agreement").exists()).toBe(true);
+    await wrapper.get(".rz-method > .rz-action").trigger("click");
     await flushPromises();
 
     expect(fetchMock).toHaveBeenCalledWith(
@@ -1350,7 +1273,7 @@ describe("CheckoutView order flows", () => {
     wrapper.unmount();
   });
 
-  it("submits loyalty units selected in checkout", async () => {
+  it("checks the card limit against the order after real loyalty discounts", async () => {
     const cartStore = useCartStore();
     cartStore.replaceItemsFromOrder([
       {
@@ -1373,6 +1296,9 @@ describe("CheckoutView order flows", () => {
       const url = String(input);
       if (url.startsWith("/api/product/")) {
         return createJsonResponse({ id: "p-1", hasVariants: false, stock: 10 });
+      }
+      if (url === "/api/card-payment/status") {
+        return createJsonResponse({ enabled: true, max_order_minor: 1000, card_available: true });
       }
       if (url.startsWith("/api/loyalty/me")) {
         return createJsonResponse(buildLoyaltySnapshot());
@@ -1405,14 +1331,17 @@ describe("CheckoutView order flows", () => {
     await flushPromises();
     await flushPromises();
 
-    await wrapper.find(".loyalty-line-button").trigger("click");
+    await wrapper.get(".rz-review .rz-action").trigger("click");
+    expect(wrapper.get(".rz-payment .rz-choice--unavailable").text()).toContain("Недоступно");
+    await wrapper.get(".rz-details-link").trigger("click");
+    await wrapper.get(".loyalty-line-button").trigger("click");
     await flushPromises();
     await flushPromises();
-    await wrapper.find(".submit-button").trigger("click");
+    await wrapper.get(".rz-payment button[aria-label=Картой]").trigger("click");
+    await wrapper.get(".rz-method > .rz-action").trigger("click");
     await flushPromises();
-    expect(wrapper.find(".order-confirmation").exists()).toBe(true);
-    await wrapper.find(".submit-button").trigger("click");
-    await flushPromises();
+    expect(submittedBody.payment_method).toBe("card");
+    expect(submittedBody.items[0].loyalty_units_applied).toBe(1);
     expect(routerPush).toHaveBeenCalledWith("/my-order");
 
     wrapper.unmount();
@@ -1458,6 +1387,8 @@ describe("CheckoutView order flows", () => {
     });
     await flushPromises();
 
+    await wrapper.get(".rz-review .rz-action").trigger("click");
+    await wrapper.get(".rz-details-link").trigger("click");
     // Окно не всплывает само: при входе видна встроенная карточка-предупреждение.
     expect(wrapper.text()).not.toContain("Без username оформление заказа недоступно");
     expect(wrapper.find(".user-info-card-warning").exists()).toBe(true);
@@ -1523,8 +1454,9 @@ describe("CheckoutView order flows", () => {
     release?.();
     await flushPromises();
 
+    await wrapper.get(".rz-review .rz-action").trigger("click");
+    await wrapper.get(".rz-details-link").trigger("click");
     // После синхронизации предупреждение появляется — и остаётся на месте.
-    expect(wrapper.find(".modal-shell").exists()).toBe(false);
     expect(wrapper.text()).toContain("Нужен Telegram username");
     expect(wrapper.find(".user-info-card-warning").exists()).toBe(true);
     wrapper.unmount();
@@ -1579,10 +1511,10 @@ describe("CheckoutView order flows", () => {
     });
 
     await flushPromises();
-    await wrapper.find(".submit-button").trigger("click");
+    await wrapper.get(".rz-review .rz-action").trigger("click");
     await flushPromises();
-    expect(wrapper.find(".order-confirmation").exists()).toBe(true);
-    await wrapper.find(".submit-button").trigger("click");
+    expect(wrapper.find(".rezonance-agreement").exists()).toBe(true);
+    await wrapper.get(".rz-method > .rz-action").trigger("click");
     await flushPromises();
     expect(gateRequired).toHaveBeenCalledTimes(1);
     expect(routerPush).not.toHaveBeenCalledWith("/my-order");
@@ -1590,7 +1522,7 @@ describe("CheckoutView order flows", () => {
     wrapper.unmount();
   });
 
-  it("shows loyalty preview widget in browser without Telegram", async () => {
+  it("shows browser loyalty options and reopens invalid Telegram username", async () => {
     const cartStore = useCartStore();
     cartStore.replaceItemsFromOrder([
       {
@@ -1638,7 +1570,7 @@ describe("CheckoutView order flows", () => {
           MinDeliveryBanner: { template: "<div />" },
           DeliveryConditionsBanner: { template: "<div />" },
           AdminModal: { template: "<div><slot /></div>" },
-          CustomerModalShell: { template: "<div><slot /><slot name='footer' /></div>" },
+          CustomerModalShell: { props: ["open"], template: "<div v-if='open'><slot /><slot name='footer' /></div>" },
           LoyaltyBonusPopup: { template: "<div />" },
         },
       },
@@ -1647,6 +1579,8 @@ describe("CheckoutView order flows", () => {
     await flushPromises();
     await flushPromises();
 
+    await wrapper.get(".rz-review .rz-action").trigger("click");
+    await wrapper.get(".rz-details-link").trigger("click");
     expect(wrapper.find(".loyalty-card").exists()).toBe(true);
     expect(wrapper.findAll(".loyalty-tab")).toHaveLength(0);
     expect(wrapper.find(".loyalty-card-title-main").text()).toBe(
@@ -1662,6 +1596,12 @@ describe("CheckoutView order flows", () => {
     expect(wrapper.find(".promo-open-btn").exists()).toBe(false);
     expect(wrapper.find(".loyalty-card").exists()).toBe(true);
 
+    await wrapper.get('input[aria-label="Telegram username"]').setValue("bad");
+    await wrapper.findAll("button").find((button) => button.text() === "Готово")!.trigger("click");
+    expect(wrapper.find('input[aria-label="Telegram username"]').exists()).toBe(false);
+    await wrapper.get(".rz-method > .rz-action").trigger("click");
+    expect(wrapper.get('input[aria-label="Telegram username"]').attributes("aria-invalid")).toBe("true");
+    expect(wrapper.get("#checkout-username-error").text()).toContain("от 5 до 32");
     wrapper.unmount();
   });
 
@@ -2175,7 +2115,7 @@ describe("CheckoutView order flows", () => {
     wrapper.unmount();
   });
 
-  it("кнопки внизу стоят в один ряд: промокод слева, оформление справа", async () => {
+  it("открывает промокод из панели данных заказа", async () => {
     const cartStore = useCartStore();
     cartStore.replaceItemsFromOrder([{
       productId: "p-row", title: "Row item", productTitle: "Row item",
@@ -2210,15 +2150,10 @@ describe("CheckoutView order flows", () => {
 
     await flushPromises();
 
-    const actions = wrapper.find(".checkout-actions");
-    expect(actions.exists()).toBe(true);
-    const buttons = actions.findAll("button");
-    expect(buttons).toHaveLength(1);
-    expect(buttons[0].classes()).toContain("submit-button");
-    expect(buttons[0].text()).toBeTruthy();
-    expect(wrapper.find(".promo-open-link").exists()).toBe(false);
-    expect(wrapper.find(".promo-open-btn").exists()).toBe(false);
-
+    await wrapper.get(".rz-review .rz-action").trigger("click");
+    expect(wrapper.get(".rz-method > .rz-action").text()).toBe("Оформить заказ");
+    await wrapper.get(".rz-details-link").trigger("click");
+    expect(wrapper.get(".rezonance-details-button").text()).toBe("Ввести промокод");
     wrapper.unmount();
   });
 });
