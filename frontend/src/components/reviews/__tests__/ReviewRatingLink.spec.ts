@@ -37,13 +37,14 @@ describe("ReviewRatingLink", () => {
     expect(wrapper.text()).toBe("");
   });
 
-  it("shows rating on parent rows that have their own reviews", () => {
+  it("у родительской строки отзывов нет вовсе", () => {
     const wrapper = mount(ReviewRatingLink, {
-      props: { count: 2, averageRating: 4.5, mode: "parent" },
+      props: { count: 136, averageRating: 4.5, mode: "parent" },
     });
 
-    expect(wrapper.text()).toContain("4.5");
-    expect(wrapper.text()).toContain("Отзывы");
+    // Отзывы живут на вложенных линейках, а тут открывать нечего:
+    // пустая подсказка только занимала бы место.
+    expect(wrapper.find(".review-rating-row").exists()).toBe(false);
   });
 
   it("hides row until review summary is ready", () => {

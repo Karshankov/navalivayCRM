@@ -162,11 +162,13 @@ describe("CategoryQuickNav", () => {
     wrapper.unmount();
   });
 
-  it("подсказка «есть ещё» показывается до первого свайпа", () => {
+  it("белого градиента-подсказки в панели нет", () => {
     routeState.params = { slug: "zhidkosti" };
     const wrapper = mount(CategoryQuickNav);
 
-    expect(wrapper.find(".qnav__hint").exists()).toBe(true);
+    // Подсказка ложилась белым наплывом на кнопку «Оформить заказ»
+    // при покачивании ряда. Убрана целиком — вместе со стилями.
+    expect(wrapper.find(".qnav__hint").exists()).toBe(false);
 
     wrapper.unmount();
   });

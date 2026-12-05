@@ -353,6 +353,7 @@ function formatMoney(minor?: number | null) {
   letter-spacing: -1.3px;
   line-height: 1.1;
   margin: 2px 0 8px;
+  /* Шрифт подключён вариативным (100..900), поэтому 850 настоящий. */
   font-weight: 850;
 }
 

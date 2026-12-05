@@ -57,7 +57,7 @@ describe("LiquidLineCard", () => {
     expect(wrapper.find(".liquid-line-image-price").exists()).toBe(false);
   });
 
-  it("рисует ленту новинки только когда линейка отмечена", () => {
+  it("рисует эффект новинки только когда линейка отмечена", () => {
     const mountCard = (isNew: boolean) =>
       mount(LiquidLineCard, {
         global: { plugins: [pinia], stubs: { ColorPreviewModal: true } },
@@ -74,18 +74,17 @@ describe("LiquidLineCard", () => {
       });
 
     const marked = mountCard(true);
-    const ribbon = marked.find(".new-ribbon");
-    expect(ribbon.exists()).toBe(true);
-    expect(ribbon.text()).toBe("НОВИНКА");
+    const effect = marked.find(".nvl-effect");
+    expect(effect.exists()).toBe(true);
+    expect(effect.find(".nvl-word").text()).toBe("НОВИНКА");
 
-    // Карточка становится хостом ленты: от неё считается угол, и по её
-    // скруглению лента обрезается.
+    // Карточка — хост эффекта: она обрезает градиент по скруглениям.
     expect(marked.find(".liquid-line-card").classes()).toContain("has-new-ribbon");
 
-    // Нажатия лента не перехватывает — под ней кнопки карточки.
-    expect(ribbon.attributes("style") ?? "").not.toContain("pointer-events");
+    // Эффект декоративный: нажатия уходят в карточку.
+    expect(effect.attributes("aria-hidden")).toBe("true");
     const plain = mountCard(false);
-    expect(plain.find(".new-ribbon").exists()).toBe(false);
+    expect(plain.find(".nvl-effect").exists()).toBe(false);
     expect(plain.find(".liquid-line-card").classes()).not.toContain("has-new-ribbon");
   });
 

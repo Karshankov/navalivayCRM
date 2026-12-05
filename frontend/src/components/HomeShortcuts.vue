@@ -36,11 +36,10 @@
       <span class="home-shortcuts__label">Избранное</span>
     </button>
 
-    <!-- Декоративная плитка «Баланс кэшбэка»: визуал из отдельного
-         HTML-прототипа. Пока не интерактивная — логику подключим позже. -->
-    <div
+    <button
       class="home-shortcuts__item home-shortcuts__item--cashback"
-      role="img"
+      type="button"
+      @click="openCashback"
       aria-label="Баланс кэшбэка, 15 BYN"
     >
       <span class="home-shortcuts__cashback-panel">
@@ -58,7 +57,7 @@
         </span>
       </span>
       <span class="home-shortcuts__label">Баланс кэшбэка</span>
-    </div>
+    </button>
   </div>
 </template>
 
@@ -68,10 +67,13 @@ import { useRouter } from 'vue-router'
 /**
  * Пара компактных плиток над сеткой категорий на главной
  * (по демо-образцу navalivay-home-shortcuts.html):
- * «Избранное» — рабочий переход, «Баланс кэшбэка» — декоративный
- * баланс из прототипа без обработчика, пока не готова логика.
+ * Плитки ведут в избранное и в профиль к карточке кэшбэка.
  */
 const router = useRouter()
+
+function openCashback() {
+  router.push({ name: 'profile', state: { focusCashback: true } })
+}
 
 function openFavorites() {
   router.push({ name: 'favorites' })

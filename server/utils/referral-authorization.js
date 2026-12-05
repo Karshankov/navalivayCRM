@@ -254,7 +254,7 @@ export function inspectInviter({ telegramId, telegramUsername, rawUsername }) {
   return { ok: true, username, inviter };
 }
 
-function ensureUnauthorizedCustomer(identity) {
+export function ensureUnauthorizedCustomer(identity) {
   const telegramId = String(identity.telegramId || '');
   let customer = db.prepare('SELECT * FROM customers WHERE telegram_id = ?').get(telegramId);
   if (customer) return customer;

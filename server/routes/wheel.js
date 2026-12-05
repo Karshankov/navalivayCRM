@@ -2,10 +2,8 @@ import express from "express";
 import rateLimit from "express-rate-limit";
 import { db } from "../db.js";
 import { authMiddleware } from "../auth.js";
-import {
-  isInsecureTelegramFallbackEnabled,
-  requireTelegramMiniAppAuth,
-} from "../telegram-miniapp-auth.js";
+import { isInsecureTelegramFallbackEnabled } from "../telegram-miniapp-auth.js";
+import { requireMiniAppAccess } from "../utils/miniapp-access.js";
 import { normalizeTelegramUsername } from "../loyalty.js";
 import { resolveWholesaleContextFromRequest } from "../wholesale-service.js";
 import {
@@ -157,7 +155,7 @@ function logAdminAction(req, action, entityId, payload = null) {
 wheelRouter.get(
   "/api/wheel/state",
   wheelReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const customer = findCustomerFromAuth(req);
@@ -195,7 +193,7 @@ wheelRouter.get(
 wheelRouter.post(
   "/api/wheel/spin",
   wheelSpinLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     // Hoisted so the catch block can see them when responding to a
     // late-arriving idempotency UNIQUE conflict.
@@ -413,7 +411,7 @@ wheelRouter.post(
 wheelRouter.post(
   "/api/wheel/feed-consent",
   wheelReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const customer = findCustomerFromAuth(req);
@@ -447,7 +445,7 @@ wheelRouter.post(
 wheelRouter.get(
   "/api/wheel/my-prizes",
   wheelReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const customer = findCustomerFromAuth(req);

@@ -13,6 +13,11 @@ vi.mock("vue-router", () => ({
   useRoute: () => ({ name: "category", params: { slug: "liquids" }, query: {} }),
 }));
 
+// happy-dom не предоставляет canvas 2D, который нужен lottie-web при импорте.
+vi.mock("@/components/LottiePlayer.vue", () => ({
+  default: { template: "<span />" },
+}));
+
 function installCatalogData() {
   const catalogStore = useCatalogStore();
   catalogStore.categories = [

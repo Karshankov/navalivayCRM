@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
 import SingleProductCard from "@/components/product/SingleProductCard.vue";
-import NicoboosterTile from "@/components/product/NicoboosterTile.vue";
+import DiscountTile from "@/components/product/DiscountTile.vue";
 import CategoryView from "@/views/CategoryView.vue";
 import { useCartStore } from "@/stores/cart";
 import { useCatalogStore, type Product } from "@/stores/catalog";
@@ -14,14 +14,16 @@ vi.mock("vue-router", () => ({
   useRoute: () => ({ name: "category", params: { slug: "liquids" }, query: {} }),
 }));
 
+vi.mock("@/components/LottiePlayer.vue", () => ({
+  default: { template: "<span />" },
+}));
+
 function makeProduct(): Product {
   return {
     id: "p-1",
     categoryId: "cat-1",
     groupId: null,
-    // Cross-sell рисуется плиткой никобустера, поэтому товар назван так:
-    // плитка ищет его по названию.
-    title: "Никобустер",
+    title: "Обычный товар",
     priceRub: 25,
     description: "",
     images: ["/img/p1.png"],
@@ -31,7 +33,7 @@ function makeProduct(): Product {
   };
 }
 
-function installCatalogData() {
+function installCatalogData(displayMode: "liquid" | "visual" = "visual") {
   const catalogStore = useCatalogStore();
   catalogStore.categories = [
     {
@@ -41,7 +43,7 @@ function installCatalogData() {
       order: 1,
       productCount: 1,
       groups: [],
-      displayMode: "visual",
+      displayMode,
     },
   ];
   catalogStore.products = [makeProduct()];
@@ -83,16 +85,10 @@ describe("SingleProductCard → CategoryView: один клик = один то�
     wrapper.unmount();
   });
 
-  it("в связке с CategoryView клик «+» добавляет ровно 1 шт", async () => {
-    installCatalogData();
-    // Cross-sell карточки рендерятся на витрине категории и
-    // используют SingleProductCard — проверяем связку через них.
-    const catalogStore = useCatalogStore();
-    /* Кросс-селл у никобустера приходит из другой категории, поэтому
-       задаём его и напрямую, и через загрузку: если экран решит
-       подтянуть список сам, он получит тот же товар, а не пустоту. */
-    catalogStore.crossSellProducts = { liquids: [makeProduct()] };
-    vi.spyOn(catalogStore, "fetchCrossSell").mockResolvedValue([makeProduct()]);
+  it.each(["liquid", "visual"] as const)("фильтрует товары и сохраняет счётчик в режиме %s", async (mode) => {
+    const catalogStore = installCatalogData(mode);
+    const discounted = { ...makeProduct(), id: "p-2", title: "Товар со скидкой", hasDiscount: true };
+    catalogStore.allProducts.push(discounted);
 
     const wrapper = mount(CategoryView, {
       props: { slug: "liquids" },
@@ -109,32 +105,32 @@ describe("SingleProductCard → CategoryView: один клик = один то�
     });
     await flushPromises();
 
-    // Cross-sell теперь рисуется плиткой никобустера, а не карточкой:
-    // кнопка добавления у неё своя. Проверяем ту же связку с корзиной.
-    // Ищем через findComponent: кнопка лежит во вложенном компоненте,
-    // и обычный find по data-test до неё не достаёт.
-    const tile = wrapper.findComponent(NicoboosterTile);
-    expect(tile.exists()).toBe(true);
+    const tile = wrapper.getComponent(DiscountTile);
+    const cardTitles = () => mode === "liquid"
+      ? wrapper.findAllComponents(SingleProductCard).map((card) => card.props("product").title)
+      : wrapper.findAll(".category-product-card-title").map((card) => card.text());
+    const ordinaryTitles = mode === "liquid"
+      ? ["Обычный товар", "Товар со скидкой"]
+      : ["Обычный товар"];
 
-    const addBtn = tile.find("[data-test=nicobooster-add]");
-    expect(addBtn.exists()).toBe(true);
+    expect(tile.text()).toContain("1 товар");
+    expect(tile.attributes("aria-pressed")).toBe("false");
+    expect(cardTitles()).toEqual(ordinaryTitles);
 
-    await addBtn.trigger("click");
-    expect(useCartStore().totalItems).toBe(1);
-    expect(useCartStore().items[0]?.quantity).toBe(1);
-    // Сумма в реальном состоянии корзины (показывается в верхней панели).
-    expect(useCartStore().totalAmount).toBe(25);
+    await tile.trigger("click");
+    expect(tile.attributes("aria-pressed")).toBe("true");
+    expect(tile.text()).toContain("Просмотр товаров со скидками");
+    expect(cardTitles()).toEqual(["Товар со скидкой"]);
 
-    // Товар в корзине: плитка показывает счётчик и кнопку «плюс».
+    await tile.trigger("click");
+    expect(tile.attributes("aria-pressed")).toBe("false");
+    expect(cardTitles()).toEqual(ordinaryTitles);
+
+    await tile.trigger("click");
+    catalogStore.allProducts = [makeProduct()];
     await flushPromises();
-    const tileAfter = wrapper.findComponent(NicoboosterTile);
-    console.log("счётчик:", tileAfter.find(".nicobooster__count").text());
-
-    // Повторное нажатие (инкремент) — тоже ровно +1.
-    const plus = tileAfter.findAll(".nicobooster__qty");
-    await plus[plus.length - 1].trigger("click");
-    expect(useCartStore().totalItems).toBe(2);
-    expect(useCartStore().items[0]?.quantity).toBe(2);
+    expect(wrapper.findComponent(DiscountTile).exists()).toBe(false);
+    expect(cardTitles()).toEqual(["Обычный товар"]);
 
     wrapper.unmount();
   });

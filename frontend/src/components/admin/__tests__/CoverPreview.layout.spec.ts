@@ -78,7 +78,7 @@ describe("Обложка: вёрстка превью и окна", () => {
 
   it("окно редактора работает с той же пропорцией, что область клиента", async () => {
     const css = await stylesheet();
-    const appRatio = 76 / 124;
+    const appRatio = 76 / 92;
 
     const sizes = [...css.matchAll(/\.cover-editor__viewport \{[\s\S]*?width: (\d+)px;\s*height: (\d+)px;/g)]
       .map(([, w, h]) => ({ w: Number(w), h: Number(h) }));

@@ -1,6 +1,9 @@
-import { createRouter, createWebHistory } from "vue-router";
+import { createRouter, createWebHistory, START_LOCATION } from "vue-router";
+import { waitForStartupAccess } from "@/utils/startupAccess";
 import HomeView from "../views/HomeView.vue";
 import { useAdminStore } from "@/stores/admin";
+import { useCartStore } from "@/stores/cart";
+import { fetchMyActiveOrder } from "@/utils/customerOrders";
 
 const requireAdminAuth = (to: any, from: any, next: any) => {
   const adminStore = useAdminStore();
@@ -235,6 +238,35 @@ const router = createRouter({
 });
 
 const visitLogger = typeof window !== "undefined" ? createVisitLogger() : null;
+
+router.beforeEach(async (to, from) => {
+  if (to.path.startsWith("/admin")) return;
+  if (from !== START_LOCATION && from.path.startsWith("/admin")) {
+    window.location.assign(to.fullPath);
+    return false;
+  } else if (from === START_LOCATION) await waitForStartupAccess();
+  const cart = useCartStore();
+  if (to.name === "my-order") {
+    cart.clearOrderEdit();
+    return;
+  }
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 8000);
+    const active = await fetchMyActiveOrder(undefined, controller.signal).finally(() => window.clearTimeout(timer));
+    if (from === START_LOCATION && active && cart.editingOrderId) cart.clearOrderEdit();
+    if (cart.editingOrderId && (!active || active.id !== cart.editingOrderId || !active.can_edit)) {
+      cart.clearOrderEdit();
+    }
+    if (active && cart.editingOrderId !== active.id) return { name: "my-order" };
+  } catch (error) {
+    console.warn("[router] Failed to check active order", error);
+    // A temporary network error must not send a shopper away from the catalog.
+    // Checkout remains blocked until the active order can be verified.
+    if (to.name === "home" || to.name === "category" || to.name === "product") return;
+    return { name: "my-order" };
+  }
+});
 
 router.onError((error, to) => {
   const fallbackPath = typeof window !== "undefined" ? window.location.pathname : "/";

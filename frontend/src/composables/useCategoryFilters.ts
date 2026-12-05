@@ -76,7 +76,10 @@ export function useCategoryFilters() {
     return count;
   }
 
+  let topRequest = 0;
+
   async function loadTopSales(categoryId: string, limit = 5) {
+    const request = ++topRequest;
     topSalesLoading.value = true;
     topSalesError.value = null;
     try {
@@ -89,6 +92,7 @@ export function useCategoryFilters() {
         throw new Error("failed_to_load_top_sales");
       }
       const data = await response.json();
+      if (request !== topRequest) return;
       topSales.value = Array.isArray(data.items)
         ? data.items.map((row: Record<string, unknown>) => ({
             groupId: String(row.groupId),
@@ -98,15 +102,19 @@ export function useCategoryFilters() {
           }))
         : [];
     } catch (error) {
+      if (request !== topRequest) return;
       topSales.value = [];
       topSalesError.value =
         error instanceof Error ? error.message : "unknown_error";
     } finally {
-      topSalesLoading.value = false;
+      if (request === topRequest) topSalesLoading.value = false;
     }
   }
 
   function resetFilters() {
+    topRequest++;
+    topSales.value = [];
+    topSalesLoading.value = false;
     searchQuery.value = "";
     topActive.value = false;
     discountActive.value = false;
@@ -184,6 +192,7 @@ export function useCategoryFilters() {
 
       collected.push({
         ...group,
+        ...(useDiscount ? { products: group.products?.filter(hasDiscountForProduct) } : {}),
         children: [],
       });
     };

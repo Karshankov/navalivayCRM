@@ -116,8 +116,18 @@ export interface OrderDetail {
   updated_at: string;
   completed_at: string | null;
   fulfillment_milestones?: OrderFulfillmentMilestones | null;
+  items: OrderDetailItem[];
   reviewable_lines: ReviewableLine[];
   lottery_hint_text: string;
+}
+
+export interface OrderDetailItem {
+  id: string;
+  title: string;
+  variant_name: string | null;
+  quantity: number;
+  total_price: number;
+  image: string | null;
 }
 
 export interface QuickTag {
@@ -443,7 +453,7 @@ export function formatOrderDetailTitle(
   return label === "—" ? "Покупка" : label;
 }
 
-const ORDER_TIME_ZONE = "Europe/Minsk";
+export const ORDER_TIME_ZONE = "Europe/Minsk";
 
 /** SQLite timestamps without timezone are stored in UTC; format in Europe/Minsk. */
 export function parseOrderDateTime(value: string | null | undefined): Date {
@@ -531,17 +541,6 @@ export function buildFulfillmentTimelineLines(
 ): Array<{ key: string; label: string; at: string }> {
   if (!milestones) return [];
 
-  if (status === "cancelled") {
-    const lines: Array<{ key: string; label: string; at: string }> = [];
-    if (milestones.submitted_at) {
-      lines.push({ key: "submitted", label: "Оформлен", at: milestones.submitted_at });
-    }
-    if (milestones.cancelled_at) {
-      lines.push({ key: "cancelled", label: "Отменён", at: milestones.cancelled_at });
-    }
-    return lines;
-  }
-
   const issuedLabel = deliveryType === "delivery" ? "Доставлен" : "Выдан";
   const lines: Array<{ key: string; label: string; at: string }> = [];
 
@@ -551,7 +550,10 @@ export function buildFulfillmentTimelineLines(
   if (milestones.ready_at) {
     lines.push({ key: "ready", label: "Собран", at: milestones.ready_at });
   }
-  if (milestones.issued_at) {
+  if (status === "cancelled" && milestones.cancelled_at) {
+    lines.push({ key: "cancelled", label: "Отменён", at: milestones.cancelled_at });
+  }
+  if (status !== "cancelled" && milestones.issued_at) {
     lines.push({ key: "issued", label: issuedLabel, at: milestones.issued_at });
   }
 

@@ -110,6 +110,7 @@ export function buildCustomerIdentityQuery(identity: CustomerIdentity) {
 
 export async function fetchMyActiveOrder(
   identity: CustomerIdentity = getTelegramIdentity(),
+  signal?: AbortSignal,
 ): Promise<CustomerActiveOrder | null> {
   const query = buildCustomerIdentityQuery(identity);
   const hasTelegramAuth = Boolean(window.Telegram?.WebApp?.initData);
@@ -120,6 +121,7 @@ export async function fetchMyActiveOrder(
   const suffix = query.toString() ? `?${query.toString()}` : "";
   const response = await fetch(`/api/orders/my-active${suffix}`, {
     headers: withTelegramAuthHeaders(),
+    signal,
   });
   if (!response.ok) {
     throw new Error("Не удалось загрузить активный заказ");

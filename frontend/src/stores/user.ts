@@ -14,6 +14,13 @@ export interface UserProfile {
   memberSince: string | null
 }
 
+export class CustomerProfileHttpError extends Error {
+  constructor(public readonly status: number, public readonly body: unknown) {
+    super('Не удалось загрузить профиль')
+    this.name = 'CustomerProfileHttpError'
+  }
+}
+
 export interface CustomerCardPaymentStatus {
   enabled: boolean
   max_order_minor: number
@@ -63,11 +70,14 @@ export const useUserStore = defineStore('user', () => {
     return window.Telegram?.WebApp?.initDataUnsafe?.user ?? null
   }
 
-  async function fetchProfile(telegramId?: string): Promise<void> {
+  async function fetchProfile(
+    telegramId?: string,
+    options: { strict?: boolean; signal?: AbortSignal } = {},
+  ): Promise<void> {
     const tgUser = getTelegramUser()
     const id = telegramId || (tgUser?.id ? String(tgUser.id) : null)
 
-    if (!id) {
+    if (!id && !options.strict) {
       // No Telegram context - use local data from initDataUnsafe
       if (tgUser) {
         profile.value = {
@@ -89,30 +99,44 @@ export const useUserStore = defineStore('user', () => {
     error.value = null
 
     try {
-      const response = await fetch(`/api/customer/me?telegram_id=${encodeURIComponent(id)}`, {
+      const path = id ? `/api/customer/me?telegram_id=${encodeURIComponent(id)}` : '/api/customer/me'
+      const response = await fetch(path, {
         headers: withTelegramAuthHeaders(),
+        signal: options.signal,
       })
 
       if (!response.ok) {
+        if (options.strict) {
+          const body: unknown = await response.json().catch(() => null)
+          options.signal?.throwIfAborted()
+          throw new CustomerProfileHttpError(response.status, body)
+        }
         throw new Error('Не удалось загрузить профиль')
       }
 
       const data = await response.json()
+      options.signal?.throwIfAborted()
+      if (options.strict && (typeof data?.found !== 'boolean' || !data.telegram_id)) {
+        throw new Error('Некорректный ответ профиля')
+      }
+      const fallback = options.strict ? null : tgUser
 
       profile.value = {
         id: data.id || null,
-        telegramId: data.telegram_id || id,
-        telegramUsername: data.telegram_username || tgUser?.username || null,
-        firstName: data.first_name || tgUser?.first_name || null,
-        lastName: data.last_name || tgUser?.last_name || null,
-        photoUrl: data.photo_url || tgUser?.photo_url || null,
+        telegramId: data.telegram_id || id || '',
+        telegramUsername: data.telegram_username || fallback?.username || null,
+        firstName: data.first_name || fallback?.first_name || null,
+        lastName: data.last_name || fallback?.last_name || null,
+        photoUrl: data.photo_url || fallback?.photo_url || null,
         totalOrders: data.total_orders || 0,
         totalSpent: data.total_spent || 0,
         memberSince: data.member_since || null,
       }
     } catch (e: any) {
+      if (options.signal?.aborted) throw e
       console.error('[UserStore] Failed to fetch profile:', e)
       error.value = e?.message || 'Ошибка загрузки профиля'
+      if (options.strict) throw e
 
       // Fallback to Telegram data
       if (tgUser) {

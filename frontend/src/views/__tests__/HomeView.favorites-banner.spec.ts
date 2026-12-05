@@ -34,7 +34,6 @@ describe('HomeView shortcuts (Избранное / Баланс кэшбэка)'
 
     const catalogStore = useCatalogStore()
     catalogStore.categories = []
-    catalogStore.banners = []
     vi.spyOn(catalogStore, 'initialize').mockResolvedValue(undefined)
   })
 
@@ -43,7 +42,6 @@ describe('HomeView shortcuts (Избранное / Баланс кэшбэка)'
       global: {
         stubs: {
           SmokeParticles: { template: '<div />' },
-          BannerCarousel: { template: '<div />' },
           FloatingCartBar: { template: '<div />' },
         },
       },
@@ -72,7 +70,6 @@ describe('HomeView shortcuts (Избранное / Баланс кэшбэка)'
       global: {
         stubs: {
           SmokeParticles: { template: '<div />' },
-          BannerCarousel: { template: '<div />' },
           FloatingCartBar: { template: '<div />' },
         },
       },
@@ -92,12 +89,11 @@ describe('HomeView shortcuts (Избранное / Баланс кэшбэка)'
     wrapper.unmount()
   })
 
-  it('Баланс кэшбэка: декоративный баланс без функционала — клик никуда не ведёт', async () => {
+  it('Баланс кэшбэка открывает профиль с одноразовым намерением', async () => {
     const wrapper = mount(HomeView, {
       global: {
         stubs: {
           SmokeParticles: { template: '<div />' },
-          BannerCarousel: { template: '<div />' },
           FloatingCartBar: { template: '<div />' },
         },
       },
@@ -110,13 +106,13 @@ describe('HomeView shortcuts (Избранное / Баланс кэшбэка)'
     expect(cashback.text()).toContain('15')
     expect(cashback.text()).toContain('BYN')
     expect(cashback.text()).toContain('Баланс кэшбэка')
-    expect(cashback.element.tagName).not.toBe('BUTTON')
+    expect(cashback.element.tagName).toBe('BUTTON')
     // Картинка баланса — монета кэшбэка; кошелёк и бирка лежат
     // в public/shortcuts/_backup/ на случай возврата.
     expect(cashback.find('img').attributes('src')).toBe('/shortcuts/cashback-coin.png')
 
     await cashback.trigger('click')
-    expect(routerPush).not.toHaveBeenCalled()
+    expect(routerPush).toHaveBeenCalledWith({ name: 'profile', state: { focusCashback: true } })
 
     wrapper.unmount()
   })
@@ -126,7 +122,6 @@ describe('HomeView shortcuts (Избранное / Баланс кэшбэка)'
       global: {
         stubs: {
           SmokeParticles: { template: '<div />' },
-          BannerCarousel: { template: '<div />' },
           FloatingCartBar: { template: '<div />' },
         },
       },

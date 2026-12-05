@@ -172,8 +172,7 @@ export function useImageFadeGeometry(overrides: Ref<ImageFadeOverrides | undefin
 
        По горизонтали вылет смещаем к левому краю, но не больше чем
        на пятую часть ширины фото: иначе от картинки остаётся меньше
-       половины и она читается обрезанной, а не выступающей.
-       Остаток уходит вправо, где его закрывает наплыв. */
+       половины и она читается обрезанной, а не выступающей. */
     const maxLeftShift = (fitW * scale) * 0.2;
     const shiftX = Math.min(outX * (1 - SAFE_MARGIN), maxLeftShift);
     const shiftY = outY * (1 - SAFE_MARGIN);

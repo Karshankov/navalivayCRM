@@ -1,6 +1,4 @@
 <template>
-  <!-- Область фото: увеличенная картинка обрезается её границами и не
-       заходит на текст. z-index тут не поможет — обрезка физическая. -->
   <span ref="areaRef" class="image-fade" :class="{ 'image-fade--loaded': loaded }">
     <img
       v-if="src && !failed"
@@ -24,7 +22,7 @@
 
     <!-- Белый наплыв: растворяет правый край фото в фоне карточки.
          pointer-events сняты — нажатия проходят сквозь. -->
-    <span v-if="src && !failed" class="image-fade__fade" aria-hidden="true" />
+    <span v-if="showEdgeFade && src && !failed" class="image-fade__fade" aria-hidden="true" />
   </span>
 </template>
 
@@ -36,6 +34,7 @@ const props = withDefaults(
   defineProps<{
     src: string | null;
     alt?: string;
+    showEdgeFade?: boolean;
     /** Ручные поправки из CRM: множитель масштаба и сдвиги по осям. */
     zoom?: number;
     shiftX?: number;
@@ -93,11 +92,13 @@ defineExpose({ loaded, failed });
   width: 100%;
   height: 100%;
   overflow: hidden;
+  overflow: var(--image-fade-overflow, hidden);
+  clip-path: inset(0 var(--image-fade-crop-right, 0px) 0 var(--image-fade-crop-left, 0px));
   /* Область фото не участвует в нажатиях: кликается вся карточка. */
   pointer-events: none;
 }
 
-/* Фото крупнее области и вылезает за её края — обрезается overflow. */
+/* Геометрия фото считается по исходной области, до обрезки. */
 .image-fade__img {
   position: absolute;
   inset: 0;
@@ -157,6 +158,7 @@ defineExpose({ loaded, failed });
 .image-fade__fade {
   position: absolute;
   inset: 0;
+  left: var(--image-fade-crop-left, 0px);
   z-index: 1;
   --fade: var(--customer-surface, #ffffff);
   background:

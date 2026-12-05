@@ -1,6 +1,7 @@
 import 'virtual:uno.css'
 import '@/styles/navalivay-theme.css'
 import '@/assets/main.css'
+import '@/styles/catalog-expand.css'
 import '@/assets/fly-to-cart.css'
 
 import { createApp } from 'vue'
@@ -22,17 +23,15 @@ function initTelegramChrome() {
 
 async function bootstrap() {
   applyDevTelegramMockIfNeeded()
-  await loadTelegramWebAppSdk()
-  initTelegramChrome()
+  const telegramReady = loadTelegramWebAppSdk().then(initTelegramChrome).catch(() => undefined)
 
   const app = createApp(App)
   app.use(createPinia())
   app.use(router)
 
-  await router.isReady()
-  await applyTelegramWholesaleStartParam(router)
-
   app.mount('#app')
+  await Promise.all([telegramReady, router.isReady()])
+  await applyTelegramWholesaleStartParam(router)
 }
 
 void bootstrap()

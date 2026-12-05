@@ -54,13 +54,12 @@ describe("Замер области фото у карточки клиента"
     const meta = num((await css(".liquid-line-meta"))["line-height"]);
     const reviews = 14; // ReviewRatingLink: min-height
     const reviewsMargin = 1; // margin-top
-    /* Пилюля: padding 6+6, строка 18, рамка 1+1 = 32. min-height 30 —
-       лишь нижняя граница, фактические размеры её перекрывают. */
-    const favorite = 32;
-    const favoriteMargin = num((await css(".liquid-line-favorite"))["margin-top"]);
-
+    /* Цена переехала в правый верхний угол карточки и стала абсолютной:
+       в потоке info её больше нет, поэтому высоту она не добавляет.
+       Вместе с ней ушла и прежняя пилюля избранного — info стал короче
+       на целую строку. */
     const infoHeight =
-      title + gap + meta + gap + (reviews + reviewsMargin) + gap + (favorite + favoriteMargin);
+      title + gap + meta + gap + (reviews + reviewsMargin);
     const sideHeight = 40; // шеврон
 
     /* Область растянута по высоте .liquid-line-main, а не карточки.
@@ -71,7 +70,7 @@ describe("Замер области фото у карточки клиента"
 
     console.log("состояние карточки клиента:");
     console.log("  info =", title, "+", gap, "+", meta, "+", gap, "+", reviews + reviewsMargin,
-      "+", gap, "+", favorite + favoriteMargin, "=", infoHeight, "px");
+      "=", infoHeight, "px");
     console.log("  боковой блок (шеврон) =", sideHeight, "px");
     console.log("  высота main =", mainHeight, "px (max из info и шеврона)");
     console.log("  ВЫСОТА ОБЛАСТИ ФОТО =", mainHeight, "+", -artMarginTop, "+", -artMarginBottom, "=", artHeight, "px");
@@ -82,10 +81,14 @@ describe("Замер области фото у карточки клиента"
     console.log("пропорция области фото у клиента: 76 /", artHeight, "=", ratio.toFixed(4));
     console.log("пропорция окна редактора сейчас:   141 / 171 =", (141 / 171).toFixed(4));
 
-    // Область обязана быть выше своего min-height, иначе растяжение не работает.
-    expect(artHeight, "область не вытянулась").toBeGreaterThan(artMinHeight);
-    expect(artHeight).toBe(124);
-    expect(infoHeight).toBe(92);
+    /* Расчётная высота теперь ниже min-height: карточка стала
+       компактнее после выноса цены, и высоту задаёт минимум области. */
+    expect(artHeight).toBeLessThanOrEqual(artMinHeight);
+    /* Высота 92px — это min-height области: info стал короче, потому
+       что цена переехала в угол карточки. Область ниже минимума не
+       опускается, фото по-прежнему свисает и обрезается её низом. */
+    expect(artHeight).toBe(88);
+    expect(infoHeight).toBe(56);
   });
 
   it("окно редактора должно иметь ровно те же пропорции, что область клиента", async () => {
@@ -97,7 +100,7 @@ describe("Замер области фото у карточки клиента"
     const sizes = [...source.matchAll(/\.cover-editor__viewport \{[\s\S]*?width: (\d+)px;\s*height: (\d+)px;/g)]
       .map(([, w, h]) => ({ w: Number(w), h: Number(h) }));
 
-    const APP_RATIO = 76 / 124;
+    const APP_RATIO = 76 / 92;
     console.log("пропорция области клиента:", APP_RATIO.toFixed(4));
     console.log("окон редактора найдено:", sizes.length);
 

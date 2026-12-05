@@ -1,19 +1,7 @@
-/**
- * Белый наплыв на фото: есть везде, но едва заметный.
- *
- * Наплыв смягчает стык фото с карточкой. Его убирали совсем, потом
- * усиливали, теперь ослабили почти до прозрачного: раньше правый край
- * закрывался белым полностью, и картинка у края пропадала.
- *
- * Тест сторожит главное: край не должен снова стать сплошным белым, иначе
- * фото у края перестанет быть видно. И что наплыв стоит на каждом фото —
- * и у клиента, и в редакторе, иначе превью показывает не то, что видит
- * покупатель. Отдельно проверяется обрезка: наплыв — оформление поверх
- * неё, а не замена.
- */
 import { describe, expect, it } from "vitest";
 import { mount } from "@vue/test-utils";
 import { readFile } from "node:fs/promises";
+import ImageFade from "@/components/product/ImageFade.vue";
 import CoverPreview, { type CoverNeighbour } from "@/components/admin/CoverPreview.vue";
 
 function neighbour(id: string, name: string): CoverNeighbour {
@@ -72,8 +60,8 @@ function cssRule(source: string, selector: string): string {
   return rule.replace(/\/\*[\s\S]*?\*\//g, "");
 }
 
-describe("Белый наплыв вернулся и стал плотнее", () => {
-  it("наплыв стоит на каждом фото — и у клиента, и в редакторе", () => {
+describe("Белый наплыв в редакторе обложек", () => {
+  it("наплыв есть только в рабочем окне редактора", () => {
     const w = mount(CoverPreview, {
       props: {
         src: "/cover.png",
@@ -86,9 +74,10 @@ describe("Белый наплыв вернулся и стал плотнее", 
     const faded = w.findAll(".image-fade__fade");
     console.log("фото в редакторе:", all.length, "| с наплывом:", faded.length);
 
-    // Четыре фото — окно работы и три карточки, и на каждом свой наплыв.
+    // Рабочее окно и три карточки клиентского превью.
     expect(all.length).toBe(4);
-    expect(faded.length).toBe(4);
+    expect(faded).toHaveLength(1);
+    expect(w.get('[data-test="cover-viewport"]').find(".image-fade__fade").exists()).toBe(true);
     w.unmount();
   });
 
@@ -197,21 +186,10 @@ describe("Белый наплыв вернулся и стал плотнее", 
     expect(rule).toContain("overflow: hidden");
   });
 
-  it("витрина рисует наплыв, редактор его не выключает", async () => {
-    for (const file of [
-      "src/components/product/liquid/LiquidLineCard.vue",
-      "src/components/product/GroupLineItem.vue",
-    ]) {
-      const source = await readFile(file, "utf-8");
-      const tags = source.match(/<ImageFade[\s\S]*?\/>/g) ?? [];
-      console.log(file.split("/").pop(), "| фото:", tags.length);
-      expect(tags.length).toBeGreaterThan(0);
-      // Пропа нет — работает общее поведение, наплыв включён.
-      expect(tags.some((t) => t.includes("fade"))).toBe(false);
-    }
-
-    const editor = await readFile("src/components/admin/CoverPreview.vue", "utf-8");
-    console.log("отключений наплыва в редакторе:", (editor.match(/:fade/g) || []).length);
-    expect(editor).not.toContain(":fade");
+  it("на фото витрины нет белого наплыва", () => {
+    const wrapper = mount(ImageFade, { props: { src: "/cover.png" } });
+    expect(wrapper.find("img").exists()).toBe(true);
+    expect(wrapper.find(".image-fade__fade").exists()).toBe(false);
+    wrapper.unmount();
   });
 });

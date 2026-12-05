@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
-import { useCatalogStore, type Banner, type Category, type Product } from "@/stores/catalog";
+import { useCatalogStore, type Category, type Product } from "@/stores/catalog";
 
 /**
  * Кэш каталога в localStorage: повторное открытие мини-аппа не тянет каталог
  * по сети, если ревизия витрины (`/api/catalog/version`) не изменилась.
  */
 
-const CATALOG_URLS = ["/api/categories", "/api/products", "/api/banners"] as const;
+const CATALOG_URLS = ["/api/categories", "/api/products"] as const;
 
 function makeCategory(): Category {
   return {
@@ -29,16 +29,6 @@ function makeProduct(): Product {
     description: "",
     images: [],
     createdAt: "2026-01-01 00:00:00",
-  };
-}
-
-function makeBanner(): Banner {
-  return {
-    id: "b-1",
-    image: "/uploads/x.jpg",
-    href: null,
-    active: 1,
-    order: 0,
   };
 }
 
@@ -74,9 +64,6 @@ function fullCatalogHandler(revision: string): FetchHandler {
     if (url.startsWith("/api/products")) {
       return jsonResponse({ products: [makeProduct()], total: 1, hasMore: false });
     }
-    if (url === "/api/banners") {
-      return jsonResponse([makeBanner()]);
-    }
     return jsonResponse({ ok: true });
   };
 }
@@ -110,7 +97,6 @@ describe("catalog store localStorage cache", () => {
 
     expect(store.categories.length).toBe(1);
     expect(store.allProducts.length).toBe(1);
-    expect(store.banners.length).toBe(1);
     expect(store.offline).toBe(false);
 
     const cache = readCache();
@@ -123,7 +109,6 @@ describe("catalog store localStorage cache", () => {
     expect(calls).toContain("/api/catalog/version");
     expect(calls).toContain("/api/categories");
     expect(calls.some((url) => url.startsWith("/api/products"))).toBe(true);
-    expect(calls).toContain("/api/banners");
   });
 
   it("повторное открытие с той же ревизией: каталоговые запросы не выполняются", async () => {
@@ -132,7 +117,6 @@ describe("catalog store localStorage cache", () => {
       savedAt: Date.now(),
       categories: [makeCategory()],
       allProducts: [makeProduct()],
-      banners: [makeBanner()],
     });
     const calls = stubFetch(fullCatalogHandler("rev-1"));
 
@@ -145,7 +129,6 @@ describe("catalog store localStorage cache", () => {
     // Данные гидрированы из кэша мгновенно.
     expect(store.categories.length).toBe(1);
     expect(store.allProducts[0]?.id).toBe("p-1");
-    expect(store.banners.length).toBe(1);
     expect(store.products.length).toBe(1);
     expect(store.offline).toBe(false);
   });
@@ -156,7 +139,6 @@ describe("catalog store localStorage cache", () => {
       savedAt: Date.now(),
       categories: [makeCategory()],
       allProducts: [makeProduct()],
-      banners: [makeBanner()],
     });
     const calls = stubFetch(fullCatalogHandler("rev-new"));
 
@@ -166,7 +148,6 @@ describe("catalog store localStorage cache", () => {
     expect(calls).toContain("/api/catalog/version");
     expect(calls).toContain("/api/categories");
     expect(calls.some((url) => url.startsWith("/api/products"))).toBe(true);
-    expect(calls).toContain("/api/banners");
 
     const cache = readCache();
     expect(cache.revision).toBe("rev-new");
@@ -187,7 +168,7 @@ describe("catalog store localStorage cache", () => {
   });
 
   it("кэш с неверной структурой (без массивов) игнорируется", async () => {
-    writeCache({ revision: "rev-1", savedAt: 1, categories: null, allProducts: "no", banners: 3 });
+    writeCache({ revision: "rev-1", savedAt: 1, categories: null, allProducts: "no" });
     const calls = stubFetch(fullCatalogHandler("rev-1"));
 
     const store = useCatalogStore();
@@ -203,7 +184,6 @@ describe("catalog store localStorage cache", () => {
       savedAt: Date.now(),
       categories: [makeCategory()],
       allProducts: [makeProduct()],
-      banners: [makeBanner()],
     });
     const calls = stubFetch(() => {
       throw new TypeError("network down");
@@ -244,7 +224,7 @@ describe("catalog store localStorage cache", () => {
 
   it("чужие wholesale-ключи кэша чистятся при записи, розничный сохраняется", async () => {
     const staleKey = "navalivay_catalog_v1:opt1:secret1";
-    localStorage.setItem(staleKey, JSON.stringify({ revision: "x", savedAt: 1, categories: [], allProducts: [], banners: [] }));
+    localStorage.setItem(staleKey, JSON.stringify({ revision: "x", savedAt: 1, categories: [], allProducts: [] }));
     stubFetch(fullCatalogHandler("rev-1"));
 
     const store = useCatalogStore();

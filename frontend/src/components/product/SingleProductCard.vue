@@ -271,7 +271,7 @@ const isAtStockLimit = computed(() => {
   font-weight: 500;
   font-size: 14.4px;
   line-height: 17.3px;
-  color: #aab2bd;
+  color: #6b7280;
 }
 
 /* Кнопки действий */

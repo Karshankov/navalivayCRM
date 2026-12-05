@@ -341,14 +341,14 @@ describe("CoverPreview: редактор обложки", () => {
 
   it("окно редактора повторяет пропорции области фото у клиента", async () => {
     /* Пока в окне был квадрат, сотрудник видел другую обрезку, чем
-       покупатель. Область клиента — 76x124 (замерено в браузере). */
+       покупатель. Область клиента — 76x92 (замерено в браузере). */
     const fs = await import("node:fs/promises");
     const source = await fs.readFile("src/components/admin/CoverPreview.vue", "utf-8");
 
     const sizes = [...source.matchAll(/\.cover-editor__viewport \{[\s\S]*?width: (\d+)px;\s*height: (\d+)px;/g)]
       .map(([, w, h]) => ({ w: Number(w), h: Number(h) }));
 
-    const APP_RATIO = 76 / 124;
+    const APP_RATIO = 76 / 92;
     console.log("пропорция области клиента:", APP_RATIO.toFixed(4));
 
     for (const { w, h } of sizes) {

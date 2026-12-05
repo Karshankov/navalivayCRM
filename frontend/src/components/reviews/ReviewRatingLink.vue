@@ -1,6 +1,8 @@
 <template>
+  <!-- У родительских линеек строки нет вовсе: отзывы живут на
+       вложенных линейках, а тут открывать нечего. -->
   <div
-    v-if="ready && (count > 0 || mode !== 'parent')"
+    v-if="ready && mode !== 'parent'"
     class="review-rating-row"
   >
     <!-- Отзывы есть: оценка и количество одной строкой. Нажимается
@@ -14,13 +16,13 @@
     >
       <span class="review-rating-row__star" aria-hidden="true">★</span>
       <span class="review-rating-row__average">{{ formattedAverage }}</span>
-      <span class="review-rating-row__label">Отзывы</span>
+      <span v-if="!compact" class="review-rating-row__label">Отзывы</span>
       <span class="review-rating-row__dot" aria-hidden="true">·</span>
-      <span class="review-rating-row__count">{{ count }}</span>
+      <span class="review-rating-row__count">{{ compact ? `${count} ${reviewsWord}` : count }}</span>
     </button>
-    <!-- У родительских линеек отзывы живут на дочерних: своей строки
-         не показываем, чтобы не занимать место пустой подсказкой. -->
-    <p v-else-if="mode !== 'parent'" class="review-rating-row__empty">Нет отзывов</p>
+    <!-- Отзывов нет. До этой ветки родительские не доходят: у них
+         строки нет вовсе — список живёт на вложенных линейках. -->
+    <p v-else class="review-rating-row__empty">Нет отзывов</p>
   </div>
 </template>
 
@@ -32,6 +34,7 @@ const props = withDefaults(
     count: number;
     averageRating: number | null;
     ready?: boolean;
+    compact?: boolean;
     /** Parent rows aggregate child lines; empty state is a neutral hint, not an error. */
     mode?: "leaf" | "parent";
   }>(),
@@ -48,10 +51,18 @@ const formattedAverage = computed(() => {
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
 });
 
-const actionAriaLabel = computed(() => {
-  const reviewsWord = props.count === 1 ? "отзыв" : props.count < 5 ? "отзыва" : "отзывов";
-  return `Посмотреть ${props.count} ${reviewsWord}, средняя оценка ${formattedAverage.value} из 5`;
+const reviewsWord = computed(() => {
+  const lastTwo = props.count % 100;
+  const last = props.count % 10;
+  if (lastTwo >= 11 && lastTwo <= 14) return "отзывов";
+  if (last === 1) return "отзыв";
+  if (last >= 2 && last <= 4) return "отзыва";
+  return "отзывов";
 });
+
+const actionAriaLabel = computed(
+  () => `Посмотреть ${props.count} ${reviewsWord.value}, средняя оценка ${formattedAverage.value} из 5`,
+);
 </script>
 
 <style scoped>
@@ -140,12 +151,15 @@ const actionAriaLabel = computed(() => {
 
 /* Пустое состояние: тот же синий, что у «Отзывы» — строка отвечает
    на один вопрос, меняется только текст. */
+/* «Нет отзывов» — нейтральная подпись, а не ссылка: синий цвет
+   обещал бы нажатие. */
 .review-rating-row__empty {
   margin: 0;
   font-family: "Montserrat", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-size: 12px;
   line-height: 14px;
   font-weight: 400;
-  color: #0273f5;
+  /* Нейтральный серый: читается, но не манит нажатием, как синий. */
+  color: #6b7280;
 }
 </style>

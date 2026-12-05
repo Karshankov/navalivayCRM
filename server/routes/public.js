@@ -8,11 +8,8 @@ import {
   buildLoyaltyApplication,
   releaseOrderLoyaltyReservations,
 } from "../loyalty.js";
-import {
-  isInsecureTelegramFallbackEnabled,
-  optionalTelegramMiniAppAuth,
-  requireTelegramMiniAppAuth,
-} from "../telegram-miniapp-auth.js";
+import { isInsecureTelegramFallbackEnabled } from "../telegram-miniapp-auth.js";
+import { resolveMiniAppBlock, optionalMiniAppAccess, requireMiniAppAccess } from "../utils/miniapp-access.js";
 import {
   normalizePromoCode,
   releasePromoUsageForOrder,
@@ -110,6 +107,7 @@ import {
   getReviewPromptForCustomer,
   shouldDevBypassForCustomer,
   listQuickTags,
+  resolvePurchasedVariantName,
   serializeOrderDetail,
   serializeOrderHistoryCard,
   updateCustomerReviewPreferences,
@@ -263,7 +261,8 @@ async function resolveTelegramUsernameStatus(telegramId) {
 
   try {
     const chat = await fetchTelegramChat(telegramId);
-    const username = normalizeTelegramUsername(chat?.username);
+    if (!chat || String(chat.id) !== String(telegramId)) throw new Error("Telegram chat identity mismatch");
+    const username = normalizeTelegramUsername(chat.username);
     const firstName = typeof chat?.first_name === "string" && chat.first_name.trim() !== ""
       ? chat.first_name.trim()
       : dbCustomer?.first_name || null;
@@ -785,7 +784,7 @@ function serializeCustomerOrder(order) {
 
 publicRouter.get(
   "/api/wholesale/context",
-  optionalTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  optionalMiniAppAccess,
   (req, res) => {
     const wholesaleContext = resolveWholesaleContextOrSendError(req, res);
     if (!wholesaleContext) {
@@ -2383,7 +2382,7 @@ publicRouter.get("/api/settings", (req, res) => {
 publicRouter.get(
   "/api/card-payment/status",
   publicMiniAppReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -2418,7 +2417,7 @@ publicRouter.get(
 publicRouter.get(
   "/api/card-payment/tariffs",
   publicMiniAppReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -2450,7 +2449,7 @@ publicRouter.get(
 publicRouter.post(
   "/api/card-payment/requests",
   publicMiniAppMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -2518,7 +2517,7 @@ publicRouter.post(
 publicRouter.post(
   "/api/customer/bot-verify",
   publicMiniAppMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -2556,13 +2555,18 @@ publicRouter.get("/api/agreements", publicMiniAppReadLimiter, (req, res) => {
 publicRouter.get(
   "/api/telegram/username-status",
   publicMiniAppReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   async (req, res) => {
     try {
       res.set("Cache-Control", "no-store, max-age=0");
       res.set("Pragma", "no-cache");
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
-      return res.json(await resolveTelegramUsernameStatus(telegramId));
+      const status = await resolveTelegramUsernameStatus(telegramId);
+      const identity = { ...req.telegramAuth, telegramUsername: status.username };
+      const block = resolveMiniAppBlock(identity);
+      if (block) return res.status(403).json({ error: "customer_blocked", block });
+      if (req.telegramAuth.verified && status.username) activatePendingStaffAccess(identity);
+      return res.json(status);
     } catch (error) {
       console.error("[public] Failed to check telegram username status:", error);
       return res.status(500).json({
@@ -2639,7 +2643,7 @@ publicRouter.get(
 publicRouter.get(
   "/api/referral-authorization/status",
   publicMiniAppReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     const telegramId = String(req.telegramAuth?.telegramId || "").trim();
     if (req.telegramAuth?.verified) {
@@ -2650,20 +2654,34 @@ publicRouter.get(
         lastName: req.telegramAuth?.lastName || null,
       });
     }
-    return res.json(getReferralAuthorizationStatus(telegramId));
+    return res.set("Cache-Control", "no-store").json({
+      ...getReferralAuthorizationStatus(telegramId),
+      first_name: req.telegramAuth.firstName || null,
+      telegram_username: req.telegramAuth.telegramUsername || null,
+    });
   },
 );
 
 publicRouter.post(
   "/api/referral-authorization/authorize",
   publicMiniAppMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   async (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
       let telegramUsername;
       try {
-        telegramUsername = await resolveVerifiedOrderUsername(req.telegramAuth, null);
+        const liveUsername = await resolveTelegramUsernameStatus(telegramId);
+        if (allowInsecureTelegramFallback && !req.telegramAuth?.verified && req.telegramAuth?.telegramUsername && liveUsername.status === "retry") {
+          liveUsername.status = "confirmed";
+          liveUsername.username = req.telegramAuth.telegramUsername;
+        }
+        if (liveUsername.status !== "confirmed" || !liveUsername.username) {
+          const error = new Error("Unable to verify Telegram username");
+          error.code = liveUsername.status === "missing" ? "telegram_username_required" : "telegram_username_not_verified";
+          throw error;
+        }
+        telegramUsername = normalizeTelegramUsername(liveUsername.username);
       } catch (usernameError) {
         if (
           usernameError?.code === "telegram_username_required"
@@ -2684,6 +2702,8 @@ publicRouter.post(
         firstName: req.telegramAuth?.firstName || null,
         lastName: req.telegramAuth?.lastName || null,
       };
+      const block = resolveMiniAppBlock({ ...identity, verified: req.telegramAuth?.verified });
+      if (block) return res.status(403).json({ error: "customer_blocked", block });
       if (req.telegramAuth?.verified) activatePendingStaffAccess(identity);
       const rawUsername = req.body?.inviter_username;
       const currentStatus = getReferralAuthorizationStatus(telegramId);
@@ -2699,23 +2719,6 @@ publicRouter.post(
           block: serializeBlock(block, "active"),
           attempts_used: currentStatus.attempts_used,
           attempts_remaining: 0,
-        });
-      }
-
-      const pendingBan = telegramUsername
-        ? getPendingBanForUsername(telegramUsername)
-        : null;
-      if (pendingBan) {
-        return res.status(403).json({
-          error: "customer_blocked",
-          block: serializeBlock(pendingBan, "pending"),
-        });
-      }
-      const activeBlock = getActiveBlockForTelegramId(telegramId);
-      if (activeBlock) {
-        return res.status(403).json({
-          error: "customer_blocked",
-          block: serializeBlock(activeBlock, "active"),
         });
       }
 
@@ -2842,7 +2845,7 @@ publicRouter.post(
 publicRouter.get(
   "/api/customer/me",
   publicMiniAppReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   async (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -2965,7 +2968,7 @@ publicRouter.get(
 publicRouter.get(
   "/api/orders/my-active",
   publicMiniAppReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -2994,7 +2997,7 @@ publicRouter.get(
 publicRouter.get(
   "/api/reviews/prompt",
   publicMiniAppReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -3020,7 +3023,7 @@ publicRouter.get(
 publicRouter.get(
   "/api/orders/my-history",
   publicMiniAppReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -3066,7 +3069,7 @@ publicRouter.get(
 publicRouter.get(
   "/api/orders/:id/detail",
   publicMiniAppReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const { id } = req.params;
@@ -3097,9 +3100,22 @@ publicRouter.get(
       }
 
       const devBypass = shouldDevBypassForCustomer(customer);
-      return res.json(
-        serializeOrderDetail(order, customer.id, { devBypass }),
-      );
+      const items = loadCustomerOrderItems(order.id).map((item) => ({
+        id: item.id,
+        title: (item.variant_name?.trim() ? item.base_product_title : item.group_name)
+          || item.base_product_title
+          || item.product_title,
+        variant_name: resolvePurchasedVariantName({
+          variantName: item.variant_name,
+          productTitle: item.product_title,
+          baseProductTitle: item.base_product_title,
+          groupName: item.group_name,
+        }),
+        quantity: item.quantity,
+        total_price: item.total_price,
+        image: item.image,
+      }));
+      return res.json({ ...serializeOrderDetail(order, customer.id, { devBypass }), items });
     } catch (error) {
       console.error("[public] Failed to get order detail:", error);
       return res.status(500).json({
@@ -3113,7 +3129,7 @@ publicRouter.get(
 publicRouter.get(
   "/api/reviews/quick-tags",
   publicMiniAppReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const categoryKey = String(req.query.category_key || "").trim();
@@ -3139,7 +3155,7 @@ publicRouter.get(
 publicRouter.post(
   "/api/reviews",
   publicMiniAppMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   async (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -3211,7 +3227,7 @@ publicRouter.post(
 publicRouter.patch(
   "/api/profile/review-preferences",
   publicMiniAppMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -3257,7 +3273,7 @@ publicRouter.patch(
 publicRouter.get(
   "/api/reviews/feed",
   publicMiniAppReadLimiter,
-  optionalTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  optionalMiniAppAccess,
   async (req, res) => {
     try {
       const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 50);
@@ -3297,7 +3313,7 @@ publicRouter.get(
 publicRouter.get(
   "/api/groups/:groupId/reviews",
   publicMiniAppReadLimiter,
-  optionalTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  optionalMiniAppAccess,
   async (req, res) => {
     try {
       const { groupId } = req.params;
@@ -3339,7 +3355,7 @@ publicRouter.get(
 publicRouter.post(
   "/api/orders/:id/cancel-by-customer",
   publicMiniAppMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const { id } = req.params;
@@ -3440,7 +3456,7 @@ publicRouter.post(
 publicRouter.put(
   "/api/orders/:id/modify-by-customer",
   publicMiniAppMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   async (req, res) => {
     try {
       const { id } = req.params;
@@ -3935,7 +3951,7 @@ publicRouter.put(
 publicRouter.post(
   "/api/orders",
   publicMiniAppMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   async (req, res) => {
     try {
       const {
@@ -4612,7 +4628,7 @@ publicRouter.post(
 publicRouter.post(
   "/api/promo/validate",
   publicMiniAppReadLimiter,
-  optionalTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  optionalMiniAppAccess,
   (req, res) => {
     try {
       const { code, order_amount = 0, order_id, editing_order_id } = req.body;
@@ -4745,7 +4761,7 @@ function resolveFavoritePricedRub({ productRow, variantRow, activeDiscounts }) {
 publicRouter.get(
   "/api/favorites",
   publicMiniAppReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     // Без кэша: express-ETag + HTTP-кэш WebView отдавали 304 со СТАРЫМ
     // списком после удаления — «линейки не убираются из избранного».
@@ -5093,7 +5109,7 @@ function resolveFavoriteTargetsFromRequest(body) {
 publicRouter.post(
   "/api/favorites",
   publicMiniAppMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -5188,7 +5204,7 @@ publicRouter.post(
 publicRouter.post(
   "/api/favorites/reorder",
   publicMiniAppMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -5242,7 +5258,7 @@ publicRouter.post(
 publicRouter.delete(
   "/api/favorites",
   publicMiniAppMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();

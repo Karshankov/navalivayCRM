@@ -985,6 +985,8 @@
     >
       <AdminCategoryGroupForm
         :editing-group="editingGroup || undefined"
+        :preview-category-slug="activeGroupCategory?.slug"
+        :liquid-preview="resolveCategoryDisplayMode(activeGroupCategory, adminStore.products) === 'liquid'"
         :is-submitting="groupFormSubmitting"
         :available-groups="groupFormOptions"
         :wholesale-tiers="resolvedWholesaleTiers"
@@ -1150,6 +1152,7 @@ import AdminProductsTable from '@/components/admin/AdminProductsTable.vue'
 import AdminReminders from '@/components/admin/AdminReminders.vue'
 import AdminStockTransferModal from '@/components/admin/AdminStockTransferModal.vue'
 import InventoryCheckModal from '@/components/admin/InventoryCheckModal.vue'
+import { resolveCategoryDisplayMode } from '@/utils/categoryDisplayMode'
 import AdminCategoryGroupForm from '@/components/admin/AdminCategoryGroupForm.vue'
 import AdminGroupMinStockEditor from '@/components/admin/AdminGroupMinStockEditor.vue'
 import AdminCategoryGroupOrderModal from '@/components/admin/AdminCategoryGroupOrderModal.vue'

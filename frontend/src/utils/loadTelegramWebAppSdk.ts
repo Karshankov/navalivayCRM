@@ -27,24 +27,26 @@ export function loadTelegramWebAppSdk(): Promise<void> {
 
   if (sdkLoadPromise) return sdkLoadPromise;
 
-  sdkLoadPromise = new Promise((resolve) => {
-    const existing = document.querySelector<HTMLScriptElement>(
-      'script[data-telegram-web-app-sdk="1"]',
-    );
-    if (existing) {
-      existing.addEventListener("load", () => resolve(), { once: true });
-      existing.addEventListener("error", () => resolve(), { once: true });
-      return;
+  sdkLoadPromise = new Promise<void>((resolve, reject) => {
+    const script = document.querySelector<HTMLScriptElement>('script[data-telegram-web-app-sdk="1"]') ?? document.createElement("script");
+    const finish = (ok: boolean) => {
+      clearTimeout(timeout);
+      script.removeEventListener("load", onLoad);
+      script.removeEventListener("error", onError);
+      if (ok) resolve();
+      else { script.remove(); reject(new Error("Telegram SDK unavailable")); }
+    };
+    const onLoad = () => finish(true);
+    const onError = () => finish(false);
+    const timeout = window.setTimeout(onError, 10000);
+    script.addEventListener("load", onLoad, { once: true });
+    script.addEventListener("error", onError, { once: true });
+    if (!script.isConnected) {
+      script.src = TELEGRAM_WEB_APP_SDK_URL;
+      script.async = true;
+      script.dataset.telegramWebAppSdk = "1";
+      document.head.appendChild(script);
     }
-
-    const script = document.createElement("script");
-    script.src = TELEGRAM_WEB_APP_SDK_URL;
-    script.async = true;
-    script.dataset.telegramWebAppSdk = "1";
-    script.onload = () => resolve();
-    script.onerror = () => resolve();
-    document.head.appendChild(script);
-  });
-
+  }).catch((error) => { sdkLoadPromise = null; throw error; });
   return sdkLoadPromise;
 }

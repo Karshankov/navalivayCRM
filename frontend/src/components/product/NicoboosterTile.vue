@@ -14,49 +14,57 @@
       <!-- Кнопка та же, что в остальном приложении: количество берётся
            из корзины, поэтому счётчик и «плюс» ведут себя как везде. -->
       <div class="nicobooster__actions">
-        <template v-if="quantity > 0">
+        <Transition name="nicobooster-action">
+          <div v-if="quantity > 0" key="quantity" class="nicobooster__stepper">
+            <button
+              type="button"
+              class="nicobooster__qty"
+              ref="minusButton"
+              aria-label="Убавить количество"
+              @click.stop="emit('decrement')"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M5 12h14" />
+              </svg>
+            </button>
+            <span class="nicobooster__count">{{ quantity }}</span>
+            <button
+              type="button"
+              class="nicobooster__qty"
+              :class="{ 'is-disabled': !canAdd }"
+              ref="plusButton"
+              :disabled="!canAdd"
+              aria-label="Добавить ещё"
+              @click.stop="emit('increment', $event)"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </button>
+          </div>
           <button
+            v-else
+            key="add"
+            ref="addButton"
+            :disabled="!canAdd"
             type="button"
-            class="nicobooster__qty"
-            aria-label="Убавить количество"
-            @click.stop="emit('decrement')"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M5 12h14" />
-            </svg>
-          </button>
-          <span class="nicobooster__count">{{ quantity }}</span>
-          <button
-            type="button"
-            class="nicobooster__qty"
+            class="nicobooster__add"
             :class="{ 'is-disabled': !canAdd }"
-            aria-label="Добавить ещё"
-            @click.stop="emit('increment', $event)"
+            :aria-label="`Добавить никобустер в корзину за ${priceLabel} BYN`"
+            data-test="nicobooster-add"
+            @click.stop="emit('add', $event)"
           >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
+            Добавить за
+            <span class="nicobooster__add-price">{{ priceLabel }} BYN</span>
           </button>
-        </template>
-        <button
-          v-else
-          type="button"
-          class="nicobooster__add"
-          :class="{ 'is-disabled': !canAdd }"
-          :aria-label="`Добавить никобустер в корзину за ${priceLabel} BYN`"
-          data-test="nicobooster-add"
-          @click.stop="emit('add', $event)"
-        >
-          Добавить за
-          <span class="nicobooster__add-price">{{ priceLabel }} BYN</span>
-        </button>
+        </Transition>
       </div>
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import type { Product } from "@/stores/catalog";
 
 interface Props {
@@ -77,6 +85,20 @@ const emit = defineEmits<{
   (e: "decrement"): void;
 }>();
 
+const addButton = ref<HTMLButtonElement | null>(null);
+const minusButton = ref<HTMLButtonElement | null>(null);
+const plusButton = ref<HTMLButtonElement | null>(null);
+
+watch(() => props.quantity > 0, async (hasQuantity) => {
+  const focused = document.activeElement;
+  if (focused !== (hasQuantity ? addButton.value : minusButton.value)) return;
+  await nextTick();
+  const target = hasQuantity
+    ? (plusButton.value?.disabled ? minusButton.value : plusButton.value)
+    : addButton.value;
+  target?.focus();
+});
+
 /** Цена без лишних нулей: 4, а не 4.00. */
 const priceLabel = computed(() => {
   const price = Number(props.product?.priceRub) || 0;
@@ -87,17 +109,21 @@ const priceLabel = computed(() => {
 
 <style scoped>
 .nicobooster {
-  /* Совпадает с зазором после поиска: одинаковый ритм в блоке. */
+  /* Тот же зазор, что после поиска: одинаковый ритм в блоке. */
   margin-top: 13px;
+  /* Снизу — тот же зазор, что между поиском и плитками (13px).
+     Из них 6px уже даёт padding контейнера линеек, поэтому
+     margin-bottom = 13 − 6 = 7px. */
+  margin-bottom: 7px;
 }
 
-/* Размеры плитки совпадают с плитками фильтров: высота 50px,
+/* Размеры плитки совпадают с плитками фильтров: высота 46px,
    радиус 15px, подпись слева по центру высоты. */
 .nicobooster__tile {
   position: relative;
   display: flex;
   align-items: center;
-  height: 50px;
+  height: 46px;
   overflow: hidden;
   border-radius: 15px;
   background: #ffffff;
@@ -116,8 +142,7 @@ const priceLabel = computed(() => {
 
 .nicobooster__title {
   margin: 0;
-  /* Чёрный, как подпись «Наш ассортимент» на главной. */
-  color: #000000;
+  color: #3a3a3a;
   font-size: 13px;
   font-weight: 600;
   line-height: 1.25;
@@ -127,23 +152,23 @@ const priceLabel = computed(() => {
 /* Подпись мелким серым: поясняет, зачем товар. */
 .nicobooster__note {
   margin: 2px 0 0;
-  color: #949ca8;
+  color: #616977;
   font-size: 10px;
   font-weight: 500;
   line-height: 1.2;
   letter-spacing: -0.1px;
 }
 
-/* Арт: 180×180 из макета, повёрнут и растворяется к тексту.
+/* Арт из макета, повёрнут и растворяется к тексту.
    Сдвинут влево от центра кнопки: справа остаётся место под кнопку,
    а композиция читается ровнее. */
 .nicobooster__art {
   position: absolute;
-  top: -33px;
+  top: -25px;
   right: 40%;
   z-index: 1;
-  width: 180px;
-  height: 180px;
+  width: 150px;
+  height: 150px;
   background: url("/filters/nicobooster-art.png") center / contain no-repeat;
   transform: rotate(35deg);
   mask-image: linear-gradient(to right, transparent, #000 42%);
@@ -154,11 +179,46 @@ const priceLabel = computed(() => {
 .nicobooster__actions {
   position: relative;
   z-index: 3;
-  display: flex;
+  display: grid;
   align-items: center;
-  gap: 6px;
+  justify-items: end;
   margin-left: auto;
   padding-right: 10px;
+}
+
+.nicobooster__actions > * {
+  grid-area: 1 / 1;
+}
+
+.nicobooster__stepper {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  border-radius: 10px;
+  background: #f1f3f7;
+}
+
+.nicobooster-action-enter-active,
+.nicobooster-action-leave-active {
+  transform-origin: right center;
+  transition: opacity 135ms ease, transform 160ms cubic-bezier(.22, .75, .24, 1);
+}
+
+.nicobooster-action-leave-active {
+  pointer-events: none;
+}
+
+.nicobooster-action-enter-from,
+.nicobooster-action-leave-to {
+  opacity: 0;
+  transform: translateX(5px) scale(.94);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nicobooster-action-enter-active,
+  .nicobooster-action-leave-active {
+    transition: none;
+  }
 }
 
 /* Красная кнопка с ценой — вместо круглого плюса: покупателю видно,
@@ -195,8 +255,8 @@ const priceLabel = computed(() => {
   height: 32px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
-  background: #f1f3f7;
+  border-radius: 10px;
+  background: transparent;
   color: #3c4351;
   cursor: pointer;
   transition: transform 0.16s ease, opacity 0.16s ease;
@@ -251,10 +311,10 @@ const priceLabel = computed(() => {
   }
 
   .nicobooster__art {
-    top: -28px;
+    top: -25px;
     right: 32px;
-    width: 164px;
-    height: 164px;
+    width: 138px;
+    height: 138px;
   }
 
   .nicobooster__actions {

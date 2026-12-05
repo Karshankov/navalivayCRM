@@ -1,133 +1,208 @@
 <script setup lang="ts">
-import { RouterView } from "vue-router";
-import { computed, onMounted, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { RouterView, useRoute, useRouter } from "vue-router";
+import { computed, onMounted, onBeforeUnmount, ref, watch, nextTick } from "vue";
 import VapeSmoke from "@/components/VapeSmoke.vue";
 import BlockedScreen from "@/components/BlockedScreen.vue";
-import ReferralAuthorizationGate from "@/components/ReferralAuthorizationGate.vue";
+import RezonanceLaunch from "@/components/rezonance/RezonanceLaunch.vue";
 import { useCustomerBlock } from "@/composables/useCustomerBlock";
-import { useUserStore } from "@/stores/user";
+import { CustomerProfileHttpError, useUserStore } from "@/stores/user";
 import { useCatalogStore } from "@/stores/catalog";
-import OfflinePlaceholder from "@/components/OfflinePlaceholder.vue";
+import { useSettingsStore } from "@/stores/settings";
+import { getTelegramInitData, withTelegramAuthHeaders } from "@/utils/telegramAuth";
+import { isDevTelegramMockActive } from "@/utils/devTelegramMock";
+import { loadTelegramWebAppSdk } from "@/utils/loadTelegramWebAppSdk";
+import { releaseStartupAccess } from "@/utils/startupAccess";
 import { topLevelViewKey } from "@/router/view-key";
+
 const route = useRoute();
-const { currentBlock, isBlocked, refreshBlock } = useCustomerBlock();
+const router = useRouter();
+const leavingAdmin = ref(false);
+const isAdminRoute = computed(() => !leavingAdmin.value && (route.path.startsWith("/admin") || ((route.matched?.length ?? 0) === 0 && window.location.pathname.startsWith("/admin"))));
+watch(() => route.path, path => { if (!path.startsWith("/admin")) leavingAdmin.value = false; });
+const { currentBlock, isBlocked, applyBlockFromResponse, clearBlock } = useCustomerBlock();
 const userStore = useUserStore();
 const catalogStore = useCatalogStore();
-const isAdminRoute = computed(() => route.path.startsWith("/admin"));
-// Клиентская часть закрыта до ответа сервера: каталог и цены даже не
-// монтируются, пока новый клиент не пройдёт обязательную авторизацию.
-const referralGateActive = ref(!isAdminRoute.value);
+const settingsStore = useSettingsStore();
+type Screen = "pending" | "returning" | "referral" | "no-username" | "offline" | "blocked";
+const screen = ref<Screen>("pending");
+const authError = ref("");
+const firstName = ref<string | null>(null);
+const username = ref("");
+const busy = ref(false);
+const errorVersion = ref(0);
+const entered = ref(false);
+const entering = ref(false);
+const readyToEnter = ref(false);
+let generation = 0;
+let controller: AbortController | null = null;
 
-const showCustomerContent = computed(
-  () => isAdminRoute.value || (!referralGateActive.value && !isBlocked.value),
-);
-
-watch(isAdminRoute, (isAdmin, wasAdmin) => {
-  if (isAdmin) {
-    referralGateActive.value = false;
-  } else if (wasAdmin) {
-    referralGateActive.value = true;
-  }
-});
-
-// Экран блокировки клиента не показываем в админке —
-// у админа другая аутентификация, а не клиентский telegram_id.
-const showBlockedScreen = computed(
-  () => isBlocked.value && !route.path.startsWith("/admin"),
-);
-
-/* ===== Оффлайн-заглушка =====
- * Сервер недоступен: браузер без сети ИЛИ первичная загрузка каталога
- * упала (offline-флаг стора). Заглушка с кнопкой «Попробовать снова»
- * (полная перезагрузка) закрывает весь клиентский контент —
- * в админке обычные механизмы ошибок. */
-const browserOffline = ref(
-  typeof navigator !== "undefined" ? !navigator.onLine : false,
-);
-
-function syncBrowserOffline() {
-  browserOffline.value = !navigator.onLine;
+class AuthFailure extends Error {}
+class BlockFailure extends Error { constructor(public block: { reason?: string | null; block_until?: string | null }) { super("blocked"); } }
+async function request(path: string, init: RequestInit = {}, signal = controller?.signal) {
+  const response = await fetch(path, { ...init, credentials: "include", cache: "no-store", signal, headers: withTelegramAuthHeaders(init.headers) });
+  if (response.status === 401) throw new AuthFailure();
+  const data = await response.json().catch(() => null);
+  if (!data || typeof data !== "object") throw new Error("Invalid response");
+  if (response.status === 403 && data.error === "customer_blocked") throw new BlockFailure(data.block || {});
+  return { response, data };
 }
-
+function fail(error: unknown) {
+  if (error instanceof BlockFailure) {
+    applyBlockFromResponse(error.block);
+    screen.value = "blocked";
+  } else if (error instanceof CustomerProfileHttpError && error.status === 403 && (error.body as any)?.error === "customer_blocked") {
+    applyBlockFromResponse((error.body as any)?.block || {});
+    screen.value = "blocked";
+  } else if (error instanceof AuthFailure || (error instanceof CustomerProfileHttpError && error.status === 401)) {
+    authError.value = "Сессия Telegram устарела. Закройте и заново откройте магазин.";
+  } else screen.value = "offline";
+}
+async function prepare(run: number, signal: AbortSignal) {
+  const abort = new Promise<never>((_, reject) => {
+    if (signal.aborted) reject(new Error("timeout"));
+    else signal.addEventListener("abort", () => reject(new Error("timeout")), { once: true });
+  });
+  const preload = Promise.all([catalogStore.initialize({ strict: true, signal }), userStore.fetchProfile(undefined, { strict: true, signal }), settingsStore.fetchSettings().then(result => { if (!result || typeof result.telegram_bot_username !== "string") throw new Error("settings unavailable"); }),
+  ]);
+  await Promise.race([preload, abort]);
+  if (signal.aborted || run !== generation) throw new Error("cancelled");
+  releaseStartupAccess();
+  await Promise.race([router.isReady(), abort]);
+  if (signal.aborted || run !== generation) throw new Error("cancelled");
+  readyToEnter.value = true;
+  await nextTick();
+  if (signal.aborted || run !== generation) throw new Error("cancelled");
+}
+function validAccess(s: any) {
+  return typeof s?.enabled === "boolean" && typeof s.required === "boolean" && typeof s.blocked === "boolean" && typeof s.authorized === "boolean" && !(s.required && (!s.enabled || s.authorized || s.blocked)) && (!s.enabled || s.authorized || s.required || s.blocked);
+}
+async function refresh(recheckUsername = false) {
+  const run = ++generation;
+  controller?.abort();
+  controller = new AbortController();
+  const currentController = controller;
+  const timeout = window.setTimeout(() => currentController.abort(), 15000);
+  busy.value = true;
+  authError.value = "";
+  if (!recheckUsername) screen.value = "pending";
+  try {
+    await Promise.race([loadTelegramWebAppSdk(), new Promise<never>((_, reject) => setTimeout(() => reject(new Error("SDK timeout")), 12000))]);
+    if (run !== generation) return;
+    currentController.signal.throwIfAborted();
+    if (!getTelegramInitData() && !isDevTelegramMockActive()) throw new AuthFailure();
+    const [access, live] = await Promise.allSettled([
+      request("/api/referral-authorization/status", {}, currentController.signal),
+      request("/api/telegram/username-status", {}, currentController.signal),
+    ]);
+    if (run !== generation) return;
+    // A confirmed block takes precedence over username and network errors.
+    for (const result of [access, live]) if (result.status === "rejected" && result.reason instanceof BlockFailure) throw result.reason;
+    if (access.status === "rejected") throw access.reason;
+    if (!access.value.response.ok) throw new Error("access unavailable");
+    let status = access.value.data;
+    if (!validAccess(status)) throw new Error("invalid status");
+    if (status.blocked) throw new BlockFailure(status.block || { reason: "Авторизация не пройдена", block_until: null });
+    if (live.status === "rejected") throw live.reason;
+    if (!live.value.response.ok || live.value.data.status === "retry") throw new Error("username unavailable");
+    if (!["confirmed", "missing"].includes(live.value.data.status) || typeof live.value.data.hasUsername !== "boolean" || (live.value.data.status === "confirmed" && (!live.value.data.hasUsername || typeof live.value.data.username !== "string" || !live.value.data.username)) || (live.value.data.status === "missing" && live.value.data.hasUsername)) throw new Error("invalid username status");
+    // getChat can activate a pending staff permission. Read access again afterwards.
+    if (live.value.data.hasUsername) {
+      const refreshed = await request("/api/referral-authorization/status", {}, currentController.signal);
+      if (!refreshed.response.ok || !validAccess(refreshed.data)) throw new Error("invalid status");
+      if (run !== generation) return;
+      currentController.signal.throwIfAborted();
+      status = refreshed.data;
+      if (status.blocked) throw new BlockFailure(status.block || { reason: "Авторизация не пройдена", block_until: null });
+    }
+    firstName.value = status.first_name || null;
+    username.value = live.value.data.username || "";
+    clearBlock();
+    if (!live.value.data.hasUsername) {
+      if (recheckUsername) errorVersion.value++;
+      screen.value = "no-username";
+      return;
+    }
+    if (status.enabled && status.required) { screen.value = "referral"; return; }
+    await prepare(run, currentController.signal);
+    if (run !== generation) return;
+    screen.value = "returning";
+  } catch (error) {
+    if (run === generation) fail(error);
+  } finally {
+    window.clearTimeout(timeout);
+    if (run === generation) busy.value = false;
+  }
+}
+async function authorize(inviter: string) {
+  if (busy.value) return;
+  busy.value = true;
+  controller?.abort();
+  controller = new AbortController();
+  const currentController = controller;
+  const run = ++generation;
+  const timeout = window.setTimeout(() => currentController.abort(), 15000);
+  try {
+    const { response, data } = await request("/api/referral-authorization/authorize", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ inviter_username: inviter }),
+    });
+    if (run !== generation || currentController.signal.aborted) return;
+    if (response.status === 428) {
+      if (data.error === "telegram_username_required") screen.value = "no-username";
+      else screen.value = "offline";
+      return;
+    }
+    if (response.status === 422) { errorVersion.value++; return; }
+    if (!response.ok || data.success !== true || !validAccess(data) || data.blocked || (data.enabled && !data.authorized)) throw new Error("authorization unavailable");
+    await prepare(run, currentController.signal);
+    if (run === generation && !currentController.signal.aborted) enter();
+  } catch (error) { if (run === generation) fail(error); }
+  finally { window.clearTimeout(timeout); if (run === generation) busy.value = false; }
+}
+function enter() {
+  if (!readyToEnter.value) return;
+  entered.value = true;
+  entering.value = !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  releaseStartupAccess();
+}
+function invite() {
+  if (!username.value) return;
+  const text = `Меня пригласил @${username.value}`;
+  const bot = settingsStore.settings.telegram_bot_username;
+  const url = /^[A-Za-z0-9_]{5,32}$/.test(bot) ? `https://t.me/${bot}` : window.location.origin;
+  const share = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
+  if (window.Telegram?.WebApp?.openTelegramLink) window.Telegram.WebApp.openTelegramLink(share);
+  else window.open(share, "_blank", "noopener,noreferrer");
+}
+watch(isBlocked, (blocked, previous) => { if (blocked) { entered.value = false; readyToEnter.value = false; screen.value = "blocked"; } else if (previous && screen.value === "blocked" && !busy.value) void refresh(); });
+function onAuthorizationRequired() { if (route.path.startsWith("/admin")) leavingAdmin.value = true; entered.value = false; readyToEnter.value = false; void refresh(); }
 onMounted(() => {
-  window.addEventListener("offline", syncBrowserOffline);
-  window.addEventListener("online", syncBrowserOffline);
+  window.addEventListener("referral-authorization-required", onAuthorizationRequired);
+  if (!isAdminRoute.value) void refresh();
 });
-
-const showOfflinePlaceholder = computed(
-  () =>
-    !isAdminRoute.value &&
-    (browserOffline.value ||
-      gateNetworkError.value ||
-      (catalogStore.offline && !catalogStore.categories.length)),
-);
-
-const showReferralGate = computed(
-  () => !isAdminRoute.value && !isBlocked.value && !showOfflinePlaceholder.value,
-);
-
-function handleReferralGateActive(active: boolean) {
-  referralGateActive.value = active;
-}
-
-/** Гейт не смог достучаться до сервера (сеть лежит) — показываем
- * оффлайн-заглушку; false — сервер ответил, заглушка не нужна. */
-const gateNetworkError = ref(false);
-function handleGateNetworkError(failed: boolean) {
-  gateNetworkError.value = failed;
-}
-
-onMounted(() => {
-  if (typeof window !== "undefined" && window.Telegram?.WebApp) {
-    window.Telegram.WebApp.ready();
-  }
-  // Проверяем статус блокировки клиента сразу при заходе в миниапку.
-  // Если активен — ниже показываем BlockedScreen поверх всего.
-  refreshBlock();
-  // Прогреваем аватар и профиль: initData photo_url сохраняется на сервере
-  // и становится доступен в отзывах без отдельного захода в «Профиль».
-  if (window.Telegram?.WebApp?.initData) {
-    userStore.fetchProfile().catch(() => undefined);
-  }
-});
+onBeforeUnmount(() => { generation++; controller?.abort(); window.removeEventListener("referral-authorization-required", onAuthorizationRequired); });
 </script>
 
 <template>
-  <div
-    class="app-shell"
-    :class="{ 'app-shell--admin': isAdminRoute }"
-    style="background: var(--app-page-background, #ffffff)"
-  >
-    <!-- Оффлайн-заглушка: сервер недоступен — вместо всего клиентского
-         контента макет с черепом и «Попробовать снова». -->
-    <OfflinePlaceholder v-if="showOfflinePlaceholder" />
-
-    <div v-else-if="showCustomerContent" class="app-shell__protected">
+  <div class="app-shell" :class="{ 'app-shell--admin': isAdminRoute }" style="background: var(--app-page-background, #ffffff)">
+    <div v-if="isAdminRoute || readyToEnter" class="app-shell__protected" :class="{ 'rz-entering': entering && !isAdminRoute, 'startup-prepared': !entered && !isAdminRoute }" :inert="!entered && !isAdminRoute" @animationend.self="entering = false">
       <div class="app-shell__content">
         <RouterView v-slot="{ Component, route: viewRoute }">
-          <Transition name="page-fade" mode="out-in">
-            <component :is="Component" :key="topLevelViewKey(viewRoute)" />
-          </Transition>
+          <Transition name="page-fade" mode="out-in"><component :is="Component" :key="topLevelViewKey(viewRoute)" /></Transition>
         </RouterView>
       </div>
       <VapeSmoke />
     </div>
-    <ReferralAuthorizationGate
-      v-if="showReferralGate"
-      :reveal-delay-ms="420"
-      @gate-active="handleReferralGateActive"
-      @network-error="handleGateNetworkError"
-    />
-    <BlockedScreen
-      v-if="showBlockedScreen"
-      :reason="currentBlock?.reason ?? null"
-      :block-until="currentBlock?.block_until ?? null"
-    />
+    <BlockedScreen v-if="!isAdminRoute && isBlocked && currentBlock?.block_until" :reason="currentBlock?.reason ?? null" :block-until="currentBlock?.block_until ?? null" />
+    <div v-else-if="!isAdminRoute && authError && !entered" class="startup-auth-error" role="alert">
+      <p>{{ authError }}</p><button type="button" @click="refresh()">Повторить</button>
+    </div>
+    <RezonanceLaunch v-else-if="!isAdminRoute && !entered" :screen="screen" :first-name="firstName" :block-reason="currentBlock?.reason" :busy="busy" :error-version="errorVersion" @continue="enter" @invite="invite" @check-referral="authorize" @check-username="refresh(true)" @retry="refresh()" />
   </div>
 </template>
 
 <style>
+.startup-prepared { visibility: hidden; position: fixed; inset: 0; pointer-events: none; }
+.startup-auth-error { position: fixed; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center; background: white; z-index: 10000; }
 :root {
   --app-screen-max-width: 393px;
   /* Нижний футер удалён, но переменную оставляем: отступы тостов,

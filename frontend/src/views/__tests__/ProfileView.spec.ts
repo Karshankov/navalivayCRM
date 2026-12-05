@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises, mount, RouterLinkStub } from "@vue/test-utils";
 import ProfileView from "@/views/ProfileView.vue";
-import { useCustomerOrders } from "@/composables/useCustomerOrders";
+import { useUserStore } from "@/stores/user";
+import ProfileOverview from "@/components/profile/ProfileOverview.vue";
 
 function createJsonResponse(data: unknown, ok = true, status = 200) {
   return {
@@ -15,311 +16,118 @@ function createJsonResponse(data: unknown, ok = true, status = 200) {
   };
 }
 
-describe("ProfileView loyalty section", () => {
+describe("ProfileView", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     sessionStorage.clear();
-
-    (window as any).Telegram = {
-      WebApp: {
-        initData: "signed_init_data",
-        initDataUnsafe: {
-          user: {
-            id: 11,
-            username: "profile_user",
-            first_name: "Profile",
-            last_name: "User",
-          },
-        },
-      },
-    };
+    vi.stubGlobal("Telegram", {
+      WebApp: { initDataUnsafe: { user: { id: 11 } } },
+    });
   });
 
-  it("renders loyalty showcase card and keeps the bonus popup hidden on profile", async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.startsWith("/api/customer/me")) {
-        return createJsonResponse({
-          id: "customer-1",
-          telegram_id: "11",
-          telegram_username: "profile_user",
-          first_name: "Profile",
-          last_name: "User",
-          total_orders: 2,
-          total_spent: 30,
-          member_since: "2026-03-01T10:00:00.000Z",
-        });
-      }
-      if (url.startsWith("/api/loyalty/me")) {
-        return createJsonResponse({
-          found: true,
-          customer_id: "customer-1",
-          telegram_username: "profile_user",
-          has_available_bonus: true,
-          categories: [
-            {
-              id: "loyalty-liquids",
-              key: "liquids",
-              title: "Liquids",
-              description: null,
-              threshold: 10,
-              discount_amount: 10,
-              balance: 12,
-              available_bonus_count: 1,
-              remaining_to_next: 8,
-              active: 1,
-            },
-          ],
-        });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    });
+  afterEach(() => vi.unstubAllGlobals());
 
+  it("shows customer and order data without the old bonus and review controls", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => createJsonResponse({
+      id: "customer-1",
+      telegram_id: "11",
+      first_name: "Profile",
+      last_name: "User",
+      total_orders: 2,
+    }));
     vi.stubGlobal("fetch", fetchMock);
 
     const wrapper = mount(ProfileView, {
-      global: {
-        stubs: {
-          LoyaltyBonusPopup: {
-            props: ["open"],
-            template: "<div v-if=\"open\" class=\"bonus-popup-stub\"></div>",
-          },
-        },
-      },
+      global: { stubs: { RouterLink: RouterLinkStub } },
     });
 
-    await flushPromises();
+    try {
+      await flushPromises();
 
-    expect(wrapper.findAll(".loyalty-card")).toHaveLength(1);
-    expect(wrapper.text()).toContain("Бонусная система");
-    expect(wrapper.find(".loyalty-tab--active").text()).toContain("Жидкости");
-    expect(wrapper.find(".loyalty-progress-value").text()).toContain("2 / 10");
-    // Кнопка «Оплата картой» удалена из профиля полностью: карта
-    // настраивается в корзине при оформлении заказа.
-    expect(wrapper.find(".card-pay-link").exists()).toBe(false);
-    expect(wrapper.find(".card-limit-card").exists()).toBe(false);
-    expect(wrapper.find(".bonus-popup-stub").exists()).toBe(false);
+      const orders = wrapper.findComponent(RouterLinkStub);
+      expect(orders.props("to")).toBe("/profile/orders");
+      expect(orders.text()).toContain("Мои заказы");
+      expect(orders.find("strong").text()).toBe("2");
+      expect(wrapper.find(".profile-name").text()).toBe("Profile User");
+      useUserStore().error = "Не удалось загрузить профиль";
+      await wrapper.vm.$nextTick();
+      expect(orders.find("strong").text()).toBe("2");
 
-    await wrapper.find(".loyalty-rules-link").trigger("click");
-
-    expect(wrapper.find(".rules-modal-overlay").exists()).toBe(true);
-    expect(wrapper.text()).toContain("Бонусная система скидок, как работает?");
-    expect(wrapper.text()).toContain("Отслеживать количество купленных позиций");
-    expect(wrapper.text()).toContain("Каждая купленная позиция без скидок и промокодов");
-    expect(wrapper.text()).toContain("появится окно с возможностью активировать скидку");
-
-    await wrapper.find(".rules-modal-close").trigger("click");
-
-    expect(wrapper.find(".rules-modal-overlay").exists()).toBe(false);
-
-    wrapper.unmount();
+      expect(wrapper.text()).toContain("Мои рефералы");
+      expect(wrapper.text()).toContain("Пригласить друга");
+      expect(wrapper.find(".cashback-card").exists()).toBe(true);
+      expect(wrapper.text()).not.toMatch(/Бонусная система|Напоминания об отзывах|Анонимные отзывы/);
+      expect(wrapper.find('button[role="switch"]').exists()).toBe(false);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/customer/me?telegram_id=11",
+        expect.any(Object),
+      );
+    } finally {
+      wrapper.unmount();
+    }
   });
 });
 
-describe("ProfileView review preferences", () => {
-  beforeEach(() => {
-    setActivePinia(createPinia());
-    sessionStorage.clear();
-    const { reviewPreferences } = useCustomerOrders();
-    reviewPreferences.value = {
-      reviews_opt_out: false,
-      reviews_prefer_anonymous: false,
-    };
+describe("ProfileView sheets", () => {
+  it("keeps invite actions unavailable until there is a personal link", async () => {
+    const wrapper = mount(ProfileOverview, {
+      props: { name: "Константин", photoUrl: null, totalOrders: 0 },
+      global: { stubs: { RouterLink: RouterLinkStub, teleport: true } },
+    });
 
-    (window as any).Telegram = {
-      WebApp: {
-        initData: "signed_init_data",
-        initDataUnsafe: {
-          user: {
-            id: 11,
-            username: "profile_user",
-            first_name: "Profile",
-            last_name: "User",
-          },
-        },
-      },
-    };
+    try {
+      expect(wrapper.find(".orders-stat strong").text()).toBe("0");
+      await wrapper.find(".invite-action").trigger("click");
+      expect(wrapper.get(".invite-copyrow").attributes()).toHaveProperty("disabled");
+      expect(wrapper.get(".invite-share").attributes()).toHaveProperty("disabled");
+      expect(wrapper.get(".invite-link").text()).toBe("Ссылка пока недоступна");
+    } finally {
+      wrapper.unmount();
+    }
   });
 
-  function buildFetchMock(patchHandler = vi.fn()) {
-    const preferences = {
-      reviews_opt_out: false,
-      reviews_prefer_anonymous: false,
-    };
-
-    return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url.startsWith("/api/customer/me")) {
-        return createJsonResponse({
-          id: "customer-1",
-          telegram_id: "11",
-          telegram_username: "profile_user",
-          first_name: "Profile",
-          last_name: "User",
-          total_orders: 2,
-          total_spent: 30,
-          member_since: "2026-03-01T10:00:00.000Z",
-        });
-      }
-      if (url.startsWith("/api/loyalty/me")) {
-        return createJsonResponse({ found: false, categories: [] });
-      }
-      if (url === "/api/reviews/prompt") {
-        return createJsonResponse({
-          show: true,
-          order_id: "ord1",
-          pending_review_count: 1,
-          preferences: { ...preferences },
-        });
-      }
-      if (url === "/api/wheel/state") {
-        return createJsonResponse({
-          balance: 0,
-          feed_consent: false,
-          can_spin: false,
-        });
-      }
-      if (url === "/api/profile/review-preferences" && init?.method === "PATCH") {
-        const body = JSON.parse(String(init.body));
-        patchHandler(body);
-        if (body.reviews_opt_out !== undefined) {
-          preferences.reviews_opt_out = Boolean(body.reviews_opt_out);
-        }
-        if (body.reviews_prefer_anonymous !== undefined) {
-          preferences.reviews_prefer_anonymous = Boolean(body.reviews_prefer_anonymous);
-        }
-        return createJsonResponse({
-          ok: true,
-          reviews_opt_out: preferences.reviews_opt_out,
-          reviews_prefer_anonymous: preferences.reviews_prefer_anonymous,
-        });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
+  it("keeps resizing the referral sheet until the initiating finger is released", async () => {
+    const wrapper = mount(ProfileOverview, {
+      attachTo: document.body,
+      props: { name: "Константин", photoUrl: null },
+      global: { stubs: { RouterLink: RouterLinkStub, teleport: true } },
     });
-  }
 
-  it("renders orders link and review preference toggles", async () => {
-    vi.stubGlobal("fetch", buildFetchMock());
+    try {
+      await wrapper.find(".referrals-stat").trigger("click");
+      const panel = wrapper.get(".sheet-panel");
+      const grip = wrapper.get(".sheet-grip");
+      vi.spyOn(panel.element, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, window.innerHeight * 0.36, 393, window.innerHeight * 0.64),
+      );
 
-    const wrapper = mount(ProfileView, {
-      global: {
-        stubs: {
-          LoyaltyBonusPopup: true,
-        },
-      },
-    });
-    await flushPromises();
-
-    expect(wrapper.text()).toContain("Мои заказы");
-    expect(wrapper.text()).toContain("Напоминания об отзывах");
-    expect(wrapper.text()).toContain("Анонимные отзывы");
-    expect(wrapper.text()).not.toContain("Лента рулетки");
-
-    const switches = wrapper.findAll("button.wheel-feed-toggle");
-    expect(switches).toHaveLength(2);
-    expect(switches[0].attributes("aria-checked")).toBe("true");
-    expect(switches[1].attributes("aria-checked")).toBe("false");
-
-    wrapper.unmount();
-  });
-
-  it("toggles review prompt opt-out via preferences API", async () => {
-    const patchHandler = vi.fn();
-    vi.stubGlobal("fetch", buildFetchMock(patchHandler));
-
-    const wrapper = mount(ProfileView, {
-      global: {
-        stubs: {
-          LoyaltyBonusPopup: true,
-        },
-      },
-    });
-    await flushPromises();
-
-    const switches = wrapper.findAll("button.wheel-feed-toggle");
-    await switches[0].trigger("click");
-    await flushPromises();
-
-    expect(patchHandler).toHaveBeenCalledWith({ reviews_opt_out: true });
-    expect(switches[0].attributes("aria-checked")).toBe("false");
-
-    wrapper.unmount();
-  });
-
-  it("shows anonymous preference from prompt on first load", async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url.startsWith("/api/customer/me")) {
-        return createJsonResponse({
-          id: "customer-1",
-          telegram_id: "11",
-          telegram_username: "profile_user",
-          first_name: "Profile",
-          last_name: "User",
-          total_orders: 2,
-          total_spent: 30,
-          member_since: "2026-03-01T10:00:00.000Z",
-        });
+      const startY = window.innerHeight * 0.37;
+      const start = { identifier: 1, clientY: startY };
+      const moved = { identifier: 1, clientY: startY - 55 };
+      const second = { identifier: 2, clientY: startY + 150 };
+      function dispatchTouch(type: string, touches: object[], changedTouches: object[]) {
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.assign(event, { touches, changedTouches });
+        grip.element.dispatchEvent(event);
       }
-      if (url.startsWith("/api/loyalty/me")) {
-        return createJsonResponse({ found: false, categories: [] });
-      }
-      if (url === "/api/reviews/prompt") {
-        return createJsonResponse({
-          show: false,
-          reason: "nothing_to_review",
-          preferences: {
-            reviews_opt_out: false,
-            reviews_prefer_anonymous: true,
-          },
-        });
-      }
-      if (url === "/api/wheel/state") {
-        return createJsonResponse({
-          balance: 0,
-          feed_consent: false,
-          can_spin: false,
-        });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    });
-    vi.stubGlobal("fetch", fetchMock);
 
-    const wrapper = mount(ProfileView, {
-      global: {
-        stubs: {
-          LoyaltyBonusPopup: true,
-        },
-      },
-    });
-    await flushPromises();
+      dispatchTouch("touchstart", [start], [start]);
+      dispatchTouch("touchmove", [moved], [moved]);
+      await wrapper.vm.$nextTick();
+      expect(panel.classes()).toContain("sheet-panel--dragging");
 
-    const switches = wrapper.findAll("button.wheel-feed-toggle");
-    expect(switches[1].attributes("aria-checked")).toBe("true");
+      dispatchTouch("touchstart", [moved, second], [second]);
+      dispatchTouch("touchend", [moved], [second]);
+      await wrapper.vm.$nextTick();
+      expect(panel.classes()).toContain("sheet-panel--dragging");
 
-    wrapper.unmount();
-  });
-
-  it("toggles anonymous review preference", async () => {
-    const patchHandler = vi.fn();
-    vi.stubGlobal("fetch", buildFetchMock(patchHandler));
-
-    const wrapper = mount(ProfileView, {
-      global: {
-        stubs: {
-          LoyaltyBonusPopup: true,
-        },
-      },
-    });
-    await flushPromises();
-
-    const switches = wrapper.findAll("button.wheel-feed-toggle");
-    await switches[1].trigger("click");
-    await flushPromises();
-
-    expect(patchHandler).toHaveBeenCalledWith({ reviews_prefer_anonymous: true });
-    expect(switches[1].attributes("aria-checked")).toBe("true");
-
-    wrapper.unmount();
+      dispatchTouch("touchend", [], [moved]);
+      await wrapper.vm.$nextTick();
+      expect(panel.classes()).not.toContain("sheet-panel--dragging");
+      expect(grip.attributes("aria-expanded")).toBe("true");
+    } finally {
+      wrapper.unmount();
+    }
   });
 });

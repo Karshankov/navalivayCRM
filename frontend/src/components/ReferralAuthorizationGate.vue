@@ -207,7 +207,12 @@ const modalTitle = computed(() => {
 
 /** Окно открыто только когда проверка реально «зависла» в состоянии,
  *  требующем внимания клиента, либо когда гейт требует авторизацию. */
-const modalOpen = computed(() => phase.value !== "hidden" && modalRevealed.value);
+const modalOpen = computed(() => {
+  if (phase.value === "checking" && isDevTelegramMockActive() && !getTelegramInitData()) {
+    return false;
+  }
+  return phase.value !== "hidden" && modalRevealed.value;
+});
 
 function clearRevealTimer() {
   if (revealTimer !== null) {

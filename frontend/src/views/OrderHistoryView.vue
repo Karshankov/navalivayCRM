@@ -1,455 +1,641 @@
 <template>
   <div class="order-history-page">
-    <header class="order-history-header">
-      <button type="button" class="order-history-back" aria-label="Назад в профиль" @click="goBack">
-        <svg width="7" height="12" viewBox="0 0 7 12" fill="none" aria-hidden="true">
-          <path
-            d="M6 1L1 6L6 11"
-            stroke="#191919"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
-      </button>
-      <h1 class="order-history-title">Мои заказы</h1>
-    </header>
-
-    <div class="order-history-container">
-      <div v-if="loading && !items.length" class="order-history-state">
-        <div class="order-history-loader" aria-hidden="true" />
-        <p>Загружаем историю…</p>
+    <main class="order-history-container" aria-label="История заказов">
+      <div class="archive-note">
+        <span class="archive-icon" aria-hidden="true">
+          <svg fill="none" viewBox="0 0 24 24">
+            <rect height="5" rx="1.7" stroke="currentColor" stroke-width="1.65" width="18" x="3" y="4" />
+            <path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4" stroke="currentColor" stroke-linecap="round" stroke-width="1.65" />
+          </svg>
+        </span>
+        <div>
+          <b>История заказов</b>
+          <span>Сохраняются только последние 10 заказов</span>
+        </div>
       </div>
 
-      <div v-else-if="errorMessage && !items.length" class="order-history-state">
-        <p>{{ errorMessage }}</p>
-        <p v-if="devAuthHint" class="order-history-dev-hint">{{ devAuthHint }}</p>
-        <button
-          v-if="devAuthHint"
-          type="button"
-          class="order-history-retry"
-          @click="applyDevAuthMock"
-        >
-          Включить dev-мок
-        </button>
-        <button type="button" class="order-history-retry" @click="reload">Повторить</button>
+      <p v-if="loading" class="order-state" role="status">Загружаем историю…</p>
+      <div v-else-if="errorMessage" class="order-state">
+        <p role="alert">{{ errorMessage }}</p>
+        <button type="button" class="order-retry" @click="loadHistory">Повторить</button>
       </div>
+      <p v-else-if="!orders.length" class="order-state">Здесь появятся завершённые заказы.</p>
 
-      <div v-else-if="!items.length" class="order-history-state">
-        <p>Здесь появятся завершённые заказы.</p>
-        <button type="button" class="order-history-retry" @click="router.push('/')">
-          На главную
-        </button>
-      </div>
+      <details v-for="order in orders" :key="order.id" class="order" @toggle="onToggle($event, order)">
+        <summary @click="toggleOrder($event)">
+          <span class="top">
+            <span class="id">{{ formatOrderHistoryTitle(order.order_number) }}</span>
+            <span class="state" :class="{ cancelled: order.status === 'cancelled' }">
+              {{ formatOrderStatus(order.status, order.delivery_type) }}
+            </span>
+            <svg aria-hidden="true" class="arrow" fill="none" viewBox="0 0 16 16">
+              <path d="m4 6 4 4 4-4" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" />
+            </svg>
+          </span>
+          <span class="bottom">
+            <span class="order-date">
+              <span class="meta-label">Дата оформления</span>
+              <time :datetime="order.created.iso">{{ order.created.label }}</time>
+            </span>
+            <span class="order-total">
+              <span class="meta-label">Итоговая сумма</span>
+              <span class="price">{{ priceFormat.format(order.final_amount) }} <small>BYN</small></span>
+            </span>
+          </span>
+        </summary>
 
-      <ul v-else class="order-history-list">
-        <li v-for="order in items" :key="order.id">
-          <button type="button" class="order-history-card" @click="openOrder(order.id)">
-            <div class="order-history-card__head">
-              <strong class="order-history-card__title">
-                {{ formatOrderHistoryTitle(order.order_number) }}
-              </strong>
-              <span class="order-history-card__amount">{{ formatPrice(order.final_amount) }} BYN</span>
-            </div>
-
-            <div class="order-history-card__foot">
-              <div
-                v-if="order.category_icons.length"
-                class="order-history-card__thumbs"
-                aria-hidden="true"
-              >
-                <div
-                  v-for="(icon, index) in order.category_icons"
-                  :key="`${order.id}-${icon.group_id || icon.category_id || index}`"
-                  class="order-history-card__thumb"
-                  :style="{ zIndex: order.category_icons.length - index }"
-                >
-                  <img
-                    v-if="icon.image"
-                    :src="icon.image"
-                    :alt="icon.group_name || icon.category_name || ''"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                  <span v-else class="order-history-card__thumb-placeholder" />
-                </div>
-                <span
-                  v-if="order.category_icons_overflow > 0"
-                  class="order-history-card__thumb-more"
-                >
-                  +{{ order.category_icons_overflow }}
-                </span>
+        <div v-if="order.detail?.status === 'ready'" class="content">
+          <section aria-label="Состав заказа" class="items">
+            <h2 class="section-title">Состав заказа</h2>
+            <div v-for="item in order.detail.items" :key="item.id" class="item">
+              <img v-if="item.image" :src="item.image" alt="" class="thumb" loading="lazy" decoding="async" />
+              <span v-else class="thumb" aria-hidden="true" />
+              <div class="item-name">
+                <b>{{ item.title }}</b>
+                <span v-if="item.variant_name">{{ item.variant_name }}</span>
               </div>
-
-              <div class="order-history-card__meta-wrap">
-                <p
-                  class="order-history-card__meta"
-                  :class="{
-                    'order-history-card__meta--fulfilled':
-                      order.status === 'delivered' || order.status === 'completed',
-                  }"
-                >
-                  {{ formatOrderHistoryMeta(order) }}
-                </p>
-                <p v-if="order.review_hint" class="order-history-card__hint">
-                  {{ order.review_hint }}
-                </p>
+              <div class="item-price">
+                <span class="price">{{ priceFormat.format(item.total_price) }} <small>BYN</small></span>
+                <span class="qty">{{ item.quantity }} шт.</span>
               </div>
             </div>
-          </button>
-        </li>
-      </ul>
+          </section>
 
-      <button
-        v-if="nextCursor"
-        type="button"
-        class="order-history-more"
-        :disabled="loadingMore"
-        @click="loadMore"
-      >
-        {{ loadingMore ? "Загружаем…" : "Показать ещё" }}
-      </button>
-    </div>
+          <section v-if="order.detail.events.length" aria-label="История заказа" class="history">
+            <h2 class="section-title">История заказа</h2>
+            <div v-for="event in order.detail.events" :key="event.key" class="event">
+              <span>{{ event.label }}</span>
+              <time :datetime="event.iso">{{ event.time }}</time>
+            </div>
+          </section>
+
+          <section
+            v-if="order.detail.showExtra"
+            aria-label="Дополнительная информация"
+            class="order-extra"
+          >
+            <h2 class="section-title">Дополнительная информация</h2>
+            <div class="event">
+              <span>Использовано кэшбэка</span><span class="extra-amount">—</span>
+            </div>
+            <div class="event">
+              <span>Начислено кэшбэка</span><span class="extra-amount">—</span>
+            </div>
+            <div v-if="order.detail.deliveryMethod" class="event">
+              <span>Способ получения</span><span class="extra-amount">{{ order.detail.deliveryMethod }}</span>
+            </div>
+          </section>
+        </div>
+        <div v-else class="content order-state">
+          <template v-if="order.detail?.status === 'error'">
+            <p role="alert">{{ order.detail.message }}</p>
+            <button type="button" class="order-retry" @click="loadDetail(order)">Повторить</button>
+          </template>
+          <p v-else role="status">Загружаем заказ…</p>
+        </div>
+      </details>
+    </main>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { onMounted, onUnmounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import {
-  formatOrderHistoryMeta,
+  buildFulfillmentTimelineLines,
   formatOrderHistoryTitle,
+  formatOrderStatus,
+  ORDER_TIME_ZONE,
+  parseOrderDateTime,
   useCustomerOrders,
+  type OrderDetailItem,
   type OrderHistoryItem,
 } from "@/composables/useCustomerOrders";
 
-const router = useRouter();
-const { fetchOrderHistory } = useCustomerOrders();
-
-const items = ref<OrderHistoryItem[]>([]);
-const nextCursor = ref<string | null>(null);
-const loading = ref(false);
-const loadingMore = ref(false);
-const errorMessage = ref<string | null>(null);
-
-const devAuthHint = computed(() => {
-  if (!import.meta.env.DEV) return null;
-  const message = errorMessage.value || "";
-  if (!message.includes("Telegram")) return null;
-  return "В браузере без Mini App откройте с ?telegram_id=… — см. docs/dev-telegram-mock.md";
+const HISTORY_LIMIT = 10;
+const historyStatuses = new Set(["completed", "delivered", "cancelled"]);
+const priceFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
+const dateFormat = new Intl.DateTimeFormat("ru-RU", {
+  timeZone: ORDER_TIME_ZONE,
+  day: "numeric",
+  month: "long",
 });
+const timeFormat = new Intl.DateTimeFormat("ru-RU", {
+  timeZone: ORDER_TIME_ZONE,
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const deliveryMethods: ReadonlyMap<string, string> = new Map([
+  ["pickup", "Самовывоз"],
+  ["delivery", "Доставка"],
+]);
 
-function applyDevAuthMock() {
-  const url = new URL(window.location.origin);
-  url.searchParams.set("telegram_id", "900000001");
-  url.searchParams.set("username", "review_demo");
-  url.searchParams.set("first_name", "Review Demo");
-  window.location.href = url.toString();
-}
+type HistoricalOrder = OrderHistoryItem & {
+  created: { iso?: string; label: string };
+  detail?: OrderDetails;
+};
+type OrderDetails =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | {
+      status: "ready";
+      items: OrderDetailItem[];
+      events: { key: string; label: string; iso: string; time: string }[];
+      showExtra: boolean;
+      deliveryMethod?: string;
+    };
 
-async function reload() {
+const router = useRouter();
+const { fetchOrderHistory, fetchOrderDetail } = useCustomerOrders();
+const orders = ref<HistoricalOrder[]>([]);
+const loading = ref(true);
+const errorMessage = ref("");
+const backButton = window.Telegram?.WebApp?.initData
+  ? window.Telegram.WebApp.BackButton
+  : undefined;
+
+async function loadHistory() {
   loading.value = true;
-  errorMessage.value = null;
-
+  errorMessage.value = "";
   try {
-    const data = await fetchOrderHistory({ limit: 20 });
-    items.value = data.items;
-    nextCursor.value = data.next_cursor;
+    const { items } = await fetchOrderHistory({ limit: HISTORY_LIMIT });
+    orders.value = items
+      .filter((order) => historyStatuses.has(order.status))
+      .slice(0, HISTORY_LIMIT)
+      .map((order) => {
+        const date = parseOrderDateTime(order.created_at);
+        const created = Number.isNaN(date.getTime())
+          ? { label: "—" }
+          : { iso: date.toISOString(), label: dateFormat.format(date) };
+        return { ...order, created };
+      });
   } catch (error: unknown) {
-    errorMessage.value =
-      error instanceof Error ? error.message : "Не удалось загрузить историю";
-    items.value = [];
-    nextCursor.value = null;
+    errorMessage.value = error instanceof Error ? error.message : "Не удалось загрузить историю";
   } finally {
     loading.value = false;
   }
 }
 
-async function loadMore() {
-  if (!nextCursor.value || loadingMore.value) return;
-  loadingMore.value = true;
+const orderAnimations = new WeakMap<HTMLDetailsElement, Animation>();
 
-  try {
-    const data = await fetchOrderHistory({
-      cursor: nextCursor.value,
-      limit: 20,
-    });
-    items.value = [...items.value, ...data.items];
-    nextCursor.value = data.next_cursor;
-  } catch (error: unknown) {
-    errorMessage.value =
-      error instanceof Error ? error.message : "Не удалось загрузить ещё заказы";
-  } finally {
-    loadingMore.value = false;
+function toggleOrder(event: MouseEvent) {
+  const summary = event.currentTarget as HTMLElement;
+  const details = summary.parentElement as HTMLDetailsElement;
+  event.preventDefault();
+  const running = orderAnimations.get(details);
+  const startHeight = details.offsetHeight;
+  const opening = !details.open || details.dataset.closing === "true";
+  running?.cancel();
+  orderAnimations.delete(details);
+  details.dataset.closing = opening ? "false" : "true";
+  details.open = true;
+  const endHeight = opening ? details.scrollHeight : summary.offsetHeight;
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || !details.animate) {
+    details.open = opening;
+    delete details.dataset.closing;
+    return;
+  }
+  const animation = details.animate(
+    [{ height: `${startHeight}px` }, { height: `${endHeight}px` }],
+    { duration: 280, easing: "cubic-bezier(.22, 1, .36, 1)" },
+  );
+  orderAnimations.set(details, animation);
+  animation.onfinish = () => {
+    details.open = opening;
+    delete details.dataset.closing;
+    orderAnimations.delete(details);
+  };
+}
+
+function onToggle(event: Event, order: HistoricalOrder) {
+  if ((event.currentTarget as HTMLDetailsElement).open && !order.detail) {
+    void loadDetail(order);
   }
 }
 
-function openOrder(orderId: string) {
-  router.push({ name: "order-detail", params: { orderId } });
+async function loadDetail(order: HistoricalOrder) {
+  if (order.detail?.status === "loading" || order.detail?.status === "ready") return;
+  order.detail = { status: "loading" };
+  try {
+    const data = await fetchOrderDetail(order.id);
+    if (!historyStatuses.has(data.status)) {
+      orders.value = orders.value.filter((entry) => entry.id !== order.id);
+      return;
+    }
+
+    order.status = data.status;
+    order.delivery_type = data.delivery_type;
+    order.final_amount = data.final_amount;
+    const events = buildFulfillmentTimelineLines(
+      data.fulfillment_milestones,
+      data.status,
+      data.delivery_type,
+    ).flatMap(({ key, label, at }) => {
+      const date = parseOrderDateTime(at);
+      if (Number.isNaN(date.getTime())) return [];
+      return [{ key, label, iso: date.toISOString(), time: timeFormat.format(date) }];
+    });
+
+    order.detail = {
+      status: "ready",
+      items: data.items,
+      events,
+      showExtra: data.status !== "cancelled",
+      deliveryMethod: deliveryMethods.get(data.delivery_type),
+    };
+  } catch (error: unknown) {
+    order.detail = {
+      status: "error",
+      message: error instanceof Error ? error.message : "Не удалось загрузить заказ",
+    };
+  }
 }
 
 function goBack() {
-  router.push({ name: "profile" });
-}
-
-function formatPrice(value: number) {
-  return value.toLocaleString("ru-RU", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  });
+  if (window.history.state?.back === "/profile") {
+    router.back();
+  } else {
+    void router.replace({ name: "profile" });
+  }
 }
 
 onMounted(() => {
-  void reload();
+  backButton?.onClick(goBack);
+  backButton?.show();
+  void loadHistory();
+});
+
+onUnmounted(() => {
+  backButton?.offClick(goBack);
+  backButton?.hide();
 });
 </script>
 
 <style scoped>
+@font-face {
+  font-family: "Montserrat Orders";
+  src: url("@/assets/profile/montserrat-profile.woff") format("woff");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:global(body:has(.order-history-page) .vape-smoke-container) {
+  display: none;
+}
+
 .order-history-page {
+  --bg: #f4f5fa;
+  --text: #25272c;
+  --line: #edf0f4;
+  --gutter: 15px;
   min-height: 100vh;
-  background: var(--customer-bg, #f5f7fa);
-}
-
-.order-history-header {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding:
-    calc(12px + env(safe-area-inset-top, 0px))
-    16px
-    12px;
-  background: rgba(245, 247, 250, 0.96);
-  backdrop-filter: blur(12px);
-}
-
-.order-history-back {
-  width: 40px;
-  height: 40px;
-  border: none;
-  border-radius: 50%;
-  background: var(--customer-surface, #ffffff);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
-}
-
-.order-history-title {
-  margin: 0;
-  font-family: "Montserrat", sans-serif;
-  font-weight: 700;
-  font-size: 20px;
-  line-height: 24px;
-  color: var(--customer-ink, #191919);
+  min-height: 100svh;
+  background: var(--bg);
+  color: var(--text);
+  color-scheme: light;
+  font-family: "Montserrat Orders", Montserrat, Arial, sans-serif;
+  line-height: normal;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+  -webkit-text-size-adjust: 100%;
 }
 
 .order-history-container {
-  width: min(393px, 100%);
-  margin: 0 auto;
-  padding: 8px 16px 24px;
-  box-sizing: border-box;
+  --safe-top: calc(max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px));
+  --safe-right: calc(max(env(safe-area-inset-right, 0px), var(--tg-safe-area-inset-right, 0px)) + var(--tg-content-safe-area-inset-right, 0px));
+  --safe-bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px)) + var(--tg-content-safe-area-inset-bottom, 0px));
+  --safe-left: calc(max(env(safe-area-inset-left, 0px), var(--tg-safe-area-inset-left, 0px)) + var(--tg-content-safe-area-inset-left, 0px));
+  max-width: 430px;
+  margin: auto;
+  padding: calc(15px + var(--safe-top)) calc(var(--gutter) + var(--safe-right))
+    calc(24px + var(--safe-bottom)) calc(var(--gutter) + var(--safe-left));
 }
 
-.order-history-state {
+.archive-note {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: #fff;
+  border-radius: 13px;
+  padding: 8px 10px;
+  margin-bottom: 9px;
+}
+
+.archive-icon {
+  width: 29px;
+  height: 29px;
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+  border-radius: 9px;
+  color: #2687dd;
+  flex: none;
+}
+
+.archive-icon svg {
+  width: 19px;
+  height: 19px;
+}
+
+.archive-note div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.archive-note b {
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.archive-note div span {
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: #808794;
+}
+
+.order {
+  background: #fff;
+  border-radius: 21px;
+  margin-bottom: 9px;
+  overflow: hidden;
+}
+
+.order summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 13px var(--gutter) 12px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.order summary::-webkit-details-marker {
+  display: none;
+}
+
+.order summary:focus-visible,
+.order-retry:focus-visible {
+  outline: 2px solid #9399a4;
+  outline-offset: -3px;
+  border-radius: 21px;
+}
+
+.top,
+.bottom,
+.item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+}
+
+.top {
+  justify-content: flex-start;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.id {
+  font-size: 13px;
+  font-weight: 750;
+  letter-spacing: -.2px;
+  line-height: 1.25;
+}
+
+.state {
+  font-size: 9px;
+  font-weight: 650;
+  color: #fff;
+  line-height: 1.2;
+  background: linear-gradient(135deg, #24bd70 0%, #07974e 55%, #08763b 100%);
+  padding: 4px 7px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.state.cancelled {
+  background: linear-gradient(135deg, #ff4545, #d71919 55%, #9b0000);
+}
+
+.arrow {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: #9399a4;
+  transition: transform .25s ease;
+  display: block;
+  margin-left: auto;
+}
+
+.order[open] .arrow {
+  transform: rotate(180deg);
+}
+
+.bottom {
+  align-items: flex-end;
+}
+
+.order-date,
+.order-total {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  padding: 48px 16px;
-  text-align: center;
-  font-family: -apple-system, "SF Pro Display", sans-serif;
-  font-size: 14px;
-  line-height: 18px;
-  color: var(--customer-muted, #5c6470);
+  gap: 3px;
+  min-width: 0;
 }
 
-.order-history-loader {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  border: 2px solid #e6e9ed;
-  border-top-color: #f50302;
-  animation: order-history-spin 0.8s linear infinite;
+.order-total {
+  text-align: right;
+  align-items: flex-end;
+  flex: none;
 }
 
-@keyframes order-history-spin {
+.meta-label {
+  font-size: 10px;
+  line-height: 1.3;
+  font-weight: 500;
+  color: #9399a4;
+  white-space: nowrap;
+}
+
+.order-date time {
+  font-size: 12px;
+  line-height: 1.3;
+  font-weight: 600;
+}
+
+.price {
+  font-size: 16px;
+  font-weight: 750;
+  letter-spacing: -.35px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.price small {
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+.order-total .price {
+  line-height: 1.1;
+}
+
+.content {
+  margin: 0 var(--gutter);
+  padding: 0 0 13px;
+  border-top: 1px solid var(--line);
+}
+
+.order[open] .content {
+  animation: reveal .24s ease both;
+}
+
+@keyframes reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
   to {
-    transform: rotate(360deg);
+    opacity: 1;
+    transform: none;
   }
 }
 
-.order-history-retry,
-.order-history-more {
-  border: none;
-  border-radius: var(--customer-radius-action, 18px);
-  min-height: 44px;
-  padding: 0 18px;
-  background: var(--customer-surface, #ffffff);
-  color: var(--customer-ink, #191919);
-  font-family: "Montserrat", sans-serif;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05);
-}
-
-.order-history-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.order-history-card {
-  width: 100%;
-  border: none;
-  border-radius: var(--customer-radius-card-small, 20px);
-  background: var(--customer-surface, #ffffff);
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 10px;
-  text-align: left;
-  cursor: pointer;
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);
-}
-
-.order-history-card__head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.order-history-card__title {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-family: "Montserrat", sans-serif;
-  font-size: 15px;
-  line-height: 19px;
-  font-weight: 700;
-  color: var(--customer-ink, #191919);
-}
-
-.order-history-card__amount {
-  flex-shrink: 0;
-  font-family: "Montserrat", sans-serif;
-  font-size: 15px;
-  line-height: 19px;
-  font-weight: 700;
-  color: var(--customer-ink, #191919);
-  white-space: nowrap;
-}
-
-.order-history-card__foot {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 0;
-}
-
-.order-history-card__thumbs {
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
-}
-
-.order-history-card__thumb {
-  flex: 0 0 30px;
-  width: 30px;
-  height: 30px;
-  min-width: 30px;
-  max-width: 30px;
-  border-radius: 10px;
-  border: 2px solid #ffffff;
-  margin-left: -12px;
-  overflow: hidden;
-  background: var(--customer-bg, #f5f7fa);
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
-}
-
-.order-history-card__thumb-placeholder {
-  display: block;
-  flex: 0 0 30px;
-  width: 30px;
-  height: 30px;
-  min-width: 30px;
-  max-width: 30px;
-  border-radius: 10px;
-  border: 2px solid #ffffff;
-  margin-left: -12px;
-  background: var(--customer-bg, #f5f7fa);
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
-}
-
-.order-history-card__thumb:first-child,
-.order-history-card__thumb-placeholder:first-child {
-  margin-left: 0;
-}
-
-.order-history-card__thumb img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  max-width: 100%;
-  object-fit: cover;
-}
-
-.order-history-card__thumb-more {
-  margin-left: 6px;
-  font-family: -apple-system, "SF Pro Display", sans-serif;
-  font-size: 12px;
-  line-height: 14px;
-  color: #8a93a0;
-  white-space: nowrap;
-}
-
-.order-history-card__meta-wrap {
-  margin: 0 0 0 auto;
-  text-align: right;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-}
-
-.order-history-card__meta {
-  margin: 0;
-  font-family: -apple-system, "SF Pro Display", sans-serif;
+.section-title {
   font-size: 13px;
-  line-height: 16px;
-  color: #8a93a0;
+  font-weight: 750;
+  letter-spacing: -.2px;
+  color: var(--text);
+  line-height: 1.25;
+  margin: 0 0 6px;
 }
 
-.order-history-card__meta--fulfilled {
-  color: #1d7a4b;
+.item {
+  justify-content: flex-start;
+  min-height: 38px;
 }
 
-.order-history-card__hint {
-  margin: 0;
-  font-family: -apple-system, "SF Pro Display", sans-serif;
+.thumb {
+  width: 38px;
+  height: 38px;
+  object-fit: contain;
+  border-radius: 9px;
+  flex: none;
+  display: block;
+  background: #fff;
+}
+
+.item-name {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+
+.item-name b {
   font-size: 12px;
-  line-height: 14px;
-  color: #8a93a0;
+  font-weight: 700;
 }
 
-.order-history-more {
-  width: 100%;
-  margin-top: 12px;
+.item-name span {
+  font-size: 10px;
+  color: #808794;
+  font-weight: 500;
 }
 
-@media (max-width: 360px) {
-  .order-history-container {
-    padding-inline: 12px;
+.item-price {
+  text-align: right;
+  display: grid;
+  gap: 3px;
+}
+
+.item-price .price {
+  font-size: 13px;
+}
+
+.item-price .price small {
+  font-size: 9px;
+}
+
+.qty {
+  font-size: 9px;
+  font-weight: 550;
+  color: #9399a4;
+}
+
+.items {
+  padding-top: 10px;
+}
+
+.history,
+.order-extra {
+  padding-top: 11px;
+}
+
+.event {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  min-height: 23px;
+  font-size: 11px;
+  font-weight: 550;
+  color: #737b88;
+}
+
+.event time {
+  font-size: 10px;
+  color: #858c97;
+  font-weight: 500;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.extra-amount {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.order-state {
+  padding: 13px 0;
+  text-align: center;
+  font-size: 12px;
+  color: #737b88;
+}
+
+.order-retry {
+  margin-top: 6px;
+  min-height: 44px;
+  padding: 0 13px;
+  cursor: pointer;
+  color: var(--text);
+  font-weight: 650;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .order[open] .content {
+    animation: none;
+  }
+
+  .order::details-content {
+    transition: none;
+  }
+
+  .arrow {
+    transition: none;
+  }
+}
+
+@media (max-width: 355px) {
+  .order-history-page {
+    --gutter: 12px;
   }
 }
 </style>

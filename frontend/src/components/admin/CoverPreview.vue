@@ -4,15 +4,13 @@
        двигать, карточка — чтобы видеть результат у клиента. Обе берут
        один кадр из одного состояния, поэтому расходятся не могут. -->
   <div class="cover-preview">
-    <!-- Окно: то же соотношение сторон, что у области фото в карточке.
-         Всё, что внутри синей рамки, попадёт в карточку; за рамкой —
-         запас, который обрежется. -->
+    <!-- Крупное окно для настройки положения обложки. -->
     <div class="cover-editor" data-test="cover-editor">
       <div class="cover-editor__head">
         <span class="cover-editor__title">Кадр крупным планом</span>
         <span class="cover-editor__note">
           <template v-if="!touched">Тяните фото мышью.</template>
-          В синей рамке — то, что увидит клиент
+          Настройте положение фото в синей рамке. Обрезка по краю видна на карточке.
         </span>
       </div>
 
@@ -20,8 +18,10 @@
         <div class="cover-editor__stage">
           <div
             class="cover-editor__viewport"
+            :data-liquid="liquid || undefined"
             :class="{ 'cover-editor__viewport--dragging': dragging }"
             data-test="cover-viewport"
+            :style="liquidArtRatio ? { height: 'auto', aspectRatio: liquidArtRatio } : undefined"
             @pointerdown="startDrag"
             @pointermove="onDrag"
             @pointerup="endDrag"
@@ -31,12 +31,14 @@
             <!-- Слой фото: увеличен, сдвинут и обрезан рамкой окна. -->
             <div class="cover-editor__canvas">
               <ImageFade
+                show-edge-fade
+                :key="src ?? undefined"
                 :src="src"
                 :alt="alt"
                 :zoom="zoom / 100"
                 :shift-x="shiftX"
                 :shift-y="shiftY"
-                manual
+                :manual="manual"
               />
             </div>
             <!-- Направляющие по ширине: края видимой части и середина.
@@ -113,14 +115,43 @@
          название переносилось бы раньше, чем у покупателя, карточка
          вышла бы выше — и кадр разошёлся бы. На маленьких экранах
          превью масштабируется целиком, сохраняя внутренние размеры. -->
-    <div class="cover-preview__result">
+    <div class="cover-preview__result" :class="{ 'cover-preview__result--liquid': liquid }">
       <span class="cover-preview__result-title">Так увидит клиент</span>
 
       <!-- Три карточки подряд: сосед выше, ваша, сосед ниже. Настоящий
            состав карточки — от него зависит высота, а по высоте растянута
            область фото. Порядок и зазор те же, что в ленте, поэтому видно,
            как ваша обложка встаёт в ряд, а не отдельно от него. -->
-      <div class="cover-preview__stage cover-preview__stage--feed">
+      <div v-if="liquid" class="cover-preview__stage cover-preview__stage--feed cover-preview__stage--liquid">
+        <div
+          v-for="(entry, index) in liquidCards"
+          v-show="entry"
+          :key="index"
+          :ref="index === 1 ? setLiquidPreview : undefined"
+          :data-test="['neighbour-previous', 'preview-own', 'neighbour-next'][index]"
+          :class="{ 'cover-preview__frame--own': index === 1 }"
+          inert
+        >
+          <LiquidLineCard
+            v-if="entry"
+            :key="entry.id"
+            :group-id="entry.id"
+            :title="entry.name"
+            :products="liquidProducts[entry.id] ?? []"
+            :expanded="false"
+            :cover-image="entry.coverImage"
+            :cover-zoom="entry.coverZoom"
+            :cover-shift="entry.coverShift"
+            :cover-offset-y="entry.coverOffsetY"
+            :cover-manual="entry.coverManual"
+            :meta-label="entry.metaLabel"
+            :meta-value="entry.metaValue"
+            :subgroups="entry.children"
+            cover-preview
+          />
+        </div>
+      </div>
+      <div v-else class="cover-preview__stage cover-preview__stage--feed">
         <!-- Сосед выше -->
         <div class="cover-preview__row">
           <div v-if="previous"
@@ -218,12 +249,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from "vue";
+import LiquidLineCard from "@/components/product/liquid/LiquidLineCard.vue";
+import type { Product } from "@/stores/catalog";
 import ImageFade from "@/components/product/ImageFade.vue";
 
 const props = withDefaults(
   defineProps<{
     src: string | null;
+    liquid?: boolean;
+    groupId?: string;
+    categorySlug?: string;
+    children?: { id: string; name: string }[];
     title?: string;
     meta?: string;
     alt?: string;
@@ -258,12 +295,82 @@ const props = withDefaults(
 export interface CoverNeighbour {
   id: string;
   name: string;
+  metaLabel?: string | null;
+  metaValue?: string | null;
+  children?: { id: string; name: string }[];
   coverImage: string | null;
   coverZoom: number | null;
   coverShift: number | null;
   coverOffsetY: number | null;
   coverManual: boolean | null;
 }
+
+const liquidCards = computed(() => [
+  props.previous,
+  {
+    id: props.groupId ?? "",
+    name: props.title,
+    metaLabel: null,
+    metaValue: props.meta,
+    children: props.children,
+    coverImage: props.src,
+    coverZoom: props.zoom,
+    coverShift: props.shiftX,
+    coverOffsetY: props.shiftY,
+    coverManual: props.manual,
+  },
+  props.next,
+]);
+
+const liquidProducts = ref<Record<string, Product[]>>({});
+const liquidCategory = computed(() => props.liquid ? props.categorySlug : undefined);
+
+watch(liquidCategory, async (slug, _, onCleanup) => {
+  liquidProducts.value = {};
+  if (!slug) return;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+
+  const byGroup: Record<string, Product[]> = {};
+  let offset = 0;
+  try {
+    while (!controller.signal.aborted) {
+      const query = new URLSearchParams({ category: slug, limit: "1000", offset: String(offset) });
+      const response = await fetch(`/api/products?${query}`, { signal: controller.signal });
+      if (!response.ok) return;
+      const { products, hasMore } = await response.json() as { products: Product[]; hasMore: boolean };
+      for (const product of products) {
+        if (product.groupId) (byGroup[product.groupId] ??= []).push(product);
+      }
+      if (!hasMore || !products.length) break;
+      offset += products.length;
+    }
+    if (!controller.signal.aborted) liquidProducts.value = byGroup;
+  } catch {
+    // Обложку можно настроить без загруженной цены.
+  }
+}, { immediate: true });
+
+const liquidArtRatio = ref("");
+let artObserver: ResizeObserver | undefined;
+function setLiquidPreview(element: Element | ComponentPublicInstance | null) {
+  artObserver?.disconnect();
+  const art = element instanceof HTMLElement
+    ? element.querySelector<HTMLElement>(".liquid-line-art")
+    : null;
+  if (!art) return;
+  const measure = () => {
+    if (art.offsetWidth && art.offsetHeight) {
+      liquidArtRatio.value = `${art.offsetWidth} / ${art.offsetHeight}`;
+    }
+  };
+  measure();
+  if (typeof ResizeObserver !== "undefined") {
+    artObserver = new ResizeObserver(measure);
+    artObserver.observe(art);
+  }
+}
+onBeforeUnmount(() => artObserver?.disconnect());
 
 const emit = defineEmits<{
   "update:zoom": [value: number];
@@ -343,7 +450,8 @@ function onDrag(event: PointerEvent) {
      хранит база, поэтому сохранённое значение не зависит от того, на
      каком экране сотрудник настраивал кадр. */
   const rect = target.getBoundingClientRect();
-  const width = rect.width || 1;
+  const canvas = target.querySelector(".cover-editor__canvas");
+  const width = (props.liquid ? canvas?.getBoundingClientRect().width : rect.width) || rect.width || 1;
   const height = rect.height || 1;
 
   const dx = ((event.clientX - dragOrigin.value.x) / width) * 100;
@@ -510,13 +618,14 @@ function reset() {
   border-radius: 20px;
   background: #ffffff;
   border: 1px solid #e6e9ed;
+  overflow: clip;
 }
 
 /* Шапка карточки: ровно как .liquid-line-main в мини-аппе. */
 .cover-preview__main {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 7px;
   flex: 1;
   min-width: 0;
 }
@@ -546,11 +655,18 @@ function reset() {
   position: relative;
   flex: 0 0 auto;
   align-self: stretch;
-  width: 76px;
+  width: 64px;
   min-height: 92px;
   margin-top: -16px;
   margin-bottom: -16px;
-  margin-right: 10px;
+  margin-left: -3px;
+  --image-fade-overflow: visible;
+  --image-fade-crop-left: -9px;
+  --image-fade-crop-right: 12px;
+}
+
+.cover-preview__art :deep(.image-fade) {
+  width: 118.75%;
 }
 
 .cover-preview__info {
@@ -680,8 +796,10 @@ function reset() {
    чем покупатель. */
 .cover-editor__viewport {
   position: relative;
+  /* Пропорции совпадают с областью фото у покупателя (76x92):
+     иначе сотрудник настраивает одну обрезку, а видит человек другую. */
   width: 152px;
-  height: 248px;
+  height: 184px;
   overflow: hidden;
   border-radius: 8px;
   background: #ffffff;
@@ -872,7 +990,7 @@ function reset() {
   .cover-editor__viewport {
     /* Те же пропорции 76:124, масштаб 1.4: 76*1.4 = 106.4, 124*1.4 = 173.6. */
     width: 106px;
-    height: 174px;
+    height: 128px;
   }
 }
 
@@ -883,9 +1001,9 @@ function reset() {
   }
 
   .cover-editor__viewport {
-    /* Пропорции держим те же, масштаб 1.2: 76*1.2 = 91.2, 124*1.2 = 148.8. */
+    /* Пропорции держим те же, масштаб 1.2: 76*1.2 = 91.2, 92*1.2 = 110.4. */
     width: 91px;
-    height: 149px;
+    height: 110px;
   }
 
   .cover-editor__position-value {
@@ -924,6 +1042,48 @@ function reset() {
     max-width: 279px;
     max-height: 320px;
     overflow: hidden;
+  }
+}
+/* Ширина карточки ленты при экране 393px и полях по 10px. */
+.cover-preview__stage--liquid {
+  width: 373px;
+  gap: 8px;
+}
+
+.cover-preview__stage--liquid > div {
+  border-radius: 20px;
+}
+
+@media (max-width: 640px) {
+  .cover-preview__result--liquid {
+    max-width: none;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .cover-preview__stage--liquid {
+    transform: none;
+    zoom: 0.73;
+  }
+}
+.cover-editor__viewport[data-liquid] {
+  width: 128px;
+}
+
+.cover-editor__viewport[data-liquid] .cover-editor__canvas {
+  right: auto;
+  width: 118.75%;
+}
+
+@media (max-width: 640px) {
+  .cover-editor__viewport[data-liquid] {
+    width: 89px;
+  }
+}
+
+@media (max-width: 400px) {
+  .cover-editor__viewport[data-liquid] {
+    width: 77px;
   }
 }
 </style>

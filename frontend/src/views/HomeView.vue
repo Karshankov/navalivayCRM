@@ -3,7 +3,7 @@
     <SmokeParticles :count="4" area="full" />
 
     <!-- Вход в профиль из navalivay-profile-comment.html: первая строка
-         экрана, выше баннера. В обычном потоке — при прокрутке уходит
+         экрана. В обычном потоке — при прокрутке уходит
          вместе с контентом, ничего не закреплено. Открывает тот же
          /profile, что и прежняя кнопка в верхней панели. -->
     <div v-if="!wholesaleStore.isWholesale" class="profile-entry-section">
@@ -23,18 +23,6 @@
         </span>
         <span class="nvl-profile-entry__action">Профиль ›</span>
       </button>
-    </div>
-
-    <!-- Баннер -->
-    <div v-if="!wholesaleStore.isWholesale && catalogStore.banners.length" class="mb-0 relative banner-wrapper">
-      <div class="banner-container relative">
-        <BannerCarousel
-          :banners="catalogStore.banners"
-          :is-loading="catalogStore.isLoading"
-          :auto-play="true"
-          :auto-play-interval="5000"
-        />
-      </div>
     </div>
 
     <div class="main-content-wrapper">
@@ -168,15 +156,7 @@
                   Начислим
                   <span class="reward-value">
                     3 BYN кэшбэка
-                    <img
-                      class="reward-coin"
-                      src="/shortcuts/reviews-coin.png"
-                      alt=""
-                      width="19"
-                      height="19"
-                      loading="lazy"
-                      decoding="async"
-                    />
+                    <img class="reward-coin" src="/shortcuts/reviews-coin.png" alt="" width="19" height="19" loading="lazy" decoding="async" />
                   </span>
                 </span>
               </span>
@@ -256,7 +236,6 @@ import ReviewsFeedPanel from "@/components/reviews/ReviewsFeedPanel.vue";
 import ReviewFormPanel from "@/components/reviews/ReviewFormPanel.vue";
 import HomeShortcuts from "@/components/HomeShortcuts.vue";
 import SmokeParticles from "@/components/SmokeParticles.vue";
-import BannerCarousel from "@/components/BannerCarousel.vue";
 import {
   fetchMyActiveOrder,
   getTelegramIdentity,
@@ -807,7 +786,7 @@ onMounted(async () => {
    Перенесено из navalivay-profile-component.html (BEGIN/END COMPONENT
    STYLES). Позиционирование обычное, position: static из исходника
    сохранён: строка не закрепляется и уходит при прокрутке.
-   Обёртка задаёт боковые отступы и фон: строка стоит выше баннера,
+   Обёртка задаёт боковые отступы и фон: строка стоит
    вне .main-content-wrapper, и без них прилипала бы к краям экрана. */
 .profile-entry-section {
   position: relative;
@@ -920,17 +899,6 @@ onMounted(async () => {
   }
 }
 /* ===== /Вход в профиль ===== */
-
-.banner-wrapper {
-  overflow-x: hidden;
-  overflow-y: visible;
-  padding-top: 20px;
-  background-color: #ffffff;
-}
-
-.banner-container {
-  position: relative;
-}
 
 .wholesale-mode-card {
   background: linear-gradient(145deg, #191919 0%, #363636 100%);

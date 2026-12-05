@@ -38,7 +38,7 @@
       </button>
     </label>
 
-    <div class="filter-tiles">
+    <div v-if="!searchOnly" class="filter-tiles">
       <!-- «Часто берут»: плитка с чекбоксом внутри. Выбранное
            состояние — красная заливка, как у навигационных плиток. -->
       <div v-if="topChip" class="filter-tile-slot">
@@ -55,23 +55,6 @@
           />
           <span class="filter-tile__art filter-tile__art--top" aria-hidden="true" />
           <span class="filter-tile__caption">Часто&nbsp;берут</span>
-        </label>
-      </div>
-
-      <!-- Скидки: та же плитка со счётчиком, когда в разделе есть скидки. -->
-      <div v-if="showDiscountChip" class="filter-tile-slot">
-        <label class="filter-tile filter-tile--discount">
-          <input
-            class="filter-tile__toggle"
-            type="checkbox"
-            name="discount"
-            :checked="discountActive"
-            :aria-label="`Показать линейки со скидками, сейчас ${discountCount}`"
-            data-test="filter-discount"
-            @change="$emit('toggle-discount')"
-          />
-          <span class="filter-tile__count" aria-hidden="true">{{ discountCount }}</span>
-          <span class="filter-tile__caption">Со скидкой</span>
         </label>
       </div>
 
@@ -107,27 +90,26 @@ import { getStrengthLabel } from "@/composables/useCategoryFilters";
 
 const props = withDefaults(
   defineProps<{
+    searchOnly?: boolean;
     profile?: StorefrontFiltersProfile;
     topActive?: boolean;
     strengthTier?: StrengthTier | null;
     topLoading?: boolean;
-    discountActive?: boolean;
-    discountCount?: number;
+
   }>(),
   {
     profile: "none",
     topActive: false,
     strengthTier: null,
     topLoading: false,
-    discountActive: false,
-    discountCount: 0,
+
   },
 );
 
 const emit = defineEmits<{
   (e: "toggle-top"): void;
   (e: "toggle-strength", tier: StrengthTier): void;
-  (e: "toggle-discount"): void;
+
 }>();
 
 /**
@@ -135,13 +117,8 @@ const emit = defineEmits<{
  * который ничего не находит, покупателю не нужен, а «чаще берут» в одиночестве
  * спокойно занимает всю ширину.
  */
-const showDiscountChip = computed(() => props.discountCount > 0);
-
 const visible = computed(
-  () =>
-    props.profile === "liquids" ||
-    props.profile === "snus_plates" ||
-    showDiscountChip.value,
+  () => props.profile === "liquids" || props.profile === "snus_plates",
 );
 
 const showTop = computed(
@@ -502,7 +479,7 @@ function clearSearch() {
 }
 
 /* ===== Плитки =====
-   Две плитки по 50px высотой, зазор 10px, радиус 14px. */
+   Две плитки по 46px высотой, зазор 10px, радиус 14px. */
 .filter-tiles {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -514,11 +491,15 @@ function clearSearch() {
   min-width: 0;
 }
 
+.filter-tile-slot:only-child {
+  grid-column: 1 / -1;
+}
+
 .filter-tile {
   position: relative;
   display: block;
   width: 100%;
-  height: 50px;
+  height: 46px;
   overflow: hidden;
   border: 1px solid transparent;
   /* 15px — базовый радиус из макета; на узких экранах 14px. */
@@ -626,9 +607,8 @@ function clearSearch() {
   left: 10px;
   z-index: 3;
   max-width: 96px;
-  /* Чёрный, как подпись «Наш ассортимент» на главной: та же шкала
-     и вес, отличается только начертание. */
-  color: #000000;
+  color: #3a3a3a;
+  font-family: var(--customer-font-heading, "Montserrat", sans-serif);
   font-size: 13px;
   font-weight: 600;
   line-height: 1.25;
@@ -659,18 +639,18 @@ function clearSearch() {
 
 .filter-tile__art--top {
   top: -11px;
-  right: -16px;
-  width: 85px;
-  height: 85px;
+  right: -10px;
+  width: 67px;
+  height: 67px;
   background-image: url("/filters/top5-art.png");
   transform: rotate(-5deg);
 }
 
 .filter-tile__art--strength {
   top: -9px;
-  right: -23px;
-  width: 84px;
-  height: 84px;
+  right: -16px;
+  width: 67px;
+  height: 67px;
   background-image: url("/filters/strength-art.png");
   transform: rotate(8deg);
 }
@@ -726,19 +706,6 @@ function clearSearch() {
     font-size: 13px;
   }
 
-  .filter-tile__art--top {
-    top: -11px;
-    right: -16px;
-    width: 85px;
-    height: 85px;
-  }
-
-  .filter-tile__art--strength {
-    top: -9px;
-    right: -23px;
-    width: 84px;
-    height: 84px;
-  }
 }
 
 @media (hover: hover) and (pointer: fine) {

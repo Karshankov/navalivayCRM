@@ -31,22 +31,29 @@ export function getCustomerOrderHistoryLaunchIso() {
   ).toISOString();
 }
 
-function normalizeOrderTimestampSqlExpr(fieldsExpr) {
-  // SQLite datetime() does not parse ISO-8601 values like 2026-06-22T17:09:44.459Z.
-  // Normalize mixed storage formats before lexicographic compare.
-  return `REPLACE(REPLACE(COALESCE(${fieldsExpr}), 'T', ' '), 'Z', '')`;
+function normalizeOrderTimestampSqlExpr(timestampExpr) {
+  // Compare SQLite UTC and ISO UTC timestamps without truncating milliseconds.
+  return `REPLACE(REPLACE(${timestampExpr}, 'T', ' '), 'Z', '')`;
+}
+
+function customerHistoryTimestampSqlExpr(alias) {
+  const changedAt = normalizeOrderTimestampSqlExpr('osh.changed_at');
+  return normalizeOrderTimestampSqlExpr(`
+    CASE WHEN ${alias}.status = 'cancelled' THEN COALESCE(
+      ${alias}.cancelled_at,
+      (SELECT osh.changed_at FROM order_status_history osh
+        WHERE osh.order_id = ${alias}.id AND osh.new_status = 'cancelled'
+        ORDER BY ${changedAt} DESC, osh.rowid DESC LIMIT 1),
+      ${alias}.updated_at, ${alias}.created_at
+    ) ELSE COALESCE(${alias}.completed_at, ${alias}.issued_at, ${alias}.updated_at, ${alias}.created_at) END
+  `);
 }
 
 function buildCustomerHistoryVisibilityClause(alias = 'o') {
-  // Uses completed_at first; cancelled orders without completed_at fall back to
-  // updated_at/created_at so post-launch cancellations still appear in history.
-  const milestoneExpr = normalizeOrderTimestampSqlExpr(
-    `${alias}.completed_at, ${alias}.updated_at, ${alias}.created_at`,
-  );
   const launchParam = getCustomerOrderHistoryLaunchIso().replace('T', ' ').replace('Z', '');
 
   return {
-    sql: `${milestoneExpr} >= ?`,
+    sql: `${customerHistoryTimestampSqlExpr(alias)} >= ?`,
     param: launchParam,
   };
 }
@@ -68,7 +75,8 @@ function buildCustomerOwnershipClause({ telegramId = '', telegramUsername = '' }
 
   if (normalizedUsername) {
     parts.push(
-      `${normalizeTelegramUsernameSqlExpr('o.telegram_username, c.telegram_username')} = ?`,
+      `((c.telegram_id IS NULL OR c.telegram_id = '')
+        AND ${normalizeTelegramUsernameSqlExpr('o.telegram_username, c.telegram_username')} = ?)`,
     );
     params.push(normalizedUsername);
   }
@@ -397,12 +405,8 @@ export function findCustomerByTelegram({ telegramId = '', telegramUsername = '' 
 function orderBelongsToCustomer(order, { telegramId = '', telegramUsername = '' } = {}) {
   const normalizedUsername = normalizeTelegramUsername(telegramUsername).toLowerCase();
 
-  if (
-    telegramId &&
-    order.customer_telegram_id &&
-    String(order.customer_telegram_id) === String(telegramId)
-  ) {
-    return true;
+  if (order.customer_telegram_id) {
+    return Boolean(telegramId) && String(order.customer_telegram_id) === String(telegramId);
   }
 
   if (!normalizedUsername) return false;
@@ -461,7 +465,9 @@ export function findOwnedOrders({
     params.push(beforeCreatedAt);
   }
 
-  sql += ' ORDER BY COALESCE(o.completed_at, o.updated_at, o.created_at) DESC, o.created_at DESC';
+  const resolvedAt = customerHistoryTimestampSqlExpr('o');
+  const created = normalizeOrderTimestampSqlExpr('o.created_at');
+  sql += ` ORDER BY ${resolvedAt} DESC, ${created} DESC, o.id DESC`;
 
   if (limit) {
     sql += ' LIMIT ?';
@@ -751,39 +757,33 @@ function loadOrderStatusTimeline(orderId) {
     SELECT previous_status, new_status, changed_at, note
     FROM order_status_history
     WHERE order_id = ?
-    ORDER BY changed_at ASC
+    ORDER BY ${normalizeOrderTimestampSqlExpr('changed_at')} ASC, rowid ASC
   `).all(orderId);
 }
 
-function findStatusEnteredAt(timeline, status) {
-  for (const entry of timeline) {
-    if (entry.new_status === status) {
-      return entry.changed_at || null;
-    }
-  }
-  return null;
+function findLastStatusEnteredAt(timeline, status) {
+  return timeline.findLast((entry) => entry.new_status === status && entry.changed_at)?.changed_at || null;
 }
 
 export function buildOrderFulfillmentMilestones(order, timeline = null) {
   const history = timeline ?? loadOrderStatusTimeline(order.id);
   const submittedAt = order.created_at || null;
-  const readyAt = findStatusEnteredAt(history, 'in_progress');
+  const readyAt = findLastStatusEnteredAt(history, 'in_progress') || order.assembled_at || null;
   // Status history uses SQLite UTC timestamps; completed_at is often ISO UTC.
   // Prefer history so "Собран" and "Выдан" stay on the same clock in the UI.
   let issuedAt = null;
 
   if (['delivered', 'completed'].includes(order.status)) {
     issuedAt =
-      findStatusEnteredAt(history, order.status) ||
-      findStatusEnteredAt(history, 'delivered') ||
-      findStatusEnteredAt(history, 'completed') ||
+      findLastStatusEnteredAt(history, order.status) ||
+      order.issued_at ||
       order.completed_at ||
       null;
   }
 
   const cancelledAt =
     order.status === 'cancelled'
-      ? findStatusEnteredAt(history, 'cancelled') || order.updated_at || null
+      ? order.cancelled_at || findLastStatusEnteredAt(history, 'cancelled')
       : null;
 
   return {
@@ -1143,17 +1143,50 @@ function maskReviewer(customer, review, { viewerCustomerId = null } = {}) {
   };
 }
 
+/**
+ * Линейка и все её вложенные на любую глубину.
+ *
+ * Родительская линейка своих товаров не продаёт, но под ней лежат
+ * линейки с товарами. Для счётчика отзывов этого мало: у PODONKI
+ * своих отзывов ноль, а у его вложенных — больше сотни, и покупатель
+ * видел пустую строку. UNION, а не UNION ALL: если линейка окажется
+ * вложенной сама в себя, повтор строки оборвёт рекурсию.
+ */
+const GROUP_WITH_DESCENDANTS_SQL = `
+  WITH RECURSIVE tree(id) AS (
+    SELECT id FROM category_groups WHERE id = ?
+
+    UNION
+
+    SELECT child.id
+    FROM category_groups child
+    JOIN tree ON child.parent_group_id = tree.id
+  )
+  SELECT id FROM tree
+`;
+
 export function getPublicGroupReviews(
   groupId,
   { limit = 20, offset = 0, viewerCustomerId = null } = {},
 ) {
+  /* Отзывы считаем по всей ветке, включая вложенные линейки: у
+     родительской своих отзывов обычно нет. */
+  const groupIds = db.prepare(GROUP_WITH_DESCENDANTS_SQL).all(groupId).map((row) => row.id);
+  const placeholders = groupIds.map(() => "?").join(", ");
   const summary = db.prepare(`
     SELECT
       COUNT(*) AS review_count,
       AVG(rating) AS average_rating
     FROM product_reviews
-    WHERE group_id = ? AND status = ?
-  `).get(groupId, REVIEW_STATUSES.APPROVED);
+    WHERE group_id IN (${placeholders}) AND status = ?
+  `).get(...groupIds, REVIEW_STATUSES.APPROVED);
+
+  /* Сколько линеек в ветке дали отзывы — для подписи в родительской. */
+  const reviewedGroups = db.prepare(`
+    SELECT COUNT(DISTINCT group_id) AS cnt
+    FROM product_reviews
+    WHERE group_id IN (${placeholders}) AND status = ?
+  `).get(...groupIds, REVIEW_STATUSES.APPROVED).cnt;
 
   const groupName = db.prepare('SELECT name FROM category_groups WHERE id = ?').get(groupId)?.name || null;
 
@@ -1171,10 +1204,10 @@ export function getPublicGroupReviews(
     FROM product_reviews pr
     LEFT JOIN customers c ON c.id = pr.customer_id
     LEFT JOIN order_items oi ON oi.id = pr.order_item_id
-    WHERE pr.group_id = ? AND pr.status = ?
+    WHERE pr.group_id IN (${placeholders}) AND pr.status = ?
     ORDER BY pr.approved_at DESC, pr.created_at DESC
     LIMIT ? OFFSET ?
-  `).all(groupId, REVIEW_STATUSES.APPROVED, limit, offset);
+  `).all(...groupIds, REVIEW_STATUSES.APPROVED, limit, offset);
 
   /* Быстрые теги из выдачи убраны: раздел управления ими снят,
      и в интерфейсе их больше нет. */
@@ -1183,6 +1216,10 @@ export function getPublicGroupReviews(
     group_id: groupId,
     review_count: Number(summary?.review_count || 0),
     average_rating: summary?.average_rating ? Number(summary.average_rating) : null,
+    /* Сколько линеек в ветке: у родительской отзывы приходят от
+       вложенных, и подпись говорит об этом прямо. */
+    reviewed_groups: Number(reviewedGroups || 0),
+    nested_groups: groupIds.length - 1,
     manager: getManagerReviewBlock(),
     items: rows.map((row) => {
 

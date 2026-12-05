@@ -15,14 +15,21 @@
 <style scoped>
 .discount-badge {
   margin: 0;
-  padding: 4px 12px;
-  border-radius: var(--customer-radius-pill, 999px);
+  /* Та же высота и радиус, что у кнопки «Добавить за 4 BYN»: при
+     радиусе 10px высота 17px давала круглые края — радиус занимал
+     почти две трети высоты. На 31px он читается как скруглённый
+     угол, а не как пилюля. */
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 8px;
+  border-radius: 6px;
   background: var(--customer-red-gradient);
-  font-family: "Montserrat", sans-serif;
-  font-weight: 800;
-  font-size: 11px;
-  line-height: 13px;
-  letter-spacing: 0.06em;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  font-weight: 700;
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
   color: #ffffff;
   white-space: nowrap;

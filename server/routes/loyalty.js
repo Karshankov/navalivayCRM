@@ -9,14 +9,10 @@ import {
   normalizeTelegramUsername,
   serializeLoyaltySnapshot,
 } from "../loyalty.js";
-import {
-  isInsecureTelegramFallbackEnabled,
-  requireTelegramMiniAppAuth,
-} from "../telegram-miniapp-auth.js";
+import { requireMiniAppAccess } from "../utils/miniapp-access.js";
 import { getDiscountBlockStatus } from "../utils/customer-discount-block.js";
 
 export const loyaltyRouter = express.Router();
-const allowInsecureTelegramFallback = isInsecureTelegramFallbackEnabled();
 const loyaltyReadLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 120,
@@ -92,7 +88,7 @@ function loadAdminLoyaltyCategoriesPayload() {
 loyaltyRouter.get(
   "/api/loyalty/me",
   loyaltyReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
   try {
     const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -124,7 +120,7 @@ loyaltyRouter.get(
 loyaltyRouter.post(
   "/api/loyalty/checkout-preview",
   loyaltyMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
   try {
     const {

@@ -8,7 +8,7 @@
     <!-- Плавная смена экрана категории: контент мягко уходит вниз
          с растворением и приходит снизу при переключении в панели. -->
     <Transition name="qnav-screen" mode="out-in">
-      <div :key="screenKey" class="qnav-screen">
+      <div :key="screenKey" class="qnav-screen" :class="{ 'qnav-screen--with-notice': showCompatibilityNotice }">
         <div v-if="showCompatibilityNotice" class="compatibility-notice-sticky">
           <div class="compatibility-notice-inner">
             <CompatibilityNotice />
@@ -19,38 +19,11 @@
           <!-- Воздух над поиском: категория и так названа активной
                кнопкой в навигации снизу, дублировать её заголовком
                незачем. Отступ просто отделяет шапку от края экрана. -->
-          <div class="category-top-space" aria-hidden="true" />
+          <div v-if="!showCompatibilityNotice" class="category-top-space" aria-hidden="true" />
 
-          <div v-if="showCategoryFilters" class="category-content">
-            <CategoryFilterBar
-              :profile="storefrontFiltersProfile"
-              :top-active="filterTopActive"
-              :strength-tier="filterStrengthTier"
-              :top-loading="filterTopSalesLoading"
-              :discount-active="filterDiscountActive"
-              :discount-count="discountedGroupsCount"
-              @toggle-top="toggleTopFilter()"
-              @toggle-strength="toggleStrengthFilter($event)"
-              @toggle-discount="toggleDiscountFilter()"
-            />
+          <div v-if="showSearch" class="category-content category-filters--last">
+            <CategoryFilterBar :profile="storefrontFiltersProfile" search-only />
           </div>
-
-      <!-- Никобустер: сразу под плитками фильтров. Плитка в том же
-           ритме, что и они, с ценой и кнопкой добавления справа. -->
-      <div
-        v-if="nicoboosterProduct && !wholesaleStore.isWholesale"
-        ref="crossSellContainer"
-        class="category-content"
-      >
-        <NicoboosterTile
-          :product="nicoboosterProduct"
-          :quantity="getCrossSellQuantity(nicoboosterProduct.id)"
-          :can-add="canAddCrossSell(nicoboosterProduct)"
-          @add="handleCrossSellAdd(nicoboosterProduct, $event)"
-          @increment="handleCrossSellIncrement(nicoboosterProduct, $event)"
-          @decrement="decrementCrossSellQuantity(nicoboosterProduct)"
-        />
-      </div>
 
       <section class="category-content">
         <Transition name="fade" mode="out-in">
@@ -108,7 +81,6 @@
               :expanded-groups="groupExpansionState"
               @toggle="toggleGroupExpansion"
               @productClick="openProduct"
-              @heightChanged="() => {}"
               @showToast="showToast"
             />
           </div>
@@ -135,12 +107,8 @@
           class="liquid-showcase-container"
           ref="ungroupedContainer"
         >
-          <!-- Никобустер здесь больше не показываем: он стоит плиткой
-               под фильтрами, выше витрины. Оставлять его и тут значило
-               бы дублировать одну кнопку на экране. -->
-
           <p
-            v-if="!filteredLiquidGroups.length && liquidGroups.length"
+            v-if="!filteredLiquidGroups.length && (filterDiscountActive ? !visibleLiquidUngrouped.length : liquidGroups.length)"
             class="text-gray-600 bg-gray-100 border border-dashed border-gray-300 rounded-xl px-5 py-4 text-sm font-medium"
           >
             По выбранным фильтрам линеек не найдено. Сбросьте фильтры и попробуйте
@@ -155,13 +123,13 @@
             :top-rank-by-group-id="filterTopActive ? topRankMap : undefined"
             :fallback-image="selectedCategory?.coverImage || PLACEHOLDER_IMAGE"
             :expanded-groups="liquidExpansionState"
+            :viewed-new-arrivals="viewedNewArrivals"
             @toggle="toggleLiquidExpansion"
-            @heightChanged="() => {}"
-              @showToast="showToast"
+            @showToast="showToast"
           />
 
           <SingleProductCard
-            v-for="product in liquidUngrouped"
+            v-for="product in visibleLiquidUngrouped"
             :key="product.id"
             :product="product"
             :quantity="getUngroupedQuantity(product.id)"
@@ -198,71 +166,66 @@
           </button>
         </div>
 
-        <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+        <div class="category-product-card-list">
           <template
             v-if="
-              catalogStore.isLoading && !catalogStore.filteredProducts.length
+              catalogStore.isLoading && !visibleProducts.length
             "
           >
             <div
               v-for="n in 8"
               :key="`skeleton-${n}`"
-              class="animate-pulse"
+              class="category-product-card category-product-card-skeleton animate-pulse"
+              aria-hidden="true"
             >
-              <div class="aspect-square bg-gray-200 rounded-lg mb-3" />
-              <div class="h-4 bg-gray-200 mb-2 rounded" />
-              <div class="h-5 bg-gray-200 w-3/4 rounded" />
+              <span class="category-product-card-skeleton-image" />
+              <span class="category-product-card-skeleton-title" />
             </div>
           </template>
 
-          <div
-            v-for="product in catalogStore.filteredProducts"
+          <button
+            v-for="product in visibleProducts"
             :key="product.id"
-            class="product-card"
+            type="button"
+            class="category-product-card"
             @click="openProduct(product)"
           >
-            <div class="product-card-media">
-              <div
-                v-if="getProductBadges(product).length"
-                class="product-card-badges"
-              >
+            <span class="category-product-card-media">
+              <img
+                v-if="getProductImage(product)"
+                :src="getProductImage(product)!"
+                alt=""
+                loading="lazy"
+              />
+              <PhotoIcon v-else class="category-product-card-placeholder" aria-hidden="true" />
+            </span>
+            <span class="category-product-card-body">
+              <span class="category-product-card-title">{{ product.title || "Без названия" }}</span>
+              <span v-if="product.variant" class="category-product-card-variant">{{ product.variant }}</span>
+              <span v-if="getProductBadges(product).length" class="category-product-card-badges">
                 <span
                   v-for="(badge, index) in getProductBadges(product)"
                   :key="`${badge.type || 'badge'}-${index}`"
-                  class="product-card-badge"
+                  class="category-product-card-badge"
                   :style="getBadgeStyle(badge)"
                 >
                   {{ getBadgeLabel(badge) }}
                 </span>
-              </div>
-              <img
-                v-if="getProductImage(product)"
-                :src="getProductImage(product)!"
-                :alt="product.title"
-                loading="lazy"
-              />
-              <div v-else class="media-placeholder">
-                <PhotoIcon class="w-10 h-10 text-gray-300" />
-              </div>
-            </div>
-            <div class="product-card-body">
-              <p class="product-card-price">
-                <span class="product-card-price-amount">{{ formatPrice(product.priceRub) }}</span>
-                <span class="product-card-price-currency">BYN</span>
-              </p>
-              <p class="product-card-title">
-                {{ product.title || "Без названия" }}
-              </p>
-              <p v-if="product.variant" class="product-card-variant">
-                {{ product.variant }}
-              </p>
-            </div>
-          </div>
+              </span>
+            </span>
+            <span class="category-product-card-side">
+              <span class="category-product-card-price">
+                <b class="category-product-card-price__amount">{{ formatPrice(product.priceRub) }}</b>
+                <small class="category-product-card-price__currency">BYN</small>
+              </span>
+              <ChevronRightIcon class="category-product-card-chevron" aria-hidden="true" />
+            </span>
+          </button>
         </div>
 
         <div
           v-if="
-            !catalogStore.isLoading && !catalogStore.filteredProducts.length
+            !catalogStore.isLoading && !visibleProducts.length
           "
           class="text-center py-20"
         >
@@ -288,7 +251,17 @@
     <!-- Быстрая навигация по категориям: закреплена снизу, не
          пропадает внутри «Наш ассортимент» — переключение экранов. -->
     <div class="qnav-dock">
-      <CategoryQuickNav />
+      <CategoryQuickNav
+        :category-slug="props.slug"
+        :strength-tier="filterStrengthTier"
+        :top-active="filterTopActive"
+        :top-loading="filterTopSalesLoading"
+        :discount-active="filterDiscountActive"
+        :discount-count="wholesaleStore.isWholesale ? 0 : discountedProductsCount"
+        @update:top-active="toggleTopFilter()"
+        @update:strength-tier="setStrengthFilter"
+        @update:discount-active="toggleDiscountFilter()"
+      />
     </div>
 
     <!-- Toast Notification -->
@@ -307,7 +280,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch, nextTick } from "vue";
 import { useRouter, useRoute } from "vue-router";
-import { ExclamationTriangleIcon, PhotoIcon } from "@heroicons/vue/24/outline";
+import { ChevronRightIcon, ExclamationTriangleIcon, PhotoIcon } from "@heroicons/vue/24/outline";
 
 import {
   useCatalogStore,
@@ -318,6 +291,7 @@ import {
 } from "@/stores/catalog";
 import { useCartStore } from "@/stores/cart";
 import { useCartFlight } from "@/composables/useCartFlight";
+import { resolveCategoryDisplayMode } from "@/utils/categoryDisplayMode";
 import { useWholesaleStore } from "@/stores/wholesale";
 import SmokeParticles from "@/components/SmokeParticles.vue";
 import LiquidLineTree from "@/components/product/liquid/LiquidLineTree.vue";
@@ -327,11 +301,11 @@ import GroupLineItem from "@/components/product/GroupLineItem.vue";
 import CompatibilityNotice from "@/components/product/CompatibilityNotice.vue";
 import type { ProductMark } from "@/stores/catalog";
 import CategoryFilterBar from "@/components/product/CategoryFilterBar.vue";
-import NicoboosterTile from "@/components/product/NicoboosterTile.vue";
+import { hasDiscountForProduct } from "@/components/product/groupPrice";
 // Остаётся для товаров без линейки: у них прежний вид карточки.
 import SingleProductCard from "@/components/product/SingleProductCard.vue";
 import { useProductCardLayout } from "@/composables/useProductCardLayout";
-import { useCategoryFilters } from "@/composables/useCategoryFilters";
+import { useCategoryFilters, type StrengthTier } from "@/composables/useCategoryFilters";
 import CategoryQuickNav from "@/components/CategoryQuickNav.vue";
 
 const props = defineProps<{
@@ -361,6 +335,15 @@ const {
   toggleDiscountFilter,
 } = categoryFilters;
 
+function setStrengthFilter(value: string) {
+  const next = value as StrengthTier | "";
+  if (!next) {
+    if (filterStrengthTier.value) toggleStrengthFilter(filterStrengthTier.value);
+  } else if (next !== filterStrengthTier.value) {
+    toggleStrengthFilter(next);
+  }
+}
+
 // Toast notification
 const toastMessage = ref("");
 const toastType = ref<"error" | "success" | "info">("info");
@@ -383,73 +366,15 @@ function showToast(
 }
 
 // Контейнеры для адаптации шрифтов
-const crossSellContainer = ref<HTMLElement | null>(null);
 const ungroupedContainer = ref<HTMLElement | null>(null);
 
 // Используем новый композабл для адаптации шрифтов
-const { adjustFontSizes: adjustCrossSellFontSizes } =
-  useProductCardLayout(crossSellContainer);
 const { adjustFontSizes: adjustUngroupedFontSizes } =
   useProductCardLayout(ungroupedContainer);
 
 const PLACEHOLDER_IMAGE = "/placeholder-category.png";
 
 const categories = computed<Category[]>(() => catalogStore.categories);
-
-const LIQUID_SLUG_KEYWORDS = ["liquid", "liq", "zhidk", "juice", "salt"];
-const LIQUID_NAME_KEYWORDS = ["жидк", "солев", "liquid", "juice", "salt"];
-
-function resolveCategoryDisplayMode(
-  category: Category | null,
-): "default" | "liquid" | "visual" {
-  if (!category) return "default";
-  if (category.displayMode === "liquid" || category.displayMode === "visual") {
-    return category.displayMode;
-  }
-
-  const slug = (category.slug || "").toLowerCase();
-
-  // Исключения: категории устройств всегда используют стандартный режим
-  if (
-    slug.includes("pod") ||
-    slug.includes("disposable") ||
-    slug === "ustrojstva"
-  ) {
-    return "default";
-  }
-
-  if (LIQUID_SLUG_KEYWORDS.some((keyword) => slug.includes(keyword))) {
-    return "liquid";
-  }
-
-  const name = (category.name || "").toLowerCase();
-  if (LIQUID_NAME_KEYWORDS.some((keyword) => name.includes(keyword))) {
-    return "liquid";
-  }
-
-  const productsPool = catalogStore.allProducts.length
-    ? catalogStore.allProducts
-    : catalogStore.products;
-  if (productsPool.length) {
-    const inCategory = productsPool.filter(
-      (product) => product.categoryId === category.id,
-    );
-    if (inCategory.length) {
-      const withStrength = inCategory.filter(
-        (product) =>
-          typeof product.strength === "string" &&
-          product.strength.trim().length > 0,
-      );
-      if (
-        withStrength.length >= Math.max(1, Math.round(inCategory.length * 0.4))
-      ) {
-        return "liquid";
-      }
-    }
-  }
-
-  return "default";
-}
 
 const selectedCategory = computed<Category | null>(() => {
   return (
@@ -471,11 +396,11 @@ const storefrontFiltersProfile = computed(
  * любом разделе, где акции сейчас есть. В остальных категориях панель по-
  * прежнему не появляется, пока скидок нет.
  */
-const showCategoryFilters = computed(
-  () =>
-    storefrontFiltersProfile.value === "liquids" ||
-    storefrontFiltersProfile.value === "snus_plates" ||
-    discountedGroupsCount.value > 0,
+const showSearch = computed(() =>
+  storefrontFiltersProfile.value === "liquids" || storefrontFiltersProfile.value === "snus_plates",
+);
+const showCategoryFilters = computed(() =>
+  ["zhidkosti", "snyus-i-plastiny", "odnorazki", "ustrojstva"].includes(props.slug),
 );
 
 const topRankMap = computed(() => {
@@ -550,7 +475,7 @@ async function prefetchVisibleFilterGroupImages() {
 }
 
 const resolvedDisplayMode = computed<"default" | "liquid" | "visual">(() =>
-  resolveCategoryDisplayMode(selectedCategory.value),
+  resolveCategoryDisplayMode(selectedCategory.value, catalogStore.allProducts.length ? catalogStore.allProducts : catalogStore.products),
 );
 const isLiquidCategory = computed(() => resolvedDisplayMode.value === "liquid");
 const showLiquidShowcase = computed(() => isLiquidCategory.value);
@@ -732,30 +657,9 @@ const liquidStructure = computed(() => {
   const liquidGroups = buildLiquidTree();
   const ungrouped: Product[] = [];
 
-  // Find NiCa Booster - ищем среди товаров без группы
-  let nicaBooster: Product | null = null;
-
-  categoryProducts.forEach((product) => {
-    const isNicaBooster =
-      product.title.toLowerCase().includes("никобустер") ||
-      product.title.toLowerCase().includes("nikobuster") ||
-      product.title.toLowerCase().includes("nica booster");
-
-    if (isNicaBooster) {
-      nicaBooster = product;
-      return;
-    }
-
-    // Товары без группы добавляем в ungrouped
-    if (!product.groupId) {
-      ungrouped.push(product);
-    }
-  });
-
-  /* Никобустер в витрину не добавляем: он стоит отдельной плиткой
-     под фильтрами, выше витрины. Иначе на экране было бы две кнопки
-     на один товар. */
-  void nicaBooster;
+  for (const product of categoryProducts) {
+    if (!product.groupId) ungrouped.push(product);
+  }
 
   return { groups: liquidGroups, ungrouped };
 });
@@ -774,43 +678,24 @@ const filteredGroupCards = computed(() =>
  * Сколько линеек раздела сейчас со скидкой. Считаем по неотфильтрованному
  * дереву: число на кнопке не должно меняться от того, что фильтр уже нажат.
  */
-const discountedGroupsCount = computed(() =>
-  categoryFilters.countDiscountedGroups(
-    showLiquidShowcase.value ? liquidGroups.value : groupCards.value,
-  ),
-);
 
-const liquidUngrouped = computed(() => {
-  // Filter out NiCa Booster from ungrouped display
-  return liquidStructure.value.ungrouped.filter((product) => {
-    const title = product.title.toLowerCase();
-    return !(
-      title.includes("никобустер") ||
-      title.includes("nikobuster") ||
-      title.includes("nica booster")
-    );
-  });
-});
-const nicaBoosterProduct = computed(() => {
-  if (!selectedCategory.value) return null;
-  // Используем allProducts для полного списка товаров
-  const productsPool = catalogStore.allProducts.length
-    ? catalogStore.allProducts
-    : catalogStore.products;
-  const categoryProducts = productsPool.filter(
-    (product) => product.categoryId === selectedCategory.value!.id,
-  );
-  return (
-    categoryProducts.find(
-      (p) =>
-        p.title.toLowerCase().includes("никобустер") ||
-        p.title.toLowerCase().includes("nikobuster") ||
-        p.title.toLowerCase().includes("nica booster"),
-    ) || null
-  );
-});
+const liquidUngrouped = computed(() => liquidStructure.value.ungrouped);
 
 const liquidExpansionState = ref<Record<string, boolean>>({});
+
+/* Линейки, которые открывали в этом посещении экрана: эффект «Новинка»
+   у них больше не играет. Живёт вместе с раскрытием — отдельного
+   хранилища не заводим. */
+const viewedNewArrivals = ref<Record<string, boolean>>({});
+
+/** Помечает линейку просмотренной: эффект новинки у неё гаснет. */
+function markNewArrivalViewed(groupId: string) {
+  if (viewedNewArrivals.value[groupId]) return;
+  viewedNewArrivals.value = {
+    ...viewedNewArrivals.value,
+    [groupId]: true,
+  };
+}
 
 function collectLiquidGroupIds(groups: LiquidGroup[]): string[] {
   const ids: string[] = [];
@@ -873,23 +758,47 @@ watch(
   },
 );
 
-const crossSellItems = computed<Product[]>(() => {
-  if (!props.slug) return [];
-  return catalogStore.crossSellProducts[props.slug] ?? [];
+const discountedLiquidUngrouped = computed(() =>
+  liquidUngrouped.value.filter(hasDiscountForProduct),
+);
+
+const visibleLiquidUngrouped = computed(() =>
+  filterDiscountActive.value ? discountedLiquidUngrouped.value : liquidUngrouped.value,
+);
+
+const discountedCategoryProducts = computed(() => {
+  const category = selectedCategory.value;
+  if (!category) return [];
+  const products = catalogStore.allProducts.length
+    ? catalogStore.allProducts
+    : catalogStore.products;
+
+  return products.filter((product) =>
+    product.categoryId === category.id &&
+    hasDiscountForProduct(product),
+  );
 });
 
-/* Никобустер приходит кросс-селлом из другой категории: товар лежит
-   в расходниках, а предлагается в жидкостях. Ищем его в списке
-   кросс-селла, а не среди товаров категории — там его нет. */
-const nicoboosterProduct = computed<Product | null>(() => {
-  const items = crossSellItems.value;
-  return (
-    items.find(
-      (p) =>
-        p.title.toLowerCase().includes("никобустер") ||
-        p.title.toLowerCase().includes("nikobuster") ||
-        p.title.toLowerCase().includes("nica booster"),
-    ) ?? null
+const discountedProductsCount = computed(() => discountedCategoryProducts.value.length);
+
+watch(discountedProductsCount, (count) => {
+  if (!count && filterDiscountActive.value) toggleDiscountFilter();
+});
+
+const visibleProducts = computed(() => {
+  if (!filterDiscountActive.value) {
+    return filterTopActive.value
+      ? catalogStore.filteredProducts.filter((product) => product.groupId && topRankMap.value[String(product.groupId)])
+      : catalogStore.filteredProducts;
+  }
+
+  const group = catalogStore.activeGroup;
+  const query = catalogStore.searchQuery.toLowerCase();
+  return discountedCategoryProducts.value.filter((product) =>
+    (!filterTopActive.value || (product.groupId && topRankMap.value[String(product.groupId)])) &&
+    (!group || product.groupSlug === group) &&
+    (!query || product.title.toLowerCase().includes(query) ||
+      product.description.toLowerCase().includes(query)),
   );
 });
 
@@ -1011,6 +920,10 @@ function toggleLiquidExpansion(groupId: string) {
     [groupId]: nextExpanded,
   };
 
+  /* Открытие линейки гасит её эффект новинки — и больше его не вернуть
+     до перезахода на экран. Ставим и при закрытии: линейку уже видели. */
+  markNewArrivalViewed(groupId);
+
   if (nextExpanded) {
     void prefetchChildGroupImages(groupId);
   }
@@ -1018,73 +931,6 @@ function toggleLiquidExpansion(groupId: string) {
 
 function isLiquidGroupExpanded(groupId: string): boolean {
   return liquidExpansionState.value[groupId] ?? false;
-}
-
-// Cross-sell cart functions
-function getCrossSellQuantity(productId: string): number {
-  const item = cartStore.items.find((item) => item.productId === productId);
-  return item ? item.quantity : 0;
-}
-
-function canAddCrossSell(product: Product) {
-  const currentQty = getCrossSellQuantity(product.id);
-
-  if (product.isAvailable === false) {
-    return false;
-  }
-  if (typeof product.stock === "number") {
-    const stock = Math.max(product.stock, 0);
-    if (stock === 0) {
-      return false;
-    }
-    return currentQty < stock;
-  }
-  return true;
-}
-
-function handleCrossSellAdd(product: Product, event?: MouseEvent) {
-  if (!canAddCrossSell(product)) {
-    if (
-      product.isAvailable === false ||
-      (typeof product.stock === "number" && product.stock <= 0)
-    ) {
-      showToast("Товара нет в наличии", "error");
-    } else {
-      showToast("В наличии больше нет", "error");
-    }
-    return;
-  }
-  addItemWithFlight(product, 1, null, eventSource(event));
-}
-
-function handleCrossSellIncrement(product: Product, event?: MouseEvent) {
-  if (!canAddCrossSell(product)) {
-    if (
-      product.isAvailable === false ||
-      (typeof product.stock === "number" && product.stock <= 0)
-    ) {
-      showToast("Товара нет в наличии", "error");
-    } else {
-      showToast("В наличии больше нет", "error");
-    }
-    return;
-  }
-  const currentQty = getCrossSellQuantity(product.id);
-  if (currentQty > 0) {
-    cartStore.updateQuantity(product.id, currentQty + 1);
-    notifyArrivalFrom(eventSource(event), product);
-  } else {
-    addItemWithFlight(product, 1, null, eventSource(event));
-  }
-}
-
-function decrementCrossSellQuantity(product: Product) {
-  const currentQty = getCrossSellQuantity(product.id);
-  if (currentQty > 1) {
-    cartStore.updateQuantity(product.id, currentQty - 1);
-  } else if (currentQty === 1) {
-    cartStore.removeItem(product.id);
-  }
 }
 
 // Ungrouped товары без линейки - cart functions
@@ -1152,10 +998,9 @@ function decrementUngroupedQuantity(product: Product) {
   }
 }
 
-// При изменении cross-sell товаров или корзины - адаптируем шрифты
+// При изменении корзины адаптируем шрифты карточек вне линеек.
 watch(
   () => [
-    crossSellItems.value.length,
     cartStore.items.length,
     cartStore.items.map((i) => i.quantity).join(","),
   ],
@@ -1163,7 +1008,6 @@ watch(
     // Задержка для завершения рендеринга DOM
     nextTick(() => {
       setTimeout(() => {
-        adjustCrossSellFontSizes();
         adjustUngroupedFontSizes();
       }, 50);
     });
@@ -1190,11 +1034,6 @@ onMounted(async () => {
   // Устанавливаем активную категорию
   await catalogStore.setActiveCategory(props.slug);
   await syncCategoryFilters();
-
-  // Загружаем cross-sell если нужно
-  if (!wholesaleStore.isWholesale && props.slug && !catalogStore.crossSellProducts[props.slug]) {
-    catalogStore.fetchCrossSell(props.slug);
-  }
 });
 
 // Следим за изменением slug в роуте
@@ -1204,22 +1043,32 @@ watch(
     if (newSlug) {
       groupExpansionState.value = {};
       liquidExpansionState.value = {};
+      categoryFilters.resetFilters();
       await catalogStore.setActiveCategory(newSlug);
-      await syncCategoryFilters();
-      if (!wholesaleStore.isWholesale && !catalogStore.crossSellProducts[newSlug]) {
-        catalogStore.fetchCrossSell(newSlug);
-      }
+      if (props.slug === newSlug) await syncCategoryFilters();
     }
   },
 );
 </script>
 
 <style scoped>
-/* Main Content Wrapper: снизу — резерв под быструю навигацию. */
+.category-filters--last {
+  margin-bottom: 13px;
+}
+
+.discount-tile-slot {
+  margin-top: 13px;
+  margin-bottom: 7px;
+}
+
+/* Main Content Wrapper: снизу — резерв под быструю навигацию.
+   Высоту панель сообщает сама (--nav-cart-height) и она меняется:
+   со строкой «Оформить заказ» панель выше. 140px остаются запасом
+   на случай, если панель ещё не измерилась. */
 .main-content-wrapper {
   max-width: 1280px;
   margin: 0 auto;
-  padding: 0 0 calc(140px + env(safe-area-inset-bottom, 0px)) 0;
+  padding: 0 0 calc(var(--nav-cart-height, 140px) + 16px) 0;
   position: relative;
   z-index: 10;
 }
@@ -1270,14 +1119,15 @@ watch(
   }
 }
 
-/* Плашка консультации: хедер категории удалён, а верхняя панель
-   (TopCartBar) убрана — залипает к самому верху экрана. */
+.qnav-screen--with-notice {
+  --notice-block-gap: 16px;
+}
+
 .compatibility-notice-sticky {
   position: sticky;
   top: 0;
   z-index: 19;
-  padding: 0 16px 16px;
-  margin: 0 0 16px;
+  padding: var(--notice-block-gap) 16px;
   /* При прилипании мягкий градиент вниз, без резкой подложки. */
   background: linear-gradient(#f5f7fa 86%, rgba(245, 247, 250, 0));
   border-radius: 0 0 24px 24px;
@@ -1308,11 +1158,30 @@ watch(
   background: var(--customer-bg, #f5f7fa);
 }
 
+.category-filters--last + .category-content .liquid-showcase-container {
+  padding-top: 0;
+}
+
 /* Group List Container - для устройств */
 .group-list-container {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.qnav-screen--with-notice .group-list-container,
+.qnav-screen--with-notice .liquid-showcase-container {
+  gap: var(--notice-block-gap);
+}
+
+.qnav-screen--with-notice .liquid-showcase-container {
+  display: flex;
+  flex-direction: column;
+  padding-block-start: 0;
+}
+
+.qnav-screen--with-notice .liquid-showcase-container > :is(.liquid-tree-item, .single-product-card) {
+  margin-bottom: 0;
 }
 
 @media (max-width: 768px) {
@@ -1499,117 +1368,173 @@ watch(
 }
 
 /* Product card styles */
-.product-card {
-  border-radius: var(--customer-radius-card, 24px);
-  overflow: visible;
-  border: 1px solid var(--customer-border, #e6e9ed);
-  background: var(--customer-surface, #ffffff);
-  transition: transform 0.25s ease, box-shadow 0.25s ease;
-  box-shadow: var(--customer-shadow-card, 0 8px 24px rgba(31, 41, 55, 0.08));
+.category-product-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.category-product-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 119px;
+  padding: 16px 16px 16px 9px;
+  border: 0;
+  border-radius: 20px;
+  background: #ffffff;
+  text-align: left;
   cursor: pointer;
 }
 
-.product-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 12px 28px rgba(31, 41, 55, 0.12);
-}
-
-.product-card-media {
-  width: 100%;
-  padding-bottom: 100%;
+.category-product-card-media {
+  display: grid;
+  place-items: center;
+  flex: 0 0 64px;
+  align-self: stretch;
   position: relative;
-  background: var(--customer-bg, #f5f7fa);
-  overflow: hidden;
-  border-radius: var(--customer-radius-card, 24px) var(--customer-radius-card, 24px) 0 0;
+  margin-right: -3px;
 }
 
-.product-card-badges {
-  position: absolute;
-  top: 0.75rem;
-  left: 0.75rem;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  z-index: 2;
-}
-
-.product-card-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0.35rem 0.75rem;
-  border-radius: var(--customer-radius-pill, 999px);
-  background: var(--customer-red-gradient);
-  border: 2px solid #ffffff;
-  font-size: 0.65rem;
-  font-weight: 900;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: #ffffff;
-  box-shadow:
-    0 6px 16px rgba(230, 0, 0, 0.4),
-    0 2px 4px rgba(0, 0, 0, 0.2);
-}
-
-.product-card-media img {
+.category-product-card-media img {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  transition: transform 0.3s ease;
+  object-fit: contain;
 }
 
-.product-card:hover .product-card-media img {
-  transform: scale(1.05);
+.category-product-card-placeholder {
+  width: 28px;
+  height: 28px;
+  color: #b3bac4;
 }
 
-.media-placeholder {
-  position: absolute;
-  inset: 0;
+.category-product-card-body {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(135deg, #f8f8f8 0%, #ebebeb 100%);
-}
-
-.product-card-body {
-  padding: 1rem;
-  display: flex;
+  flex: 1;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: 2px;
+  min-width: 0;
 }
 
-.product-card-title {
-  font-weight: 800;
-  font-size: 0.9rem;
-  color: var(--customer-ink, #191919);
-  line-height: 1.35;
-  font-family: var(--customer-font-body, -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif);
+.category-product-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
 }
 
-.product-card-variant {
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: var(--navalivay-gray);
-  font-family: var(--customer-font-body, -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif);
+.category-product-card-badge {
+  padding: 2px 6px;
+  border-radius: var(--customer-radius-pill, 999px);
+  background: var(--customer-red-gradient);
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: #ffffff;
 }
 
-.product-card-price {
+.category-product-card-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  max-width: 100%;
+  margin: 0;
+  font-family: "Montserrat", sans-serif;
+  font-weight: 650;
+  font-size: 16px;
+  line-height: 20px;
+  color: #3a3a3a;
+  overflow-wrap: break-word;
+}
+
+.category-product-card-variant {
+  margin: 0;
+  font-family: "Montserrat", sans-serif;
+  font-weight: 500;
+  font-size: 13.2px;
+  line-height: 17px;
+  color: #535b68;
+}
+
+.category-product-card-side {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.category-product-card-price {
   display: inline-flex;
   align-items: baseline;
-  gap: 0.25rem;
-  font-size: 1.1rem;
-  font-weight: 900;
-  letter-spacing: 0.05em;
+  gap: 3px;
+  font-family: "Montserrat", sans-serif;
+  white-space: nowrap;
 }
 
-.product-card-price-amount {
-  color: var(--navalivay-red);
+.category-product-card-price__amount {
+  font-size: 16.2px;
+  font-weight: 700;
+  /* Красный, как звезда в отзывах: цена — акцент, а не часть описания. */
+  color: var(--customer-red-start, #f50302);
+  line-height: 1.1;
 }
 
-.product-card-price-currency {
-  color: var(--customer-ink, #191919);
+.category-product-card-price__currency {
+  font-size: 10.8px;
+  font-weight: 700;
+  /* Валюта остаётся цветом названия: акцент только на числе.
+     Прозрачность ниже: подпись не спорит с ценой. */
+  color: #3a3a3a;
+  opacity: 0.8;
+  line-height: 1.1;
+}
+
+.category-product-card-chevron {
+  width: 12px;
+  height: 12px;
+  color: #191919;
+  opacity: 0.8;
+  transform: translateY(2px);
+}
+
+.category-product-card-skeleton {
+  cursor: default;
+}
+
+.category-product-card-skeleton-image,
+.category-product-card-skeleton-title {
+  border-radius: 8px;
+  background: #e6e9ed;
+}
+
+.category-product-card-skeleton-image {
+  width: 64px;
+  height: 75px;
+}
+
+.category-product-card-skeleton-title {
+  width: 40%;
+  height: 16px;
+}
+
+@media (max-width: 360px) {
+  .category-product-card {
+    min-height: 115px;
+    padding: 14px;
+    padding-left: 11px;
+    gap: 8px;
+    border-radius: 18px;
+  }
+
+  .category-product-card-title {
+    font-size: 15px;
+    line-height: 19px;
+  }
 }
 
 /* Deep styles for liquid components */

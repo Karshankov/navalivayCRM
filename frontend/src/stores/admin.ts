@@ -172,6 +172,18 @@ export interface SignificanceMark {
   updatedAt?: string
 }
 
+function readGroupCoverFrame(
+  row: Record<string, any>,
+  fallback?: CategoryGroup | null,
+) {
+  return {
+    coverZoom: row.coverZoom ?? row.cover_zoom ?? (('coverZoom' in row || 'cover_zoom' in row) ? null : fallback?.coverZoom ?? null),
+    coverShift: row.coverShift ?? row.cover_shift ?? (('coverShift' in row || 'cover_shift' in row) ? null : fallback?.coverShift ?? null),
+    coverOffsetY: row.coverOffsetY ?? row.cover_offset_y ?? (('coverOffsetY' in row || 'cover_offset_y' in row) ? null : fallback?.coverOffsetY ?? null),
+    coverManual: row.coverManual ?? row.cover_manual ?? (('coverManual' in row || 'cover_manual' in row) ? null : fallback?.coverManual ?? null),
+  }
+}
+
 export interface CategoryGroup {
   id: string
   categoryId: string
@@ -1075,6 +1087,7 @@ async function createCategory(category: {
         // Сохраняем coverImage если оно уже было загружено ранее
         coverImage: existingCoverImages.get(group.id) ?? null,
         hasCoverImage: Boolean(group.has_cover_image),
+        ...readGroupCoverFrame(group),
         order: Number(group.order ?? group['order'] ?? 0),
         hideEmpty: Boolean(group.hide_empty),
         parentId: group.parent_group_id ?? null,
@@ -1175,6 +1188,7 @@ async function createCategory(category: {
         slug: response.slug,
         name: response.name,
         coverImage: response.cover_image ?? null,
+        ...readGroupCoverFrame(response),
         hasCoverImage: Boolean(response.cover_image),
         order: Number(response.order ?? response['order'] ?? 0),
         hideEmpty: Boolean(response.hide_empty),
@@ -1276,6 +1290,7 @@ async function createCategory(category: {
         slug: response.slug,
         name: response.name,
         coverImage: response.cover_image ?? null,
+        ...readGroupCoverFrame(response),
         order: Number(response.order ?? response['order'] ?? 0),
         hideEmpty: Boolean(response.hide_empty),
         parentId: response.parent_group_id ?? null,
@@ -1387,6 +1402,7 @@ async function createCategory(category: {
         slug: response.slug,
         name: response.name,
         coverImage: response.cover_image ?? existing?.coverImage ?? null,
+        ...readGroupCoverFrame(response, existing),
         hasCoverImage: Boolean(response.cover_image ?? existing?.coverImage),
         order: Number(response.order ?? response['order'] ?? existing?.order ?? 0),
         hideEmpty: Boolean(response.hide_empty),

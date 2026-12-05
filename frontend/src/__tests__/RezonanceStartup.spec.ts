@@ -1,0 +1,66 @@
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { ref } from 'vue'
+import App from '@/App.vue'
+const state = vi.hoisted(() => ({ profile: vi.fn(), catalog: vi.fn(), settings: vi.fn(), release: vi.fn() }))
+vi.mock('vue-router', () => ({ RouterView: { template: '<div class="real-page" />' }, useRoute: () => ({ path: '/', matched: [{}] }), useRouter: () => ({ isReady: () => Promise.resolve() }) }))
+vi.mock('@/utils/startupAccess', () => ({ releaseStartupAccess: state.release }))
+vi.mock('@/utils/loadTelegramWebAppSdk', () => ({ loadTelegramWebAppSdk: () => Promise.resolve() }))
+vi.mock('@/utils/telegramAuth', () => ({ getTelegramInitData: () => 'signed', withTelegramAuthHeaders: (v = {}) => v }))
+vi.mock('@/utils/devTelegramMock', () => ({ isDevTelegramMockActive: () => false }))
+vi.mock('@/stores/user', () => ({ CustomerProfileHttpError: class extends Error {}, useUserStore: () => ({ fetchProfile: state.profile }) }))
+vi.mock('@/stores/catalog', () => ({ useCatalogStore: () => ({ initialize: state.catalog, offline: false, categories: [] }) }))
+vi.mock('@/stores/settings', () => ({ useSettingsStore: () => ({ fetchSettings: state.settings, settings: { telegram_bot_username: 'test_bot' } }) }))
+vi.mock('@/composables/useCustomerBlock', () => {
+  const currentBlock = ref<any>(null), isBlocked = ref(false)
+  return { useCustomerBlock: () => ({ currentBlock, isBlocked, clearBlock: () => { currentBlock.value = null; isBlocked.value = false }, applyBlockFromResponse: (v: any) => { currentBlock.value = v; isBlocked.value = true } }) }
+})
+const launchStub = { props: ['screen', 'busy', 'errorVersion', 'firstName', 'blockReason'], emits: ['continue', 'invite', 'check-referral', 'check-username', 'retry'], template: '<div class="launch" :data-screen="screen" />' }
+function response(data: any, status = 200) { return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } }) }
+function mountApp() { return mount(App, { global: { stubs: { RezonanceLaunch: launchStub, VapeSmoke: true, BlockedScreen: true } } }) }
+function api(status: any, live: any) { return vi.fn((url: string) => Promise.resolve(url.includes('/api/categories') ? response([]) : url.includes('username-status') ? live.clone() : status.clone())) }
+describe('real launch gate', () => {
+  beforeEach(() => { vi.clearAllMocks(); state.profile.mockResolvedValue(undefined); state.catalog.mockResolvedValue(undefined); state.settings.mockResolvedValue({ telegram_bot_username: "test_bot" }) })
+  afterEach(() => vi.unstubAllGlobals())
+  it('prepares only after access and waits for Continue', async () => {
+    vi.stubGlobal('fetch', api(response({ enabled: true, required: false, authorized: true, blocked: false, first_name: 'Ира' }), response({ status: 'confirmed', hasUsername: true, username: 'client' })))
+    const w = mountApp(); await flushPromises(); expect(w.get('.launch').attributes('data-screen')).toBe('returning'); expect(state.catalog).toHaveBeenCalledOnce(); expect(w.get('.startup-prepared').attributes('inert')).toBeDefined()
+    w.getComponent(launchStub).vm.$emit('continue'); await flushPromises(); expect(w.find('.launch').exists()).toBe(false); w.unmount()
+  })
+  it('prioritizes confirmed block over missing username', async () => {
+    vi.stubGlobal('fetch', api(response({ error: 'customer_blocked', block: { reason: 'причина', block_until: null } }, 403), response({ status: 'missing', hasUsername: false })))
+    const w = mountApp(); await flushPromises(); expect(w.get('.launch').attributes('data-screen')).toBe('blocked'); expect(state.catalog).not.toHaveBeenCalled(); w.unmount()
+  })
+  it('checks a newly added username before referral', async () => {
+    const fetcher = api(response({ enabled: true, required: true, authorized: false, blocked: false }), response({ status: 'missing', hasUsername: false }))
+    vi.stubGlobal('fetch', fetcher); const w = mountApp(); await flushPromises(); expect(w.get('.launch').attributes('data-screen')).toBe('no-username')
+    fetcher.mockImplementation(api(response({ enabled: true, required: true, authorized: false, blocked: false }), response({ status: 'confirmed', hasUsername: true, username: 'client' })))
+    w.getComponent(launchStub).vm.$emit('check-username'); await flushPromises(); expect(w.get('.launch').attributes('data-screen')).toBe('referral'); expect(state.catalog).not.toHaveBeenCalled(); w.unmount()
+  })
+  it('distinguishes network errors and auth failures', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('network'))); const w = mountApp(); await flushPromises(); expect(w.get('.launch').attributes('data-screen')).toBe('offline')
+    vi.stubGlobal('fetch', api(response({}, 401), response({}, 401))); w.getComponent(launchStub).vm.$emit('retry'); await flushPromises(); expect(w.get('[role=alert]').text()).toContain('Сессия Telegram'); w.unmount()
+  })
+  it('blocks duplicate referral requests and displays rejection', async () => {
+    let finish!: (v: Response) => void; const pending = new Promise<Response>(resolve => { finish = resolve })
+    const fetcher = vi.fn((url: string, init?: RequestInit) => init?.method === 'POST' ? pending : Promise.resolve(url.includes('username-status') ? response({ status: 'confirmed', hasUsername: true, username: 'client' }) : response({ enabled: true, required: true, authorized: false, blocked: false })))
+    vi.stubGlobal('fetch', fetcher); const w = mountApp(); await flushPromises(); const ui = w.getComponent(launchStub)
+    ui.vm.$emit('check-referral', 'inviter'); ui.vm.$emit('check-referral', 'inviter'); await flushPromises(); expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+    finish(response({ error: 'referral_inviter_not_eligible' }, 422)); await flushPromises(); expect(ui.props('errorVersion')).toBe(1); w.unmount()
+  })
+  it('rejects an incomplete access response', async () => {
+    vi.stubGlobal('fetch', api(response({ enabled: true, required: false }), response({ status: 'confirmed', hasUsername: true, username: 'client' })))
+    const w = mountApp(); await flushPromises(); expect(w.get('.launch').attributes('data-screen')).toBe('offline'); expect(state.catalog).not.toHaveBeenCalled(); w.unmount()
+  })
+  it('does not enter on an incomplete referral success', async () => {
+    const fetcher = vi.fn((url: string, init?: RequestInit) => init?.method === 'POST' ? Promise.resolve(response({ success: true })) : Promise.resolve(url.includes('username-status') ? response({ status: 'confirmed', hasUsername: true, username: 'client' }) : response({ enabled: true, required: true, authorized: false, blocked: false })))
+    vi.stubGlobal('fetch', fetcher); const w = mountApp(); await flushPromises(); w.getComponent(launchStub).vm.$emit('check-referral', 'inviter'); await flushPromises()
+    expect(w.get('.launch').attributes('data-screen')).toBe('offline'); expect(state.catalog).not.toHaveBeenCalled(); w.unmount()
+  })
+  it('enters after the server authorizes a valid inviter', async () => {
+    const fetcher = vi.fn((url: string, init?: RequestInit) => init?.method === 'POST' ? Promise.resolve(response({ success: true, enabled: true, required: false, authorized: true, blocked: false })) : Promise.resolve(url.includes('username-status') ? response({ status: 'confirmed', hasUsername: true, username: 'client' }) : response({ enabled: true, required: true, authorized: false, blocked: false })))
+    vi.stubGlobal('fetch', fetcher); const w = mountApp(); await flushPromises(); w.getComponent(launchStub).vm.$emit('check-referral', 'inviter'); await flushPromises()
+    expect(w.find('.launch').exists()).toBe(false); expect(state.catalog).toHaveBeenCalledOnce(); w.unmount()
+  })
+
+})

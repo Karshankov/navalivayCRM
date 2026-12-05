@@ -4,7 +4,7 @@
       <div
         v-if="open"
         class="customer-modal-overlay"
-        :class="{ 'customer-modal-overlay--with-tab-bar': reserveTabBar }"
+        :class="{ 'customer-modal-overlay--with-tab-bar': reserveTabBar, 'customer-modal-overlay--bottom': bottom }"
         role="dialog"
         aria-modal="true"
         :aria-labelledby="titleId"
@@ -17,6 +17,7 @@
           :style="{ '--customer-modal-max-width': maxWidth }"
           @keydown="onKeydown"
         >
+          <div v-if="bottom" class="customer-modal-handle" aria-hidden="true"></div>
           <div class="customer-modal-header">
             <h2 :id="titleId" class="customer-modal-title">{{ title }}</h2>
             <button
@@ -62,6 +63,7 @@ interface Props {
   maxWidth?: string;
   reserveTabBar?: boolean;
   compact?: boolean;
+  bottom?: boolean;
   closeDisabled?: boolean;
   closable?: boolean;
 }
@@ -342,11 +344,63 @@ onBeforeUnmount(() => {
   }
 }
 
+.customer-modal-overlay--bottom {
+  align-items: flex-end;
+  padding: max(18px, env(safe-area-inset-top)) 0 0;
+  background: #17171b55;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  overflow: hidden;
+}
+
+.customer-modal-overlay--bottom .customer-modal-card {
+  border-radius: 23px 23px 0 0;
+  padding: 10px 18px calc(19px + env(safe-area-inset-bottom, 0px));
+}
+
+.customer-modal-handle {
+  width: 32px;
+  height: 4px;
+  flex: none;
+  align-self: center;
+  margin-bottom: 10px;
+  background: #d7d7dc;
+  border-radius: 8px;
+}
+
+.customer-modal-overlay--bottom .customer-modal-body {
+  overscroll-behavior: contain;
+}
+
+.customer-modal-overlay--bottom .customer-modal-footer {
+  margin-top: 12px;
+}
+
+.customer-modal-overlay--bottom.customer-modal-enter-active,
+.customer-modal-overlay--bottom.customer-modal-leave-active {
+  transition-duration: .38s;
+}
+
+.customer-modal-overlay--bottom.customer-modal-enter-active .customer-modal-card,
+.customer-modal-overlay--bottom.customer-modal-leave-active .customer-modal-card {
+  transition: transform .38s cubic-bezier(.22, .78, .18, 1);
+}
+
+.customer-modal-overlay--bottom.customer-modal-enter-from .customer-modal-card,
+.customer-modal-overlay--bottom.customer-modal-leave-to .customer-modal-card {
+  opacity: 1;
+  transform: translateY(105%);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .customer-modal-enter-active,
   .customer-modal-leave-active,
   .customer-modal-enter-active .customer-modal-card,
-  .customer-modal-leave-active .customer-modal-card {
+  .customer-modal-leave-active .customer-modal-card,
+  .customer-modal-overlay--bottom.customer-modal-enter-active,
+  .customer-modal-overlay--bottom.customer-modal-leave-active,
+  .customer-modal-overlay--bottom.customer-modal-enter-active .customer-modal-card,
+  .customer-modal-overlay--bottom.customer-modal-leave-active .customer-modal-card {
     transition-duration: 0.01ms;
   }
 }

@@ -328,7 +328,11 @@
         v-model:manual="coverManual"
         :src="currentPreview"
         :title="form.name || 'Название линейки'"
-        :meta="previewMeta"
+        :meta="liquidPreview ? form.metaValue.trim() : previewMeta"
+        :liquid="liquidPreview"
+        :group-id="editingGroup?.id"
+        :category-slug="previewCategorySlug"
+        :children="coverPreviewGroup ? previewChildren(coverPreviewGroup.id) : []"
         :previous="coverNeighbours.previous"
         :next="coverNeighbours.next"
       />
@@ -563,7 +567,7 @@ interface WholesaleTier {
   sortOrder?: number
 }
 
-const props = withDefaults(defineProps<{ editingGroup?: CategoryGroup | null; isSubmitting?: boolean; availableGroups?: Array<GroupOrderRow>; wholesaleTiers?: WholesaleTier[]; showStrengthTier?: boolean }>(), {
+const props = withDefaults(defineProps<{ editingGroup?: CategoryGroup | null; liquidPreview?: boolean; previewCategorySlug?: string; isSubmitting?: boolean; availableGroups?: Array<GroupOrderRow>; wholesaleTiers?: WholesaleTier[]; showStrengthTier?: boolean }>(), {
   editingGroup: null,
   isSubmitting: false,
   availableGroups: () => [],
@@ -653,12 +657,12 @@ const form = reactive({
   strengthTier: '',
 })
 
-/** Строка характеристик для превью: та же, что увидит покупатель. */
+/** Строка характеристик для превью: та же, что увидит покупатель.
+ *  В форме поле одно — metaValue; подпись «Крепость» подставляется
+ *  на сервере, поэтому здесь её не склеиваем. */
 const previewMeta = computed(() => {
-  const label = (form.metaLabel || '').trim()
   const value = (form.metaValue || '').trim()
-  if (label && value) return `${label} ${value}`
-  return label || value || 'Крепость 20 мг'
+  return value || 'Крепость 20 мг'
 })
 
 /* Расположение обложки: 100% и 0 значат «как вписалось в область».
@@ -965,6 +969,11 @@ const isRemotePreview = computed(() => /^https?:\/\//i.test(currentPreview.value
  *
  *  Категорию и родителя для новой линейки берём из списка: у локального
  *  типа формы этих полей нет, они приходят только в availableGroups. */
+const coverPreviewGroup = computed(() =>
+  props.availableGroups.find((group) => group.id === props.editingGroup?.id),
+)
+const previewChildren = (id: string) => props.availableGroups.filter((group) => group.parentId === id)
+
 const coverNeighbours = computed(() => {
   /* В админском списке нет готового адреса обложки — приходит только флаг
      hasCoverImage, как и у категорий. Адрес собираем по тому же правилу,
@@ -980,6 +989,9 @@ const coverNeighbours = computed(() => {
       ? {
           id: group.id,
           name: group.name,
+          metaLabel: group.metaLabel,
+          metaValue: group.metaValue,
+          children: previewChildren(group.id),
           coverImage: coverUrlOf(group),
           coverZoom: group.coverZoom ?? null,
           coverShift: group.coverShift ?? null,

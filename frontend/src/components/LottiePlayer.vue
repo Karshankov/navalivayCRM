@@ -48,6 +48,7 @@ async function load() {
     const response = await fetch(props.src);
     if (!response.ok) return;
     const data = await response.json();
+    if (!containerEl.value) return;
     animation = lottie.loadAnimation({
       container: containerEl.value,
       renderer: "svg",
