@@ -2,7 +2,7 @@
 
 ## Обязательные ограничения
 
-- Работать с кодом и создавать коммиты только в локальной ветке `Kostya`; перед правками и коммитами проверять `git branch --show-current`.
+- Работать с кодом и создавать коммиты только в локальной ветке `beta` (серверная логика и фронтенд; линия `Kostya` завершена); перед правками и коммитами проверять `git branch --show-current`. В `main`/`master` — никогда.
 - Работать и запускать проверки только локально. Любые подключения к Timeweb, включая SSH, и действия на продакшене, включая чтение логов, деплой и перезапуск, запрещены. Команды из `ops/`, `deploy/` и эксплуатационных документов не выполнять на продакшене.
 - Не писать в рабочую базу и не отправлять реальные сообщения без отдельного разрешения. Для локальных сценариев использовать отдельную тестовую базу и данные, предварительно проверив путь базы и внешние интеграции.
 - Сохранять чужие правки и архитектуру; зависимости добавлять только при необходимости. Коммит должен содержать только изменения задачи; push — только по явному запросу.
@@ -26,11 +26,11 @@
 
 ## Делегирование
 
-Простые задачи выполнять самостоятельно. Для независимых или оправданных по сложности подзадач использовать минимально достаточную модель: `navalivay_luna` — точечные малорисковые задачи; `navalivay_sol` — обычная разработка и тестирование; `navalivay_astra` — архитектура и критичные сценарии. Профильные роли: `frontend-developer`, `backend-developer`, `ux-improver`, `qa-engineer`, `code-reviewer`. Не дублировать работу и не поручать одновременное редактирование одних файлов. Передавать подагентам границы задачи и локальные ограничения. Использовать только модели, доступные текущему аккаунту Codex; платный API и сторонние платные сервисы не подключать.
+Простые задачи выполнять самостоятельно. Профильные роли `frontend-developer`, `backend-developer`, `ux-improver`, `qa-engineer`, `code-reviewer` и модели `navalivay_luna`/`navalivay_sol`/`navalivay_astra` описаны для Codex; в среде Claude Code они не установлены. Вместо них: UX-разбор — скилл `impeccable`, ревью диффа — скилл `code-review-and-quality`, перед «готово» — скилл `verification-before-completion`; для независимых подзадач — обычные сабагенты Claude Code. Не дублировать работу и не поручать одновременное редактирование одних файлов. Передавать подагентам границы задачи и локальные ограничения.
 
 ## Ориентиры и справка
 
-- Node 22 и pnpm. `frontend/` — Vue, TypeScript и Vite; CRM — `frontend/src/views/admin/crm/`; Mini App — `frontend/src/main.ts` и `frontend/src/router/`. `server/` — Express, сервисы, SQLite и миграции; `shared/` — общие модули.
-- Клиентский дизайн: `docs/frontend-design-reference-for-agents.md`; CRM: `docs/crm-design-standards.md`. Переиспользовать существующие компоненты и токены. Для фронтенда выбирать целевые Vitest-тесты и при необходимости проверку типов; для бэкенда — тесты из `server/package.json` с изолированными данными.
-- По затронутой области читать соответствующие правила в `docs/`: `loyalty-rules.md`, `promo-rules.md`, `wholesale-rules.md`, `telegram-mini-app.md`, `timezone-rules.md`, `cash-pacing-rules.md`, `card-payment-limits-rules.md`, `inventory-rules.md`.
+- Node 20+ и pnpm. `frontend/` — Vue, TypeScript и Vite; CRM — `frontend/src/views/admin/crm/`; Mini App — `frontend/src/main.ts` и `frontend/src/router/`. `server/` — Express, сервисы, SQLite и миграции; `shared/` — общие модули.
+- Клиентский дизайн: `docs/frontend-design-reference-for-agents.md`; CRM: `docs/crm-design-standards.md`. Переиспользовать существующие компоненты и токены. Для фронтенда выбирать целевые Vitest-тесты и при необходимости проверку типов; для бэкенда — тесты из `server/package.json` с изолированными данными (`DATABASE_FILE=./data/navalivay-dev.db`).
+- По затронутой области читать соответствующие правила в `docs/`: `wholesale-rules.md`, `telegram-mini-app.md`, `timezone-rules.md`, `cash-pacing-rules.md`, `card-payment-limits-rules.md`, `inventory-rules.md`. Правила `loyalty-rules.md` и `promo-rules.md` устарели: система лояльности/промокоды удалены (см. миграцию `remove_promo_and_wheel`), вместо них — кэшбэк (`server/utils/cashback-service.js`).
 - При работе с userbot читать `docs/userbot-logging.md`, включая историю блокировки ResolveUsername. Дополнительные архитектурные заметки и сценарии находятся в `docs/cursor-skill-*.md` и `docs/claude-memory-index.md`; обращаться к ним по необходимости.
