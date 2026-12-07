@@ -1,9 +1,10 @@
 <template>
   <div class="order-page">
+    <div :aria-label="acceptanceMessage" v-if="showAcceptance" class="ao-accepted" :style="acceptanceOriginStyle" @animationend.self="finishAcceptance" role="status"><div aria-hidden="true" class="accept-atmosphere"><div class="accept-halo"></div><div class="accept-background-embers"><i style="--x:62.8%;--y:13.9%;--s:1.84px;--dx:-22px;--dy:-34px;--d:0.47s;--phase:0.000s;--life:4.60s;--boost-size:3.04px;--bd:0.268s;--bt:0.686s;--travel:1.48"></i><i style="--x:86.1%;--y:18.6%;--s:2.07px;--dx:-38px;--dy:-63px;--d:0.35s;--phase:0.371s;--life:5.03s;--boost-size:3.42px;--bd:0.285s;--bt:0.686s;--travel:1.37"></i><i style="--x:6.4%;--y:27.1%;--s:2.64px;--dx:4px;--dy:-63px;--d:0.41s;--phase:0.742s;--life:5.46s;--boost-size:4.36px;--bd:0.344s;--bt:0.715s;--travel:1.31"></i><i style="--x:78.5%;--y:12.5%;--s:2.99px;--dx:16px;--dy:-56px;--d:0.11s;--phase:1.113s;--life:5.89s;--boost-size:4.93px;--bd:0.451s;--bt:0.686s;--travel:1.15"></i><i style="--x:92.1%;--y:37.6%;--s:1.38px;--dx:-32px;--dy:-28px;--d:0.42s;--phase:1.484s;--life:6.32s;--boost-size:2.28px;--bd:0.247s;--bt:0.724s;--travel:1.08"></i><i style="--x:78.3%;--y:67.5%;--s:2.42px;--dx:38px;--dy:-54px;--d:0.39s;--phase:1.855s;--life:4.60s;--boost-size:3.99px;--bd:0.486s;--bt:0.750s;--travel:1.79"></i><i style="--x:80.3%;--y:59.0%;--s:3.1px;--dx:6px;--dy:-36px;--d:0.03s;--phase:2.226s;--life:5.03s;--boost-size:5.12px;--bd:0.272s;--bt:0.956s;--travel:1.41"></i><i style="--x:25.0%;--y:34.0%;--s:1.38px;--dx:-21px;--dy:-69px;--d:0.19s;--phase:2.597s;--life:5.46s;--boost-size:2.28px;--bd:0.413s;--bt:0.872s;--travel:1.22"></i><i style="--x:62.5%;--y:39.7%;--s:1.95px;--dx:-23px;--dy:-60px;--d:0.66s;--phase:2.968s;--life:5.89s;--boost-size:3.22px;--bd:0.298s;--bt:0.878s;--travel:1.11"></i><i style="--x:63.6%;--y:58.3%;--s:1.49px;--dx:18px;--dy:-66px;--d:0.27s;--phase:3.339s;--life:6.32s;--boost-size:2.46px;--bd:0.243s;--bt:0.910s;--travel:1.51"></i><i style="--x:95.0%;--y:60.6%;--s:2.42px;--dx:15px;--dy:-29px;--d:0.54s;--phase:3.710s;--life:4.60s;--boost-size:3.99px;--bd:0.305s;--bt:0.822s;--travel:1.73"></i><i style="--x:25.1%;--y:14.4%;--s:1.84px;--dx:-19px;--dy:-63px;--d:0.66s;--phase:4.081s;--life:5.03s;--boost-size:3.04px;--bd:0.310s;--bt:0.683s;--travel:1.33"></i><i style="--x:84.6%;--y:35.9%;--s:2.64px;--dx:-8px;--dy:-25px;--d:0.32s;--phase:4.452s;--life:5.46s;--boost-size:4.36px;--bd:0.282s;--bt:0.769s;--travel:1.03"></i><i style="--x:28.4%;--y:30.7%;--s:2.42px;--dx:-19px;--dy:-43px;--d:0.63s;--phase:4.823s;--life:5.89s;--boost-size:3.99px;--bd:0.431s;--bt:0.922s;--travel:1.30"></i><i style="--x:40.7%;--y:28.7%;--s:3.45px;--dx:1px;--dy:-70px;--d:0.03s;--phase:5.194s;--life:6.32s;--boost-size:5.69px;--bd:0.334s;--bt:0.730s;--travel:1.76"></i><i style="--x:14.1%;--y:59.7%;--s:2.99px;--dx:-6px;--dy:-72px;--d:0.27s;--phase:0.365s;--life:4.60s;--boost-size:4.93px;--bd:0.459s;--bt:0.872s;--travel:1.14"></i><i style="--x:95.6%;--y:52.2%;--s:3.33px;--dx:29px;--dy:-74px;--d:0.50s;--phase:0.736s;--life:5.03s;--boost-size:5.49px;--bd:0.283s;--bt:0.909s;--travel:1.15"></i><i style="--x:66.7%;--y:52.8%;--s:1.72px;--dx:11px;--dy:-69px;--d:0.30s;--phase:1.107s;--life:5.46s;--boost-size:2.84px;--bd:0.412s;--bt:0.787s;--travel:1.02"></i><i style="--x:45.7%;--y:84.5%;--s:3.22px;--dx:-19px;--dy:-47px;--d:0.13s;--phase:1.478s;--life:5.89s;--boost-size:5.31px;--bd:0.289s;--bt:0.960s;--travel:1.26"></i><i style="--x:88.0%;--y:78.2%;--s:1.84px;--dx:11px;--dy:-42px;--d:0.11s;--phase:1.849s;--life:6.32s;--boost-size:3.04px;--bd:0.409s;--bt:0.907s;--travel:1.32"></i><i style="--x:75.6%;--y:50.9%;--s:2.42px;--dx:-16px;--dy:-59px;--d:0.26s;--phase:6.324s;--life:6.35s;--boost-size:3.99px;--bd:0.365s;--bt:0.941s;--travel:1.58"></i><i style="--x:58.0%;--y:33.6%;--s:1.95px;--dx:22px;--dy:-44px;--d:0.26s;--phase:0.122s;--life:6.29s;--boost-size:3.22px;--bd:0.370s;--bt:0.831s;--travel:1.36"></i><i style="--x:84.3%;--y:55.8%;--s:2.64px;--dx:19px;--dy:-40px;--d:0.40s;--phase:3.871s;--life:5.33s;--boost-size:4.36px;--bd:0.347s;--bt:0.875s;--travel:1.19"></i><i style="--x:70.3%;--y:56.2%;--s:2.99px;--dx:-5px;--dy:-76px;--d:0.25s;--phase:2.523s;--life:5.43s;--boost-size:4.93px;--bd:0.456s;--bt:0.743s;--travel:1.19"></i><i style="--x:19.2%;--y:48.0%;--s:1.72px;--dx:29px;--dy:-76px;--d:0.30s;--phase:5.135s;--life:5.97s;--boost-size:2.84px;--bd:0.481s;--bt:0.645s;--travel:1.33"></i><i style="--x:24.9%;--y:88.3%;--s:2.76px;--dx:7px;--dy:-64px;--d:0.57s;--phase:0.863s;--life:4.90s;--boost-size:4.55px;--bd:0.378s;--bt:0.794s;--travel:1.66"></i><i style="--x:11.8%;--y:35.5%;--s:2.3px;--dx:2px;--dy:-46px;--d:0.48s;--phase:1.595s;--life:5.10s;--boost-size:3.79px;--bd:0.408s;--bt:0.816s;--travel:1.00"></i><i style="--x:63.1%;--y:76.3%;--s:2.53px;--dx:-30px;--dy:-74px;--d:0.40s;--phase:3.815s;--life:5.11s;--boost-size:4.17px;--bd:0.486s;--bt:0.768s;--travel:1.29"></i><i style="--x:44.7%;--y:30.0%;--s:2.64px;--dx:28px;--dy:-70px;--d:0.22s;--phase:2.107s;--life:5.39s;--boost-size:4.36px;--bd:0.295s;--bt:0.709s;--travel:1.08"></i><i style="--x:27.7%;--y:61.8%;--s:1.38px;--dx:13px;--dy:-38px;--d:0.32s;--phase:4.868s;--life:6.55s;--boost-size:2.28px;--bd:0.273s;--bt:0.875s;--travel:1.24"></i><i style="--x:17.5%;--y:43.2%;--s:1.38px;--dx:31px;--dy:-39px;--d:0.43s;--phase:5.366s;--life:6.56s;--boost-size:2.28px;--bd:0.368s;--bt:0.868s;--travel:1.06"></i><i style="--x:34.5%;--y:83.5%;--s:3.1px;--dx:-20px;--dy:-29px;--d:0.12s;--phase:4.466s;--life:5.63s;--boost-size:5.12px;--bd:0.430s;--bt:0.708s;--travel:1.64"></i><i style="--x:5.6%;--y:77.4%;--s:2.53px;--dx:-31px;--dy:-56px;--d:0.25s;--phase:2.074s;--life:6.28s;--boost-size:4.17px;--bd:0.462s;--bt:0.798s;--travel:1.26"></i><i style="--x:34.3%;--y:94.4%;--s:2.99px;--dx:-34px;--dy:-29px;--d:0.23s;--phase:5.628s;--life:6.58s;--boost-size:4.93px;--bd:0.366s;--bt:0.955s;--travel:1.78"></i><i style="--x:57.1%;--y:44.6%;--s:2.42px;--dx:34px;--dy:-38px;--d:0.24s;--phase:3.484s;--life:5.82s;--boost-size:3.99px;--bd:0.419s;--bt:0.780s;--travel:1.32"></i><i style="--x:24.4%;--y:40.6%;--s:2.99px;--dx:-26px;--dy:-39px;--d:0.45s;--phase:5.452s;--life:6.01s;--boost-size:4.93px;--bd:0.414s;--bt:0.755s;--travel:1.63"></i><i style="--x:36.0%;--y:79.5%;--s:2.64px;--dx:21px;--dy:-45px;--d:0.26s;--phase:3.636s;--life:5.60s;--boost-size:4.36px;--bd:0.326s;--bt:0.842s;--travel:1.42"></i><i style="--x:10.3%;--y:45.8%;--s:3.22px;--dx:26px;--dy:-54px;--d:0.40s;--phase:2.901s;--life:6.11s;--boost-size:5.31px;--bd:0.371s;--bt:0.935s;--travel:1.71"></i><i style="--x:44.7%;--y:62.7%;--s:3.22px;--dx:-19px;--dy:-64px;--d:0.14s;--phase:1.678s;--life:5.05s;--boost-size:5.31px;--bd:0.435s;--bt:0.865s;--travel:1.32"></i><i style="--x:42.6%;--y:53.1%;--s:2.07px;--dx:5px;--dy:-47px;--d:0.42s;--phase:0.387s;--life:5.52s;--boost-size:3.42px;--bd:0.338s;--bt:0.801s;--travel:1.68"></i><i style="--x:16.0%;--y:24.3%;--s:1.38px;--dx:20px;--dy:-34px;--d:0.60s;--phase:0.432s;--life:5.05s;--boost-size:2.28px;--bd:0.424s;--bt:0.672s;--travel:1.19"></i><i style="--x:23.9%;--y:54.5%;--s:3.1px;--dx:-29px;--dy:-38px;--d:0.65s;--phase:5.815s;--life:6.48s;--boost-size:5.12px;--bd:0.255s;--bt:0.746s;--travel:1.66"></i><i style="--x:86.3%;--y:34.4%;--s:1.49px;--dx:-21px;--dy:-29px;--d:0.08s;--phase:1.430s;--life:5.66s;--boost-size:2.46px;--bd:0.397s;--bt:0.648s;--travel:1.60"></i><i style="--x:82.1%;--y:37.6%;--s:2.3px;--dx:-21px;--dy:-42px;--d:0.24s;--phase:3.800s;--life:5.50s;--boost-size:3.79px;--bd:0.394s;--bt:0.807s;--travel:1.02"></i><i style="--x:59.5%;--y:95.8%;--s:2.99px;--dx:3px;--dy:-36px;--d:0.19s;--phase:0.302s;--life:4.82s;--boost-size:4.93px;--bd:0.244s;--bt:0.665s;--travel:1.70"></i><i style="--x:57.6%;--y:63.4%;--s:2.07px;--dx:-18px;--dy:-42px;--d:0.22s;--phase:3.619s;--life:5.65s;--boost-size:3.42px;--bd:0.342s;--bt:0.660s;--travel:1.65"></i><i style="--x:51.2%;--y:94.8%;--s:2.76px;--dx:-2px;--dy:-72px;--d:0.13s;--phase:2.501s;--life:5.81s;--boost-size:4.55px;--bd:0.361s;--bt:0.760s;--travel:1.31"></i><i style="--x:65.3%;--y:22.1%;--s:1.72px;--dx:6px;--dy:-63px;--d:0.28s;--phase:6.120s;--life:6.17s;--boost-size:2.84px;--bd:0.292s;--bt:0.652s;--travel:1.63"></i><i style="--x:52.0%;--y:34.2%;--s:2.3px;--dx:-24px;--dy:-67px;--d:0.55s;--phase:4.981s;--life:5.08s;--boost-size:3.79px;--bd:0.461s;--bt:0.763s;--travel:1.46"></i><i style="--x:80.4%;--y:77.8%;--s:1.49px;--dx:8px;--dy:-46px;--d:0.17s;--phase:2.901s;--life:6.26s;--boost-size:2.46px;--bd:0.457s;--bt:0.649s;--travel:1.80"></i><i style="--x:16.3%;--y:75.0%;--s:2.53px;--dx:-34px;--dy:-56px;--d:0.13s;--phase:1.362s;--life:5.77s;--boost-size:4.17px;--bd:0.269s;--bt:0.770s;--travel:1.05"></i><i style="--x:72.4%;--y:44.4%;--s:3.33px;--dx:-4px;--dy:-59px;--d:0.51s;--phase:4.018s;--life:5.79s;--boost-size:5.49px;--bd:0.290s;--bt:0.696s;--travel:1.20"></i></div><div class="accept-background-glints"><i style="--x:9.3%;--y:17.4%;--size:33px;--gx:1px;--gy:-23px;--life:8.74s;--phase:5.66s;--bd:0.365s;--bt:0.886s"></i><i style="--x:36.3%;--y:13.4%;--size:40px;--gx:-7px;--gy:-15px;--life:9.46s;--phase:6.22s;--bd:0.374s;--bt:0.924s"></i><i style="--x:62.9%;--y:12.1%;--size:20px;--gx:-13px;--gy:-25px;--life:6.79s;--phase:2.92s;--bd:0.469s;--bt:0.732s"></i><i style="--x:89.7%;--y:12.8%;--size:23px;--gx:9px;--gy:-32px;--life:9.40s;--phase:1.54s;--bd:0.345s;--bt:0.866s"></i><i style="--x:10.9%;--y:43.3%;--size:34px;--gx:-8px;--gy:-20px;--life:6.09s;--phase:3.21s;--bd:0.313s;--bt:0.664s"></i><i style="--x:36.9%;--y:43.8%;--size:28px;--gx:-9px;--gy:-17px;--life:6.81s;--phase:5.66s;--bd:0.444s;--bt:0.839s"></i><i style="--x:64.2%;--y:44.9%;--size:32px;--gx:-1px;--gy:-17px;--life:8.93s;--phase:6.85s;--bd:0.348s;--bt:0.889s"></i><i style="--x:91.4%;--y:43.8%;--size:29px;--gx:-9px;--gy:-12px;--life:8.44s;--phase:3.10s;--bd:0.328s;--bt:0.788s"></i><i style="--x:10.7%;--y:71.3%;--size:25px;--gx:-10px;--gy:-13px;--life:5.89s;--phase:3.33s;--bd:0.301s;--bt:0.808s"></i><i style="--x:36.9%;--y:78.2%;--size:37px;--gx:3px;--gy:-13px;--life:6.94s;--phase:6.11s;--bd:0.337s;--bt:0.854s"></i><i style="--x:64.2%;--y:75.9%;--size:24px;--gx:-1px;--gy:-31px;--life:5.94s;--phase:5.08s;--bd:0.454s;--bt:0.940s"></i><i style="--x:89.6%;--y:75.1%;--size:35px;--gx:-7px;--gy:-16px;--life:8.92s;--phase:3.03s;--bd:0.409s;--bt:0.867s"></i></div></div><div class="ao-accept-content"><div aria-hidden="true" class="accept-impact"><i class="dash" style="--sx:21.9px;--sy:1.9px;--dx:71.5px;--dy:5.2px;--s:6.4px;--c:#1689e5;--rot:20.2deg;--delay:0.359s;--life:0.769s"></i><i class="diamond" style="--sx:20.9px;--sy:6.7px;--dx:57.2px;--dy:15.3px;--s:3.8px;--c:#0764d9;--rot:10.3deg;--delay:0.325s;--life:0.754s"></i><i class="diamond" style="--sx:19.6px;--sy:10.0px;--dx:71.2px;--dy:30.3px;--s:4.2px;--c:#0764d9;--rot:10.4deg;--delay:0.313s;--life:0.552s"></i><i class="dot" style="--sx:17.2px;--sy:13.7px;--dx:65.1px;--dy:42.9px;--s:5.3px;--c:#164bc7;--rot:54.5deg;--delay:0.399s;--life:0.591s"></i><i class="diamond" style="--sx:16.4px;--sy:14.6px;--dx:67.6px;--dy:50.0px;--s:4.6px;--c:#9edaff;--rot:60.4deg;--delay:0.401s;--life:0.732s"></i><i class="dot" style="--sx:13.4px;--sy:17.4px;--dx:40.6px;--dy:43.7px;--s:4.3px;--c:#1689e5;--rot:56.9deg;--delay:0.421s;--life:0.622s"></i><i class="dot" style="--sx:8.0px;--sy:20.5px;--dx:28.0px;--dy:59.5px;--s:6.5px;--c:#51b5ff;--rot:69.2deg;--delay:0.323s;--life:0.850s"></i><i class="dash" style="--sx:4.4px;--sy:21.6px;--dx:28.3px;--dy:115.8px;--s:5.7px;--c:#9edaff;--rot:87.9deg;--delay:0.369s;--life:0.610s"></i><i class="dash" style="--sx:-2.6px;--sy:21.8px;--dx:-15.2px;--dy:104.8px;--s:4.0px;--c:#0764d9;--rot:92.2deg;--delay:0.304s;--life:0.624s"></i><i class="diamond" style="--sx:-6.0px;--sy:21.2px;--dx:-20.0px;--dy:58.8px;--s:5.5px;--c:#51b5ff;--rot:110.8deg;--delay:0.404s;--life:0.614s"></i><i class="dash" style="--sx:-6.6px;--sy:21.0px;--dx:-42.3px;--dy:110.8px;--s:3.8px;--c:#9edaff;--rot:91.7deg;--delay:0.306s;--life:0.712s"></i><i class="dash" style="--sx:-13.6px;--sy:17.3px;--dx:-41.8px;--dy:44.0px;--s:4.8px;--c:#0764d9;--rot:124.9deg;--delay:0.404s;--life:0.550s"></i><i class="diamond" style="--sx:-14.6px;--sy:16.4px;--dx:-79.2px;--dy:73.7px;--s:4.6px;--c:#9edaff;--rot:123.0deg;--delay:0.340s;--life:0.719s"></i><i class="dash" style="--sx:-19.2px;--sy:10.8px;--dx:-59.4px;--dy:27.8px;--s:5.4px;--c:#0764d9;--rot:141.0deg;--delay:0.298s;--life:0.566s"></i><i class="dot" style="--sx:-20.6px;--sy:7.7px;--dx:-134.1px;--dy:41.4px;--s:6.1px;--c:#164bc7;--rot:178.5deg;--delay:0.290s;--life:0.633s"></i><i class="diamond" style="--sx:-20.9px;--sy:6.8px;--dx:-101.7px;--dy:27.3px;--s:6.3px;--c:#51b5ff;--rot:163.6deg;--delay:0.332s;--life:0.648s"></i><i class="dot" style="--sx:-21.9px;--sy:2.1px;--dx:-111.8px;--dy:8.8px;--s:5.6px;--c:#0764d9;--rot:188.9deg;--delay:0.385s;--life:0.768s"></i><i class="dot" style="--sx:-21.5px;--sy:-4.6px;--dx:-136.8px;--dy:-24.0px;--s:5.1px;--c:#164bc7;--rot:188.0deg;--delay:0.386s;--life:0.721s"></i><i class="diamond" style="--sx:-21.1px;--sy:-6.1px;--dx:-77.0px;--dy:-18.3px;--s:5.7px;--c:#9edaff;--rot:198.1deg;--delay:0.408s;--life:0.714s"></i><i class="diamond" style="--sx:-19.3px;--sy:-10.5px;--dx:-79.7px;--dy:-35.8px;--s:2.9px;--c:#1689e5;--rot:226.7deg;--delay:0.338s;--life:0.543s"></i><i class="dot" style="--sx:-17.1px;--sy:-13.9px;--dx:-98.0px;--dy:-66.3px;--s:5.9px;--c:#0764d9;--rot:224.1deg;--delay:0.330s;--life:0.812s"></i><i class="diamond" style="--sx:-13.8px;--sy:-17.1px;--dx:-79.1px;--dy:-81.2px;--s:5.2px;--c:#9edaff;--rot:238.7deg;--delay:0.423s;--life:0.771s"></i><i class="dot" style="--sx:-7.5px;--sy:-20.7px;--dx:-42.4px;--dy:-96.4px;--s:3.1px;--c:#51b5ff;--rot:257.8deg;--delay:0.320s;--life:0.672s"></i><i class="dash" style="--sx:-1.9px;--sy:-21.9px;--dx:-6.6px;--dy:-61.9px;--s:3.0px;--c:#164bc7;--rot:247.3deg;--delay:0.330s;--life:0.846s"></i><i class="dot" style="--sx:1.6px;--sy:-21.9px;--dx:5.5px;--dy:-61.3px;--s:6.2px;--c:#1689e5;--rot:273.2deg;--delay:0.401s;--life:0.750s"></i><i class="dot" style="--sx:3.4px;--sy:-21.7px;--dx:8.9px;--dy:-47.5px;--s:4.6px;--c:#1689e5;--rot:275.2deg;--delay:0.305s;--life:0.690s"></i><i class="diamond" style="--sx:7.6px;--sy:-20.7px;--dx:42.9px;--dy:-97.1px;--s:3.9px;--c:#0764d9;--rot:302.5deg;--delay:0.398s;--life:0.788s"></i><i class="dot" style="--sx:10.1px;--sy:-19.6px;--dx:63.1px;--dy:-101.8px;--s:6.3px;--c:#164bc7;--rot:292.2deg;--delay:0.333s;--life:0.566s"></i><i class="diamond" style="--sx:16.3px;--sy:-14.8px;--dx:42.8px;--dy:-32.3px;--s:6.1px;--c:#1689e5;--rot:318.4deg;--delay:0.371s;--life:0.575s"></i><i class="dash" style="--sx:16.7px;--sy:-14.3px;--dx:105.8px;--dy:-75.1px;--s:2.5px;--c:#0764d9;--rot:308.4deg;--delay:0.428s;--life:0.572s"></i><i class="dash" style="--sx:19.3px;--sy:-10.5px;--dx:94.7px;--dy:-42.8px;--s:5.1px;--c:#51b5ff;--rot:349.6deg;--delay:0.416s;--life:0.865s"></i><i class="dash" style="--sx:21.4px;--sy:-5.1px;--dx:127.9px;--dy:-25.5px;--s:4.3px;--c:#51b5ff;--rot:336.6deg;--delay:0.316s;--life:0.725s"></i></div><div class="ao-accept-mark"><span class="ao-accept-origin">Оформить заказ</span><svg aria-hidden="true" fill="none" viewBox="0 0 48 48"><path d="m13 24 8 8 15-17" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.5"></path></svg></div><strong>{{ acceptanceMessage }}</strong></div></div>
     <div class="order-atmosphere" aria-hidden="true">
       <i v-for="(style, index) in embers" :key="index" :style="style"></i>
     </div>
-    <main class="order-content" :inert="compositionOpen || cancelOpen">
+    <main class="order-content" :inert="showAcceptance || compositionOpen || cancelOpen">
       <section v-if="cancelled" class="ao-cancelled" aria-labelledby="cancelled-title">
         <h1 id="cancelled-title" ref="cancelledTitle" tabindex="-1">Заказ отменён</h1>
         <form v-if="!feedbackDone" class="ao-reason-form" @submit.prevent="submitFeedback">
@@ -19,8 +20,8 @@
             <textarea v-model="feedbackText" maxlength="300" :aria-label="feedbackPlaceholder"
               :placeholder="feedbackPlaceholder"></textarea>
           </div>
-          <button type="submit" class="ao-reason-send" :disabled="!canSendFeedback">Отправить</button>
-          <small class="feedback-note">Демо-опрос. Ответ никуда не отправляется.</small>
+          <button type="submit" class="ao-reason-send" :disabled="!canSendFeedback || feedbackSending">Отправить ответ</button>
+          <small v-if="feedbackError" role="alert">{{ feedbackError }}</small>
         </form>
         <div v-else class="ao-reason-thanks" role="status">
           <span class="ao-reason-check" aria-hidden="true">✓</span> Спасибо за обратную связь!
@@ -116,7 +117,7 @@
                   Заказ №{{ order.pickup_cell_number }}
                 </p>
                 <p v-if="order.delivery_type === 'delivery'">Дождитесь сообщения в Telegram для дальнейших действий.</p>
-                <p v-else>Можно забирать!</p>
+                <p v-else>Можно забирать! Покажите код продавцу.</p>
               </div>
             </div>
             <!-- TODO: render a scannable code only when one is provided by the pickup API. -->
@@ -207,7 +208,7 @@
                 <img v-if="item.image" :src="item.image" alt="" decoding="async" />
                 <small v-if="item.quantity > 1" class="quantity-badge">×{{ item.quantity }}</small>
               </span>
-              <span v-if="order.items.length > 5" class="more-thumbs">+{{ order.items.length - 4 }}</span>
+              <span v-if="displayItems.length > 5" class="more-thumbs">+{{ displayItems.length - 4 }}</span>
               <span v-if="!hintSeen && previewItems.length" class="tap-hint">
                 <i class="tap-wave"></i><i class="tap-contact"></i><i class="tap-pointer"></i>
               </span>
@@ -233,7 +234,7 @@
     <CustomerModalShell :open="compositionOpen" bottom title="Состав заказа"
       max-width="420px" @close="compositionOpen = false">
       <div id="active-order-items" class="order-items">
-        <article v-for="item in order?.items" :key="item.id" class="item">
+        <article v-for="item in displayItems" :key="item.id" class="item">
           <span class="thumb">
             <img v-if="item.image" :src="item.image" alt="" loading="lazy" decoding="async" />
           </span>
@@ -249,22 +250,22 @@
         </article>
       </div>
       <template #footer>
-        <div v-if="order" class="total sheet-total"><span>Итого</span><strong>{{ formatPrice(order.final_amount) }} BYN</strong></div>
-        <button class="btn primary sheet-action" type="button" @click="compositionOpen = false">Понятно</button>
+        <div v-if="order" class="total sheet-total"><span>Итого за этот заказ</span><strong>{{ formatPrice(order.final_amount) }} BYN</strong></div>
+        <button class="btn primary sheet-action" type="button" @click="compositionOpen = false">Готово</button>
       </template>
     </CustomerModalShell>
 
     <CustomerModalShell :open="cancelOpen" bottom title="Отменить заказ?"
       max-width="420px" :close-disabled="isCancellingOrder" @close="closeCancel">
-      <p class="sheet-copy">После отмены этот заказ нельзя будет восстановить.</p>
+      <p class="sheet-copy">После подтверждения заказ будет отменён.</p>
       <p v-if="errorMessage" class="order-error" role="alert">{{ errorMessage }}</p>
       <template #footer>
         <div class="sheet-actions">
-          <button class="btn primary sheet-action" type="button" :disabled="isCancellingOrder" @click="closeCancel">Сохранить заказ</button>
-          <button class="btn secondary sheet-action sheet-danger" type="button"
+          <button class="btn primary sheet-action sheet-danger" type="button"
             :disabled="isCancellingOrder || !order?.can_cancel" @click="handleCancelOrder">
             {{ isCancellingOrder ? "Отменяем…" : "Да, отменить заказ" }}
           </button>
+          <button class="btn secondary sheet-action" type="button" :disabled="isCancellingOrder" @click="closeCancel">Оставить заказ</button>
         </div>
       </template>
     </CustomerModalShell>
@@ -276,6 +277,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import CustomerModalShell from "@/components/CustomerModalShell.vue";
 import { useRouter } from "vue-router";
 import { useCartStore } from "@/stores/cart";
+import { useCatalogStore } from "@/stores/catalog";
 import { useWholesaleStore } from "@/stores/wholesale";
 import {
   fetchMyActiveOrder,
@@ -286,6 +288,7 @@ import { withTelegramAuthHeaders } from "@/utils/telegramAuth";
 
 const router = useRouter();
 const cartStore = useCartStore();
+const catalogStore = useCatalogStore();
 const wholesaleStore = useWholesaleStore();
 
 const order = ref<CustomerActiveOrder | null>(null);
@@ -313,6 +316,9 @@ type CancelReason = (typeof cancelReasons)[number]["value"];
 const feedbackReason = ref<CancelReason | null>(null);
 const feedbackText = ref("");
 const feedbackDone = ref(false);
+const feedbackSending = ref(false);
+const feedbackError = ref("");
+const cancelledOrderId = ref<string | null>(null);
 const feedbackPlaceholder = "Поделись причиной, станем лучше благодаря твоей обратной связи";
 const canSendFeedback = computed(() =>
   Boolean(feedbackReason.value && (feedbackReason.value !== "other" || feedbackText.value.trim())),
@@ -321,16 +327,28 @@ const isCancellingOrder = ref(false);
 const isEditingOrder = ref(false);
 const errorMessage = ref("");
 
+const showAcceptance = ref(false);
+const acceptanceMessage = ref("Заказ принят");
+const acceptanceOriginStyle = ref<Record<string, string>>({});
+let acceptanceTimer: number | undefined;
+function finishAcceptance() { showAcceptance.value = false; window.clearTimeout(acceptanceTimer); }
 let pollTimer: number | undefined;
 let loadSequence = 0;
 let isFetching = false;
 
 const isReady = computed(() => order.value?.status === "in_progress");
 const orderQuantity = computed(() => order.value?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0);
-const previewItems = computed(() => {
-  const items = order.value?.items ?? [];
-  return items.length > 5 ? items.slice(0, 4) : items;
+const displayItems = computed(() => {
+  const grouped = new Map<string, NonNullable<typeof order.value>["items"][number]>();
+  for (const item of order.value?.items || []) {
+    const key = JSON.stringify([item.product_id, item.variant_id || null]);
+    const current = grouped.get(key);
+    if (current) { current.quantity += item.quantity; current.total_price += item.total_price; }
+    else grouped.set(key, { ...item });
+  }
+  return [...grouped.values()];
 });
+const previewItems = computed(() => displayItems.value.length > 5 ? displayItems.value.slice(0, 4) : displayItems.value);
 
 function openComposition() {
   compositionOpen.value = true;
@@ -343,11 +361,23 @@ function closeCancel() {
   errorMessage.value = "";
 }
 
-function submitFeedback() {
-  if (!canSendFeedback.value) return;
-  // TODO: connect the survey to a feedback API once one exists.
-  feedbackText.value = "";
-  feedbackDone.value = true;
+async function submitFeedback() {
+  if (!canSendFeedback.value || !cancelledOrderId.value || feedbackSending.value) return;
+  feedbackSending.value = true;
+  feedbackError.value = "";
+  try {
+    const response = await fetch(`/api/orders/${encodeURIComponent(cancelledOrderId.value)}/cancellation-feedback`, {
+      method: "POST",
+      headers: withTelegramAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ reason: feedbackReason.value, comment: feedbackText.value }),
+    });
+    if (!response.ok) throw new Error("Не удалось отправить ответ. Попробуйте ещё раз.");
+    feedbackDone.value = true;
+  } catch (error) {
+    feedbackError.value = error instanceof Error ? error.message : "Не удалось отправить ответ.";
+  } finally {
+    feedbackSending.value = false;
+  }
 }
 
 async function loadOrder(options: { silent?: boolean } = {}) {
@@ -405,9 +435,17 @@ async function handleEditOrder() {
 
     cartStore.replaceItemsFromOrder(order.value.items);
     cartStore.startOrderEdit(order.value.id, {
-      promoCode: order.value.promo_code_text,
+      revision: order.value.audit_revision,
+      originalItems: order.value.items,
+      options: { deliveryType: order.value.delivery_type, paymentMethod: order.value.payment_type === "card" ? "card" : "cash", redeem: false },
+      reservedItems: order.value.stock_deducted ? order.value.items : [],
     });
-    await router.push("/");
+    await catalogStore.fetchAllProducts({ force: true, strict: true });
+    cartStore.syncItemPricesFromCatalog();
+    await router.push({ name: "category", params: { slug: "zhidkosti" } });
+  } catch (error) {
+    console.warn("[MyOrder] Failed to load current catalog", error);
+    errorMessage.value = "Не удалось загрузить актуальные цены. Попробуйте ещё раз.";
   } finally {
     isEditingOrder.value = false;
   }
@@ -438,6 +476,7 @@ async function handleCancelOrder() {
       throw new Error(result?.message || "Не удалось отменить заказ");
     }
 
+    cancelledOrderId.value = orderId;
     cartStore.clearOrderEdit();
     order.value = null;
     cancelOpen.value = false;
@@ -472,6 +511,14 @@ function refreshOnWake() {
 }
 
 onMounted(() => {
+  if (window.history.state?.rezonanceOrderAccepted) {
+    const message = window.history.state.rezonanceAcceptanceMessage;
+    if (["Заказ принят", "Заказ изменён", "Заказ сохранён"].includes(message)) acceptanceMessage.value = message;
+    const origin = window.history.state.rezonanceAcceptanceOrigin;
+    if (origin && Number.isFinite(origin.width) && origin.width > 0 && Number.isFinite(origin.from)) acceptanceOriginStyle.value = { "--accept-width": `${origin.width}px`, "--accept-from": `${origin.from}px` };
+    window.history.replaceState({ ...window.history.state, rezonanceOrderAccepted: false, rezonanceAcceptanceOrigin: null, rezonanceAcceptanceMessage: null }, "");
+    if (!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) { showAcceptance.value = true; acceptanceTimer = window.setTimeout(finishAcceptance, 1800); }
+  }
   void loadOrder();
   pollTimer = window.setInterval(() => {
     if (!document.hidden) void loadOrder({ silent: true });
@@ -481,6 +528,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   ++loadSequence;
+  window.clearTimeout(acceptanceTimer);
   window.clearInterval(pollTimer);
   document.removeEventListener("visibilitychange", refreshOnWake);
 });

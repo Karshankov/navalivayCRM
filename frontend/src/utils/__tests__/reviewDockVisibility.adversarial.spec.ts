@@ -22,7 +22,6 @@ describe("reviewDockVisibility adversarial", () => {
     expect(isReviewDockVisible({ path: "/category/salt", name: "category" }, activePrompt)).toBe(
       true,
     );
-    expect(isReviewDockVisible({ path: "/wheel", name: "wheel" }, activePrompt)).toBe(true);
     expect(isReviewDockVisible({ path: "/profile", name: "profile" }, activePrompt)).toBe(true);
   });
 

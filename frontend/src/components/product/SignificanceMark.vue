@@ -78,7 +78,6 @@
               ref="sheetBodyEl"
               class="sig-mark-sheet__text"
               v-html="detailBody"
-              @click="onBodyClick"
             ></div>
           </div>
           <div class="sig-mark-sheet__footer">
@@ -139,9 +138,6 @@ const detailOpen = ref(false)
 const detailBody = ref('')
 const detailLoading = ref(false)
 const sheetBodyEl = ref<HTMLElement | null>(null)
-/** Промокод, скопированный последним: показываем «Скопировано!» рядом. */
-const copiedPromo = ref('')
-
 const hasDetail = computed(() =>
   Boolean(props.mark?.detailUrl || props.mark?.detailBody),
 )
@@ -177,52 +173,6 @@ async function openDetail() {
   } finally {
     detailLoading.value = false
   }
-}
-
-/**
- * Нажатие на блок промокода: копируем код в буфер обмена (в Telegram Mini App
- * есть Clipboard API; на старых клиентах — запасной путь с выделением).
- */
-async function onBodyClick(event: MouseEvent) {
-  const target = (event.target as HTMLElement)?.closest?.('[data-promo]') as HTMLElement | null
-  if (!target) return
-  const code = target.getAttribute('data-promo') || ''
-  if (!code) return
-  event.preventDefault()
-  event.stopPropagation()
-
-  let copied = false
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(code)
-      copied = true
-    }
-  } catch {
-    copied = false
-  }
-  if (!copied) {
-    // Запасной путь: невидимое поле + execCommand('copy').
-    try {
-      const input = document.createElement('textarea')
-      input.value = code
-      input.style.position = 'fixed'
-      input.style.opacity = '0'
-      document.body.appendChild(input)
-      input.select()
-      copied = document.execCommand('copy')
-      input.remove()
-    } catch {
-      copied = false
-    }
-  }
-
-  // Подтверждение прямо в блоке: «Скопировано!» вместо подписи.
-  target.classList.toggle('sig-promo--copied', true)
-  copiedPromo.value = code
-  window.setTimeout(() => {
-    target.classList.remove('sig-promo--copied')
-    if (copiedPromo.value === code) copiedPromo.value = ''
-  }, 2000)
 }
 
 function closeDetail() {
@@ -492,46 +442,6 @@ onUnmounted(() => {
   padding: 4px 0 4px 14px;
   border-left: 3px solid #e6e9ed;
   color: #555e6e;
-}
-
-/*
- * Блок промокода: отдельная карточка с пунктиром; нажатие копирует код.
- * data-promo пришёл с сервера (там же вычищен до букв/цифр).
- */
-.sig-mark-sheet__text :deep([data-promo]) {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin: 12px 0;
-  padding: 12px 14px;
-  border: 1.5px dashed #0789ff;
-  border-radius: 12px;
-  background: #f0f9ff;
-  cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.sig-mark-sheet__text :deep([data-promo]:active) {
-  background: #dbeefe;
-}
-
-.sig-mark-sheet__text :deep([data-promo] b) {
-  font-family: "Montserrat", sans-serif;
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: #0789ff;
-}
-
-.sig-mark-sheet__text :deep([data-promo].sig-promo--copied) {
-  border-color: #16a34a;
-  background: #f0fdf4;
-}
-
-.sig-mark-sheet__text :deep([data-promo].sig-promo--copied b) {
-  color: #15803d;
 }
 
 .sig-mark-sheet__loading {

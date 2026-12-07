@@ -21,6 +21,10 @@
                незачем. Отступ просто отделяет шапку от края экрана. -->
           <div v-if="!showCompatibilityNotice" class="category-top-space" aria-hidden="true" />
 
+          <div v-if="cartStore.editingOrderId" class="edit-order-banner">
+            <div><b>Редактирование заказа</b><small>Изменения пока не сохранены</small></div>
+            <button type="button" @click="exitOrderEdit">К заказу</button>
+          </div>
           <div v-if="showSearch" class="category-content category-filters--last">
             <CategoryFilterBar :profile="storefrontFiltersProfile" search-only />
           </div>
@@ -133,6 +137,7 @@
             :key="product.id"
             :product="product"
             :quantity="getUngroupedQuantity(product.id)"
+            :reserved-stock="cartStore.editingReservedStock[JSON.stringify([product.id, null])] || 0"
             @add="handleUngroupedAdd(product, $event)"
             @increment="handleUngroupedIncrement(product, $event)"
             @decrement="decrementUngroupedQuantity(product)"
@@ -319,6 +324,21 @@ const wholesaleStore = useWholesaleStore();
 const router = useRouter();
 const route = useRoute();
 const categoryFilters = useCategoryFilters();
+
+function exitOrderEdit() {
+  const current: Record<string, number> = {};
+  for (const item of cartStore.items) {
+    const key = JSON.stringify([item.productId, item.variantId || null]);
+    current[key] = (current[key] || 0) + item.quantity;
+  }
+  const keys = new Set([...Object.keys(current), ...Object.keys(cartStore.editingOriginalItems)]);
+  const changed = [...keys].some(key => (current[key] || 0) !== (cartStore.editingOriginalItems[key] || 0))
+    || JSON.stringify(cartStore.editingOptions) !== JSON.stringify(cartStore.editingOriginalOptions);
+  if (changed && !window.confirm('Выйти без сохранения изменений?')) return;
+  cartStore.clearCart();
+  cartStore.finishOrderEdit();
+  void router.push('/my-order');
+}
 
 /** Ключ «экрана» категории: смена slug переключает контент с
  *  плавным переходом (fade + лёгкий сдвиг), а не пересборкой. */
@@ -940,11 +960,12 @@ function getUngroupedQuantity(productId: string): number {
 }
 
 function canAddUngrouped(product: Product) {
-  if (product.isAvailable === false) {
+  if (product.isAvailable === false && !(cartStore.editingReservedStock[JSON.stringify([product.id, null])] > 0)) {
     return false;
   }
   if (typeof product.stock === "number") {
-    const stock = Math.max(product.stock, 0);
+    const reserved = cartStore.editingReservedStock[JSON.stringify([product.id, null])] || 0;
+    const stock = Math.max(product.stock, 0) + reserved;
     if (stock === 0) {
       return false;
     }
@@ -1052,6 +1073,9 @@ watch(
 </script>
 
 <style scoped>
+.edit-order-banner { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:12px; border-radius:15px; background:#fff; border:1px solid #e6e6ea; margin:0 12px 12px; box-shadow:0 3px 12px #24242905; font-family:"Rezonance Checkout Montserrat",Montserrat,sans-serif; }
+.edit-order-banner b,.edit-order-banner small { display:block; } .edit-order-banner b { font-size:12px; font-weight:700; color:#303234; } .edit-order-banner small { font-size:10px; line-height:1.4; margin-top:3px; color:#777982; font-weight:550; } .edit-order-banner button { font:650 11px "Rezonance Checkout Montserrat",Montserrat,sans-serif; background:#f1f1f4; color:#565862; padding:8px 10px; border:0; border-radius:10px; white-space:nowrap; cursor:pointer; }
+
 .category-filters--last {
   margin-bottom: 13px;
 }

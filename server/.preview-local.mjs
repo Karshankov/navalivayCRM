@@ -16,9 +16,6 @@ import { crmFinanceRouter } from './routes/crm-finance.js';
 import { financialDayCloseRouter } from './routes/financial-day-close.js';
 import { staffRouter } from './routes/staff.js';
 import { posRouter } from './routes/pos.js';
-import { promoRouter } from './routes/promo.js';
-import { loyaltyRouter } from './routes/loyalty.js';
-import { wheelRouter } from './routes/wheel.js';
 import { remindersRouter } from './routes/reminders.js';
 import { archiveOldDeliveredOrders, scheduleArchiving } from './cleanup-delivered-orders.js';
 
@@ -175,12 +172,6 @@ app.use(financialDayCloseRouter);
 app.use(staffRouter);
 // POS API
 app.use(posRouter);
-// Promo API
-app.use(promoRouter);
-// Loyalty API
-app.use(loyaltyRouter);
-// Wheel API
-app.use(wheelRouter);
 // Reminders API (раздел «Напоминания»)
 app.use(remindersRouter);
 

@@ -118,21 +118,6 @@ const router = createRouter({
       props: true,
     },
     {
-      path: "/wheel",
-      name: "wheel",
-      component: () => import("../views/WheelView.vue"),
-    },
-    {
-      path: "/wheel/how-it-works",
-      name: "wheel-how-to",
-      component: () => import("../views/WheelHowToView.vue"),
-    },
-    {
-      path: "/wheel/my-prizes",
-      name: "wheel-my-prizes",
-      component: () => import("../views/WheelMyPrizesView.vue"),
-    },
-    {
       path: "/admin",
       name: "Admin",
       component: () => import("@/views/AdminView.vue"),
@@ -161,17 +146,9 @@ const router = createRouter({
           beforeEnter: requireAdminAuth,
         },
         {
-          path: "crm/customers",
-          name: "CrmCustomers",
-          component: () => import("@/views/admin/crm/CrmCustomers.vue"),
-          beforeEnter: requireAdminAuth,
-        },
-        {
-          path: "crm/customers/:id",
-          name: "CrmCustomerDetail",
-          component: () => import("@/views/admin/crm/CrmCustomerDetail.vue"),
-          props: true,
-          beforeEnter: requireAdminAuth,
+          // Страница «Клиенты» перенесена в модалку «Клиент» на странице заказов.
+          path: "crm/customers/:rest(.*)?",
+          redirect: "/admin/crm/orders",
         },
         {
           path: "crm/procurements",
@@ -210,21 +187,21 @@ const router = createRouter({
           beforeEnter: requireAdminAuth,
         },
         {
-          path: "crm/loyalty",
-          name: "CrmLoyalty",
-          component: () => import("@/views/admin/crm/CrmLoyalty.vue"),
-          beforeEnter: requireAdminAuth,
-        },
-        {
-          path: "crm/wheel",
-          name: "CrmWheel",
-          component: () => import("@/views/admin/crm/CrmWheel.vue"),
+          path: "crm/delivery",
+          name: "CrmDelivery",
+          component: () => import("@/views/admin/crm/CrmDelivery.vue"),
           beforeEnter: requireAdminAuth,
         },
         {
           path: "crm/reviews",
           name: "CrmReviews",
           component: () => import("@/views/admin/crm/CrmReviews.vue"),
+          beforeEnter: requireAdminAuth,
+        },
+        {
+          path: "crm/cashback",
+          name: "CrmCashback",
+          component: () => import("@/views/admin/crm/CrmCashback.vue"),
           beforeEnter: requireAdminAuth,
         },
       ],

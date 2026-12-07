@@ -149,7 +149,7 @@ const cartAmountFormat = {
 const isAdmin = computed(() => route.path.startsWith("/admin"));
 
 /** «Мой профиль» — только на главном экране; на остальных
- *  (ассортимент, избранное, профиль, рулетка...) — «На главную». */
+ *  (ассортимент, избранное, профиль) — «На главную». */
 const isHomeRoute = computed(() => route.path === "/");
 
 function goToCheckout() {

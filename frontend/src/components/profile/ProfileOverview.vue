@@ -1,11 +1,17 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useEventListener } from "@vueuse/core";
 import { RouterLink } from "vue-router";
 import inviteArt from "@/assets/profile/invite.png";
 import cashbackArt from "@/assets/profile/cashback.png";
+import type { CashbackSummary } from "@/stores/user";
 
-const props = defineProps<{ name: string; photoUrl: string | null; totalOrders?: number }>();
+const props = defineProps<{
+  name: string;
+  photoUrl: string | null;
+  totalOrders?: number;
+  cashback?: CashbackSummary | null;
+}>();
 const emit = defineEmits<{ dialogChange: [open: boolean] }>();
 
 type Sheet = "referrals" | "invite";
@@ -17,6 +23,54 @@ const avatarError = ref(false);
 let trigger: HTMLElement | null = null;
 let drag: { startY: number; height: number; source: "touch" | "pointer"; id: number } | null = null;
 let suppressGripClick = false;
+
+/** Кэшбэк: баланс, уровень и прогресс до следующего уровня. */
+const cashbackBalanceValue = computed(() => {
+  if (!props.cashback) return "—";
+  const byn = Number(props.cashback.balanceMinor || 0) / 100;
+  return byn.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+});
+
+const cashbackExplanation = computed(() => {
+  if (!props.cashback) return "Данные пока недоступны";
+  if (props.cashback.frozen) return "Заморожен менеджером";
+  return `${props.cashback.rate}% с каждой выдачи · уровень ${props.cashback.level}`;
+});
+
+const cashbackNextLabel = computed(() => {
+  if (!props.cashback) return "До следующего уровня";
+  return props.cashback.level >= 3 ? "Ваш уровень" : "До следующего уровня";
+});
+
+/** Сколько BYN осталось до следующего порога; null на максимальном уровне. */
+const nextLevelRemainingByn = computed(() => {
+  const cashback = props.cashback;
+  if (!cashback || cashback.level >= 3) return null;
+  const next = Number(cashback.nextLevelAt || 0);
+  const spent = Number(cashback.yearSpentMinor || 0);
+  const left = Math.max(0, next - spent);
+  return (left / 100).toLocaleString("ru-RU", { maximumFractionDigits: 0 });
+});
+
+const cashbackLevelBadge = computed(() => {
+  const cashback = props.cashback;
+  if (!cashback) return "—";
+  return `Максимальный · ${cashback.rate}%`;
+});
+
+/** Полоса прогресса: путь от порога текущего уровня к следующему. */
+const cashbackProgress = computed(() => {
+  const cashback = props.cashback;
+  if (!cashback) return 0;
+  if (cashback.level >= 3) return 100;
+  const spent = Number(cashback.yearSpentMinor || 0);
+  const next = Number(cashback.nextLevelAt || 0);
+  const previous = cashback.level === 1 ? 0 : 50000;
+  const span = next - previous;
+  if (span <= 0) return 100;
+  const progress = ((spent - previous) / span) * 100;
+  return Math.min(100, Math.max(0, Math.round(progress)));
+});
 
 watch(
   () => props.photoUrl,
@@ -226,17 +280,30 @@ useEventListener("pointercancel", (event) => {
         <img class="cashback-art" :src="cashbackArt" alt="" />
         <div class="cashback-intro">
           <span class="cashback-heading">Кэшбэк</span>
-          <span class="cashback-explain">Данные пока недоступны</span>
+          <span class="cashback-explain">{{ cashbackExplanation }}</span>
         </div>
         <div class="cashback-balance cashback-money">
-          <span>Баланс</span><strong>— <small>BYN</small></strong>
+          <span>Баланс</span>
+          <strong>
+            {{ cashbackBalanceValue }}<small v-if="cashback"> BYN</small>
+          </strong>
         </div>
       </div>
       <div class="cashback-next cashback-money">
-        <span>До следующего уровня</span>
-        <strong>— <small>BYN</small></strong>
+        <span>{{ cashbackNextLabel }}</span>
+        <strong v-if="cashback && nextLevelRemainingByn !== null">
+          {{ nextLevelRemainingByn }} <small>BYN</small>
+        </strong>
+        <strong v-else>{{ cashback ? cashbackLevelBadge : "—" }}</strong>
       </div>
-      <div class="cashback-track" aria-hidden="true"></div>
+      <div
+        class="cashback-track"
+        aria-hidden="true"
+        :style="cashback ? { '--cashback-progress': cashbackProgress + '%' } : undefined"
+      >
+        <span v-if="cashback" class="cashback-track-fill" :style="{ width: cashbackProgress + '%' }"></span>
+      </div>
+      <p v-if="cashback?.frozen" class="cashback-frozen">Кэшбэк заморожен менеджером — начисление и списание приостановлены.</p>
     </section>
   </div>
 

@@ -2,6 +2,20 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { withTelegramAuthHeaders } from '@/utils/telegramAuth'
 
+export interface CashbackSummary {
+  balanceMinor: number
+  yearSpentMinor: number
+  level: 1 | 2 | 3
+  manualLevelOverride: number | null
+  rate: number
+  frozen: boolean
+  nextLevelAt: number | null
+  // Ограничения списания — показываем в чекауте.
+  minRedemptionMinor: number
+  maxRedemptionPercent: number
+  redeemableMinor: number
+}
+
 export interface UserProfile {
   id: string | null
   telegramId: string
@@ -12,6 +26,7 @@ export interface UserProfile {
   totalOrders: number
   totalSpent: number
   memberSince: string | null
+  cashback: CashbackSummary | null
 }
 
 export class CustomerProfileHttpError extends Error {
@@ -90,6 +105,7 @@ export const useUserStore = defineStore('user', () => {
           totalOrders: 0,
           totalSpent: 0,
           memberSince: null,
+          cashback: null,
         }
       }
       return
@@ -131,6 +147,7 @@ export const useUserStore = defineStore('user', () => {
         totalOrders: data.total_orders || 0,
         totalSpent: data.total_spent || 0,
         memberSince: data.member_since || null,
+        cashback: data.cashback || null,
       }
     } catch (e: any) {
       if (options.signal?.aborted) throw e
@@ -150,6 +167,7 @@ export const useUserStore = defineStore('user', () => {
           totalOrders: 0,
           totalSpent: 0,
           memberSince: null,
+          cashback: null,
         }
       }
     } finally {

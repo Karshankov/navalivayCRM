@@ -99,17 +99,6 @@ describe("App shell visibility", () => {
     wrapper.unmount();
   });
 
-  it("не рендерит плавающий виджет рулетки ни на одном экране", async () => {
-    for (const path of ["/", "/catalog", "/profile", "/profile/orders"]) {
-      routePath.value = path;
-      const wrapper = mountApp();
-      await flushPromises();
-
-      expect(wrapper.find(".wheel-home-widget").exists()).toBe(false);
-      wrapper.unmount();
-    }
-  });
-
   it("нижний футер удалён: не рендерится ни на одном экране", async () => {
     for (const path of ["/", "/checkout", "/profile"]) {
       routePath.value = path;

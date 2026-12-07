@@ -20,7 +20,6 @@ console.log('ORDER', {
   total_amount: order.total_amount,
   discount_amount: order.discount_amount,
   final_amount: order.final_amount,
-  promo_code_text: order.promo_code_text,
   notes: order.notes,
   created_at: order.created_at,
   completed_at: order.completed_at,

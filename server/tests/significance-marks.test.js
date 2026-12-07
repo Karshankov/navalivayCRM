@@ -207,18 +207,17 @@ async function testCrud() {
   assert.equal(badIcon.response.status, 400);
   assert.equal(badIcon.data.error, 'invalid_icon');
 
-  // Редактируемый текст: промокод-блок и размеры картинок вычищаются, но живут.
-  const richBody = '<div data-promo="CATSWILL10" onclick="hack()"><b>CATSWILL10</b> — нажмите</div><img src="data:image/png;base64,AAA" style="width: 50%; height: auto" onerror="x()">';
+  // Редактируемый текст: размеры картинок живут, опасный onclick/onerror вычищается.
+  const richBody = '<div onclick="hack()"><b>жирный</b> — текст</div><img src="data:image/png;base64,AAA" style="width: 50%; height: auto" onerror="x()">';
   const rich = await createMark({ title: 'Рич-текст пометка', detailBody: richBody, detailMode: undefined, detailButtonText: null, detailTitle: null, detailUrl: null });
   // roundtrip: PUT через серверный санитайзер уже в createMark (POST конвертирует иконку; тело чистится в validate).
-  assert.ok(String(rich.detailBody).includes('data-promo="CATSWILL10"'), rich.detailBody);
   assert.ok(String(rich.detailBody).includes('width: 50%'));
   assert.ok(!String(rich.detailBody).includes('onclick'));
   assert.ok(!String(rich.detailBody).includes('onerror'));
   // Публичная деталь отдаёт тот же HTML.
   const richDetail = await requestJson(`/api/significance-marks/${rich.code}/detail`);
   assert.equal(richDetail.response.status, 200);
-  assert.ok(String(richDetail.data.detailBody).includes('data-promo="CATSWILL10"'));
+  assert.ok(String(richDetail.data.detailBody).includes('width: 50%'));
 
   // Выравнивание сохраняется во всех форматах: style, div, легаси align.
   const alignBody = '<p style="text-align: center">центр</p><div style="text-align: right">право</div><p align="center">легаси</p>';

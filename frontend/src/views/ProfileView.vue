@@ -5,6 +5,7 @@
         :name="userStore.isLoading ? 'Загрузка...' : userStore.displayName"
         :photo-url="userStore.photoUrl"
         :total-orders="userStore.error && !userStore.profile?.id ? undefined : userStore.profile?.totalOrders"
+        :cashback="userStore.profile?.cashback ?? null"
         @dialog-change="profileDialogOpen = $event"
       />
 
@@ -25,9 +26,6 @@
         <h2 class="wholesale-profile-card__title">Для оптовых клиентов</h2>
         <p class="wholesale-profile-card__text">
           Тут пока ничего нет, но мы добавим сюда полезный функционал.
-        </p>
-        <p class="wholesale-profile-card__hint">
-          Настройка ленты рулетки доступна ниже.
         </p>
       </article>
     </div>

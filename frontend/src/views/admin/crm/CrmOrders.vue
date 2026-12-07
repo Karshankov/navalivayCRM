@@ -955,7 +955,8 @@
                           <span v-if="getOrderTotalDiscount(order) > 0" class="order-card-original-total">{{ formatCurrency(order.total_amount) }}</span>
                           <span>{{ formatCurrency(order.final_amount) }}</span>
                         </button>
-                        <span v-if="order.payment_type === 'card'" class="order-card-payment order-card-payment--card">Оплата картой</span>
+                        <span v-if="order.payment_type === 'bank_transfer'" class="order-card-payment order-card-payment--card">Оплата: доставка</span>
+                        <span v-else-if="order.payment_type === 'card'" class="order-card-payment order-card-payment--card">Оплата картой</span>
                         <span v-else-if="order.payment_type === 'cash'" class="order-card-payment order-card-payment--cash">Оплата наличными</span>
                       </div>
                   <!-- Кнопки resolve для action_required -->
@@ -1013,58 +1014,13 @@
                         <span class="text-gray-500">На заказ:</span>
                         <span class="font-medium">-{{ formatCurrency(getOrderOrderLevelDiscount(order)) }}</span>
                       </div>
-                      <div
-                        v-if="getOrderLoyaltyDiscount(order) > 0"
-                        class="flex items-center gap-1 text-emerald-600"
-                      >
-                        <span class="text-gray-500">За покупки:</span>
-                        <span class="font-medium">-{{ formatCurrency(getOrderLoyaltyDiscount(order)) }}</span>
-                      </div>
                     </div>
-                    <span
-                      v-if="order.promo_code_text"
-                      class="inline-flex items-center rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-medium text-blue-700"
-                    >ПРОМО: {{ order.promo_code_text }}</span>
-                    <span
-                      v-if="order.promo_has_gift"
-                      class="ml-1 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-700"
-                    >
-                      Подарок по промокоду
-                    </span>
                     <span
                       v-if="order.is_wholesale"
                       class="ml-1 inline-flex items-center rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-semibold text-violet-700"
                     >
                       ОПТ{{ order.wholesale_tier_label ? `: ${order.wholesale_tier_label}` : '' }}
                     </span>
-                    <div
-                      v-if="order.promo_manager_description"
-                      :title="order.promo_manager_description"
-                      class="mt-1.5 flex gap-1.5 rounded-md border border-amber-200/85 bg-amber-50/90 px-2 py-1.5"
-                    >
-                      <svg
-                        class="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                        aria-hidden="true"
-                      >
-                        <path
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          stroke-width="2"
-                          d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                        />
-                      </svg>
-                      <div class="min-w-0 flex-1">
-                        <p class="text-[10px] font-semibold leading-none text-amber-900/80">
-                          К заказу (промо)
-                        </p>
-                        <p class="mt-1 text-[11px] leading-snug text-amber-900/90">
-                          {{ order.promo_manager_description }}
-                        </p>
-                      </div>
-                    </div>
                     <p
                       v-if="order.is_wholesale && order.wholesale_min_amount"
                       class="mt-1 text-[11px] text-violet-700"
@@ -1107,6 +1063,7 @@
           <legend>Тип оплаты</legend>
           <div class="issue-payment-method-buttons">
             <button
+              v-if="paymentOrder?.delivery_type !== 'delivery'"
               type="button"
               data-test="issue-payment-cash"
               :class="paymentMethod === 'cash' ? 'issue-payment-method-button issue-payment-method-button--active' : 'issue-payment-method-button'"
@@ -1116,6 +1073,7 @@
               <span>Наличными</span>
             </button>
             <button
+              v-if="paymentOrder?.delivery_type !== 'delivery'"
               type="button"
               data-test="issue-payment-card"
               :class="paymentMethod === 'card' ? 'issue-payment-method-button issue-payment-method-button--active' : 'issue-payment-method-button'"
@@ -1124,8 +1082,16 @@
               <CreditCardIcon class="h-5 w-5 shrink-0" aria-hidden="true" />
               <span>По карте</span>
             </button>
+            <button v-if="paymentOrder?.delivery_type === 'delivery'" type="button" class="issue-payment-method-button issue-payment-method-button--active" aria-pressed="true">Доставка</button>
           </div>
         </fieldset>
+        <label v-if="paymentMethod === 'bank_transfer'" class="issue-payment-cash">
+          Счёт зачисления
+          <select v-model="selectedAccountId" :disabled="isIssuing" required>
+            <option value="" disabled>Выберите счёт</option>
+            <option v-for="account in cashAccounts.filter(a => a.active)" :key="account.id" :value="account.id">{{ account.name }}</option>
+          </select>
+        </label>
 
         <!-- Подсчёт сдачи: вводим, сколько дал клиент, сразу после
              открытия окна — курсор уже в поле, кликать не нужно. -->
@@ -1222,6 +1188,7 @@
 
     <CardPaymentsModal
       :isOpen="cardPaymentsModalOpen"
+      :focus-account="cardPaymentsFocusAccount"
       @close="cardPaymentsModalOpen = false"
     />
 
@@ -1415,6 +1382,8 @@
       @inviter-action="handleCustomerHubInviterAction"
       @customer-found="rememberHubCustomer"
       @notify="handleCustomerHubNotify"
+      @open-order="openOrderFromCustomerHub"
+      @open-card-settings="openCardSettingsFromCustomerHub"
     />
 
     <!-- Блокировка клиента -->
@@ -1441,6 +1410,14 @@
       :status="lastHubDiscountBlock"
       @close="showDiscountBlockModal = false; maybeReopenCustomerHub()"
       @changed="handleDiscountBlockChanged"
+    />
+
+    <CustomerCashbackModal
+      :is-open="showCashbackModal"
+      :customer-id="cashbackCustomerId"
+      :username="cashbackUsername"
+      @close="showCashbackModal = false; maybeReopenCustomerHub()"
+      @changed="handleCashbackChanged"
     />
 
     <AdminModal
@@ -1804,6 +1781,8 @@ import CustomerNoteModal from "@/components/admin/CustomerNoteModal.vue";
 import CustomerSettingsModal from "@/components/admin/crm/CustomerSettingsModal.vue";
 import CustomerInviteBanModal from "@/components/admin/CustomerInviteBanModal.vue";
 import DiscountBlockModal from "@/components/admin/DiscountBlockModal.vue";
+import CustomerCashbackModal from "@/components/admin/CustomerCashbackModal.vue";
+import { copyText } from '@/utils/copyText';
 import CustomerHubModal, { type CustomerHubAction, type CustomerHubActionContext, type CustomerHubInviter, type HubInviterAction } from "@/components/admin/crm/CustomerHubModal.vue";
 import FindInviterModal, { type InviterAction } from "@/components/admin/crm/FindInviterModal.vue";
 import FinancialDayCloseModal from "@/components/admin/crm/FinancialDayCloseModal.vue";
@@ -2152,6 +2131,10 @@ const customerSettingsPrefill = ref<{ username: string | null } | null>(null);
 const showDiscountBlockModal = ref(false);
 const discountBlockCustomerId = ref('');
 const lastHubDiscountBlock = ref<{ blocked: boolean; until: string | null; comment: string | null } | null>(null);
+// Кэшбэк из хаба: баланс, история и ручные операции.
+const showCashbackModal = ref(false);
+const cashbackCustomerId = ref<string | null>(null);
+const cashbackUsername = ref<string | null>(null);
 // Хаб возвращается после закрытия под-модалки действия: HeadlessUI не умеет
 // стек диалогов, поэтому закрываем хаб → открываем действие → возвращаемся.
 const customerHubReturnAfterAction = ref(false);
@@ -2195,13 +2178,20 @@ function isHubOpenForOrder(order: { id: string; telegram_username?: string | nul
 
 function rememberHubCustomer(payload: { username: string; customerId: string | null; customerName: string | null }) {
   lastHubCustomer.value = payload;
+  const previous = customerHubPrefill.value;
+  if (previous) {
+    const sameCustomer = previous.customerId && payload.customerId
+      ? previous.customerId === payload.customerId
+      : Boolean(previous.username && payload.username && previous.username.replace(/^@+/, '').toLowerCase() === payload.username.replace(/^@+/, '').toLowerCase());
+    customerHubPrefill.value = { ...payload, orderId: sameCustomer ? previous.orderId : null };
+  }
 }
 
 function maybeReopenCustomerHub() {
   if (!customerHubReturnAfterAction.value) return;
   if (showCustomerHubModal.value || showBlockModal.value || showInviteBanModal.value || showNoteModal.value ||
       showCustomerSettingsModal.value || showInviterMessageModal.value || showFindInviterModal.value ||
-      showDiscountBlockModal.value || lookupActionBusy.value) return;
+      showDiscountBlockModal.value || showCashbackModal.value || lookupActionBusy.value) return;
   customerHubReturnAfterAction.value = false;
   customerHubContactOrderId.value = null;
   // Клиент искали вручную — возвращаемся к нему, а не к пустому поиску.
@@ -2215,6 +2205,11 @@ function maybeReopenCustomerHub() {
   }
   // Хаб перезагружает данные при каждом открытии — клиент всегда свежий.
   showCustomerHubModal.value = true;
+}
+
+function openOrderFromCustomerHub(orderId: string) {
+  closeCustomerHub();
+  viewOrder(orderId);
 }
 
 function handleCustomerHubNotify(payload: { ok: boolean; message: string }) {
@@ -2252,6 +2247,15 @@ async function handleCustomerHubAction(action: CustomerHubAction, context: Custo
     discountBlockCustomerId.value = context.customerId || '';
     lastHubDiscountBlock.value = context.discountBlock ?? null;
     showDiscountBlockModal.value = true;
+  } else if (action === 'cashback') {
+    if (!context.customerId) {
+      showOrderToast({ kind: 'error', message: 'Нет данных клиента для кэшбэка.' });
+      maybeReopenCustomerHub();
+      return;
+    }
+    cashbackCustomerId.value = context.customerId;
+    cashbackUsername.value = context.username || null;
+    showCashbackModal.value = true;
   } else if (action === 'invite-ban') {
     inviteBanCustomerId.value = context.customerId;
     inviteBanUsername.value = context.username;
@@ -2323,26 +2327,7 @@ function openBlockModal(prefill?: string, customerId: string | null = null) {
 async function copyInviterUsername(username?: string | null) {
   if (!username) return;
   const text = `@${username}`;
-  let copied = false;
-  try {
-    await navigator.clipboard.writeText(text);
-    copied = true;
-  } catch {
-    const input = document.createElement('textarea');
-    input.value = text;
-    input.style.position = 'fixed';
-    input.style.opacity = '0';
-    document.body.appendChild(input);
-    try {
-      input.select();
-      copied = document.execCommand('copy');
-    } catch {
-      copied = false;
-    } finally {
-      input.remove();
-    }
-  }
-  if (!copied) {
+  if (!(await copyText(text))) {
     window.prompt('Скопируйте username', text);
   } else {
     showOrderToast({ kind: 'success', message: `${text} скопирован` });
@@ -2387,6 +2372,10 @@ function handleDiscountBlockChanged() {
   // для повторной правки, снятие закрывает её само (emit close).
   // Статус на кнопке хаба обновится при переоткрытии.
   lastHubDiscountBlock.value = null;
+}
+
+function handleCashbackChanged() {
+  // Баланс обновился — хаб перечитает карточку при возврате.
 }
 
 function openInviterMessage(target: { customerId: string | null; username: string }) {
@@ -2514,7 +2503,7 @@ function handleBlockNotifyResult(payload: { ok: boolean; error?: string; text?: 
 
 const paymentModalOpen = ref(false);
 const paymentOrder = ref<Order | null>(null);
-const paymentMethod = ref<"cash" | "card">("cash");
+const paymentMethod = ref<"cash" | "card" | "bank_transfer">("cash");
 const selectedAccountId = ref("");
 const paymentAmount = ref(0);
 const paymentNotes = ref("");
@@ -2618,8 +2607,18 @@ watch(cardPaymentsModalOpen, (open) => {
   if (!open) void refreshToolbarCardLimit();
 });
 
-function openCardPaymentsModal() {
+// Клиент, на котором окно оплаты картой откроется сразу (из карточки клиента).
+const cardPaymentsFocusAccount = ref<string | null>(null);
+
+function openCardPaymentsModal(focusAccount: string | null = null) {
+  cardPaymentsFocusAccount.value = focusAccount;
   cardPaymentsModalOpen.value = true;
+}
+
+/** Клик по данным оплаты картой в карточке клиента — к его настройкам в «Аккаунтах». */
+function openCardSettingsFromCustomerHub(account: string) {
+  closeCustomerHub();
+  openCardPaymentsModal(account);
 }
 
 async function loadPickupCells() {
@@ -2865,15 +2864,8 @@ function copyToastValue(value: string) {
   });
 }
 
-function getOrderLoyaltyDiscount(order: Order) {
-  return (order.items || []).reduce(
-    (sum, item) => sum + Number(item.loyalty_discount_amount || 0),
-    0,
-  );
-}
-
 function getOrderOrderLevelDiscount(order: Order) {
-  return Math.max(0, getOrderTotalDiscount(order) - getOrderLoyaltyDiscount(order));
+  return getOrderTotalDiscount(order);
 }
 
 function getOrderTotalDiscount(order: Order) {
@@ -3398,7 +3390,7 @@ function submitIssuePayment() {
 async function openPaymentModal(order: Order) {
   paymentOrder.value = order;
   paymentAmount.value = order.final_amount;
-  paymentMethod.value = order.payment_type === "card" ? "card" : "cash";
+  paymentMethod.value = order.delivery_type === "delivery" ? "bank_transfer" : order.payment_type === "card" ? "card" : "cash";
   paymentNotes.value = order.payment_notes || "";
   cashReceived.value = 0;
 
@@ -3480,7 +3472,7 @@ async function submitPayment() {
     }
   }
   if (
-    (paymentMethod.value === "cash" ||
+    (paymentMethod.value === "cash" || paymentMethod.value === "bank_transfer" ||
       (paymentOrder.value.cash_due_minor || 0) > 0) &&
     !selectedAccountId.value
   ) {

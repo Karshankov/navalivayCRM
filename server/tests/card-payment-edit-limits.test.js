@@ -125,6 +125,11 @@ try {
     `INSERT INTO card_payment_months (month_key, limit_minor) VALUES (?, 200000)`,
   ).run(monthKey);
 
+  // Fix the daily allowance independently of the day of the month.
+  const { cardBusinessDateKey } = await import('../utils/card-payment-limits.js');
+  const businessDay = cardBusinessDateKey();
+  db.prepare('INSERT INTO card_payment_day_adjustments (business_date, limit_override_minor) VALUES (?, ?)').run(businessDay, 200000);
+
   // Заказ картой на 110 BYN (11 × 10 BYN) — внутри лимита 150.
   const created = await createOrder(11, { payment_method: "card" });
   assert.equal(created.response.status, 200, `заказ должен создаться: ${created.response.status} ${JSON.stringify(created.data)}`);
@@ -159,6 +164,7 @@ try {
   db.prepare(
     `INSERT INTO card_payment_months (month_key, limit_minor) VALUES (?, 12000)`,
   ).run(monthKey);
+  db.prepare('UPDATE card_payment_day_adjustments SET limit_override_minor = ? WHERE business_date = ?').run(11500, businessDay);
   const overShop = await modifyOrder(orderId, 12); // 120 BYN
   assert.equal(overShop.response.status, 400, `ожидали 400: ${overShop.response.status} ${JSON.stringify(overShop.data)}`);
   assert.equal(overShop.data.error, "card_limit_exceeded_on_edit");
@@ -179,6 +185,7 @@ try {
   db.prepare(
     `INSERT INTO card_payment_months (month_key, limit_minor) VALUES (?, 200000)`,
   ).run(monthKey);
+  db.prepare('UPDATE card_payment_day_adjustments SET limit_override_minor = ? WHERE business_date = ?').run(200000, businessDay);
   const overReserve = await modifyOrder(orderId, 10); // 100 BYN
   assert.equal(overReserve.response.status, 400, `ожидали 400: ${overReserve.response.status} ${JSON.stringify(overReserve.data)}`);
   assert.equal(overReserve.data.error, "card_limit_exceeded_on_edit");

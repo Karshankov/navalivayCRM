@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
 import { useCartStore } from "@/stores/cart";
+import { useCatalogStore } from "@/stores/catalog";
 import MyOrderView from "@/views/MyOrderView.vue";
 
 const routerPush = vi.fn();
@@ -40,7 +41,6 @@ function buildOrder(
     total_amount: 30,
     discount_amount: 0,
     final_amount: 30,
-    promo_code_text: null,
     telegram_username: "customer_one",
     created_at: "2026-03-24T10:00:00.000Z",
     updated_at: "2026-03-24T10:00:00.000Z",
@@ -83,6 +83,7 @@ const cancelledResponse = { success: true, order_id: "order-1", status: "cancell
 describe("MyOrderView", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+    vi.spyOn(useCatalogStore(), "fetchAllProducts").mockResolvedValue();
     localStorage.clear();
     routerPush.mockReset();
     vi.stubGlobal("fetch", vi.fn(async () => createJsonResponse(buildOrder("new"))));
@@ -157,6 +158,7 @@ describe("MyOrderView", () => {
     payload.items = Array.from({ length: 12 }, (_, index) => ({
       ...payload.items[0],
       id: `item-${index}`,
+      product_id: `product-${index}`,
     }));
     payload.final_amount = 359.75;
     vi.stubGlobal("fetch", vi.fn(async () => createJsonResponse(payload)));
@@ -184,7 +186,7 @@ describe("MyOrderView", () => {
     await wrapper.get(".actions .primary").trigger("click");
     expect(useCartStore().editingOrderId).toBe("order-1");
     expect(useCartStore().items).toHaveLength(1);
-    expect(routerPush).toHaveBeenCalledWith("/");
+    expect(routerPush).toHaveBeenCalledWith({ name: "category", params: { slug: "zhidkosti" } });
     wrapper.unmount();
   });
 
@@ -225,10 +227,11 @@ describe("MyOrderView", () => {
     wrapper.unmount();
   });
 
-  it("keeps the optional survey local and validates the other reason before showing thanks", async () => {
+  it("sends cancellation feedback and validates the other reason before showing thanks", async () => {
     const request = vi.fn()
       .mockResolvedValueOnce(createJsonResponse(buildOrder("new")))
-      .mockResolvedValueOnce(createJsonResponse(cancelledResponse));
+      .mockResolvedValueOnce(createJsonResponse(cancelledResponse))
+      .mockResolvedValueOnce(createJsonResponse({ success: true }));
     vi.stubGlobal("fetch", request);
     const wrapper = mountOrder();
     await flushPromises();
@@ -247,8 +250,10 @@ describe("MyOrderView", () => {
     await wrapper.get("textarea").setValue("Изменились планы");
     expect(send.attributes("disabled")).toBeUndefined();
     await wrapper.get("form").trigger("submit");
+    await flushPromises();
     expect(wrapper.get(".ao-reason-thanks").text()).toContain("Спасибо");
-    expect(request).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(request.mock.calls[2][0]).toContain('/cancellation-feedback');
     await wrapper.get(".assortment-button").trigger("click");
     expect(routerPush).toHaveBeenCalledWith("/");
     wrapper.unmount();

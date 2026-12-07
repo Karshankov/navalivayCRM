@@ -246,34 +246,6 @@
                   <p v-if="currentOrder.phone" class="order-detail-customer-phone">{{ currentOrder.phone }}</p>
                 </div>
               </div>
-              <div v-if="currentOrder.promo_code_text" class="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-blue-50 border border-blue-200 px-3 py-1.5">
-                <svg class="w-4 h-4 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
-                </svg>
-                <span class="text-sm font-medium text-blue-700">Промокод: {{ currentOrder.promo_code_text }}</span>
-                <span v-if="currentOrder.discount_amount > 0" class="text-sm text-blue-500">(-{{ formatCurrency(currentOrder.discount_amount) }})</span>
-              </div>
-              <div
-                v-if="currentOrder.promo_has_gift"
-                class="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5"
-              >
-                <p class="text-sm font-semibold text-amber-800">Подарок по промокоду</p>
-                <p v-if="currentOrder.promo_manager_description" class="mt-1 text-sm text-amber-700">
-                  {{ currentOrder.promo_manager_description }}
-                </p>
-                <p v-else class="mt-1 text-sm text-amber-700">
-                  Проверьте условия акции и положите подарок в заказ.
-                </p>
-              </div>
-              <div
-                v-else-if="currentOrder.promo_code_text && currentOrder.promo_manager_description"
-                class="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5"
-              >
-                <p class="text-sm font-semibold text-amber-800">Инструкция по промокоду (для сборки)</p>
-                <p class="mt-1 text-sm text-amber-700">
-                  {{ currentOrder.promo_manager_description }}
-                </p>
-              </div>
               <div
                 v-if="currentOrder.is_wholesale"
                 class="mt-2 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2.5"
@@ -285,15 +257,6 @@
                 <p v-if="currentOrder.wholesale_min_amount" class="mt-1 text-sm text-violet-700">
                   Минимальная сумма: {{ formatCurrency(currentOrder.wholesale_min_amount) }}
                 </p>
-              </div>
-              <div
-                v-if="currentOrder.items?.some((item) => Number(item.loyalty_discount_amount || 0) > 0)"
-                class="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5"
-              >
-                <span class="text-sm font-medium text-violet-700">
-                  Скидка за покупки:
-                  -{{ formatCurrency(currentOrder.items?.reduce((sum, item) => sum + Number(item.loyalty_discount_amount || 0), 0) || 0) }}
-                </span>
               </div>
             </div>
             <div class="order-detail-status-picker">
@@ -431,7 +394,7 @@
               v-for="item in visibleItems"
               :key="item.productId"
               class="order-detail-product"
-              :class="{ 'order-detail-product-invalid': item.quantity <= 0 || item.manualDiscount + item.loyaltyDiscount > item.price * item.quantity }"
+              :class="{ 'order-detail-product-invalid': item.quantity <= 0 || item.manualDiscount > item.price * item.quantity }"
             >
               <div class="order-detail-product-thumb">
                 <img v-if="item.imageUrl" :src="item.imageUrl" :alt="item.title" width="64" height="64" loading="lazy" @error="item.imageUrl = null" />
@@ -443,7 +406,6 @@
                 <p v-if="item.description" class="order-detail-product-description">{{ item.description }}</p>
                 <p v-if="catalogDiscountOf(item)" class="order-detail-product-note">Обычная цена: {{ formatCurrency(item.basePrice!) }} · Скидка каталога: −{{ formatCurrency(catalogDiscountOf(item)) }}<span v-if="catalogDiscountPercentOf(item)"> ({{ catalogDiscountPercentOf(item) }}%)</span></p>
                 <p v-if="managerPriceChangeOf(item)" class="order-detail-product-note">Цену менял менеджер: {{ managerPriceChangeOf(item)! > 0 ? '−' : '+' }}{{ formatCurrency(Math.abs(managerPriceChangeOf(item)!)) }}</p>
-                <p v-if="item.loyaltyDiscount > 0" class="order-detail-product-loyalty">Скидка за покупки: -{{ formatCurrency(item.loyaltyDiscount) }} · Списано бонусов: {{ item.loyaltyUnitsApplied }}</p>
               </div>
               <label class="order-detail-product-field">
                 <span>Количество</span>
@@ -461,7 +423,7 @@
                 <span>Ручная скидка, BYN</span>
                 <input v-model.number="item.manualDiscount" type="number" min="0" step="0.01" :aria-label="`Ручная скидка на позицию, BYN: ${item.title}`" :disabled="isSaving" @blur="normalizeItem(item)" />
               </label>
-              <div class="order-detail-product-sum" :title="`Максимальная ручная скидка: ${formatCurrency(Math.max(item.price * Math.max(item.quantity, 0) - item.loyaltyDiscount, 0))}`">
+              <div class="order-detail-product-sum" :title="`Максимальная ручная скидка: ${formatCurrency(Math.max(item.price * Math.max(item.quantity, 0), 0))}`">
                 <span>Сумма</span><strong>{{ formatCurrency(itemSubtotal(item)) }}</strong>
               </div>
               <button type="button" class="order-detail-trash" :aria-label="`Удалить позицию: ${item.title}`" :disabled="isSaving" @click="removeItem(item.productId)">
@@ -506,7 +468,6 @@
               <div><dt><span class="order-detail-stat-icon order-detail-icon-blue"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5v8l-9 5-9-5V8l9-5Zm0 9v9M3 8l9 4 9-4" /></svg></span>Сумма позиций (по цене продажи)</dt><dd>{{ formatCurrency(itemsSubtotal) }}</dd></div>
               <div><dt><span class="order-detail-stat-icon order-detail-icon-green"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h7l11 11-7 7L3 10V3ZM7 7h.01" /></svg></span>Сумма позиций (со скидками)</dt><dd>{{ formatCurrency(itemsDiscountedSubtotal) }}</dd></div>
               <div><dt><span class="order-detail-stat-icon order-detail-icon-purple"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H5v4M15 5h4v4M19 15v4h-4M9 19H5v-4M8 12h8" /></svg></span>Ручные скидки по позициям</dt><dd>{{ formatCurrency(manualItemDiscountTotal) }}</dd></div>
-              <div><dt><span class="order-detail-stat-icon order-detail-icon-red"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m6 18 12-12M7 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4ZM17 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z" /></svg></span>Скидка за покупки</dt><dd>{{ formatCurrency(loyaltyDiscountTotal) }}</dd></div>
               <div><dt><span class="order-detail-stat-icon order-detail-icon-orange"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18v12H3V7ZM7 7V5h10v2M3 11h18M8 15h3" /></svg></span>Скидка на заказ BYN / %</dt><dd>{{ formatCurrency(form.discountAmount) }} / {{ form.discountPercent }}%</dd></div>
               <div><dt><span class="order-detail-stat-icon order-detail-icon-gray"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h2l3 12h10l3-8H6M9 20h.01M18 20h.01" /></svg></span>Количество товаров</dt><dd>{{ totalItemUnits }} шт.</dd></div>
               <div><dt><span class="order-detail-stat-icon order-detail-icon-blue"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18v14H3V6ZM3 10h18M7 15h3M16 3v3M8 3v3" /></svg></span>Себестоимость заказа</dt><dd>{{ formatCurrency(itemsCost) }}</dd></div>
@@ -523,7 +484,7 @@
               v-if="currentOrder.payment_type"
               data-test="order-payment-type"
               :class="currentOrder.payment_type === 'card' ? 'text-blue-700' : 'text-gray-600'"
-            >Способ: {{ currentOrder.payment_type === 'card' ? 'Картой' : 'Наличными' }}</span>
+            >Способ: {{ currentOrder.payment_type === 'bank_transfer' ? 'Доставка' : currentOrder.payment_type === 'card' ? 'Картой' : 'Наличными' }}</span>
           </div>
         </section>
 
@@ -644,8 +605,6 @@ type FormItem = {
   quantity: number
   price: number
   manualDiscount: number
-  loyaltyDiscount: number
-  loyaltyUnitsApplied: number
   cost: number
   stock?: number | null
   // Снимок каталожной цены на момент оформления. null у заказов старше
@@ -838,10 +797,6 @@ const catalogDiscountTotal = computed(() => {
   )
 })
 
-const loyaltyDiscountTotal = computed(() => {
-  return form.items.reduce((sum, item) => sum + Math.max(item.loyaltyDiscount || 0, 0), 0)
-})
-
 const manualItemDiscountTotal = computed(() => {
   return form.items.reduce((sum, item) => sum + Math.max(item.manualDiscount || 0, 0), 0)
 })
@@ -926,7 +881,7 @@ const canRemovePayment = computed(() => hasPayment.value && !isSaving.value)
 // заказ не оплачен: после оплаты сначала снимается оплата.
 const canChangePaymentMethod = computed(() => {
   const order = currentOrder.value
-  if (!order || isSaving.value) return false
+  if (!order || isSaving.value || order.delivery_type === 'delivery') return false
   if (hasPayment.value) return false
   if (['delivered', 'cancelled'].includes(order.status)) return false
   return true
@@ -1056,8 +1011,6 @@ function initializeForm(order: Order) {
       quantity: Number(item.quantity || 0),
       price: Number(item.price_per_unit || 0),
       manualDiscount: Number(item.manual_discount_amount || 0),
-      loyaltyDiscount: Number(item.loyalty_discount_amount || 0),
-      loyaltyUnitsApplied: Number(item.loyalty_units_applied || 0),
       cost: Number(item.cost_per_unit || 0),
       stock: null,
       basePrice: item.base_price_per_unit != null ? Number(item.base_price_per_unit) : null,
@@ -1120,8 +1073,6 @@ function addProduct(product: CrmProductSummary) {
     quantity: 1,
     price: product.priceRub,
     manualDiscount: 0,
-    loyaltyDiscount: 0,
-    loyaltyUnitsApplied: 0,
     cost: product.costPrice,
     stock: product.stock
   })
@@ -1144,9 +1095,7 @@ function normalizeItem(item: FormItem) {
   if (!Number.isFinite(item.quantity) || item.quantity <= 0) item.quantity = 1
   if (!Number.isFinite(item.price) || item.price < 0) item.price = 0
   if (!Number.isFinite(item.manualDiscount) || item.manualDiscount < 0) item.manualDiscount = 0
-  item.loyaltyDiscount = Math.max(0, Number(item.loyaltyDiscount || 0))
-  item.loyaltyUnitsApplied = Math.max(0, Math.round(Number(item.loyaltyUnitsApplied || 0)))
-  const maxManualDiscount = Math.max(item.price * item.quantity - item.loyaltyDiscount, 0)
+  const maxManualDiscount = Math.max(item.price * item.quantity, 0)
   if (item.manualDiscount > maxManualDiscount) item.manualDiscount = maxManualDiscount
 }
 
@@ -1155,15 +1104,14 @@ function isItemValid(item: FormItem) {
     item.quantity > 0 &&
     item.price >= 0 &&
     item.manualDiscount >= 0 &&
-    item.manualDiscount + item.loyaltyDiscount <= item.price * item.quantity
+    item.manualDiscount <= item.price * item.quantity
   )
 }
 
 function itemSubtotal(item: FormItem) {
   const total =
     Math.max(item.price, 0) * Math.max(item.quantity, 0) -
-    Math.max(item.manualDiscount, 0) -
-    Math.max(item.loyaltyDiscount, 0)
+    Math.max(item.manualDiscount, 0)
   return total < 0 ? 0 : total
 }
 
@@ -1185,16 +1133,13 @@ async function saveChanges() {
     const quantity = Math.max(1, Math.round(Number(item.quantity) || 0))
     const price = Math.max(0, Number(item.price) || 0)
     let manualDiscount = Math.max(0, Number(item.manualDiscount) || 0)
-    const loyaltyDiscount = Math.max(0, Number(item.loyaltyDiscount) || 0)
-    const maxDiscount = Math.max(price * quantity - loyaltyDiscount, 0)
+    const maxDiscount = Math.max(price * quantity, 0)
     if (manualDiscount > maxDiscount) manualDiscount = maxDiscount
     const result: any = {
       product_id: item.baseProductId || item.productId,
       quantity,
       price_per_unit: price,
       manual_discount_amount: manualDiscount,
-      loyalty_discount_amount: loyaltyDiscount,
-      loyalty_units_applied: Math.max(0, Math.round(Number(item.loyaltyUnitsApplied || 0))),
     }
     // variant_id и variant_name нужны только для товаров с вариантами
     if (item.variantId) {
@@ -1782,7 +1727,7 @@ const showSearchHint = computed(() => {
 .order-detail-product-name { font-size: 16px; font-weight: 900; margin-bottom: 4px; }
 .order-detail-product-meta { font-size: 13px; color: #6d7ea7; font-weight: 700; }
 .order-detail-product-description { display: inline-block; margin-top: 8px; padding: 6px 10px; border-radius: 999px; background: #f3f7ff; color: #7e8bab; font-size: 12px; font-weight: 700; }
-.order-detail-product-note, .order-detail-product-loyalty { margin-top: 5px; font-size: 12px; color: #7a55b6; }
+.order-detail-product-note { margin-top: 5px; font-size: 12px; color: #7a55b6; }
 .order-detail-product-field { display: block; min-width: 0; font-size: 13px; color: #5d6e98; font-weight: 800; }
 .order-detail-product-field > span { display: block; margin-bottom: 7px; }
 .order-detail-product-field > input { border: 1px solid #d8e4f7; background: white; border-radius: 12px; padding: 10px 12px; font-size: 15px; min-height: 44px; }

@@ -40,10 +40,12 @@
       class="home-shortcuts__item home-shortcuts__item--cashback"
       type="button"
       @click="openCashback"
-      aria-label="Баланс кэшбэка, 15 BYN"
+      :aria-label="cashbackAriaLabel"
     >
       <span class="home-shortcuts__cashback-panel">
-        <span class="home-shortcuts__cashback-amount"><b>15</b><small>BYN</small></span>
+        <span class="home-shortcuts__cashback-amount">
+          <b>{{ cashbackAmount }}</b><small v-if="hasCashback">BYN</small>
+        </span>
         <span class="r-coin r-coin--cashback">
           <img
             class="r-coin__image"
@@ -62,7 +64,9 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useRouter } from 'vue-router'
+import { useUserStore } from '@/stores/user'
 
 /**
  * Пара компактных плиток над сеткой категорий на главной
@@ -70,6 +74,30 @@ import { useRouter } from 'vue-router'
  * Плитки ведут в избранное и в профиль к карточке кэшбэка.
  */
 const router = useRouter()
+const userStore = useUserStore()
+
+const cashback = computed(() => userStore.profile?.cashback ?? null)
+const hasCashback = computed(() => Boolean(cashback.value))
+
+/** Целые рубли на плитке — как в блоке «Баланс кэшбэка» дизайна. */
+const cashbackAmount = computed(() => {
+  const value = cashback.value
+  if (!value) return '—'
+  const byn = Number(value.balanceMinor || 0) / 100
+  const whole = Math.floor(byn)
+  if (whole >= 1000) return `${Math.floor(whole / 1000)}k`
+  return String(whole)
+})
+
+const cashbackAriaLabel = computed(() => {
+  const value = cashback.value
+  if (!value) return 'Баланс кэшбэка'
+  const byn = (Number(value.balanceMinor || 0) / 100).toLocaleString('ru-RU', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })
+  return `Баланс кэшбэка, ${byn} BYN`
+})
 
 function openCashback() {
   router.push({ name: 'profile', state: { focusCashback: true } })

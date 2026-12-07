@@ -307,9 +307,10 @@ function getQuantity(productId: string): number {
 
 function canAdd(product?: Product | null): boolean {
   if (!product) return false;
-  if (product.isAvailable === false) return false;
+  const reserved = cartStore.editingReservedStock[JSON.stringify([product.id, null])] || 0;
+  if (product.isAvailable === false && reserved <= 0) return false;
   if (typeof product.stock === "number") {
-    const stock = Math.max(product.stock, 0);
+    const stock = Math.max(product.stock, 0) + reserved;
     if (stock === 0) return false;
     return getQuantity(product.id) < stock;
   }
@@ -363,15 +364,23 @@ function getVariantQuantity(variantId?: string): number {
   return item ? item.quantity : 0;
 }
 
+function reservedVariantStock(variantId?: string) {
+  if (!variantId) return 0;
+  return Object.entries(cartStore.editingReservedStock).reduce((sum, [key, count]) => {
+    try { return JSON.parse(key)[1] === variantId ? sum + count : sum; } catch { return sum; }
+  }, 0);
+}
+
 function canAddVariant(variant?: {
   id?: string;
   stock?: number | null;
   isAvailable?: boolean;
 } | null) {
   if (!variant || !variant.id) return false;
-  if (variant.isAvailable === false) return false;
+  const reserved = reservedVariantStock(variant.id);
+  if (variant.isAvailable === false && reserved <= 0) return false;
   if (typeof variant.stock === "number") {
-    const stock = Math.max(variant.stock, 0);
+    const stock = Math.max(variant.stock, 0) + reserved;
     if (stock === 0) return false;
     return getVariantQuantity(variant.id) < stock;
   }
@@ -385,9 +394,10 @@ function isVariantInStock(variant?: {
   isAvailable?: boolean;
 } | null) {
   if (!variant) return false;
-  if (variant.isAvailable === false) return false;
+  const reserved = reservedVariantStock(variant.id);
+  if (variant.isAvailable === false && reserved <= 0) return false;
   if (typeof variant.stock === "number") {
-    return variant.stock > 0;
+    return variant.stock + reserved > 0;
   }
   // Если stock не указан, считаем что в наличии
   return true;

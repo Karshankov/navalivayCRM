@@ -111,7 +111,6 @@ export interface OrderDetail {
   total_amount: number;
   discount_amount: number;
   final_amount: number;
-  promo_code_text: string | null;
   created_at: string;
   updated_at: string;
   completed_at: string | null;

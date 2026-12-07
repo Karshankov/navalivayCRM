@@ -49,18 +49,6 @@
       <button
         type="button"
         class="rich-editor__btn"
-        title="Вставить промокод (копируется по нажатию)"
-        aria-label="Вставить промокод"
-        data-test="rich-promo"
-        @mousedown.prevent
-        @click="insertPromoBlock"
-      >
-        <span class="rich-editor__btn-label">%</span>
-      </button>
-
-      <button
-        type="button"
-        class="rich-editor__btn"
         title="Вставить ссылку"
         aria-label="Вставить ссылку"
         data-test="rich-link"
@@ -213,24 +201,6 @@ function exec(cmd: string, value?: string) {
   editorEl.value?.focus()
   restoreSelection()
   document.execCommand(cmd, false, value)
-  syncValue()
-}
-
-/**
- * Блок промокода: в мини-аппе нажатие копирует код в буфер обмена.
- * Храним как <div data-promo="КОД"><span>КОД</span> + подпись</div> —
- * сервер оставляет только white-listed содержимое.
- */
-function insertPromoBlock() {
-  saveSelection()
-  const code = window.prompt('Промокод (только код, например CATSWILL10):', '')
-  if (!code || !code.trim()) return
-  const label = window.prompt('Подпись под промокодом (необязательно):', 'Нажмите, чтобы скопировать') || ''
-  const safeCode = code.trim().replace(/"/g, '&quot;').replace(/</g, '&lt;')
-  const html = `<div data-promo="${code.trim().replace(/"/g, '&quot;')}"><b>${safeCode}</b>${label ? ` — ${label.replace(/</g, '&lt;')}` : ''}</div><p><br></p>`
-  editorEl.value?.focus()
-  restoreSelection()
-  document.execCommand('insertHTML', false, html)
   syncValue()
 }
 
@@ -595,19 +565,6 @@ onBeforeUnmount(() => {
   color: #9ca3af;
 }
 
-/* Блок промокода внутри редактора: как он будет выглядеть в мини-аппе. */
-.rich-editor__area :deep([data-promo]) {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 8px 0;
-  padding: 10px 14px;
-  border: 1.5px dashed #0789ff;
-  border-radius: 10px;
-  background: #f0f9ff;
-  color: #191919;
-  font-size: 13px;
-}
 
 .rich-editor__hint {
   margin: 0;

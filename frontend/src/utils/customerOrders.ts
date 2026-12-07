@@ -12,7 +12,6 @@ export interface CustomerOrderCartItem {
   variantName?: string | null;
   groupId?: string | null;
   categoryId?: string | null;
-  loyaltyUnitsApplied?: number;
   /** Товар не считается в оптовом минимуме (прямые товары — всегда). */
   excludedFromWholesaleMin?: boolean;
 }
@@ -30,8 +29,6 @@ export interface CustomerOrderItem {
   quantity: number;
   price_per_unit: number;
   manual_discount_amount?: number;
-  loyalty_discount_amount?: number;
-  loyalty_units_applied?: number;
   discount_amount: number;
   total_price: number;
   total_cost: number;
@@ -44,6 +41,10 @@ export interface CustomerActiveOrder {
   id: string;
   order_number: number;
   status: "new" | "in_progress" | "completed" | "delivered" | "cancelled";
+  audit_revision: number;
+  payment_type: string | null;
+  card_amount_minor: number;
+  stock_deducted?: number;
   pickup_cell_number: number | null;
   delivery_type: "pickup" | "delivery";
   delivery_address: string | null;
@@ -52,7 +53,9 @@ export interface CustomerActiveOrder {
   total_amount: number;
   discount_amount: number;
   final_amount: number;
-  promo_code_text: string | null;
+  additional_cost?: number;
+  manual_order_discount_amount?: number;
+  manual_order_discount_percent?: number;
   is_wholesale: number;
   wholesale_tier_id: string | null;
   wholesale_code: string | null;

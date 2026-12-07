@@ -5,7 +5,7 @@ import {
   HomeIcon,
   Cog6ToothIcon,
   ClipboardDocumentCheckIcon,
-  UserGroupIcon,
+  TruckIcon,
   ArrowDownTrayIcon,
   BanknotesIcon,
   ArchiveBoxXMarkIcon,
@@ -54,13 +54,7 @@ export const crmLinks: SidebarLink[] = [
     icon: ClipboardDocumentCheckIcon,
     to: '/admin/crm/orders'
   },
-  {
-    id: 'crm-customers',
-    name: 'Клиенты',
-    description: 'База клиентов',
-    icon: UserGroupIcon,
-    to: '/admin/crm/customers'
-  },
+  { id: 'crm-delivery', name: 'Доставка', description: 'Настройки доставки', icon: TruckIcon, to: '/admin/crm/delivery' },
   {
     id: 'crm-employees',
     name: 'Сотрудники и зарплаты',
@@ -104,17 +98,11 @@ export const crmLinks: SidebarLink[] = [
     to: '/admin/crm/pos-sales'
   },
   {
-    id: 'crm-loyalty',
-    name: 'Бонусы и промокоды',
-    description: 'Скидки и акции',
-    icon: GiftIcon,
-    to: '/admin/crm/loyalty'
+    id: 'crm-cashback',
+    name: 'Кешбек',
+    description: 'Балансы, уровни и настройки кэшбэка',
+    icon: BanknotesIcon,
+    to: '/admin/crm/cashback'
   },
-  {
-    id: 'crm-wheel',
-    name: 'Рулетка призов',
-    description: 'Призы, спины',
-    icon: SparklesIcon,
-    to: '/admin/crm/wheel'
-  }
+
 ]

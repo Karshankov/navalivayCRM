@@ -134,11 +134,11 @@ async function makeTinyWebp(name) {
   const meta = await sharp(result).metadata();
   assert.ok(Math.max(meta.width, meta.height) <= 1920, 'баннер не больше 1920px');
 
-  const prize = await makeBigJpeg('prize.jpg', 1000);
-  const prizeResult = await optimizeUploadedImage(prize, 'wheel-prizes');
-  assert.ok(prizeResult, 'приз должен сжиматься');
-  const prizeMeta = await sharp(prizeResult).metadata();
-  assert.ok(Math.max(prizeMeta.width, prizeMeta.height) <= 800, 'приз не больше 800px');
+  const avatar = await makeBigJpeg('avatar.jpg', 1000);
+  const avatarResult = await optimizeUploadedImage(avatar, 'staff');
+  assert.ok(avatarResult, 'аватар сотрудника должен сжиматься');
+  const avatarMeta = await sharp(avatarResult).metadata();
+  assert.ok(Math.max(avatarMeta.width, avatarMeta.height) <= 800, 'аватар не больше 800px');
 }
 
 console.log('[upload-image-optimize.test] OK');

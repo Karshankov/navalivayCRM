@@ -22,6 +22,11 @@ import { db } from '../db.js';
 export const DISCOUNT_BLOCK_NOTIFY_TEMPLATE_KEY = 'discount_block_notify_template';
 
 export const DEFAULT_DISCOUNT_BLOCK_NOTIFY_TEMPLATE =
+  'Ваш кэшбэк временно заморожен до {date}.';
+
+// Прежний дефолт (эпоха штампов). Если он ни разу не редактировался —
+// заменяем на новый текст про кэшбэк. Пользовательские правки не трогаем.
+const LEGACY_DISCOUNT_BLOCK_NOTIFY_TEMPLATE =
   'Ваша скидочная система временно заморожена до {date}.';
 
 export function migrateCustomerDiscountBlock(database = db) {
@@ -47,6 +52,11 @@ export function migrateCustomerDiscountBlock(database = db) {
       .prepare('INSERT INTO settings (key, value) VALUES (?, ?)')
       .run(DISCOUNT_BLOCK_NOTIFY_TEMPLATE_KEY, DEFAULT_DISCOUNT_BLOCK_NOTIFY_TEMPLATE);
     console.log('[migration] Seeded discount_block_notify_template default');
+  } else if (String(existing.value).trim() === LEGACY_DISCOUNT_BLOCK_NOTIFY_TEMPLATE) {
+    target
+      .prepare('UPDATE settings SET value = ? WHERE key = ?')
+      .run(DEFAULT_DISCOUNT_BLOCK_NOTIFY_TEMPLATE, DISCOUNT_BLOCK_NOTIFY_TEMPLATE_KEY);
+    console.log('[migration] Updated legacy discount-block template to cashback wording');
   }
 
   console.log('[migration] customer discount block ready');

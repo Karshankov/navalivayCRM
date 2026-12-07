@@ -21,18 +21,20 @@
           <button
             type="button"
             class="qnav__checkout-button"
+            :class="{ 'qnav__checkout-button--editing': cartStore.editingOrderId }"
             :aria-label="checkoutAriaLabel"
             @click="openCart"
           >
             <span class="qnav__cart-symbol" aria-hidden="true">
-              <svg viewBox="0 0 24 24">
+              <svg v-if="cartStore.editingOrderId" viewBox="0 0 24 24"><path d="m14 5 5 5M5 19l4-1L20 7l-4-4L5 14z" /></svg>
+              <svg v-else viewBox="0 0 24 24">
                 <path d="M2 3h3l3 13h11l2-9H6" />
                 <circle cx="10" cy="21" r="1" />
                 <circle cx="18" cy="21" r="1" />
               </svg>
               <span class="qnav__cart-count" :key="cartItemsCount">{{ cartItemsCount }}</span>
             </span>
-            <span class="qnav__checkout-label">Оформить заказ</span>
+            <span class="qnav__checkout-label">{{ cartStore.editingOrderId ? 'Изменить заказ' : 'Оформить заказ' }}</span>
             <OneNumberFlow
               class="qnav__checkout-sum"
               :value="cartTotal"
@@ -276,6 +278,7 @@ const cartAmountFormat = {
 
 /** Подпись для скринридера: сумму берём в том же формате. */
 const checkoutAriaLabel = computed(() => {
+  if (cartStore.editingOrderId) return "Изменить заказ";
   const total = new Intl.NumberFormat("ru-RU", cartAmountFormat).format(cartTotal.value);
   return `Открыть корзину: ${cartItemsCount.value} шт., ${total} BYN`;
 });
@@ -471,6 +474,15 @@ onBeforeUnmount(() => {
   color: #ffffff;
   text-align: left;
   cursor: pointer;
+}
+
+.qnav__checkout-button--editing {
+  background: linear-gradient(106deg, #4a4b52, #24252a);
+  box-shadow: 0 5px 16px #24252a24;
+}
+
+.qnav__checkout-button--editing .qnav__cart-count {
+  color: #303234;
 }
 
 .qnav__cart-symbol {

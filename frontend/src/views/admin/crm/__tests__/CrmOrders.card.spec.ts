@@ -404,7 +404,7 @@ describe('CrmOrders: redesign preserves order-card behavior', () => {
 
   it('keeps the approved HTML customer-hub palette', async () => {
     const { readFileSync } = await import('node:fs');
-    const source = readFileSync('src/components/admin/crm/CustomerHubModal.vue', 'utf8');
+    const source = readFileSync('src/components/admin/crm/customer-hub/customer-hub.css', 'utf8');
     expect(source).toContain('.crm-hub-action');
     expect(source).toContain('background: #fff1f3');
     expect(source).toContain('color: #d92342');
@@ -626,6 +626,18 @@ describe('CrmOrders: redesign preserves order-card behavior', () => {
     expect(hub.props('prefill')).toEqual({
       username: 'real_customer', customerId: 'customer-1', customerName: 'Дима', orderId: 'order-1',
     });
+  });
+
+  it('returns to the newly selected customer instead of the original order customer', async () => {
+    const { wrapper } = await setup();
+    await wrapper.get('[data-test="order-customer-name"]').trigger('click');
+    const hub = wrapper.findComponent(HubStub);
+    hub.vm.$emit('customer-found', { username: 'other_customer', customerId: 'customer-2', customerName: 'Другой' });
+    hub.vm.$emit('action', 'note', { ...hubContext(), username: 'other_customer', customerId: 'customer-2', orderId: null });
+    await flushPromises();
+    wrapper.findComponent({ name: 'CustomerNoteModal' }).vm.$emit('close');
+    await flushPromises();
+    expect(hub.props('prefill')).toEqual({ username: 'other_customer', customerId: 'customer-2', customerName: 'Другой', orderId: null });
   });
 
   it('does not reopen the hub after an explicit close', async () => {

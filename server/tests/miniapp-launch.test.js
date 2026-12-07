@@ -11,12 +11,10 @@ process.env.BOT_TOKEN = 'local-launch-test-token';
 process.env.NODE_ENV = 'test';
 const { db, initDb } = await import('../db.js');
 const { publicRouter } = await import('../routes/public.js');
-const { loyaltyRouter } = await import('../routes/loyalty.js');
-const { wheelRouter } = await import('../routes/wheel.js');
 const { createBlock } = await import('../utils/customer-blocks.js');
 const { setReferralAuthorizationEnabled } = await import('../utils/referral-authorization.js');
 initDb();
-const app = express().use(express.json(), publicRouter, loyaltyRouter, wheelRouter);
+const app = express().use(express.json(), publicRouter);
 const server = await new Promise(resolve => {
   const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
 });
@@ -69,7 +67,7 @@ try {
   const signed = { id: 9202, username: 'OLD_USERNAME' };
   const responses = await Promise.all([get(status, signed), get('/api/customer/me', signed)]);
   assert.deepEqual(responses.map(r => r.status), [403, 403]);
-  assert.equal((await get('/api/loyalty/me', { ...signed, username: 'new_username' })).status, 403);
+  assert.equal((await get('/api/cashback/me', { ...signed, username: 'new_username' })).status, 403);
   const renamed = await (await get(status, { id: 9202 })).json();
   assert.equal(renamed.block.reason, 'Signed name matched');
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM pending_customer_bans WHERE telegram_username = 'old_username'").get().n, 0);
@@ -79,7 +77,7 @@ try {
   `).get().n, 1);
   assert.equal((await get(status, { id: 9203, username: 'old_username' })).status, 200);
   const checked = liveChecks;
-  for (const route of [status, refresh, '/api/customer/me', '/api/loyalty/me', '/api/wheel/state']) {
+  for (const route of [status, refresh, '/api/customer/me', '/api/cashback/me']) {
     const response = await get(route, me);
     assert.equal(response.status, 403, route);
     const data = await response.json();

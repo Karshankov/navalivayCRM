@@ -27,8 +27,7 @@ describe("RichTextEditor: визуальный редактор текста", (
     expect(wrapper.find('[data-test="rich-link"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="rich-image"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="rich-removeformat"]').exists()).toBe(true);
-    // Промокод и размер картинок.
-    expect(wrapper.find('[data-test="rich-promo"]').exists()).toBe(true);
+    // Размер картинок.
     expect(wrapper.find('[data-test="rich-img-controls"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="rich-img-50"]').exists()).toBe(true);
     // Поле редактирования — contenteditable.

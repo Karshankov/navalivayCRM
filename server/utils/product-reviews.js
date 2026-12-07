@@ -924,7 +924,6 @@ export function serializeOrderDetail(order, customerId, { devBypass = false } = 
     total_amount: Number(order.total_amount || 0),
     discount_amount: Number(order.discount_amount || 0),
     final_amount: Number(order.final_amount || 0),
-    promo_code_text: order.promo_code_text || null,
     created_at: order.created_at,
     updated_at: order.updated_at,
     completed_at: order.completed_at || null,

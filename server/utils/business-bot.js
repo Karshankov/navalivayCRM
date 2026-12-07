@@ -1,3 +1,4 @@
+import { getDeliverySettings } from './delivery-settings.js';
 /**
  * Бот в Telegram Business-режиме — серверный движок.
  *
@@ -650,7 +651,9 @@ export function buildOrderVariables(orderOrId, { storeName, pickupCell = null } 
   const finalAmount = Number(order.final_amount ?? order.total_amount ?? 0);
   const totalAmount = Number(order.total_amount ?? 0);
   const paymentMethod =
-    order.payment_type === 'card' && Number(order.card_amount_minor || 0) > 0
+    order.payment_type === 'bank_transfer'
+      ? 'По реквизитам'
+      : order.payment_type === 'card' && Number(order.card_amount_minor || 0) > 0
       ? 'По карте'
       : 'Наличными';
   const resolvedPickupCell =
@@ -932,7 +935,17 @@ export function prepareStatusNotification({ orderId, event, storeName, pickupCel
     }
     pickupCell = activePickupCell;
   }
-  const template = getStatusTemplate(event);
+  let template = getStatusTemplate(event);
+  let deliveryDetails = null;
+  if (order.delivery_type === 'delivery' && (event === 'order_accepted' || event === 'order_assembled')) {
+    const settings = getDeliverySettings();
+    const assembled = event === 'order_assembled';
+    if (!(assembled ? settings.assembled_enabled : settings.accepted_enabled)) return { ok: false, reason: 'template_inactive_or_missing' };
+    const body = assembled ? settings.assembled_text : settings.accepted_text;
+    if (!body || (assembled && !settings.payment_details)) return { ok: false, reason: 'template_inactive_or_missing' };
+    template = { id: null, event, body, is_active: 1 };
+    deliveryDetails = assembled ? settings.payment_details : null;
+  }
   if (!template || !template.is_active) {
     return { ok: false, reason: 'template_inactive_or_missing' };
   }
@@ -942,8 +955,12 @@ export function prepareStatusNotification({ orderId, event, storeName, pickupCel
   }
   // Теги задаёт доверенный менеджер в шаблоне, а данные клиента экранируем:
   // имя вида "<b>Иван</b>" не должно превращаться в чужую разметку.
-  const templateBody = convertLegacyTelegramMarkup(template.body);
+  const templateBody = convertLegacyTelegramMarkup(template.body).replace(/\{payment_details\}/gi, '{payment_details}');
+  if (deliveryDetails !== null) variables.payment_details = deliveryDetails;
   let text = renderTemplate(templateBody, variables, { escapeValues: true });
+  if (deliveryDetails !== null && !/\{payment_details\}/i.test(template.body)) text += `\n\n${escapeTelegramHtml(deliveryDetails)}`;
+  // Telegram rejects long messages; never attempt an oversized delivery notification.
+  if (order.delivery_type === 'delivery' && text.length > 4096) return { ok: false, reason: 'template_too_long' };
   // Пустой редактируемый шаблон остаётся ошибкой.
   if (!text.trim()) {
     return { ok: false, reason: 'template_empty' };
@@ -960,7 +977,7 @@ export function prepareStatusNotification({ orderId, event, storeName, pickupCel
     }
   }
   if (
-    event === 'order_assembled' &&
+    event === 'order_assembled' && order.delivery_type !== 'delivery' &&
     !/\{(?:order_number|pickup_cell_number)\}/i.test(String(template.body || ''))
   ) {
     const cellNumber = Number(variables.pickup_cell_number || 0);

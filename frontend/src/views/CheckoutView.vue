@@ -8,126 +8,6 @@
   >
     <DefineOrderDetails v-slot="{ close }">
       <div class="checkout-order-details">
-        <template v-if="useRezonance">
-          <div v-if="form.deliveryType === 'delivery'" class="checkout-delivery-inputs">
-            <label>
-              <span>Адрес доставки</span>
-              <input v-model.trim="form.address" class="user-info-input" autocomplete="street-address" @input="errors.address = ''" />
-            </label>
-            <label>
-              <span>Телефон</span>
-              <input v-model.trim="form.phone" type="tel" class="user-info-input" autocomplete="tel" @input="errors.phone = ''" />
-            </label>
-          </div>
-          <button v-if="!discountBlocked" type="button" class="rezonance-details-button" @click="close?.(); openPromoModal()">
-            {{ promoResult ? 'Изменить промокод' : 'Ввести промокод' }}
-          </button>
-        </template>
-        <!-- Промокод: ВСЁ внутри модалки (ввод, применённый код,
-             описание, снятие). На странице — только кнопка открытия
-             над «Оформить заказ» и скидка в итогах summary. -->
-        <div v-if="!wholesaleStore.isWholesale && promoResult" class="summary-row">
-          <span class="summary-label">Скидка по промокоду</span>
-          <span class="summary-discount">-{{ formatPrice(promoResult.calculated_discount) }} BYN</span>
-        </div>
-
-        <section
-          v-if="!wholesaleStore.isWholesale && availableCheckoutLoyaltyCategories.length"
-          class="loyalty-section"
-        >
-          <article class="loyalty-card loyalty-card--checkout" :class="{ 'loyalty-card--frozen': discountBlocked }">
-            <div v-if="discountBlocked" class="loyalty-frozen-overlay loyalty-frozen-overlay--checkout" role="status">
-              <div class="loyalty-frozen-icon loyalty-frozen-icon--checkout" aria-hidden="true">
-                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <circle cx="12" cy="12" r="9.2" />
-                  <path d="M8.6 8.6l6.8 6.8M15.4 8.6l-6.8 6.8" />
-                </svg>
-              </div>
-              <h3 class="loyalty-frozen-title">Скидки по бонусной карте заблокированы</h3>
-              <p class="loyalty-frozen-date">до {{ discountBlockedUntilLabel }}</p>
-              <p class="loyalty-frozen-note">Накопленные бонусы сохранятся</p>
-            </div>
-
-            <div class="loyalty-card-header">
-              <h2 class="loyalty-card-title-main">Доступны скидки по бонусной карте</h2>
-            </div>
-
-            <div class="loyalty-available-list">
-              <section
-                v-for="choice in availableCheckoutLoyaltyChoices"
-                :key="choice.key"
-                class="loyalty-available-category"
-              >
-                <div class="loyalty-available-heading">
-                  <div class="loyalty-available-copy">
-                    <h3 class="loyalty-available-title">
-                      {{ choice.label }}
-                    </h3>
-                    <p class="loyalty-available-discount">
-                      Скидка на товар: {{ formatPrice(choice.category.discount_amount) }} BYN
-                    </p>
-                  </div>
-
-                  <div class="loyalty-line-action">
-                    <button
-                      v-if="canToggleLoyaltyLine(choice.category, choice.line)"
-                      type="button"
-                      class="loyalty-line-button"
-                      :class="{ 'loyalty-line-button--applied': isLoyaltyAppliedToLine(choice.line) }"
-                      :aria-pressed="isLoyaltyAppliedToLine(choice.line)"
-                      :disabled="loyaltyStore.loadingPreview || (discountBlocked && !isLoyaltyAppliedToLine(choice.line))"
-                      @click="toggleLoyaltyLine(choice.category, choice.line)"
-                    >
-                      {{ isLoyaltyAppliedToLine(choice.line) ? "Применено" : "Применить" }}
-                    </button>
-                    <span v-else class="loyalty-line-state">
-                      {{ loyaltyLineStateText(choice.category, choice.line) }}
-                    </span>
-                  </div>
-                </div>
-              </section>
-            </div>
-
-            <button
-              type="button"
-              class="loyalty-rules-link loyalty-rules-link--static"
-              @click="close?.(); showLoyaltyRulesModal = true"
-            >
-              <span>Как работают скидки за покупки</span>
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                <path
-                  d="M3 1.5L7.5 6L3 10.5"
-                  stroke="white"
-                  stroke-width="1.6"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                />
-              </svg>
-            </button>
-          </article>
-        </section>
-
-        <div v-if="wholesaleStore.isWholesale" class="summary-row">
-          <span class="summary-label">Минимум для опта</span>
-          <span v-if="wholesaleMinimumQuantity">
-            {{ wholesaleMinimumQuantity }} {{ pluralPositions(wholesaleMinimumQuantity) }}
-          </span>
-          <span v-else>{{ wholesaleStore.minOrderAmount.toFixed(0) }} BYN</span>
-        </div>
-
-        <div v-if="wholesaleStore.isWholesale && wholesaleRemaining > 0" class="summary-row">
-          <span class="summary-label">Осталось добрать</span>
-          <span v-if="wholesaleMinimumQuantity">
-            {{ wholesaleRemaining }} {{ accusativePositions(wholesaleRemaining) }}
-          </span>
-          <span v-else>{{ wholesaleRemaining.toFixed(2) }} BYN</span>
-        </div>
-
-        <div v-if="!wholesaleStore.isWholesale && loyaltyDiscountAmount > 0" class="summary-row">
-          <span class="summary-label">Скидка за покупки</span>
-          <span class="summary-discount">-{{ formatPrice(loyaltyDiscountAmount) }} BYN</span>
-        </div>
-
         <div
           v-if="shouldShowOpenInTelegramForWholesale"
           class="user-info-card user-info-card-warning"
@@ -199,20 +79,26 @@
     <RezonanceCheckout
       v-if="useRezonance"
       :stage="rezonanceStage"
+      :editing="isEditingOrder"
+      :accepted-message="rezonanceAcceptanceMessage"
+      :initial-redeem="cartStore.editingOptions?.redeem || false"
+      :cashback="hasCashback ? cashbackSummary : null"
+      :cashback-order-total="cashbackBaseAmount"
       :items="cartStore.items"
       :total="finalTotal"
       :cart-total="cartStore.totalAmount"
+      :item-total="cartStore.itemTotal"
       :delivery="rezonancePreview ? rezonancePreviewDelivery : form.deliveryType === 'delivery'"
       :payment="rezonancePreview ? rezonancePreviewPayment : effectivePaymentMethod"
       :card-available="rezonancePreview ? rezonancePreviewDelivery : rezonanceCardAvailable"
       :preview="rezonancePreview"
       :card-unavailable-text="canChooseCheckoutPayment && isCardBlockedForOrder ? cardBlockToast : undefined"
-      :busy="!rezonancePreview && (isSubmitting || isConfirmingOrder || isCheckingCardPaymentStatus)"
-      :disabled="rezonancePreview ? !cartStore.items.length : isSubmitting || isConfirmingOrder || isCheckingCardPaymentStatus || checkoutCalculationPending || !cartStore.items.length"
+      :busy="!rezonancePreview && (isSubmitting || isConfirmingOrder || isCheckingCardPaymentStatus || editingHydrating)"
+      :disabled="rezonancePreview ? !cartStore.items.length : isSubmitting || isConfirmingOrder || isCheckingCardPaymentStatus || checkoutCalculationPending || editingHydrating || !!editingHydrationError || !cartStore.items.length"
       :has-details="!rezonancePreview && hasRezonanceDetails"
       :details-request="rezonanceDetailsRequest"
-      :submit-label="rezonancePreview ? 'Оформить заказ' : checkoutCalculationPending ? 'Рассчитываем скидку…' : isSubmitting || isConfirmingOrder ? 'Оформляем…' : 'Оформить заказ'"
-      :error="rezonancePreview ? '' : submitError"
+      :submit-label="rezonancePreview ? 'Оформить заказ' : checkoutCalculationPending ? 'Рассчитываем скидку…' : isSubmitting || isConfirmingOrder ? 'Оформляем…' : isEditingOrder ? 'Сохранить изменения' : 'Оформить заказ'"
+      :error="rezonancePreview ? '' : (editingHydrationError || submitError)"
       :delivery-conditions-image="settingsStore.settings.delivery_conditions_image"
       :can-increment="canIncrement"
       :entry-origin="rezonanceEntryOrigin"
@@ -224,13 +110,9 @@
       @increment="incrementQuantity($event.productId, $event.variantId)"
       @decrement="decrementQuantity($event.productId, $event.variantId)"
       @submit="rezonancePreview ? rezonanceStage = 'accepted' : submitRezonance()"
+      @redeem="cartStore.updateEditingOptions({ redeem: $event })"
+      @retry="hydrateEditingOrder"
     >
-      <template v-if="!rezonancePreview" #agreement>
-        <div class="rezonance-agreement">
-          <label v-if="loadedAgreements.length"><input v-model="rezonanceAgreementsConfirmed" type="checkbox" :disabled="isConfirmingOrder || isSubmitting" /> Согласен с условиями: </label>
-          <button v-for="agreement in loadedAgreements" :key="agreement.id" type="button" @click="activeAgreement = agreement">{{ agreement.title }}</button>
-        </div>
-      </template>
       <template v-if="!rezonancePreview" #details="{ close }"><ReuseOrderDetails :close="close" /></template>
     </RezonanceCheckout>
 
@@ -489,10 +371,8 @@
             </label>
           </div>
 
-          <!-- Списание кэшбэка. Макет: числа пока не приходят с сервера
-               (в API кэшбэка нет), баланс — константа, начисление считаем
-               из суммы заказа, чтобы макет не расходился с корзиной. -->
-          <div v-if="canChooseCheckoutPayment" class="payment-note payment-note--cashback">
+          <!-- Списание кэшбэка: реальные баланс и лимиты из /api/cashback/me. -->
+          <div v-if="canChooseCheckoutPayment && hasCashback" class="payment-note payment-note--cashback">
             <span class="payment-note__mark" aria-hidden="true">
               <LottiePlayer
                 class="payment-note__finance"
@@ -503,7 +383,11 @@
             </span>
             <span class="payment-note__copy">
               <span class="payment-note__label">Списать кэшбек</span>
-              <span class="payment-note__sub">на счете {{ formatCashback(cashbackBalance) }} BYN</span>
+              <span v-if="cashbackFrozen" class="payment-note__sub">Кэшбэк заморожен</span>
+              <span v-else-if="cashbackRedeemableByn" class="payment-note__sub">
+                можно списать {{ formatCashback(cashbackRedeemableByn) }} BYN
+              </span>
+              <span v-else class="payment-note__sub">списание пока недоступно</span>
             </span>
             <label class="payment-switch">
               <input
@@ -513,6 +397,7 @@
                 aria-label="Списать кэшбек"
                 :checked="isCashbackApplied"
                 :aria-checked="isCashbackApplied"
+                :disabled="!cashbackRedeemableByn"
                 @change="toggleCashback(($event.target as HTMLInputElement).checked)"
               />
               <span class="payment-switch-track" aria-hidden="true">
@@ -573,7 +458,7 @@
             </div>
 
             <div
-              v-if="isCashbackApplied"
+              v-if="isCashbackApplied && cashbackAppliedAmount > 0"
               class="total-block total-block--cashback-spent"
               data-cashback-payment-row
             >
@@ -803,134 +688,6 @@
       </template>
     </CustomerModalShell>
 
-    <!-- Bottom sheet промокода по customer-прототипу. Бизнес-логика
-         применения и снятия промокода остаётся прежней. -->
-    <Transition name="promo-sheet">
-      <div v-if="showPromoModal" class="promo-sheet-layer" @keydown.esc="closePromoModal">
-        <button type="button" class="promo-sheet-backdrop" aria-label="Закрыть окно" @click="closePromoModal"></button>
-        <section
-          class="promo-sheet"
-          :style="promoSheetStyle"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="promo-sheet-title"
-          tabindex="-1"
-        >
-          <div class="promo-sheet__handle" aria-hidden="true"></div>
-          <div class="promo-sheet__top">
-            <div class="promo-sheet__badge" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none"><path d="M3 4h18v5a3 3 0 0 0 0 6v5H3v-5a3 3 0 0 0 0-6zM9 8h.01M15 16h.01M9 16l6-8" /></svg>
-            </div>
-            <button type="button" class="promo-sheet__close" aria-label="Закрыть" @click="closePromoModal">×</button>
-          </div>
-          <h2 id="promo-sheet-title">{{ promoResult ? 'Ваш промокод' : 'Есть промокод?' }}</h2>
-          <p class="promo-sheet__subtitle">{{ promoResult ? 'Промокод применён к этому заказу.' : 'Введите его, чтобы получить скидку.' }}</p>
-          <div class="promo-sheet__content">
-        <!-- Применённый промокод: код с галочкой, описание и снятие. -->
-        <template v-if="promoResult">
-          <div class="promo-applied-row promo-applied-row--modal">
-            <div class="promo-applied-info">
-              <span class="promo-input-label">Промокод</span>
-              <div class="promo-code-display">
-                <span class="promo-code-text">{{ promoCode.toUpperCase() }}</span>
-                <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-                  <path d="M2 7L5.5 10.5L12 3.5" stroke="#34c759" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              </div>
-            </div>
-          </div>
-          <p class="promo-discount-text">
-            <template v-if="wholesaleStore.isWholesale">
-              Подарок будет добавлен к заказу
-              <template v-if="promoResult.customer_description || promoResult.description">
-                · {{ promoResult.customer_description || promoResult.description }}
-              </template>
-            </template>
-            <template v-else>
-              Скидка: -{{ formatPrice(promoResult.calculated_discount) }} BYN
-              <template v-if="promoResult.customer_description || promoResult.description">
-                · {{ promoResult.customer_description || promoResult.description }}
-              </template>
-            </template>
-          </p>
-          <button
-            type="button"
-            class="promo-remove-btn"
-            data-test="promo-modal-remove"
-            :disabled="promoValidating"
-            @click="handlePromoClear"
-          >
-            Убрать промокод
-          </button>
-        </template>
-
-        <!-- Ввод нового промокода. -->
-        <template v-else>
-          <div class="promo-modal-input-row">
-            <input
-              ref="promoInputRef"
-              id="checkout-promo-code"
-              v-model="promoCode"
-              type="text"
-              class="promo-input"
-              placeholder="Введите промокод"
-              enterkeyhint="done"
-              :disabled="promoValidating"
-              :aria-describedby="promoError ? 'checkout-promo-error' : undefined"
-              data-test="promo-modal-input"
-              @keydown.enter="handlePromoApply"
-              @input="promoError = ''"
-            />
-            <button
-              v-if="promoCode"
-              type="button"
-              class="promo-input-clear"
-              aria-label="Очистить промокод"
-              @click="promoCode = ''; promoError = ''; promoInputRef?.focus()"
-            >×</button>
-            <button
-              class="promo-apply-btn"
-              :disabled="!promoCode.trim() || promoValidating"
-              data-test="promo-modal-apply"
-              @click="handlePromoApply"
-            >
-              {{ promoValidating ? '...' : 'Применить' }}
-            </button>
-          </div>
-          <p
-            v-if="promoError"
-            id="checkout-promo-error"
-            class="promo-error-text"
-            role="alert"
-          >
-            {{ promoError }}
-          </p>
-        </template>
-
-        <!-- Предупреждение в оформлении CompatibilityNotice (каталог
-             расходников): красный градиентный квадрат с треугольником,
-             белый фон карточки, cqw-пропорции. -->
-        <div class="promo-warning" role="alert">
-          <div class="promo-warning__card">
-            <div class="promo-warning__icon" aria-hidden="true">
-              <svg viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <path d="M60 15Q64 8 68 15L118 104Q122 112 113 112H15Q6 112 10 104Z"
-                  stroke="white" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round" />
-                <path d="M64 48V76" stroke="white" stroke-width="9" stroke-linecap="round" />
-                <circle cx="64" cy="93" r="5" fill="white" />
-              </svg>
-            </div>
-            <div class="promo-warning__content">
-              <h3 class="promo-warning__title">Внимание</h3>
-              <p class="promo-warning__text">За неправильное использование промокода Вы можете получить блокировку скидочной системы</p>
-            </div>
-          </div>
-        </div>
-          </div>
-        </section>
-      </div>
-    </Transition>
-
     <CustomerModalShell
       :open="isUsernameModalOpen"
       title="Нужен Telegram username"
@@ -972,36 +729,6 @@
       </div>
     </CustomerModalShell>
 
-    <CustomerModalShell
-      :open="showLoyaltyRulesModal"
-      :title="LOYALTY_RULES_MODAL_TITLE"
-      close-label="Закрыть окно"
-      @close="showLoyaltyRulesModal = false"
-    >
-      <div class="checkout-modal-copy">
-        <p v-for="paragraph in LOYALTY_RULES_MODAL_PARAGRAPHS" :key="paragraph">
-          {{ paragraph }}
-        </p>
-      </div>
-      <template #footer>
-        <button
-          type="button"
-          class="checkout-modal-cta"
-          @click="showLoyaltyRulesModal = false"
-        >
-          Понятно
-        </button>
-      </template>
-    </CustomerModalShell>
-
-    <LoyaltyBonusPopup
-      v-if="!wholesaleStore.isWholesale"
-      :open="showLoyaltyPopup"
-      :categories="loyaltyStore.availableCategories"
-      @close="showLoyaltyPopup = false"
-      @open-profile="openProfileFromLoyaltyPopup"
-    />
-
     <ToastNotification
       v-if="toastMessage"
       :key="toastKey"
@@ -1024,11 +751,6 @@ import RezonanceCheckout from "@/components/rezonance/RezonanceCheckout.vue";
 import { PlusIcon, MinusIcon } from "@heroicons/vue/24/outline";
 import { useCartStore } from "@/stores/cart";
 import { useCatalogStore } from "@/stores/catalog";
-import {
-  useLoyaltyStore,
-  type LoyaltyPreviewCategory,
-  type LoyaltyPreviewLineItem,
-} from "@/stores/loyalty";
 import { useSettingsStore } from "@/stores/settings";
 import { useWholesaleStore } from "@/stores/wholesale";
 import { useCustomerBlock } from "@/composables/useCustomerBlock";
@@ -1036,11 +758,6 @@ import MinDeliveryBanner from "@/components/MinDeliveryBanner.vue";
 import DeliveryConditionsBanner from "@/components/DeliveryConditionsBanner.vue";
 import CustomerModalShell from "@/components/CustomerModalShell.vue";
 import CardTariffSheet, { type CardTariffPlan } from "@/components/CardTariffSheet.vue";
-import LoyaltyBonusPopup from "@/components/LoyaltyBonusPopup.vue";
-import {
-  LOYALTY_RULES_MODAL_PARAGRAPHS,
-  LOYALTY_RULES_MODAL_TITLE,
-} from "@/constants/loyalty";
 import LottiePlayer from "@/components/LottiePlayer.vue";
 import NumberFlow, { continuous } from "@number-flow/vue";
 import { vAutoAnimate } from "@formkit/auto-animate/vue";
@@ -1056,6 +773,7 @@ import {
   type CustomerActiveOrder,
 } from "@/utils/customerOrders";
 import { withTelegramAuthHeaders } from "@/utils/telegramAuth";
+import { useUserStore, type CashbackSummary as CustomerCashbackSummary } from "@/stores/user";
 import {
   buildTelegramMiniAppOpenUrl,
   hasTelegramMiniAppUserContext,
@@ -1075,9 +793,9 @@ interface TelegramMiniAppUser {
 const router = useRouter();
 const [DefineOrderDetails, ReuseOrderDetails] = createReusableTemplate<{ close?: () => void }>();
 const rezonanceStage = ref<"review" | "method" | "accepted">("review");
-const rezonancePreview = import.meta.env.MODE === "development";
-// TODO: connect the approved REZONANCE delivery flow to the order API.
-// Preview choices remain local and never submit or alter a real order.
+const rezonanceAcceptanceMessage = ref("Заказ принят");
+// Both the local Mini App and the production build use the real checkout flow.
+const rezonancePreview = false;
 const rezonancePreviewDelivery = ref(false);
 const rezonancePreviewPayment = ref<"cash" | "card">("cash");
 const rezonanceAgreementsConfirmed = ref(false);
@@ -1087,24 +805,12 @@ const rezonanceEntryOrigin = window.history.state?.rezonanceCheckoutOrigin as
 let checkoutMounted = true;
 onBeforeUnmount(() => { checkoutMounted = false; });
 const cartStore = useCartStore();
+const editingHydrating = ref(Boolean(cartStore.editingOrderId));
+const editingHydrationError = ref("");
 const settingsStore = useSettingsStore();
 const catalogStore = useCatalogStore();
-const loyaltyStore = useLoyaltyStore();
 const wholesaleStore = useWholesaleStore();
 const { applyBlockFromResponse } = useCustomerBlock();
-const LOYALTY_CATEGORY_ORDER = ["liquids", "disposables", "devices"];
-const LOYALTY_CATEGORY_LABELS: Record<string, string> = {
-  liquids: "Жидкости",
-  disposables: "Одноразки",
-  devices: "Устройства",
-};
-
-interface CheckoutLoyaltyChoice {
-  key: string;
-  label: string;
-  category: LoyaltyPreviewCategory;
-  line: LoyaltyPreviewLineItem;
-}
 
 const isItemsExpanded = ref(false);
 
@@ -1150,69 +856,6 @@ onBeforeUnmount(() => {
   window.removeEventListener("resize", handlePopoverReposition);
   window.removeEventListener("scroll", handlePopoverReposition);
 });
-const promoCode = ref("");
-const promoValidating = ref(false);
-const promoResult = ref<{
-  discount_type: 'fixed' | 'percent';
-  discount_value: number;
-  calculated_discount: number;
-  has_gift: number;
-  customer_description?: string;
-  description?: string;
-} | null>(null);
-const promoError = ref("");
-const promoInputRef = ref<HTMLInputElement | null>(null);
-const promoKeyboardOffset = ref(0);
-const promoSheetStyle = computed(() => ({ bottom: `${promoKeyboardOffset.value}px` }));
-/** Sheet ввода промокода вызывается кнопкой в checkout. */
-const showPromoModal = ref(false);
-
-function syncPromoKeyboardOffset() {
-  if (!showPromoModal.value || !window.visualViewport || document.activeElement !== promoInputRef.value) {
-    promoKeyboardOffset.value = 0;
-    return;
-  }
-  promoKeyboardOffset.value = Math.max(
-    0,
-    Math.round(window.innerHeight - window.visualViewport.height - window.visualViewport.offsetTop),
-  );
-}
-
-watch(showPromoModal, (open) => {
-  if (!open) {
-    promoInputRef.value?.blur();
-    promoKeyboardOffset.value = 0;
-  }
-});
-
-onMounted(() => {
-  window.visualViewport?.addEventListener("resize", syncPromoKeyboardOffset);
-  window.visualViewport?.addEventListener("scroll", syncPromoKeyboardOffset);
-});
-
-onBeforeUnmount(() => {
-  window.visualViewport?.removeEventListener("resize", syncPromoKeyboardOffset);
-  window.visualViewport?.removeEventListener("scroll", syncPromoKeyboardOffset);
-});
-
-function openPromoModal() {
-  if (discountBlocked.value) return;
-  promoError.value = '';
-  showPromoModal.value = true;
-  // Фокус в поле ввода — только когда модалка открыта для ввода
-  // (не для просмотра применённого кода).
-  if (!promoResult.value) {
-    nextTick(() => {
-      promoInputRef.value?.focus();
-    });
-  }
-}
-
-function closePromoModal() {
-  if (promoValidating.value) return;
-  showPromoModal.value = false;
-  promoError.value = '';
-}
 const telegramUser = ref<TelegramMiniAppUser | null>(null);
 /** Окно «Нужен Telegram username» открывается только явными обработчиками
  *  (кнопка «Как поставить username» или попытка оформить заказ). При входе
@@ -1286,7 +929,7 @@ async function fetchCheckoutAgreements() {
 }
 
 onMounted(() => {
-  void fetchCheckoutAgreements();
+  // Checkout no longer requires agreement confirmation.
 });
 
 function computeLocalMissingAgreementIds(): number[] {
@@ -1302,8 +945,6 @@ const showMinDeliveryBanner = ref(false);
 const showDeliveryConditionsBanner = ref(false);
 const deliveryConditionsShown = ref(false);
 const editingOrderDetails = ref<CustomerActiveOrder | null>(null);
-const showLoyaltyRulesModal = ref(false);
-const showLoyaltyPopup = ref(false);
 const selectedPaymentMethod = ref<"cash" | "card">("cash");
 
 /** Способ получения из макета navalivay-delivery-switch.html.
@@ -1342,36 +983,85 @@ function writeCachedCardStatus(status: any) {
 const cardPaymentStatus = ref<any>(readCachedCardStatus());
 const isCheckingCardPaymentStatus = ref(false);
 
-/* --- Кэшбэк (макет) ------------------------------------------------
-   Сервер кэшбэк пока не отдаёт: в API есть только бонусы лояльности
-   (stores/loyalty.ts), это другой механизм. Баланс зафиксирован
-   константой, пока не появится источник данных. */
-const cashbackBalance = ref(5.41);
+/* --- Кэшбэк (реальные данные) --------------------------------------
+   Баланс и ставку берём из /api/cashback/me, списание проверяем через
+   /api/cashback/validate-redemption. Списывать можно только целыми
+   рублями и не больше настроенного процента от суммы заказа. */
+const cashbackSummary = ref<CustomerCashbackSummary | null>(null);
 const isCashbackApplied = ref(false);
+const cashbackChecking = ref(false);
+const cashbackValidateError = ref("");
+const cashbackFreezeNotice = ref(false);
 
-/** Начисление за заказ (макет). Ставка-заглушка: сервер кэшбэк не
- *  считает, поэтому берём процент от итоговой суммы, чтобы строка не
- *  расходилась с корзиной. Когда появится источник данных — заменить
- *  на значение из ответа API. */
-const CASHBACK_ACCRUAL_RATE = 0.05;
+const hasCashback = computed(() => Boolean(cashbackSummary.value));
+const cashbackFrozen = computed(() => Boolean(cashbackSummary.value?.frozen));
 
-const cashbackForOrder = computed(() =>
-  Math.round(finalTotal.value * CASHBACK_ACCRUAL_RATE * 100) / 100,
-);
+/** Сумма заказа, от которой считается начисление (без списания кэшбэка). */
+const cashbackBaseAmount = computed(() => Math.max(0, Number(finalTotal.value || 0)));
+
+/** Начисление за этот заказ: ставка клиента от суммы заказа. */
+const cashbackForOrder = computed(() => {
+  const rate = Number(cashbackSummary.value?.rate || 0);
+  if (!rate || cashbackFrozen.value) return 0;
+  return Math.floor(cashbackBaseAmount.value * 100 * rate / 100) / 100;
+});
 const cashbackNumberFormat = {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 };
 
+/** Сколько целых рублей можно списать: баланс и лимит % от заказа. */
+const cashbackRedeemableByn = computed(() => {
+  const summary = cashbackSummary.value;
+  if (!summary || summary.frozen) return 0;
+  const balanceByn = Number(summary.balanceMinor || 0) / 100;
+  const wholeRubleBalance = Math.floor(balanceByn);
+  const maxPercent = Number(summary.maxRedemptionPercent ?? 50);
+  const capByn = Math.floor((cashbackBaseAmount.value * maxPercent) / 100);
+  const minByn = Math.ceil(Number(summary.minRedemptionMinor || 0) / 100);
+  const limit = Math.min(wholeRubleBalance, capByn);
+  return limit >= minByn ? limit : 0;
+});
+
+const cashbackAppliedAmount = computed(() =>
+  isCashbackApplied.value ? Math.min(cashbackRedeemableByn.value, Math.max(cashbackBaseAmount.value, 0)) : 0,
+);
+const displayedFinalTotal = computed(() =>
+  Math.max(cashbackBaseAmount.value - cashbackAppliedAmount.value, 0),
+);
+
 function toggleCashback(next: boolean) {
+  if (next && !cashbackRedeemableByn.value) return;
   isCashbackApplied.value = next;
 }
 
+async function fetchCashbackSummary() {
+  try {
+    const response = await fetch("/api/cashback/me", {
+      headers: withTelegramAuthHeaders(),
+      credentials: "include",
+    });
+    if (!response.ok) {
+      cashbackSummary.value = null;
+      return;
+    }
+    const data = await response.json();
+    if (!data?.found) {
+      cashbackSummary.value = null;
+      return;
+    }
+    cashbackSummary.value = data;
+  } catch (error) {
+    console.warn("[Checkout] Failed to load cashback", error);
+    cashbackSummary.value = null;
+  }
+}
+
 const canChooseCheckoutPayment = computed(
-  () => !isEditingOrder.value && cardPaymentStatus.value?.enabled === true,
+  () => cardPaymentStatus.value?.enabled === true,
 );
 const effectivePaymentMethod = computed<"cash" | "card">(() =>
-  canChooseCheckoutPayment.value && selectedPaymentMethod.value === "card" ? "card" : "cash",
+  selectedPaymentMethod.value === "card" && (isEditingOrder.value || canChooseCheckoutPayment.value) ? "card" : "cash",
 );
 const remainingDailyCardLimitMinor = computed(() => {
   const limits = cardPaymentStatus.value?.limits;
@@ -1380,7 +1070,8 @@ const remainingDailyCardLimitMinor = computed(() => {
     0,
     Number(limits.daily_limit_minor || 0)
       - Number(limits.spent_today_minor || 0)
-      - Number(limits.reserved_minor || 0),
+      - Number(limits.reserved_minor || 0)
+      + Number(editingOrderDetails.value?.card_amount_minor || 0),
   );
 });
 const isSharedCardLimitExhausted = computed(
@@ -1566,66 +1257,11 @@ const cardRequestSuccessText = computed(() => {
   return `Тариф «${tariff.title}»: лимит заказа до ${limit} BYN. Продавец рассмотрит заявку и свяжется с вами.`;
 });
 
-const orderedCheckoutLoyaltyCategories = computed(() => {
-  return [...loyaltyStore.previewCategories].sort((left, right) => {
-    const leftIndex = LOYALTY_CATEGORY_ORDER.indexOf(left.category_key);
-    const rightIndex = LOYALTY_CATEGORY_ORDER.indexOf(right.category_key);
-    const normalizedLeft = leftIndex === -1 ? Number.MAX_SAFE_INTEGER : leftIndex;
-    const normalizedRight = rightIndex === -1 ? Number.MAX_SAFE_INTEGER : rightIndex;
-
-    if (normalizedLeft !== normalizedRight) {
-      return normalizedLeft - normalizedRight;
-    }
-
-    return left.title.localeCompare(right.title, "ru");
-  });
-});
-
-const availableCheckoutLoyaltyCategories = computed(() => {
-  if (promoResult.value) return [];
-
-  return orderedCheckoutLoyaltyCategories.value.filter((category) => {
-    const hasAvailableBonus =
-      Number(category.current_available_bonus_count || 0) > 0 ||
-      Number(category.loyalty_units_applied || 0) > 0;
-    return hasAvailableBonus && availableLoyaltyLines(category).length > 0;
-  });
-});
-
-const availableCheckoutLoyaltyChoices = computed<CheckoutLoyaltyChoice[]>(() =>
-  availableCheckoutLoyaltyCategories.value.flatMap((category) =>
-    buildCheckoutLoyaltyChoices(category),
-  ),
-);
-
 const isEditingOrder = computed(() => Boolean(cartStore.editingOrderId));
-const useRezonance = computed(() => !isEditingOrder.value && !wholesaleStore.isWholesale);
-const rezonanceCardAvailable = computed(() => canChooseCheckoutPayment.value && !isCardBlockedForOrder.value);
-const hasRezonanceDetails = computed(() =>
-  form.deliveryType === "delivery" ||
-  !discountBlocked.value ||
-  Boolean(promoResult.value) ||
-  availableCheckoutLoyaltyCategories.value.length > 0 ||
-  loyaltyDiscountAmount.value > 0 ||
-  shouldShowManualUsernameInput.value ||
-  shouldShowUsernameWarning.value,
-);
-const checkoutCalculationPending = computed(
-  () => promoValidating.value || loyaltyStore.loadingPreview,
-);
-// Заморозка скидочной системы: промокоды и новые бонусы недоступны
-const discountBlocked = computed(() => loyaltyStore.isDiscountBlocked);
-const discountBlockedUntilLabel = computed(() => {
-  const until = loyaltyStore.discountBlock?.until;
-  if (!until) return "разморозки";
-  const normalized = until.includes("T") ? until : until.replace(" ", "T") + "Z";
-  const parsed = new Date(normalized);
-  if (!Number.isFinite(parsed.getTime())) return until;
-  const minsk = new Date(parsed.getTime() + 3 * 60 * 60 * 1000);
-  const day = String(minsk.getUTCDate()).padStart(2, "0");
-  const month = String(minsk.getUTCMonth() + 1).padStart(2, "0");
-  return `${day}.${month}.${minsk.getUTCFullYear()}`;
-});
+const useRezonance = computed(() => true);
+const rezonanceCardAvailable = computed(() => (isEditingOrder.value && editingOrderDetails.value?.payment_type === "card" && selectedPaymentMethod.value === "card") || (canChooseCheckoutPayment.value && !isCardBlockedForOrder.value));
+const hasRezonanceDetails = computed(() => shouldShowManualUsernameInput.value || shouldShowUsernameWarning.value);
+const checkoutCalculationPending = computed(() => false);
 const checkoutTitle = computed(() =>
   isEditingOrder.value ? "Изменение заказа" : "Оформление заказа",
 );
@@ -1767,35 +1403,32 @@ function isIceProduct(item: (typeof cartStore.items)[0]): boolean {
   return title.includes("ice") || variant.includes("ice");
 }
 
-const loyaltyDiscountAmount = computed(() =>
-  wholesaleStore.isWholesale
-    ? 0
-    : (promoResult.value ? 0 : Number(loyaltyStore.totalLoyaltyDiscount || 0)),
-);
-
 const finalTotal = computed(() => {
-  const base = cartStore.totalAmount;
-  if (wholesaleStore.isWholesale) {
-    return base;
+  if (useRezonance.value) {
+    const order = editingOrderDetails.value;
+    if (!isEditingOrder.value || !order) return cartStore.totalAmount;
+    const quantities: Record<string, number> = {};
+    for (const item of cartStore.items) quantities[JSON.stringify([item.productId, item.variantId || null])] = item.quantity;
+    const keys = new Set([...Object.keys(quantities), ...Object.keys(cartStore.editingOriginalItems)]);
+    const sameItems = [...keys].every(key => (quantities[key] || 0) === (cartStore.editingOriginalItems[key] || 0));
+    const sameOptions = form.deliveryType === order.delivery_type &&
+      (form.deliveryType === "delivery" || effectivePaymentMethod.value === (order.payment_type === "card" ? "card" : "cash"));
+    if (sameItems && sameOptions) return Number(order.final_amount || 0);
+    const itemDiscount = cartStore.items.reduce((sum, item) => {
+      const previous = order.items.filter(old => old.product_id === item.productId && (old.variant_id || null) === (item.variantId || null));
+      const discount = previous.reduce((total, old) => total + Math.max(0, Number(old.manual_discount_amount || 0)), 0);
+      return sum + Math.min(discount, cartStore.itemTotal(item));
+    }, 0);
+    const fixed = Math.max(0, Number(order.manual_order_discount_amount || 0));
+    const percent = Math.min(100, Math.max(0, Number(order.manual_order_discount_percent || 0)));
+    const total = Math.max(0, cartStore.totalAmount - itemDiscount - fixed) * (1 - percent / 100) + Number(order.additional_cost || 0);
+    return Math.round((total + Number.EPSILON) * 100) / 100;
   }
-  if (loyaltyDiscountAmount.value > 0) {
-    return Math.max(base - loyaltyDiscountAmount.value, 0);
-  }
-  if (promoResult.value) {
-    return Math.max(base - promoResult.value.calculated_discount, 0);
-  }
-  return base;
+  return cartStore.totalAmount;
 });
 
-// Демонстрационное списание: в текущем API нет отдельного источника кэшбэка.
-// Не меняет payload заказа, только показывает эффект переключателя в итогах.
-const CASHBACK_DEMO_SPEND = 5;
-const cashbackAppliedAmount = computed(() =>
-  Math.min(CASHBACK_DEMO_SPEND, Math.max(finalTotal.value, 0)),
-);
-const displayedFinalTotal = computed(() =>
-  Math.max(finalTotal.value - (isCashbackApplied.value ? cashbackAppliedAmount.value : 0), 0),
-);
+// Демонстрационное списание удалено — кэшбэк считается по реальному API.
+// См. cashbackAppliedAmount / displayedFinalTotal в блоке «Кэшбэк».
 
 const totalNumberFormat = {
   minimumFractionDigits: 0,
@@ -1838,282 +1471,6 @@ function accusativePositions(value: number) {
   if (mod10 === 1 && mod100 !== 11) return "позицию";
   if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return "позиции";
   return "позиций";
-}
-
-function checkoutLoyaltyCategoryLabel(category: LoyaltyPreviewCategory) {
-  return LOYALTY_CATEGORY_LABELS[category.category_key] || category.title;
-}
-
-function handlePromoInputDone() {
-  promoInputRef.value?.blur();
-}
-
-async function handlePromoApply() {
-  const code = promoCode.value.trim();
-  if (!code || promoValidating.value) return;
-  if (discountBlocked.value) {
-    // Промокоды недоступны при заморозке — сервер тоже откажет,
-    // но здесь быстрее и без запроса.
-    promoError.value = `Скидки и ввод промокодов недоступны до ${discountBlockedUntilLabel.value}`;
-    return;
-  }
-
-  promoInputRef.value?.blur();
-  promoError.value = '';
-  promoResult.value = null;
-  promoValidating.value = true;
-
-  try {
-    const response = await fetch('/api/promo/validate', {
-      method: 'POST',
-      headers: withTelegramAuthHeaders({
-        'Content-Type': 'application/json',
-        ...wholesaleStore.buildHeaders(),
-      }),
-      body: JSON.stringify({
-        code,
-        order_amount: cartStore.totalAmount,
-        editing_order_id: isEditingOrder.value ? cartStore.editingOrderId : undefined,
-      }),
-    });
-
-    const data = await response.json();
-
-    if (data.valid) {
-      cartStore.clearLoyaltySelections();
-      promoResult.value = {
-        discount_type: data.discount_type,
-        discount_value: data.discount_value,
-        calculated_discount: data.calculated_discount,
-        has_gift: Number(data.has_gift || 0),
-        customer_description: data.customer_description,
-        description: data.description,
-      };
-      if (isEditingOrder.value) {
-        cartStore.setEditingPromoCode(code);
-      }
-      // Модалку НЕ закрываем: применённый код, описание и кнопка
-      // «Убрать» показываются здесь же — клиент видит результат.
-    } else {
-      promoError.value = data.message || 'Недействительный промокод';
-    }
-  } catch {
-    promoError.value = 'Не удалось проверить промокод';
-  } finally {
-    promoValidating.value = false;
-    await refreshLoyaltyPreview();
-  }
-}
-
-function handlePromoClear() {
-  promoCode.value = '';
-  promoResult.value = null;
-  promoError.value = '';
-  if (isEditingOrder.value) {
-    cartStore.setEditingPromoCode('');
-  }
-  void refreshLoyaltyPreview();
-}
-
-function buildLoyaltyIdentity() {
-  const user = telegramUser.value;
-  return {
-    telegram_id: user?.id ? String(user.id) : undefined,
-    telegram_username: normalizeTelegramUsername(
-      verifiedTelegramUsername.value || detectedTelegramUsername.value || form.telegramUsername,
-    ) || undefined,
-  };
-}
-
-async function refreshLoyaltyPreview() {
-  if (wholesaleStore.isWholesale) {
-    loyaltyStore.resetPreview();
-    return;
-  }
-
-  if (!cartStore.items.length) {
-    loyaltyStore.resetPreview();
-    return;
-  }
-
-  try {
-    await loyaltyStore.fetchCheckoutPreview({
-      ...buildLoyaltyIdentity(),
-      promo_code: promoResult.value ? promoCode.value.trim() : undefined,
-      editing_order_id: cartStore.editingOrderId || undefined,
-      items: cartStore.items.map((item) => ({
-        product_id: item.productId,
-        variant_id: item.variantId || null,
-        product_title: item.productTitle || item.title,
-        quantity: item.quantity,
-        price_per_unit: item.priceRub,
-        loyalty_units_applied: Number(item.loyaltyUnitsApplied || 0),
-      })),
-    });
-  } catch (error) {
-    console.warn("[Checkout] Failed to refresh loyalty preview", error);
-  }
-}
-
-function getItemLoyaltyUnits(productId: string | null, variantId: string | null) {
-  const item = cartStore.items.find(
-    (cartItem) =>
-      cartItem.productId === productId &&
-      (cartItem.variantId || null) === (variantId || null),
-  );
-  return Math.max(0, Number(item?.loyaltyUnitsApplied || 0));
-}
-
-function isLoyaltyAppliedToLine(line: LoyaltyPreviewLineItem) {
-  return getItemLoyaltyUnits(line.product_id, line.variant_id) > 0;
-}
-
-function availableLoyaltyLines(category: LoyaltyPreviewCategory) {
-  return category.line_items.filter(
-    (line) => Number(line.max_redeemable_units || 0) > 0 || isLoyaltyAppliedToLine(line),
-  );
-}
-
-function cartItemForLoyaltyLine(line: LoyaltyPreviewLineItem) {
-  return cartStore.items.find(
-    (item) =>
-      item.productId === line.product_id &&
-      (item.variantId || null) === (line.variant_id || null),
-  );
-}
-
-function loyaltyChoiceType(category: LoyaltyPreviewCategory, line: LoyaltyPreviewLineItem) {
-  if (category.category_key !== "liquids") {
-    return category.category_key;
-  }
-
-  const cartItem = cartItemForLoyaltyLine(line);
-  const catalogCategory = catalogStore.categories.find(
-    (item) => item.id === cartItem?.categoryId,
-  );
-  const categoryText = [
-    cartItem?.categoryId,
-    catalogCategory?.slug,
-    catalogCategory?.name,
-    catalogCategory?.storefrontFiltersProfile,
-    cartItem?.groupName,
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .toLocaleLowerCase("ru");
-
-  return /(snus|snyus|снюс|пластин)/i.test(categoryText) ? "snus" : "liquid";
-}
-
-function loyaltyChoiceLabel(category: LoyaltyPreviewCategory, type: string) {
-  const labels: Record<string, string> = {
-    liquid: "На жидкость",
-    snus: "На снюс",
-    disposables: "На одноразку",
-    devices: "На устройство",
-  };
-  return labels[type] || `На категорию «${checkoutLoyaltyCategoryLabel(category)}»`;
-}
-
-function loyaltyLinePrice(line: LoyaltyPreviewLineItem) {
-  return Number(cartItemForLoyaltyLine(line)?.priceRub || 0);
-}
-
-function buildCheckoutLoyaltyChoices(category: LoyaltyPreviewCategory): CheckoutLoyaltyChoice[] {
-  const groupedLines = new Map<string, LoyaltyPreviewLineItem[]>();
-  for (const line of availableLoyaltyLines(category)) {
-    const type = loyaltyChoiceType(category, line);
-    groupedLines.set(type, [...(groupedLines.get(type) || []), line]);
-  }
-
-  return [...groupedLines.entries()].map(([type, lines]) => {
-    const appliedLine = lines.find((line) => isLoyaltyAppliedToLine(line));
-    const bestLine = lines.reduce((best, line) =>
-      loyaltyLinePrice(line) > loyaltyLinePrice(best) ? line : best,
-    );
-    return {
-      key: `${category.category_id}:${type}`,
-      label: loyaltyChoiceLabel(category, type),
-      category,
-      line: appliedLine || bestLine,
-    };
-  });
-}
-
-function getAppliedLoyaltyLineKey(category: LoyaltyPreviewCategory) {
-  const appliedLine = category.line_items.find((line) => isLoyaltyAppliedToLine(line));
-  return appliedLine?.key || null;
-}
-
-function canApplyLoyaltyToLine(category: LoyaltyPreviewCategory, line: LoyaltyPreviewLineItem) {
-  return (
-    Number(category.current_available_bonus_count || 0) > 0 &&
-    Number(line.max_redeemable_units || 0) > 0
-  );
-}
-
-function canToggleLoyaltyLine(category: LoyaltyPreviewCategory, line: LoyaltyPreviewLineItem) {
-  if (promoResult.value) {
-    return false;
-  }
-
-  if (isLoyaltyAppliedToLine(line)) {
-    return true;
-  }
-
-  if (!canApplyLoyaltyToLine(category, line)) {
-    return false;
-  }
-
-  const appliedLineKey = getAppliedLoyaltyLineKey(category);
-  return !appliedLineKey || appliedLineKey === line.key;
-}
-
-function loyaltyLineStateText(category: LoyaltyPreviewCategory, line: LoyaltyPreviewLineItem) {
-  if (!canApplyLoyaltyToLine(category, line)) {
-    return "Недоступно";
-  }
-
-  if (getAppliedLoyaltyLineKey(category)) {
-    return "Бонус уже выбран";
-  }
-
-  return "";
-}
-
-function setLoyaltyUnitsForLine(line: LoyaltyPreviewLineItem, nextUnits: number) {
-  cartStore.setLoyaltyUnits(
-    String(line.product_id || ""),
-    Math.max(0, Math.min(1, nextUnits)),
-    line.variant_id || null,
-  );
-}
-
-function clearLoyaltySelectionInCategory(category: LoyaltyPreviewCategory, exceptLineKey?: string) {
-  for (const currentLine of category.line_items) {
-    if (currentLine.key === exceptLineKey) continue;
-    if (!isLoyaltyAppliedToLine(currentLine)) continue;
-    setLoyaltyUnitsForLine(currentLine, 0);
-  }
-}
-
-function toggleLoyaltyLine(category: LoyaltyPreviewCategory, line: LoyaltyPreviewLineItem) {
-  if (!canToggleLoyaltyLine(category, line)) {
-    return;
-  }
-
-  if (isLoyaltyAppliedToLine(line)) {
-    setLoyaltyUnitsForLine(line, 0);
-    return;
-  }
-
-  clearLoyaltySelectionInCategory(category, line.key);
-  setLoyaltyUnitsForLine(line, 1);
-}
-
-async function openProfileFromLoyaltyPopup() {
-  showLoyaltyPopup.value = false;
-  await router.push("/profile");
 }
 
 function blurActiveInput() {
@@ -2213,14 +1570,10 @@ function closeMiniApp() {
   }
 }
 
-function cancelPromoCode() {
-  handlePromoClear();
-}
-
 watch(
   () => form.deliveryType,
   (newType, oldType) => {
-    if (newType === "delivery" && oldType === "pickup") {
+    if (!useRezonance.value && newType === "delivery" && oldType === "pickup") {
       if (!canUseDelivery.value) {
         form.deliveryType = "pickup";
         showMinDeliveryBanner.value = true;
@@ -2245,6 +1598,8 @@ onMounted(async () => {
   const cardStatusPromise = loadCardPaymentStatus();
   const settingsPromise = settingsStore.fetchSettings();
   const stockPromise = fetchStockLimits();
+  // Кэшбэк: баланс и лимиты списания — параллельно с остальным.
+  void fetchCashbackSummary();
 
   // Пока грузятся данные — сразу синхронизируем контекст Telegram из
   // уже доступного клиента, чтобы не ждать сетевых ответов.
@@ -2267,20 +1622,6 @@ onMounted(async () => {
   if (wholesaleStore.isWholesale) {
     await wholesaleStore.refreshEffectiveMinimum();
   }
-  await refreshLoyaltyPreview();
-  if (!wholesaleStore.isWholesale) {
-    try {
-      // Тянем snapshot чтобы посчитать накопленную скидку «за покупки»,
-      // которая используется в сумме чека (loyaltyDiscountAmount).
-      // Авто-показ LoyaltyBonusPopup при заходе в чекаут убран по просьбе
-      // заказчика — попап «У вас уже есть доступные бонусы» дублировал
-      // информацию, которая и так видна в карточке бонусов на витрине
-      // и в профиле, и просто отвлекал.
-      await loyaltyStore.fetchSnapshot(getTelegramIdentity());
-    } catch (error) {
-      console.warn("[Checkout] Failed to fetch loyalty snapshot", error);
-    }
-  }
   // Окно «Нужен Telegram username» намеренно НЕ открывается при входе:
   // в карточке заказа уже есть встроенное предупреждение с кнопкой
   // «Как поставить username», а при попытке оформления modal откроется сам
@@ -2289,37 +1630,19 @@ onMounted(async () => {
   await cardStatusPromise;
 });
 
-watch(
-  () =>
-    JSON.stringify({
-      promo: promoResult.value ? promoCode.value.trim() : "",
-      edit: cartStore.editingOrderId,
-      username: form.telegramUsername,
-      items: cartStore.items.map((item) => ({
-        productId: item.productId,
-        variantId: item.variantId || null,
-        quantity: item.quantity,
-        priceRub: item.priceRub,
-        loyaltyUnitsApplied: Number(item.loyaltyUnitsApplied || 0),
-      })),
-    }),
-  () => {
-    void refreshLoyaltyPreview();
-  },
-  { flush: "sync" },
-);
-
 async function hydrateEditingOrder() {
   if (!isEditingOrder.value) {
     editingOrderDetails.value = null;
     return;
   }
 
+  editingHydrating.value = true;
+  editingHydrationError.value = "";
   try {
     const activeOrder = await fetchMyActiveOrder(getTelegramIdentity());
     if (!activeOrder || activeOrder.id !== cartStore.editingOrderId) {
-      cartStore.clearOrderEdit();
       editingOrderDetails.value = null;
+      editingHydrationError.value = "Заказ недоступен. Вернитесь в раздел «Мой заказ».";
       return;
     }
 
@@ -2336,7 +1659,7 @@ async function hydrateEditingOrder() {
       wholesaleStore.clearContext();
     }
 
-    form.deliveryType = activeOrder.delivery_type;
+    form.deliveryType = cartStore.editingOptions?.deliveryType || activeOrder.delivery_type;
     form.phone = activeOrder.phone || "";
     form.address = activeOrder.delivery_address || "";
     form.notes = activeOrder.notes || "";
@@ -2346,16 +1669,12 @@ async function hydrateEditingOrder() {
       form.telegramUsername = orderUsername;
     }
 
-    const orderPromoCode = activeOrder.promo_code_text || cartStore.editingPromoCode;
-    if (orderPromoCode) {
-      promoCode.value = orderPromoCode;
-      cartStore.setEditingPromoCode(orderPromoCode);
-      await handlePromoApply();
-    } else {
-      handlePromoClear();
-    }
+    selectedPaymentMethod.value = cartStore.editingOptions?.paymentMethod || (activeOrder.payment_type === "card" ? "card" : "cash");
   } catch (error) {
     console.warn("[Checkout] Failed to hydrate editing order", error);
+    editingHydrationError.value = "Не удалось загрузить заказ. Попробуйте ещё раз.";
+  } finally {
+    editingHydrating.value = false;
   }
 }
 
@@ -2399,7 +1718,8 @@ function getMaxStock(
   variantId?: string | null,
 ): number | null {
   const key = variantId ? `${productId}_${variantId}` : productId;
-  return stockLimits.value.get(key) ?? null;
+  const stock = stockLimits.value.get(key);
+  return stock == null ? null : stock + (cartStore.editingReservedStock[JSON.stringify([productId, variantId || null])] || 0);
 }
 
 function canIncrement(item: (typeof cartStore.items)[0]): boolean {
@@ -2429,6 +1749,7 @@ function handleBack() {
   showMinDeliveryBanner.value = false;
   showDeliveryConditionsBanner.value = false;
   if (useRezonance.value && rezonanceEntryOrigin) router.back();
+  else if (isEditingOrder.value) router.push({ name: "category", params: { slug: "zhidkosti" } });
   else router.push("/");
 }
 
@@ -2495,7 +1816,7 @@ function validateForm(): boolean {
     return false;
   }
 
-  if (form.deliveryType === "delivery") {
+  if (!useRezonance.value && form.deliveryType === "delivery") {
     if (!form.phone.trim()) {
       errors.phone = "Укажите номер телефона";
       return false;
@@ -2579,34 +1900,28 @@ async function selectCheckoutPayment(method: "cash" | "card") {
 
 watch(rezonanceCardAvailable, (available) => {
   if (!useRezonance.value) return;
-  if (!available) selectedPaymentMethod.value = "cash";
-  else if (form.deliveryType === "delivery") selectedPaymentMethod.value = "card";
+  if (!available && !isEditingOrder.value) selectedPaymentMethod.value = "cash";
 });
 
 function chooseRezonanceDelivery(delivery: boolean) {
   submitError.value = "";
-  if (delivery && !canUseDelivery.value) {
-    showMinDeliveryBanner.value = true;
-    return;
-  }
   form.deliveryType = delivery ? "delivery" : "pickup";
-  if (delivery && rezonanceCardAvailable.value) selectedPaymentMethod.value = "card";
+  cartStore.updateEditingOptions({ deliveryType: form.deliveryType });
 }
 
 function chooseRezonancePayment(method: "cash" | "card") {
+  if (form.deliveryType === "delivery") return;
   if (method === "card" && !rezonanceCardAvailable.value) return;
-  if (method === "cash" && form.deliveryType === "delivery") return;
   selectedPaymentMethod.value = method;
+  cartStore.updateEditingOptions({ paymentMethod: method });
   submitError.value = "";
 }
 
+let rezonanceAcceptanceOrigin: { width: number; from: number } | undefined;
 async function submitRezonance() {
-  if (isSubmitting.value || isConfirmingOrder.value || isCheckingCardPaymentStatus.value || checkoutCalculationPending.value || !cartStore.items.length) return;
-  if (loadedAgreements.value.length && !rezonanceAgreementsConfirmed.value) {
-    submitError.value = "Подтвердите согласие с условиями оформления заказа.";
-    return;
-  }
-  const confirmedIds = loadedAgreements.value.map(({ id }) => id);
+  const bounds = pageEl.value?.querySelector(".rz-method > .rz-action")?.getBoundingClientRect();
+  if (bounds?.width) rezonanceAcceptanceOrigin = { width: bounds.width, from: bounds.top + bounds.height / 2 - window.innerHeight / 2 + 18 };
+  if (isSubmitting.value || isConfirmingOrder.value || isCheckingCardPaymentStatus.value || editingHydrating.value || editingHydrationError.value || checkoutCalculationPending.value || !cartStore.items.length) return;
   if (!validateForm()) {
     if ((shouldShowManualUsernameInput.value && errors.telegramUsername) || errors.address || errors.phone) {
       rezonanceDetailsRequest.value += 1;
@@ -2618,17 +1933,11 @@ async function submitRezonance() {
   try {
     await loadCardPaymentStatus();
     if (!checkoutMounted) return;
-    if ((payment === "card" || form.deliveryType === "delivery") && !rezonanceCardAvailable.value) {
+    if (payment === "card" && form.deliveryType !== "delivery" && !rezonanceCardAvailable.value) {
       selectedPaymentMethod.value = "cash";
       submitError.value = canChooseCheckoutPayment.value ? cardBlockToast.value : "Оплата картой больше недоступна.";
       return;
     }
-    if (JSON.stringify(confirmedIds) !== JSON.stringify(loadedAgreements.value.map(({ id }) => id))) {
-      rezonanceAgreementsConfirmed.value = false;
-      submitError.value = "Условия изменились. Ознакомьтесь с ними и подтвердите согласие.";
-      return;
-    }
-    acceptedAgreementIds.value = confirmedIds;
     await submitOrder(payment);
   } finally {
     isConfirmingOrder.value = false;
@@ -2804,12 +2113,7 @@ async function submitOrder(paymentMethod: "cash" | "card" = "cash") {
       first_name: user?.first_name || undefined,
       last_name: user?.last_name || undefined,
       delivery_type: form.deliveryType,
-      delivery_address:
-        form.deliveryType === "delivery" ? form.address : undefined,
-      phone: form.deliveryType === "delivery" ? form.phone : undefined,
       notes: form.notes || undefined,
-      promo_code:
-        promoResult.value ? promoCode.value.trim() : undefined,
       items: cartStore.items.map((item) => ({
         product_id: item.productId,
         variant_id: item.variantId || null,
@@ -2817,12 +2121,13 @@ async function submitOrder(paymentMethod: "cash" | "card" = "cash") {
         price_per_unit: item.priceRub,
         product_title: item.productTitle || item.title,
         variant_name: item.variantName || null,
-        loyalty_units_applied: wholesaleStore.isWholesale
-          ? 0
-          : Number(item.loyaltyUnitsApplied || 0),
       })),
-      accepted_agreement_ids: acceptedAgreementIds.value,
-      payment_method: paymentMethod,
+      payment_method: form.deliveryType === "delivery" ? "bank_transfer" : paymentMethod,
+      updated_payment_method: form.deliveryType === "delivery" ? "bank_transfer" : paymentMethod,
+      expected_audit_revision: cartStore.editingOrderRevision,
+      expected_final_amount: isEditingOrder.value ? finalTotal.value : undefined,
+      // Списание кэшбэка (только целые рубли); 0 — не списываем.
+      cashback_redeem_byn: cashbackAppliedAmount.value > 0 ? cashbackAppliedAmount.value : 0,
     };
 
     const response = await fetch(
@@ -2874,6 +2179,16 @@ async function submitOrder(paymentMethod: "cash" | "card" = "cash") {
         );
         return;
       }
+      if (result?.error === "price_changed") {
+        try {
+          await catalogStore.fetchAllProducts({ force: true, strict: true });
+          cartStore.syncItemPricesFromCatalog();
+          submitError.value = "Цена изменилась. Проверьте сумму и подтвердите заказ ещё раз.";
+        } catch {
+          submitError.value = "Не удалось обновить цены. Вернитесь в ассортимент и попробуйте снова.";
+        }
+        return;
+      }
       if (result?.error === "active_order_exists") {
         await router.push("/my-order");
         return;
@@ -2919,15 +2234,14 @@ async function submitOrder(paymentMethod: "cash" | "card" = "cash") {
         return;
       }
       if (result?.error === "discount_blocked") {
-        // Заморозка скидочной системы: обновляем статус в loyalty store,
-        // чтобы плашка и disabled-состояния появились сразу.
-        loyaltyStore.discountBlock = {
-          blocked: true,
-          until: result?.block?.until ?? null,
-          comment: null,
-        };
+        // Кэшбэк заморожен: обновляем сводку, чтобы плашка и
+        // disabled-состояния появились сразу.
+        cashbackFreezeNotice.value = true;
+        cashbackSummary.value = cashbackSummary.value
+          ? { ...cashbackSummary.value, frozen: true }
+          : cashbackSummary.value;
         showToast(
-          result?.message || "Скидки и промокоды временно недоступны",
+          result?.message || "Кэшбэк временно заморожен: промокоды недоступны",
           "error",
         );
         return;
@@ -2968,13 +2282,6 @@ async function submitOrder(paymentMethod: "cash" | "card" = "cash") {
         await router.push("/my-order");
         return;
       }
-      if (
-        result?.error === "promo_and_loyalty_conflict" ||
-        result?.error === "loyalty_balance_not_enough" ||
-        result?.error === "loyalty_category_not_available"
-      ) {
-        throw new Error("Не удалось применить скидку за покупки. Обновите корзину и попробуйте снова.");
-      }
       throw new Error(result?.message || "Не удалось создать заказ");
     }
 
@@ -2982,16 +2289,17 @@ async function submitOrder(paymentMethod: "cash" | "card" = "cash") {
       throw new Error("Сервер не подтвердил создание заказа. Проверьте раздел «Мой заказ».");
     }
     const playAcceptance = useRezonance.value && checkoutMounted;
+    rezonanceAcceptanceMessage.value = isEditingOrder.value ? (result?.unchanged ? "Заказ сохранён" : "Заказ изменён") : "Заказ принят";
     if (playAcceptance) rezonanceStage.value = "accepted";
     cartStore.clearCart();
     cartStore.finishOrderEdit();
     // Смешанной оплаты больше нет: заказ либо целиком картой в пределах
     // лимита, либо целиком наличными. Отдельное уведомление о «наличной
     // части» не требуется.
-    if (playAcceptance && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 1650));
+    if (checkoutMounted) {
+      await router.push(playAcceptance ? { path: "/my-order", state: { rezonanceOrderAccepted: true, rezonanceAcceptanceMessage: rezonanceAcceptanceMessage.value, ...(rezonanceAcceptanceOrigin ? { rezonanceAcceptanceOrigin } : {}) } } : "/my-order");
+      if (router.currentRoute.value.path !== "/my-order") throw new Error("Заказ создан. Откройте раздел «Мой заказ», чтобы проверить его статус.");
     }
-    if (checkoutMounted) await router.push("/my-order");
   } catch (error: any) {
     console.error("[Checkout] Submit error", error);
     submitError.value =
@@ -3536,629 +2844,6 @@ async function submitOrder(paymentMethod: "cash" | "card" = "cash") {
   font-size: 12px;
   line-height: 16px;
   color: rgba(255, 255, 255, 0.55);
-}
-
-/* Модалка ввода: та же строка ввода, что была на карточке. */
-.promo-sheet-layer {
-  position: fixed;
-  inset: 0;
-  z-index: 120;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  pointer-events: auto;
-}
-
-.promo-sheet-backdrop {
-  position: absolute;
-  inset: 0;
-  border: 0;
-  background: rgba(21, 26, 37, 0.3);
-  opacity: 1;
-  cursor: pointer;
-}
-
-.promo-sheet {
-  position: relative;
-  z-index: 1;
-  width: min(100%, 460px);
-  max-height: calc(100dvh - 20px);
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 12px 22px max(26px, env(safe-area-inset-bottom));
-  border-radius: 28px 28px 0 0;
-  background: var(--customer-surface, #ffffff);
-  box-shadow: 0 -12px 50px rgba(28, 42, 64, 0.08);
-}
-
-.promo-sheet__handle {
-  width: 38px;
-  height: 5px;
-  margin: 0 auto 25px;
-  border-radius: var(--customer-radius-pill, 999px);
-  background: #e1e4e9;
-}
-
-.promo-sheet__top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 18px;
-}
-
-.promo-sheet__badge {
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  border-radius: var(--customer-radius-control, 14px);
-  background: linear-gradient(135deg, #fff1ed, #ffe0d8);
-  color: #d33125;
-}
-
-.promo-sheet__badge svg {
-  width: 27px;
-  height: 27px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.promo-sheet__close {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--customer-bg, #f5f7fa);
-  color: #818894;
-  font-size: 24px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.promo-sheet > h2 {
-  margin: 0;
-  color: var(--customer-ink, #191919);
-  font-family: var(--customer-font-heading, "Montserrat", sans-serif);
-  font-size: 28px;
-  line-height: 34px;
-  font-weight: 700;
-}
-
-.promo-sheet__subtitle {
-  margin: 8px 0 20px;
-  color: var(--customer-muted, #5c6470);
-  font-family: var(--customer-font-body, -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif);
-  font-size: 15px;
-  line-height: 21px;
-}
-
-.promo-sheet .promo-modal-input-row {
-  border-radius: var(--customer-radius-control, 14px);
-}
-
-.promo-input-clear {
-  flex: 0 0 30px;
-  width: 30px;
-  height: 30px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--customer-bg, #f5f7fa);
-  color: var(--customer-subtle, #8a93a0);
-  font-size: 20px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.promo-sheet-enter-active,
-.promo-sheet-leave-active {
-  transition: opacity 0.3s ease-out;
-}
-
-.promo-sheet-enter-active .promo-sheet,
-.promo-sheet-leave-active .promo-sheet {
-  transition: transform 0.3s ease-out;
-}
-
-.promo-sheet-enter-from,
-.promo-sheet-leave-to {
-  opacity: 0;
-}
-
-.promo-sheet-enter-from .promo-sheet,
-.promo-sheet-leave-to .promo-sheet {
-  transform: translateY(100%);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .promo-sheet-enter-active,
-  .promo-sheet-leave-active,
-  .promo-sheet-enter-active .promo-sheet,
-  .promo-sheet-leave-active .promo-sheet {
-    transition: none;
-  }
-}
-
-.promo-modal-input-row {
-  display: flex;
-  align-items: center;
-  background: var(--customer-surface, #ffffff);
-  border: 1px solid #e6e9ed;
-  border-radius: 16px;
-  height: 64px;
-  padding: 0 10px 0 16px;
-  box-sizing: border-box;
-  overflow: hidden;
-}
-
-/* Предупреждение о блокировке скидочной системы — оформление
- * CompatibilityNotice (каталог расходников): пропорции cqw от ширины
- * модалки, красный градиентный квадрат с треугольником, белый фон. */
-.promo-warning {
-  --notice-red-start: #e62c20;
-  --notice-red-end: #a92520;
-  container-type: inline-size;
-  width: 100%;
-  color: #101010;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
-}
-
-.promo-warning,
-.promo-warning * {
-  box-sizing: border-box;
-}
-
-.promo-warning__card {
-  display: grid;
-  grid-template-columns: 18cqw minmax(0, 1fr);
-  align-items: center;
-  column-gap: 3.5cqw;
-  padding: 4.85cqw 4.7cqw;
-  border: 0;
-  border-radius: 5.25cqw;
-  background: var(--customer-surface, #ffffff);
-}
-
-.promo-warning__icon {
-  display: grid;
-  place-items: center;
-  width: 100%;
-  aspect-ratio: 1;
-  border-radius: 4cqw;
-  background: linear-gradient(110deg, var(--notice-red-start), var(--notice-red-end));
-}
-
-.promo-warning__icon svg {
-  display: block;
-  width: 69%;
-  height: 69%;
-  overflow: visible;
-}
-
-.promo-warning__title {
-  margin: 0 0 1.8cqw;
-  font-size: 4.35cqw;
-  font-weight: 700;
-  line-height: 1.15;
-  letter-spacing: -0.045cqw;
-}
-
-.promo-warning__text {
-  margin: 0;
-  color: #7c818d;
-  font-size: 3.77cqw;
-  font-weight: 400;
-  line-height: 1.19;
-  letter-spacing: 0;
-}
-
-.promo-error-text {
-  font-family: -apple-system, "SF Pro Display", sans-serif;
-  font-weight: 400;
-  font-size: 14px;
-  line-height: 18px;
-  color: #dc2626;
-  margin: 12px 0 0;
-}
-
-.promo-info-text {
-  font-family: -apple-system, "SF Pro Display", sans-serif;
-  font-weight: 400;
-  font-size: 14px;
-  line-height: 18px;
-  color: #aab2bd;
-  margin: 12px 0 0;
-}
-
-.promo-input {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  outline: none;
-  font-family: -apple-system, "SF Pro Display", sans-serif;
-  font-weight: 400;
-  font-size: 16px;
-  line-height: 19px;
-  color: var(--customer-ink, #191919);
-  background: transparent;
-}
-
-.promo-input::placeholder {
-  color: #aab2bd;
-}
-
-.promo-apply-btn {
-  width: 112px;
-  height: 44px;
-  padding: 10px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 10px;
-  background: linear-gradient(98.83deg, #f50302 0%, #c20b0c 119.75%);
-  border: none;
-  border-radius: var(--customer-radius-pill, 999px);
-  font-family: -apple-system, "SF Pro Display", sans-serif;
-  font-weight: 400;
-  font-size: 14px;
-  line-height: 17px;
-  color: #f5f7fa;
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.promo-apply-btn:hover:not(:disabled) {
-  opacity: 0.9;
-}
-
-.promo-apply-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.promo-applied-row {
-  display: flex;
-  align-items: center;
-  background: var(--customer-surface, #ffffff);
-  border: 1px solid #e6e9ed;
-  border-radius: 16px;
-  height: 64px;
-  padding-left: 16px;
-}
-
-/* Чип применённого кода внутри модалки: с зелёной обводкой. */
-.promo-applied-row--modal {
-  border-color: #34c759;
-}
-
-.promo-applied-info {
-  flex: 1;
-}
-
-.promo-input-label {
-  font-family: -apple-system, "SF Pro Display", sans-serif;
-  font-weight: 400;
-  font-size: 12px;
-  line-height: 14px;
-  color: #aab2bd;
-  display: block;
-}
-
-.promo-code-display {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.promo-code-text {
-  font-family: -apple-system, "SF Pro Display", sans-serif;
-  font-weight: 500;
-  font-size: 16px;
-  line-height: 19px;
-  color: #34c759;
-}
-
-/* «Убрать промокод» в модалке: на всю ширину, как остальные
- * вторичные кнопки модалок корзины. */
-.promo-remove-btn {
-  width: 100%;
-  min-height: 48px;
-  padding: 12px 18px;
-  border: 1px solid #e6e9ed;
-  border-radius: var(--customer-radius-pill, 999px);
-  background: var(--customer-surface, #ffffff);
-  font-family: "Montserrat", sans-serif;
-  font-weight: 500;
-  font-size: 14px;
-  line-height: 18px;
-  color: var(--customer-ink, #191919);
-  cursor: pointer;
-  box-sizing: border-box;
-}
-
-.promo-remove-btn:active:not(:disabled) {
-  background: #f0f2f5;
-}
-
-.promo-remove-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.promo-discount-text {
-  font-family: -apple-system, "SF Pro Display", sans-serif;
-  font-weight: 400;
-  font-size: 13px;
-  line-height: 16px;
-  color: #34c759;
-  margin: 0;
-}
-
-.loyalty-section {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 14px;
-}
-
-.loyalty-card {
-  position: relative;
-  overflow: hidden;
-  padding: 22px 24px 20px;
-  border-radius: var(--customer-radius-card, 24px);
-  background: var(--customer-red-gradient);
-  color: #ffffff;
-  box-shadow: 0 8px 16px rgba(97, 1, 0, 0.16);
-}
-
-.loyalty-card--checkout {
-  min-height: 0;
-}
-
-/* Заморозка бонусной карты на чекауте: лёд-оверлей поверх карточки */
-.loyalty-card--frozen.loyalty-card--checkout > .loyalty-card-header,
-.loyalty-card--frozen.loyalty-card--checkout > .loyalty-available-list,
-.loyalty-card--frozen.loyalty-card--checkout > .loyalty-rules-link {
-  opacity: 0.45;
-  pointer-events: none;
-}
-
-.loyalty-frozen-overlay--checkout {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  padding: 20px 24px;
-  text-align: center;
-  background: linear-gradient(
-    106.76deg,
-    rgba(28, 70, 190, 0.82) 0%,
-    rgba(13, 42, 130, 0.88) 100%
-  );
-  backdrop-filter: blur(2px);
-}
-
-.loyalty-frozen-icon--checkout {
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  margin-bottom: 2px;
-  border: 1.5px solid rgba(255, 255, 255, 0.35);
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
-}
-
-.loyalty-frozen-overlay--checkout .loyalty-frozen-title {
-  margin: 0;
-  color: #ffffff;
-  font-family: -apple-system, "SF Pro Display", sans-serif;
-  font-weight: 800;
-  font-size: 15px;
-  line-height: 1.25;
-}
-
-.loyalty-frozen-overlay--checkout .loyalty-frozen-date {
-  margin: 0;
-  color: #ffffff;
-  font-family: -apple-system, "SF Pro Display", sans-serif;
-  font-weight: 800;
-  font-size: 17px;
-}
-
-.loyalty-frozen-overlay--checkout .loyalty-frozen-note {
-  margin: 3px 0 0;
-  color: rgba(255, 255, 255, 0.78);
-  font-family: -apple-system, "SF Pro Display", sans-serif;
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-.loyalty-card-header,
-.loyalty-available-list,
-.loyalty-rules-link,
-.loyalty-line-list {
-  position: relative;
-  z-index: 1;
-}
-
-.loyalty-card-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: flex-start;
-}
-
-.loyalty-card-title-main {
-  margin: 0;
-  font-family: "Montserrat", sans-serif;
-  font-weight: 700;
-  font-size: 20px;
-  line-height: 24px;
-  color: #ffffff;
-}
-
-.loyalty-available-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 14px;
-}
-
-.loyalty-available-category {
-  padding: 12px 14px;
-  border-radius: 17px;
-  background: rgba(255, 255, 255, 0.12);
-}
-
-.loyalty-available-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.loyalty-available-copy {
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.loyalty-available-title {
-  margin: 0;
-  font-family: "Montserrat", sans-serif;
-  font-size: 15px;
-  line-height: 18px;
-  font-weight: 700;
-  color: #ffffff;
-}
-
-.loyalty-available-discount {
-  margin: 4px 0 0;
-  font-size: 12px;
-  line-height: 15px;
-  color: rgba(255, 255, 255, 0.82);
-}
-
-.loyalty-line-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 14px;
-}
-
-.loyalty-line-list--choices {
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.loyalty-line-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.12);
-}
-
-.loyalty-line-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.loyalty-line-title {
-  font-size: 14px;
-  line-height: 18px;
-  font-weight: 600;
-}
-
-.loyalty-line-action {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  flex: 0 0 auto;
-  min-width: 112px;
-}
-
-.loyalty-line-button {
-  min-width: 104px;
-  min-height: 44px;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  background: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
-  padding: 0 14px;
-  font-family: "Montserrat", sans-serif;
-  font-size: 13px;
-  line-height: 16px;
-  font-weight: 700;
-  cursor: pointer;
-  transition:
-    background-color 0.2s ease,
-    color 0.2s ease,
-    border-color 0.2s ease,
-    transform 0.2s ease;
-}
-
-.loyalty-line-button:active {
-  transform: scale(0.98);
-}
-
-.loyalty-line-button:disabled {
-  cursor: default;
-  opacity: 0.65;
-  transform: none;
-}
-
-.loyalty-line-button--applied {
-  background: var(--customer-surface, #ffffff);
-  border-color: #ffffff;
-  color: #c41515;
-}
-
-.loyalty-line-state {
-  display: inline-flex;
-  max-width: 112px;
-  justify-content: flex-end;
-  text-align: right;
-  font-size: 12px;
-  line-height: 14px;
-  color: rgba(255, 255, 255, 0.72);
-}
-
-.loyalty-rules-link {
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: none;
-  background: transparent;
-  font-family: -apple-system, "SF Pro Display", sans-serif;
-  font-weight: 400;
-  font-size: 12px;
-  line-height: 14px;
-  color: #ffffff;
-  cursor: pointer;
-}
-
-.loyalty-rules-link--static {
-  margin-top: 16px;
-}
-
-.loyalty-rules-link svg {
-  flex-shrink: 0;
 }
 
 .summary-row {
@@ -5163,19 +3848,6 @@ async function submitOrder(paymentMethod: "cash" | "card" = "cash") {
 
   .checkout-footer {
     padding-inline: 10px;
-  }
-
-  .loyalty-card--checkout {
-    padding: 20px 20px 16px;
-  }
-
-  .loyalty-available-category {
-    padding: 11px 12px;
-  }
-
-  .loyalty-line-button {
-    min-width: 100px;
-    padding-inline: 12px;
   }
 }
 

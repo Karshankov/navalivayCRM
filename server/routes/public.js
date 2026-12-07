@@ -3,19 +3,8 @@ import rateLimit from "express-rate-limit";
 import { db } from "../db.js";
 import { getCatalogRevision } from "../utils/catalog-revision.js";
 import { snapshotOrder, recordOrderAudit, verifiedRequestAuditActor } from "../utils/order-audit.js";
-import {
-  applyOrderLoyaltyReservations,
-  buildLoyaltyApplication,
-  releaseOrderLoyaltyReservations,
-} from "../loyalty.js";
 import { isInsecureTelegramFallbackEnabled } from "../telegram-miniapp-auth.js";
 import { resolveMiniAppBlock, optionalMiniAppAccess, requireMiniAppAccess } from "../utils/miniapp-access.js";
-import {
-  normalizePromoCode,
-  releasePromoUsageForOrder,
-  reservePromoUsageForOrder,
-  validatePromoCode as validatePromoCodeForOrder,
-} from "../promo-code-service.js";
 import {
   attachWholesaleCustomerContext,
   getWholesaleTierById,
@@ -61,6 +50,7 @@ import {
   assignLowestAvailablePickupCell,
   getActivePickupCellAssignment,
   releaseActivePickupCell,
+  restartPickupCellAssignmentCycle,
 } from "../utils/pickup-cells.js";
 import {
   activatePendingInviteBanForCustomer,
@@ -85,7 +75,34 @@ import {
 import { STOREFRONT_FILTER_PROFILES } from "../utils/storefront-filters.js";
 import { resolveCatalogUnitPrice } from "../utils/order-line-pricing.js";
 import { resolveCoverImage } from "../services/image-thumbnail-service.js";
+import { getCustomerCashbackSummary, validateRedemption, revertAccrualForOrder, revertRedemptionForOrder, redeemForOrder } from "../utils/cashback-service.js";
 import { roundMoney } from "../utils/money.js";
+
+// Ошибки списания кэшбэка — общие для создания и редактирования заказа.
+const CASHBACK_ERROR_CODES = new Set([
+  "invalid_amount",
+  "not_whole_ruble",
+  "cashback_frozen",
+  "insufficient_balance",
+  "redemption_cap_exceeded",
+  "below_min_redemption",
+]);
+
+function cashbackErrorPayload(code, payload) {
+  const messages = {
+    invalid_amount: "Некорректная сумма списания кэшбэка.",
+    not_whole_ruble: "Списать кэшбэк можно только целыми рублями.",
+    cashback_frozen: "Кэшбэк заморожен — списание недоступно.",
+    insufficient_balance: "На балансе недостаточно кэшбэка.",
+    redemption_cap_exceeded: payload?.capByn != null
+      ? `Кэшбэком можно оплатить не больше ${payload.capByn} BYN от этой суммы.`
+      : "Списание превышает допустимый процент от суммы заказа.",
+    below_min_redemption: payload?.minByn != null
+      ? `Минимальная сумма списания — ${payload.minByn} BYN.`
+      : "Сумма списания меньше минимальной.",
+  };
+  return { error: code, message: messages[code] || "Не удалось применить кэшбэк." };
+}
 import {
   getCardCustomerSnapshot,
   getCardLimitSnapshot,
@@ -179,14 +196,6 @@ function generateId(prefix) {
 function getNextNumber(table, field) {
   const row = db.prepare(`SELECT MAX(${field}) as maxNum FROM ${table}`).get();
   return (row?.maxNum || 0) + 1;
-}
-
-function throwPromoValidationError(result) {
-  const error = new Error(result?.error || "invalid_promo");
-  error.code = "invalid_promo";
-  error.promoError = result?.error || "invalid_promo";
-  error.userMessage = result?.message || "Недействительный промокод";
-  throw error;
 }
 
 async function fetchTelegramChat(telegramId) {
@@ -556,7 +565,8 @@ function findOwnedActiveOrder({ orderId = null, telegramId = "", telegramUsernam
         return true;
       }
 
-      if (!normalizedUsername) {
+      // A username can be reassigned; only legacy records without an ID may use it.
+      if (!normalizedUsername || candidate.customer_telegram_id) {
         return false;
       }
 
@@ -582,10 +592,6 @@ function restoreStockForOrderItems(orderItems) {
   }
 }
 
-function clearPromoUsageForOrder(order) {
-  releasePromoUsageForOrder(order);
-}
-
 function describeOrderItem(item) {
   const lineName = item.group_name || item.groupName || null;
   const baseTitle =
@@ -601,8 +607,6 @@ function describeOrderItem(item) {
 function buildManagerActionNote({
   previousItems,
   nextItems,
-  previousPromoCodeText,
-  nextPromoCodeText,
 }) {
   const previousMap = new Map();
   const nextMap = new Map();
@@ -634,14 +638,6 @@ function buildManagerActionNote({
     if (!nextMap.has(key)) {
       parts.push(`убрано: ${describeOrderItem(previousItem)} x${previousItem.quantity}`);
     }
-  }
-
-  if ((previousPromoCodeText || null) !== (nextPromoCodeText || null)) {
-    parts.push(
-      nextPromoCodeText
-        ? `промокод: ${nextPromoCodeText}`
-        : "промокод удалён",
-    );
   }
 
   return parts.slice(0, 4).join("; ") || "Клиент обновил заказ";
@@ -745,6 +741,8 @@ function serializeCustomerOrder(order) {
     id: order.id,
     order_number: isActive ? pickupCell?.cell_number ?? null : order.order_number,
     status: order.status,
+    stock_deducted: Number(order.stock_deducted || 0),
+    audit_revision: Number(order.audit_revision || 0),
     pickup_cell_number: isActive ? pickupCell?.cell_number ?? null : null,
     delivery_type: order.delivery_type,
     delivery_address: order.delivery_address || null,
@@ -753,10 +751,12 @@ function serializeCustomerOrder(order) {
     total_amount: Number(order.total_amount || 0),
     discount_amount: Number(order.discount_amount || 0),
     final_amount: Number(order.final_amount || 0),
+    additional_cost: Number(order.additional_cost || 0),
+    manual_order_discount_amount: Number(order.discount_amount || 0),
+    manual_order_discount_percent: Number(order.discount_percent || 0),
     payment_type: order.payment_type || null,
     card_amount_minor: Number(order.card_amount_minor || 0),
     cash_due_minor: Number(order.cash_due_minor || 0),
-    promo_code_text: order.promo_code_text || null,
     is_wholesale: Number(order.is_wholesale || 0),
     wholesale_tier_id: order.wholesale_tier_id || null,
     wholesale_code: wholesaleTier?.code || null,
@@ -813,8 +813,6 @@ publicRouter.get(
       wholesale_min_override: wholesaleContext.minOverride ?? null,
       restrictions: {
         hide_banners: true,
-        disable_loyalty: true,
-        disable_promos: true,
         replace_bottom_tab_bar: true,
       },
     });
@@ -828,7 +826,7 @@ publicRouter.get(
 function discountBlockedError(status) {
   return {
     error: "discount_blocked",
-    message: "Скидки и промокоды временно недоступны",
+    message: "Кэшбэк временно заморожен: списание и промокоды недоступны",
     block: {
       blocked: true,
       until: status.until,
@@ -927,7 +925,6 @@ function upsertPublicCustomer({
 function validatePublicOrderPreflight({
   items,
   customerId,
-  normalizedPromoCode,
   wholesaleContext,
   deliveryType,
   discountBlocked = false,
@@ -935,20 +932,9 @@ function validatePublicOrderPreflight({
   const orderBuild = buildPublicOrderItems({
     items,
     customerId,
-    promoCodeText: normalizedPromoCode,
     wholesaleContext,
     discountBlocked,
   });
-
-  if (deliveryType === "delivery") {
-    const minDeliveryError = ensureMinDeliveryAmountSatisfied(orderBuild.totalAmount);
-    if (minDeliveryError) {
-      const error = new Error(minDeliveryError.message);
-      error.code = minDeliveryError.error;
-      error.payload = minDeliveryError;
-      throw error;
-    }
-  }
 
   const wholesaleMinError = validateWholesaleMinimum(
     orderBuild,
@@ -962,36 +948,25 @@ function validatePublicOrderPreflight({
     throw error;
   }
 
-  if (normalizedPromoCode) {
-    const promoResult = validatePromoCodeForOrder(
-      normalizedPromoCode,
-      orderBuild.totalAmount,
-      {
-        expectedCustomerId: customerId || null,
-        isWholesale: Boolean(wholesaleContext),
-        requireCustomerForOwnedPromo: true,
-      },
-    );
-    if (!promoResult.valid) {
-      throwPromoValidationError(promoResult);
-    }
-  }
-
   return orderBuild;
 }
 
 function buildPublicOrderItems({
   items,
   customerId = null,
-  promoCodeText = null,
   existingOrderId = null,
   wholesaleContext = null,
   discountBlocked = false,
+  manualDiscounts = new Map(),
 }) {
   let totalAmount = 0;
   let totalCost = 0;
 
+  const seenItems = new Set();
   const preparedItems = items.map((item) => {
+    const key = JSON.stringify([item?.product_id || null, item?.variant_id || null]);
+    if (seenItems.has(key)) throw new Error("duplicate_order_item");
+    seenItems.add(key);
     const product = db
       .prepare("SELECT * FROM products WHERE id = ?")
       .get(item.product_id);
@@ -1000,7 +975,7 @@ function buildPublicOrderItems({
     }
 
     const quantity = Number(item.quantity || 0);
-    if (!Number.isFinite(quantity) || quantity <= 0) {
+    if (!Number.isInteger(quantity) || quantity <= 0) {
       throw new Error("invalid_item_quantity");
     }
 
@@ -1014,9 +989,10 @@ function buildPublicOrderItems({
       if (!variantData) {
         throw new Error(`Вариант не найден: ${item.variant_id}`);
       }
+      if (String(variantData.product_id) !== String(product.id)) throw new Error("variant_product_mismatch");
       stockToCheck = variantData.stock;
     } else if (product.has_variants) {
-      stockToCheck = null;
+      throw new Error("variant_required");
     }
 
     if (stockToCheck !== null && Number(stockToCheck) < quantity) {
@@ -1061,8 +1037,8 @@ function buildPublicOrderItems({
       }
     } else {
       // Скидка каталога применяется только в рознице: у опта своя цена.
-      // Базовую цену товара при этом не трогаем, на разнице между ней и
-      // проданной ценой держится блокировка бонусов в loyalty.js.
+      // Базовую цену товара при этом не трогаем — она нужна для расчёта
+      // отображения старой цены и статистики скидок.
       pricePerUnit = applyDiscountToPrice(
         pricePerUnit,
         resolveDiscountPrice({
@@ -1100,8 +1076,7 @@ function buildPublicOrderItems({
       base_price_per_unit: basePricePerUnit,
       catalog_discount_per_unit: roundMoney(basePricePerUnit - Number(pricePerUnit)),
       cost_per_unit: costPerUnit,
-      manual_discount_amount: 0,
-      loyalty_units_applied: Number(item.loyalty_units_applied || 0),
+      manual_discount_amount: roundMoney(Number(manualDiscounts.get(key) || 0)),
       excludedFromWholesaleMin,
     };
   });
@@ -1121,11 +1096,11 @@ function buildPublicOrderItems({
       base_price_per_unit: Number(item.base_price_per_unit || 0),
       catalog_discount_per_unit: Number(item.catalog_discount_per_unit || 0),
       cost_per_unit: Number(item.cost_per_unit || 0),
-      manual_discount_amount: 0,
+      manual_discount_amount: Number(item.manual_discount_amount || 0),
       loyalty_discount_amount: 0,
       loyalty_units_applied: 0,
-      discount_amount: 0,
-      total_price: Number(item.price_per_unit || 0) * Number(item.quantity || 0),
+      discount_amount: Number(item.manual_discount_amount || 0),
+      total_price: roundMoney(Number(item.price_per_unit || 0) * Number(item.quantity || 0) - Number(item.manual_discount_amount || 0)),
       total_cost: Number(item.cost_per_unit || 0) * Number(item.quantity || 0),
       excludedFromWholesaleMin: Boolean(item.excludedFromWholesaleMin),
     }));
@@ -1144,22 +1119,12 @@ function buildPublicOrderItems({
       totalCost,
       countableUnits,
       totalLoyaltyDiscount: 0,
-      application: {
-        items: finalizedItems,
-        total_loyalty_discount: 0,
-      },
     };
   }
 
-  const application = buildLoyaltyApplication({
-    customerId,
-    items: preparedItems,
-    promoCodeText,
-    existingOrderId,
-    discountBlocked,
-  });
-
-  const finalizedItems = application.items.map((item) => ({
+  // Штамповая лояльность удалена (заменена кэшбэком). Скидки каталога и
+  // менеджера применяются к цене, кэшбэк начисляется после выдачи.
+  const finalizedItems = preparedItems.map((item) => ({
     id: item.id,
     product_id: item.product_id,
     variant_id: item.variant_id || null,
@@ -1174,29 +1139,37 @@ function buildPublicOrderItems({
     catalog_discount_per_unit: Number(item.catalog_discount_per_unit || 0),
     cost_per_unit: Number(item.cost_per_unit || 0),
     manual_discount_amount: Number(item.manual_discount_amount || 0),
-    loyalty_discount_amount: Number(item.loyalty_discount_amount || 0),
-    loyalty_units_applied: Number(item.loyalty_units_applied || 0),
-    discount_amount: Number(item.discount_amount || 0),
-    total_price: Number(item.total_price || 0),
+    loyalty_discount_amount: 0,
+    loyalty_units_applied: 0,
+    discount_amount: Number(item.manual_discount_amount || 0),
+    total_price: roundMoney(Number(item.price_per_unit || 0) * Number(item.quantity || 0) - Number(item.manual_discount_amount || 0)),
     total_cost: Number(item.cost_per_unit || 0) * Number(item.quantity || 0),
+    excludedFromWholesaleMin: Boolean(item.excludedFromWholesaleMin),
   }));
+
+  // Считаемые позиции: штуки товаров без флага исключения.
+  const countableUnits = finalizedItems.reduce(
+    (sum, item) => (item.excludedFromWholesaleMin
+      ? sum
+      : sum + Number(item.quantity || 0)),
+    0,
+  );
 
   return {
     items: finalizedItems,
     totalAmount,
     totalCost,
-    totalLoyaltyDiscount: Number(application.total_loyalty_discount || 0),
-    application,
+    countableUnits,
+    totalLoyaltyDiscount: 0,
   };
 }
 
 // Create order (public endpoint)
 
-function requestUsesDiscountPrivileges({ items = [], promoCodeText = null } = {}) {
-  const hasLoyaltyUsage = (Array.isArray(items) ? items : []).some((item) =>
-    Number(item?.loyalty_units_applied || 0) > 0,
-  );
-  return hasLoyaltyUsage || Boolean(String(promoCodeText || "").trim());
+function requestUsesDiscountPrivileges({ cashbackRedeemByn = 0 } = {}) {
+  // Штампы и промокоды удалены — из «скидочных привилегий» осталось только
+  // списание кэшбэка: заморозка кэшбэка его блокирует.
+  return Number(cashbackRedeemByn || 0) > 0;
 }
 
 function resolveCustomerIdFromVerifiedAuth(req) {
@@ -2954,6 +2927,8 @@ publicRouter.get(
         total_spent: customer.total_spent || 0,
         member_since: customer.created_at || null,
         bot_verified: botVerified,
+        // Виджет кэшбэка в профиле: баланс, уровень, ставка, заморозка.
+        cashback: getCustomerCashbackSummary(customer.id),
       });
     } catch (error) {
       console.error("[public] Failed to get customer profile:", error);
@@ -3378,7 +3353,9 @@ publicRouter.post(
       const tx = db.transaction(() => {
         const auditBefore = snapshotOrder(db, id);
         reverseCardOrder(id);
-        releaseOrderLoyaltyReservations(id);
+        // Кэшбэк: отмена клиентом откатывает начисление/списание (если были).
+        revertAccrualForOrder(id);
+        revertRedemptionForOrder(id);
 
         const updateFields = [
           "status = 'cancelled'",
@@ -3387,8 +3364,6 @@ publicRouter.post(
           "updated_at = DATETIME('now')",
         ];
         const updateValues = [order.status];
-
-        releasePromoUsageForOrder(order);
 
         const requiresManagerCleanup =
           order.status === "in_progress" ||
@@ -3453,6 +3428,48 @@ publicRouter.post(
   },
 );
 
+publicRouter.post(
+  "/api/orders/:id/cancellation-feedback",
+  publicMiniAppMutationLimiter,
+  requireMiniAppAccess,
+  (req, res) => {
+    const { reason, comment } = req.body || {};
+    const labels = {
+      cheaper: "Нашёл в другом месте дешевле",
+      today: "Не могу забрать сегодня",
+      other: "Другая причина",
+    };
+    const text = typeof comment === "string" ? comment.trim() : "";
+    if (!Object.hasOwn(labels, reason) || (reason === "other" && (!text || text.length > 300))) {
+      return res.status(400).json({ error: "invalid_feedback" });
+    }
+    try {
+      const [order] = findOwnedOrders({
+        orderId: req.params.id,
+        telegramId: String(req.telegramAuth?.telegramId || "").trim(),
+        telegramUsername: normalizeTelegramUsername(req.telegramAuth?.telegramUsername),
+        statuses: ["cancelled"],
+        limit: 1,
+      });
+      if (!order?.customer_id) return res.status(404).json({ error: "not_found" });
+      const customer = db.prepare("SELECT * FROM customers WHERE id = ?").get(order.customer_id);
+      if (!customer) return res.status(404).json({ error: "not_found" });
+      const customerName = [customer.first_name, customer.last_name].filter(Boolean).join(" ") || null;
+      const explanation = reason === "other" ? `${labels[reason]}: ${text}` : labels[reason];
+      db.prepare(`
+        INSERT OR IGNORE INTO customer_feedbacks
+          (id, customer_id, telegram_username, customer_name, reason)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(`cancel_order_${order.id}`, customer.id, customer.telegram_username, customerName,
+        `Отмена заказа №${order.order_number}: ${explanation}`);
+      return res.json({ success: true });
+    } catch (error) {
+      console.error("[public] Cancellation feedback error:", error);
+      return res.status(500).json({ error: "feedback_failed" });
+    }
+  },
+);
+
 publicRouter.put(
   "/api/orders/:id/modify-by-customer",
   publicMiniAppMutationLimiter,
@@ -3469,8 +3486,15 @@ publicRouter.put(
         delivery_address,
         notes,
         items,
-        promo_code,
+        updated_payment_method,
+        expected_audit_revision,
+        expected_final_amount,
       } = req.body || {};
+
+      if (!["pickup", "delivery"].includes(delivery_type)) return res.status(400).json({ error: "invalid_delivery_type" });
+      if (updated_payment_method !== undefined && (!Number.isInteger(expected_audit_revision) || expected_audit_revision < 0)) return res.status(409).json({ error: "order_not_modifiable", message: "Заказ мог измениться. Вернитесь в раздел «Мой заказ» и начните редактирование заново." });
+      if (updated_payment_method !== undefined && !["cash", "card", "bank_transfer"].includes(updated_payment_method)) return res.status(400).json({ error: "invalid_payment_method" });
+      if (updated_payment_method !== undefined && ((delivery_type === "delivery") !== (updated_payment_method === "bank_transfer"))) return res.status(400).json({ error: "invalid_payment_method" });
 
       if (!Array.isArray(items) || items.length === 0) {
         return res.status(400).json({
@@ -3478,6 +3502,13 @@ publicRouter.put(
           message: "Товары обязательны",
         });
       }
+      const requestKeys = new Set();
+      for (const item of items) {
+        const key = JSON.stringify([item?.product_id || null, item?.variant_id || null]);
+        if (requestKeys.has(key)) return res.status(400).json({ error: "duplicate_order_item" });
+        requestKeys.add(key);
+      }
+      if (expected_final_amount !== undefined && (!Number.isFinite(Number(expected_final_amount)) || Number(expected_final_amount) < 0)) return res.status(400).json({ error: "invalid_amount" });
 
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
       const authTelegramUsername = normalizeTelegramUsername(req.telegramAuth?.telegramUsername);
@@ -3494,6 +3525,9 @@ publicRouter.put(
         });
       }
 
+      if (updated_payment_method === undefined && (delivery_type !== order.delivery_type || order.payment_type === "bank_transfer")) {
+        return res.status(409).json({ error: "update_required", message: "Обновите приложение, чтобы изменить способ получения." });
+      }
       const normalizedUsername = await resolveVerifiedOrderUsername(
         req.telegramAuth,
         telegram_username || order.resolved_telegram_username || order.telegram_username,
@@ -3504,21 +3538,6 @@ publicRouter.put(
           error: "telegram_username_required",
           message: "Укажите Telegram username",
         });
-      }
-
-      if (delivery_type === "delivery") {
-        if (!phone || !String(phone).trim()) {
-          return res.status(400).json({
-            error: "phone_required",
-            message: "Укажите телефон для доставки",
-          });
-        }
-        if (!delivery_address || !String(delivery_address).trim()) {
-          return res.status(400).json({
-            error: "address_required",
-            message: "Укажите адрес доставки",
-          });
-        }
       }
 
       const previousStatus = order.status;
@@ -3538,6 +3557,8 @@ publicRouter.put(
 
       let nextCardAmountMinor = 0;
       let nextCashDueMinor = 0;
+      let unchanged = false;
+      let nextPaymentType = null;
       const tx = db.transaction(() => {
         const auditBefore = snapshotOrder(db, id);
         // Re-check under the write transaction: the seller may have issued or
@@ -3550,7 +3571,8 @@ publicRouter.put(
           !ACTIVE_CUSTOMER_ORDER_STATUSES.has(freshOrder.status) ||
           Number(freshOrder.paid_amount || 0) > 0 ||
           freshOrder.updated_at !== order.updated_at ||
-          freshOrder.audit_revision !== order.audit_revision
+          freshOrder.audit_revision !== order.audit_revision ||
+          (expected_audit_revision != null && Number(expected_audit_revision) !== Number(freshOrder.audit_revision || 0))
         ) {
           const error = new Error("order_not_modifiable");
           error.code = "order_not_modifiable";
@@ -3567,57 +3589,87 @@ publicRouter.put(
           )
           .all(id);
 
+        const requestedPayment = updated_payment_method || (Number(order.card_amount_minor || 0) > 0 ? "card" : "cash");
+        const existingPayment = order.payment_type === "bank_transfer" ? "bank_transfer" : Number(order.card_amount_minor || 0) > 0 ? "card" : "cash";
+        const oldQuantities = new Map();
+        for (const oldItem of previousItems) {
+          const key = JSON.stringify([oldItem.product_id || null, oldItem.variant_id || null]);
+          oldQuantities.set(key, Number(oldQuantities.get(key) || 0) + Number(oldItem.quantity || 0));
+        }
+        const sameItems = items.length === oldQuantities.size && items.every(item => {
+          const key = JSON.stringify([item.product_id || null, item.variant_id || null]);
+          return Number(item.quantity) === oldQuantities.get(key);
+        });
+        if (updated_payment_method !== undefined && sameItems && delivery_type === order.delivery_type && requestedPayment === existingPayment) {
+          if (expected_final_amount !== undefined && roundMoney(Number(expected_final_amount)) !== roundMoney(Number(order.final_amount || 0))) {
+            const error = new Error("Сумма заказа изменилась. Вернитесь в ассортимент и проверьте цены.");
+            error.code = "price_changed";
+            throw error;
+          }
+          unchanged = true;
+          nextPaymentType = existingPayment;
+          nextCardAmountMinor = Number(order.card_amount_minor || 0);
+          nextCashDueMinor = Number(order.cash_due_minor || 0);
+          return;
+        }
         if (order.stock_deducted) {
           restoreStockForOrderItems(previousItems);
         }
 
-        const normalizedPromoCode = normalizePromoCode(promo_code);
-        // Заморозка скидочной системы при редактировании заказа: заказ был
-        // оформлен до блокировки — его скидка сохраняется, но увеличить её
-        // или добавить/сменить промокод нельзя. Проверяем ДО release:
-        // новый набор позиций может применять бонусов не больше прежнего.
-        const modifyDiscountBlock = resolveDiscountBlockForRequest(req);
-        if (modifyDiscountBlock.blocked) {
-          const hadPromo = String(order.promo_code_text || "").trim();
-          if (normalizedPromoCode && (!hadPromo || normalizedPromoCode !== hadPromo)) {
-            const error = new Error("Скидки и промокоды временно недоступны");
-            error.code = "discount_blocked";
-            error.payload = discountBlockedError(modifyDiscountBlock);
-            throw error;
-          }
-          const previousLoyaltyTotal = previousItems.reduce(
-            (sum, item) => sum + Number(item.loyalty_units_applied || 0),
-            0,
-          );
-          const nextLoyaltyTotal = items.reduce(
-            (sum, item) => sum + Math.max(0, Math.floor(Number(item?.loyalty_units_applied || 0))),
-            0,
-          );
-          if (nextLoyaltyTotal > previousLoyaltyTotal) {
-            const error = new Error("Скидки и промокоды временно недоступны");
-            error.code = "discount_blocked";
-            error.payload = discountBlockedError(modifyDiscountBlock);
-            throw error;
-          }
+        // Preserve the manager's fixed line discount while the item remains.
+        const manualDiscounts = new Map();
+        for (const oldItem of previousItems) {
+          const key = JSON.stringify([oldItem.product_id || null, oldItem.variant_id || null]);
+          manualDiscounts.set(key, roundMoney(Number(manualDiscounts.get(key) || 0) + Math.max(0, Number(oldItem.manual_discount_amount || 0))));
         }
-        releaseOrderLoyaltyReservations(id);
         const orderBuild = buildPublicOrderItems({
           items,
           customerId: order.customer_id || null,
-          promoCodeText: normalizedPromoCode,
           existingOrderId: id,
           wholesaleContext,
+          manualDiscounts,
         });
 
-        if (delivery_type === "delivery") {
-          const minDeliveryError = ensureMinDeliveryAmountSatisfied(orderBuild.totalAmount);
-          if (minDeliveryError) {
-            const error = new Error(minDeliveryError.message);
-            error.code = minDeliveryError.error;
-            error.payload = minDeliveryError;
-            throw error;
+        // Keep each existing quantity at its original price. New units use
+        // the current catalog price, and remain separate rows for later edits.
+        const oldPriceLayers = new Map();
+        for (const oldItem of previousItems) {
+          const key = JSON.stringify([oldItem.product_id || null, oldItem.variant_id || null]);
+          const layers = oldPriceLayers.get(key) || [];
+          layers.push(oldItem);
+          oldPriceLayers.set(key, layers);
+        }
+        const repricedItems = [];
+        let repricedTotal = 0;
+        for (const item of orderBuild.items) {
+          const key = JSON.stringify([item.product_id || null, item.variant_id || null]);
+          let remaining = item.quantity;
+          let remainingDiscount = Number(item.manual_discount_amount || 0);
+          const layers = oldPriceLayers.get(key) || [];
+          const parts = [];
+          for (const layer of layers) {
+            const quantity = Math.min(remaining, Number(layer.quantity || 0));
+            if (quantity > 0) parts.push({ quantity, price: Number(layer.price_per_unit || 0), old: layer });
+            remaining -= quantity;
+            if (remaining <= 0) break;
+          }
+          if (remaining > 0) parts.push({ quantity: remaining, price: Number(item.price_per_unit), old: null });
+          for (const part of parts) {
+            const gross = roundMoney(part.quantity * part.price);
+            const discount = roundMoney(Math.min(remainingDiscount, gross));
+            remainingDiscount = roundMoney(Math.max(0, remainingDiscount - discount));
+            repricedTotal = roundMoney(repricedTotal + gross);
+            repricedItems.push({
+              ...item, id: generateId('oi'), quantity: part.quantity, price_per_unit: part.price,
+              base_price_per_unit: part.old?.base_price_per_unit ?? item.base_price_per_unit,
+              catalog_discount_per_unit: part.old?.catalog_discount_per_unit ?? item.catalog_discount_per_unit,
+              manual_discount_amount: discount, discount_amount: discount,
+              total_price: roundMoney(gross - discount), total_cost: roundMoney(part.quantity * Number(item.cost_per_unit || 0)),
+            });
           }
         }
+        orderBuild.items = repricedItems;
+        orderBuild.totalAmount = repricedTotal;
 
         const wholesaleMinError = validateWholesaleMinimum(
           orderBuild,
@@ -3631,43 +3683,73 @@ publicRouter.put(
           throw error;
         }
 
-        let nextPromoDiscount = 0;
-        let nextPromoCodeId = null;
-        let nextPromoResult = null;
-        if (normalizedPromoCode) {
-          nextPromoResult = validatePromoCodeForOrder(
-            normalizedPromoCode,
-            orderBuild.totalAmount,
-            {
-              excludeOrderId: id,
-              expectedCustomerId: order.customer_id || null,
-              isWholesale: Boolean(wholesaleContext),
-              requireCustomerForOwnedPromo: true,
-            },
-          );
-          if (!nextPromoResult.valid) {
-            throwPromoValidationError(nextPromoResult);
-            throw new Error(
-              nextPromoResult.message || "Недействительный промокод",
-            );
-          }
-          nextPromoDiscount = Number(nextPromoResult.calculated_discount || 0);
-          nextPromoCodeId = nextPromoResult.promo.id;
-        }
-
         // Клиент не может изменить установленную менеджером надбавку.
-        const nextFinalAmount = roundMoney(Math.max(
-          0,
-          orderBuild.totalAmount -
-            nextPromoDiscount -
-            Number(orderBuild.totalLoyaltyDiscount || 0),
-        ) + Number(order.additional_cost || 0));
+        const manualOrderDiscount = Math.max(0, Number(order.discount_amount || 0));
+        const manualOrderPercent = Math.min(100, Math.max(0, Number(order.discount_percent || 0)));
+        const manualItemDiscount = orderBuild.items.reduce((sum, item) => sum + Number(item.manual_discount_amount || 0), 0);
+        const discountedSubtotal = Math.max(0, orderBuild.totalAmount - manualItemDiscount - Number(orderBuild.totalLoyaltyDiscount || 0) - manualOrderDiscount);
+        const nextBaseAmount = roundMoney(discountedSubtotal * (1 - manualOrderPercent / 100) + Number(order.additional_cost || 0));
+
+        // Кэшбэк при редактировании: сначала возвращаем прежнее списание,
+        // затем списываем заново по новым правилам. Клиент не может выйти
+        // за баланс и лимит процента — проверка та же, что при создании.
+        revertRedemptionForOrder(id);
+        let nextCashbackRedeem = 0;
+        const requestedNextRedeem = Number(req.body?.cashback_redeem_byn || 0);
+        if (requestedNextRedeem > 0 && order.customer_id && !wholesaleContext) {
+          const cashbackCheck = validateRedemption({
+            customerId: order.customer_id,
+            redemptionByn: requestedNextRedeem,
+            orderTotalByn: nextBaseAmount,
+          });
+          if (!cashbackCheck.ok) {
+            const error = new Error("Недействительное списание кэшбэка");
+            error.code = cashbackCheck.error;
+            error.payload = cashbackCheck;
+            throw error;
+          }
+          nextCashbackRedeem = requestedNextRedeem;
+        }
+        const nextFinalAmount = Math.max(0, roundMoney(nextBaseAmount - nextCashbackRedeem));
+        // Клиент присылает сумму, которую показал перед сохранением. Если
+        // пересчёт по актуальным ценам даёт другую — цена изменилась, пока
+        // он редактировал, и сохранять молча нельзя.
+        if (
+          expected_final_amount !== undefined &&
+          roundMoney(Number(expected_final_amount)) !== roundMoney(nextFinalAmount)
+        ) {
+          const error = new Error("Сумма заказа изменилась. Вернитесь в ассортимент и проверьте цены.");
+          error.code = "price_changed";
+          throw error;
+        }
         const nextProfit = roundMoney(nextFinalAmount - orderBuild.totalCost);
         const reservedCardOperation = db.prepare(`
           SELECT amount_minor
           FROM card_payment_operations
           WHERE order_id = ? AND operation_type = 'order' AND operation_status = 'reserved'
         `).get(id);
+        nextCardAmountMinor = 0;
+        if (updated_payment_method !== undefined) {
+          // Recalculate the pickup reservation atomically; rollback restores it on failure.
+          if (reservedCardOperation) reverseCardOrder(id);
+          if (requestedPayment === "card") {
+            const decision = checkCardOrder({ orderId: id, telegramId, telegramUsername: normalizedUsername, amountMinor: toMinorUnits(nextFinalAmount) });
+            if (!decision.ok) {
+              const error = new Error("Оплата картой недоступна для этой суммы.");
+              error.code = "card_limit_exceeded_on_edit";
+              error.payload = { error: error.code, message: error.message };
+              throw error;
+            }
+            nextCardAmountMinor = decision.cardAmountMinor;
+            const oldOperation = db.prepare("SELECT id FROM card_payment_operations WHERE id = ?").get(`card_${id}`);
+            if (oldOperation) {
+              db.prepare("UPDATE card_payment_operations SET operation_status = 'reserved', customer_telegram_id = ?, amount_minor = ?, business_date = ?, issued_at = NULL, reversed_at = NULL WHERE id = ?")
+                .run(telegramId, decision.cardAmountMinor, decision.businessDate, oldOperation.id);
+            } else reserveCheckedCardOrder(decision);
+          }
+          nextPaymentType = requestedPayment === "cash" ? null : requestedPayment;
+          nextCashDueMinor = requestedPayment === "cash" ? toMinorUnits(nextFinalAmount) : 0;
+        } else {
         nextCardAmountMinor = 0;
         if (reservedCardOperation) {
           const previousCardAmountMinor = Number(reservedCardOperation.amount_minor || 0);
@@ -3720,15 +3802,21 @@ publicRouter.put(
             : 0;
         }
         nextCashDueMinor = Math.max(0, toMinorUnits(nextFinalAmount) - nextCardAmountMinor);
-        const nextManagerActionNote = buildManagerActionNote({
+          nextPaymentType = nextCardAmountMinor > 0 ? "card" : null;
+        }
+        const itemChanges = buildManagerActionNote({
           previousItems,
           nextItems: orderBuild.items,
-          previousPromoCodeText: order.promo_code_text || null,
-          nextPromoCodeText: normalizedPromoCode,
         });
+        const deliveryLabel = (value) => value === "delivery" ? "Яндекс Доставка" : "самовывоз";
+        const paymentLabel = (value) => value === "bank_transfer" ? "доставка" : value === "card" ? "картой" : "наличными";
+        const nextManagerActionNote = [
+          delivery_type !== order.delivery_type ? `получение: ${deliveryLabel(order.delivery_type)} → ${deliveryLabel(delivery_type)}` : null,
+          requestedPayment !== existingPayment ? `оплата: ${paymentLabel(existingPayment)} → ${paymentLabel(requestedPayment)}` : null,
+          itemChanges === "Клиент обновил заказ" ? null : itemChanges,
+        ].filter(Boolean).join("; ") || "Клиент обновил заказ";
 
-        clearPromoUsageForOrder(order);
-        if (reservedCardOperation) {
+        if (reservedCardOperation && updated_payment_method === undefined) {
           if (nextCardAmountMinor > 0) {
             db.prepare(`
               UPDATE card_payment_operations
@@ -3745,8 +3833,8 @@ publicRouter.put(
           INSERT INTO order_items (
             id, order_id, product_id, product_title, group_name, base_product_title, base_product_id, variant_id, variant_name, quantity,
             price_per_unit, base_price_per_unit, catalog_discount_per_unit,
-            cost_per_unit, manual_discount_amount, loyalty_discount_amount, loyalty_units_applied, discount_amount, total_price, total_cost
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            cost_per_unit, manual_discount_amount, discount_amount, total_price, total_cost
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
 
         for (const item of orderBuild.items) {
@@ -3766,20 +3854,10 @@ publicRouter.put(
             item.catalog_discount_per_unit,
             item.cost_per_unit,
             item.manual_discount_amount,
-            item.loyalty_discount_amount,
-            item.loyalty_units_applied,
             item.discount_amount,
             item.total_price,
             item.total_cost,
           );
-        }
-
-        if (!wholesaleContext) {
-          applyOrderLoyaltyReservations({
-            customerId: order.customer_id || null,
-            orderId: id,
-            application: orderBuild.application,
-          });
         }
 
         db.prepare(
@@ -3794,11 +3872,9 @@ publicRouter.put(
               telegram_username = ?,
               total_amount = ?,
               discount_amount = ?,
-              discount_percent = 0,
+              discount_percent = ?,
               final_amount = ?,
               profit = ?,
-              promo_code_id = ?,
-              promo_code_text = ?,
               needs_manager_action = 1,
               manager_action_type = 'modified',
               manager_action_note = ?,
@@ -3824,11 +3900,10 @@ publicRouter.put(
           delivery_type === "delivery" ? phone || null : null,
           normalizedUsername,
           orderBuild.totalAmount,
-          nextPromoDiscount,
+          manualOrderDiscount,
+          manualOrderPercent,
           nextFinalAmount,
           nextProfit,
-          nextPromoCodeId,
-          normalizedPromoCode,
           nextManagerActionNote,
           wholesaleContext ? 1 : 0,
           wholesaleContext?.tier?.id || null,
@@ -3844,7 +3919,7 @@ publicRouter.put(
                   ?? 0,
               ) || null
             : null,
-          nextCardAmountMinor > 0 ? "card" : null,
+          nextPaymentType,
           nextCardAmountMinor,
           nextCashDueMinor,
           id,
@@ -3870,15 +3945,16 @@ publicRouter.put(
           );
         }
 
-        if (nextPromoCodeId && nextPromoResult) {
-          reservePromoUsageForOrder({
-            promoCodeId: nextPromoCodeId,
+        if (nextCashbackRedeem > 0 && order.customer_id) {
+          redeemForOrder({
             orderId: id,
-            customerId: order.customer_id || null,
-            discountApplied: nextPromoDiscount,
-            idFactory: () => generateId("pu"),
+            customerId: order.customer_id,
+            redemptionByn: nextCashbackRedeem,
           });
         }
+        // A changed order starts a new cycle, invalidating in-flight notifications
+        // that contain the previous amount, delivery method or pickup code.
+        restartPickupCellAssignmentCycle(id, "modified_by_customer");
         recordOrderStatusChange(id, auditBefore.order.status, "new", "Клиент изменил заказ");
         recordOrderAudit(db, {
           orderId: id, before: auditBefore,
@@ -3891,7 +3967,8 @@ publicRouter.put(
       return res.json({
         success: true,
         order_id: id,
-        payment_type: nextCardAmountMinor > 0 ? "card" : "cash",
+        unchanged,
+        payment_type: nextPaymentType || "cash",
         card_amount_minor: nextCardAmountMinor,
         cash_due_minor: nextCashDueMinor,
       });
@@ -3906,12 +3983,16 @@ publicRouter.put(
       if (error.payload?.error === "discount_blocked") {
         return res.status(403).json(error.payload);
       }
+      if (CASHBACK_ERROR_CODES.has(errorCode)) {
+        return res.status(400).json(cashbackErrorPayload(errorCode, error.payload));
+      }
       if (errorCode === "discount_blocked") {
         return res.status(403).json({
           error: "discount_blocked",
-          message: error.userMessage || "Скидки и промокоды временно недоступны",
+          message: error.userMessage || "Кэшбэк временно заморожен: списание недоступно",
         });
       }
+      if (errorCode === "price_changed") return res.status(409).json({ error: errorCode, message: error.message });
       if (
         errorCode === "order_not_modifiable"
       ) {
@@ -3921,13 +4002,12 @@ publicRouter.put(
         });
       }
       if (
+        errorCode === "invalid_item_quantity" ||
+        errorCode === "duplicate_order_item" ||
+        errorCode === "variant_required" ||
+        errorCode === "variant_product_mismatch" ||
         errorCode === "telegram_username_required" ||
         errorCode === "telegram_username_not_verified" ||
-        errorCode === "promo_and_loyalty_conflict" ||
-        errorCode === "invalid_promo" ||
-        errorCode === "loyalty_category_not_available" ||
-        errorCode === "loyalty_balance_not_enough" ||
-        errorCode === "loyalty_category_limit_exceeded" ||
         errorCode === "wholesale_price_unavailable" ||
         errorCode === "card_limit_exceeded_on_edit"
       ) {
@@ -3963,34 +4043,22 @@ publicRouter.post(
         delivery_address,
         notes,
         items,
-        promo_code,
         accepted_agreement_ids,
         inviter_username,
         payment_method = "cash",
       } = req.body || {};
 
-      if (!["cash", "card"].includes(payment_method)) {
+      if (!["pickup", "delivery"].includes(delivery_type)) return res.status(400).json({ error: "invalid_delivery_type" });
+      if (!["cash", "card", "bank_transfer"].includes(payment_method)) {
+        return res.status(400).json({ error: "invalid_payment_method" });
+      }
+      if ((delivery_type === "delivery") !== (payment_method === "bank_transfer")) {
         return res.status(400).json({ error: "invalid_payment_method" });
       }
       if (!Array.isArray(items) || items.length === 0) {
         return res
           .status(400)
           .json({ error: "items_required", message: "Товары обязательны" });
-      }
-
-      // Соглашения: квик-валидация ДО основной транзакции (быстрый отказ
-      // без лишней работы — стоковые проверки, lookup'ы и т.п.). Реальный
-      // снимок и финальная проверка происходят ВНУТРИ db.transaction ниже,
-      // под write-lock'ом — это закрывает race между чтением agreements
-      // и INSERT в orders (admin не может в этот момент вставить новое
-      // обязательное соглашение).
-      const preliminaryAgreementsCheck = validateAcceptedAgreementIds(accepted_agreement_ids);
-      if (!preliminaryAgreementsCheck.ok) {
-        return res.status(400).json({
-          error: "agreements_required",
-          message: "Подтвердите согласие для оформления заказа",
-          missing: preliminaryAgreementsCheck.missing,
-        });
       }
 
       const verifiedTelegramUsername = await resolveVerifiedOrderUsername(
@@ -4066,34 +4134,17 @@ publicRouter.post(
         return;
       }
 
-      if (delivery_type === "delivery") {
-        if (!phone || !phone.trim()) {
-          return res.status(400).json({
-            error: "phone_required",
-            message: "Укажите телефон для доставки",
-          });
-        }
-        if (!delivery_address || !delivery_address.trim()) {
-          return res.status(400).json({
-            error: "address_required",
-            message: "Укажите адрес доставки",
-          });
-        }
-      }
-
-      const normalizedPromoCode = normalizePromoCode(promo_code);
       const preflightCustomerId = resolveCustomerIdFromVerifiedAuth(req);
-      // Заморозка скидочной системы: новый заказ можно оформить только без
-      // бонусов и промокода. Проверка и здесь, и внутри транзакции ниже —
-      // заблокировать могут между preflight и INSERT.
+      // Заморозка кэшбэка: новый заказ можно оформить без списания кэшбэка.
+      // Проверка и здесь, и внутри транзакции ниже — заблокировать могут
+      // между preflight и INSERT.
       const discountBlockStatus = resolveDiscountBlockForRequest(req);
-      if (discountBlockStatus.blocked && requestUsesDiscountPrivileges({ items, promoCodeText: normalizedPromoCode })) {
+      if (discountBlockStatus.blocked && requestUsesDiscountPrivileges({ cashbackRedeemByn: req.body?.cashback_redeem_byn })) {
         return res.status(403).json(discountBlockedError(discountBlockStatus));
       }
       const runBusinessPreflight = () => validatePublicOrderPreflight({
         items,
         customerId: preflightCustomerId,
-        normalizedPromoCode,
         wholesaleContext,
         deliveryType: delivery_type,
         discountBlocked: discountBlockStatus.blocked,
@@ -4116,17 +4167,6 @@ publicRouter.post(
       }
       const sendReferralFailure = (inspected) => {
         const nextStatus = db.transaction(() => {
-          const agreementsCheck = validateAcceptedAgreementIds(accepted_agreement_ids);
-          if (!agreementsCheck.ok) {
-            const error = new Error("Подтвердите согласие для оформления заказа");
-            error.code = "agreements_required";
-            error.payload = {
-              error: "agreements_required",
-              message: error.message,
-              missing: agreementsCheck.missing,
-            };
-            throw error;
-          }
           runBusinessPreflight();
           return recordReferralOutcome({
             identity: {
@@ -4195,15 +4235,7 @@ publicRouter.post(
       }
 
       const tx = db.transaction(() => {
-        // Финальная проверка соглашений: повторяем под write-lock на случай,
-        // если между preliminary-проверкой выше и стартом транзакции admin
-        // активировал новое обязательное соглашение. Возвращаем sentinel
-        // вместо throw — наружный код увидит violation и вернёт 400 без 500.
-        const finalAgreementsCheck = validateAcceptedAgreementIds(accepted_agreement_ids);
-        if (!finalAgreementsCheck.ok) {
-          return { agreementsViolation: finalAgreementsCheck.missing };
-        }
-        const acceptedAgreementsSnapshot = buildAcceptedSnapshot(accepted_agreement_ids);
+        const acceptedAgreementsSnapshot = null;
 
         // Повторная проверка уже под write-lock: параллельный запрос мог
         // успеть создать заказ между внешней проверкой и транзакцией.
@@ -4264,8 +4296,8 @@ publicRouter.post(
         // Повторная проверка заморозки внутри транзакции: блокировка могла
         // быть установлена между preflight и INSERT.
         const txDiscountBlock = resolveDiscountBlockForRequest(req);
-        if (txDiscountBlock.blocked && requestUsesDiscountPrivileges({ items, promoCodeText: normalizedPromoCode })) {
-          const error = new Error("Скидки и промокоды временно недоступны");
+        if (txDiscountBlock.blocked && requestUsesDiscountPrivileges({ cashbackRedeemByn: req.body?.cashback_redeem_byn })) {
+          const error = new Error("Кэшбэк временно заморожен: списание недоступно");
           error.code = "discount_blocked";
           error.payload = discountBlockedError(txDiscountBlock);
           throw error;
@@ -4273,20 +4305,9 @@ publicRouter.post(
         const orderBuild = buildPublicOrderItems({
           items,
           customerId: resolvedCustomerId,
-          promoCodeText: normalizedPromoCode,
           wholesaleContext,
           discountBlocked: txDiscountBlock.blocked,
         });
-
-        if (delivery_type === "delivery") {
-          const minDeliveryError = ensureMinDeliveryAmountSatisfied(orderBuild.totalAmount);
-          if (minDeliveryError) {
-            const error = new Error(minDeliveryError.message);
-            error.code = minDeliveryError.error;
-            error.payload = minDeliveryError;
-            throw error;
-          }
-        }
 
         const wholesaleMinError = validateWholesaleMinimum(
           orderBuild,
@@ -4300,44 +4321,45 @@ publicRouter.post(
           throw error;
         }
 
-        let createdPromoDiscount = 0;
-        let createdPromoCodeId = null;
-        let createdPromoResult = null;
-        if (normalizedPromoCode) {
-          createdPromoResult = validatePromoCodeForOrder(
-            normalizedPromoCode,
-            orderBuild.totalAmount,
-            {
-              expectedCustomerId: resolvedCustomerId || null,
-              isWholesale: Boolean(wholesaleContext),
-              requireCustomerForOwnedPromo: true,
-            },
-          );
-          if (!createdPromoResult.valid) {
-            throwPromoValidationError(createdPromoResult);
-            throw new Error(
-              createdPromoResult.message || "Недействительный промокод",
-            );
-          }
-          createdPromoDiscount = Number(createdPromoResult.calculated_discount || 0);
-          createdPromoCodeId = createdPromoResult.promo.id;
-        }
-
         const createdFinalAmount = Math.max(
           0,
-          orderBuild.totalAmount - createdPromoDiscount - orderBuild.totalLoyaltyDiscount,
+          orderBuild.totalAmount - orderBuild.totalLoyaltyDiscount,
         );
-        const createdProfit = createdFinalAmount - orderBuild.totalCost;
+
+        // Кэшбэк: списание кратное 1 BYN, в пределах баланса и лимита % от заказа.
+        // Опт — кэшбэк не списываем. Заморозка блокирует.
+        let createdCashbackRedeem = 0;
+        const requestedCashbackRedeem = Number(req.body?.cashback_redeem_byn || 0);
+        if (requestedCashbackRedeem > 0 && resolvedCustomerId && !wholesaleContext) {
+          const check = validateRedemption({
+            customerId: resolvedCustomerId,
+            redemptionByn: requestedCashbackRedeem,
+            orderTotalByn: createdFinalAmount,
+          });
+          if (!check.ok) {
+            const error = new Error("Недействительное списание кэшбэка");
+            error.code = check.error;
+            error.payload = check;
+            throw error;
+          }
+          createdCashbackRedeem = requestedCashbackRedeem;
+        }
+
+        const createdFinalWithCashback = Math.max(
+          0,
+          roundMoney(createdFinalAmount - createdCashbackRedeem),
+        );
+        const createdProfit = createdFinalWithCashback - orderBuild.totalCost;
         let cardPayment = {
           cardAmountMinor: 0,
-          cashDueMinor: toMinorUnits(createdFinalAmount),
+          cashDueMinor: payment_method === "bank_transfer" ? 0 : toMinorUnits(createdFinalWithCashback),
         };
         if (payment_method === "card") {
           const decision = checkCardOrder({
             orderId: createdOrderId,
             telegramId,
             telegramUsername: verifiedTelegramUsername,
-            amountMinor: toMinorUnits(createdFinalAmount),
+            amountMinor: toMinorUnits(createdFinalWithCashback),
           });
           if (!decision.ok) {
             const error = new Error(decision.reason || "card_payment_unavailable");
@@ -4353,10 +4375,10 @@ publicRouter.post(
           INSERT INTO orders (
             id, order_number, customer_id, status, delivery_type, delivery_address,
             total_amount, discount_amount, discount_percent, final_amount, profit, notes, phone, telegram_username,
-            promo_code_id, promo_code_text, is_wholesale, wholesale_tier_id, wholesale_tier_label, wholesale_min_amount, wholesale_min_quantity,
+            is_wholesale, wholesale_tier_id, wholesale_tier_label, wholesale_min_amount, wholesale_min_quantity,
             accepted_agreements, payment_type, card_amount_minor, cash_due_minor
           ) VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
           )
         `,
         ).run(
@@ -4367,15 +4389,13 @@ publicRouter.post(
           delivery_type,
           delivery_type === "delivery" ? delivery_address || null : null,
           orderBuild.totalAmount,
-          createdPromoDiscount,
           0,
-          createdFinalAmount,
+          0,
+          createdFinalWithCashback,
           createdProfit,
           notes || null,
           delivery_type === "delivery" ? phone || null : null,
           verifiedTelegramUsername || null,
-          createdPromoCodeId,
-          normalizedPromoCode,
           wholesaleContext ? 1 : 0,
           wholesaleContext?.tier?.id || null,
           wholesaleContext?.tier?.label || null,
@@ -4391,7 +4411,7 @@ publicRouter.post(
               ) || null
             : null,
           acceptedAgreementsSnapshot,
-          payment_method === "card" ? "card" : null,
+          payment_method === "cash" ? null : payment_method,
           cardPayment.cardAmountMinor,
           cardPayment.cashDueMinor,
         );
@@ -4417,8 +4437,8 @@ publicRouter.post(
           INSERT INTO order_items (
             id, order_id, product_id, product_title, group_name, base_product_title, base_product_id, variant_id, variant_name, quantity,
             price_per_unit, base_price_per_unit, catalog_discount_per_unit,
-            cost_per_unit, manual_discount_amount, loyalty_discount_amount, loyalty_units_applied, discount_amount, total_price, total_cost
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            cost_per_unit, manual_discount_amount, discount_amount, total_price, total_cost
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
 
         for (const item of orderBuild.items) {
@@ -4438,29 +4458,17 @@ publicRouter.post(
             item.catalog_discount_per_unit,
             item.cost_per_unit,
             item.manual_discount_amount,
-            item.loyalty_discount_amount,
-            item.loyalty_units_applied,
             item.discount_amount,
             item.total_price,
             item.total_cost,
           );
         }
 
-        if (!wholesaleContext) {
-          applyOrderLoyaltyReservations({
+        if (createdCashbackRedeem > 0 && resolvedCustomerId) {
+          redeemForOrder({
+            orderId: createdOrderId,
             customerId: resolvedCustomerId,
-            orderId: createdOrderId,
-            application: orderBuild.application,
-          });
-        }
-
-        if (createdPromoCodeId && createdPromoResult) {
-          reservePromoUsageForOrder({
-            promoCodeId: createdPromoCodeId,
-            orderId: createdOrderId,
-            customerId: resolvedCustomerId || null,
-            discountApplied: createdPromoDiscount,
-            idFactory: () => generateId("pu"),
+            redemptionByn: createdCashbackRedeem,
           });
         }
 
@@ -4582,6 +4590,9 @@ publicRouter.post(
       if (error.payload?.error === "discount_blocked") {
         return res.status(403).json(error.payload);
       }
+      if (CASHBACK_ERROR_CODES.has(errorCode)) {
+        return res.status(400).json(cashbackErrorPayload(errorCode, error.payload));
+      }
       if (errorCode === "pickup_cells_full") {
         return res.status(409).json({
           error: "pickup_cells_full",
@@ -4591,17 +4602,16 @@ publicRouter.post(
       if (errorCode === "discount_blocked") {
         return res.status(403).json({
           error: "discount_blocked",
-          message: error.userMessage || "Скидки и промокоды временно недоступны",
+          message: error.userMessage || "Кэшбэк временно заморожен: списание недоступно",
         });
       }
       if (
+        errorCode === "invalid_item_quantity" ||
+        errorCode === "duplicate_order_item" ||
+        errorCode === "variant_required" ||
+        errorCode === "variant_product_mismatch" ||
         errorCode === "telegram_username_required" ||
         errorCode === "telegram_username_not_verified" ||
-        errorCode === "promo_and_loyalty_conflict" ||
-        errorCode === "invalid_promo" ||
-        errorCode === "loyalty_category_not_available" ||
-        errorCode === "loyalty_balance_not_enough" ||
-        errorCode === "loyalty_category_limit_exceeded" ||
         errorCode === "wholesale_price_unavailable"
       ) {
         return res.status(400).json({
@@ -4613,79 +4623,6 @@ publicRouter.post(
       return res.status(500).json({
         error: "create_failed",
         message: error.message || "Не удалось создать заказ",
-      });
-    }
-  },
-);
-
-
-
-// Validate promo code (public endpoint)
-//
-// Regular retail validation stays available without Telegram auth for CRM
-// tooling. Customer-bound wholesale prizes require a verified Mini App
-// identity before the UI may show a successful result.
-publicRouter.post(
-  "/api/promo/validate",
-  publicMiniAppReadLimiter,
-  optionalMiniAppAccess,
-  (req, res) => {
-    try {
-      const { code, order_amount = 0, order_id, editing_order_id } = req.body;
-      const wholesaleContext = resolveWholesaleContextOrSendError(req, res);
-      if (!wholesaleContext && res.headersSent) {
-        return;
-      }
-      const expectedCustomerId = resolveCustomerIdFromVerifiedAuth(req);
-      // Заморозка скидочной системы: промокоды недоступны, пока активна.
-      const discountBlock = resolveDiscountBlockForRequest(req);
-      if (discountBlock.blocked) {
-        return res.json({
-          valid: false,
-          error: "discount_blocked",
-          message: "Скидки и промокоды временно недоступны",
-          block_until: discountBlock.until,
-        });
-      }
-      const result = validatePromoCodeForOrder(code, Number(order_amount), {
-        excludeOrderId:
-          typeof editing_order_id === "string" && editing_order_id.trim()
-            ? editing_order_id.trim()
-            : typeof order_id === "string" && order_id.trim()
-              ? order_id.trim()
-              : null,
-        expectedCustomerId,
-        isWholesale: Boolean(wholesaleContext),
-        requireCustomerForOwnedPromo: Boolean(wholesaleContext),
-      });
-
-      if (result.valid) {
-        res.json({
-          valid: true,
-          discount_type: result.discount_type,
-          discount_value: result.discount_value,
-          calculated_discount: result.calculated_discount,
-          description: result.description,
-          customer_description: result.customer_description,
-          manager_description: result.manager_description,
-          has_gift: result.has_gift,
-          valid_from_date: result.valid_from_date,
-          duration_days: result.duration_days,
-          effective_valid_until_date: result.effective_valid_until_date,
-        });
-      } else {
-        res.json({
-          valid: false,
-          error: result.error,
-          message: result.message,
-        });
-      }
-    } catch (error) {
-      console.error("[public] Validate promo error:", error);
-      res.status(500).json({
-        valid: false,
-        error: "failed",
-        message: "Ошибка проверки промокода",
       });
     }
   },
@@ -5318,3 +5255,33 @@ publicRouter.delete(
   },
 );
 
+
+publicRouter.get(
+  "/api/cashback/me",
+  publicMiniAppReadLimiter,
+  requireMiniAppAccess,
+  (req, res) => {
+    const telegramId = String(req.telegramAuth?.telegramId || "").trim();
+    const customerId = db
+      .prepare("SELECT id FROM customers WHERE telegram_id = ?")
+      .get(telegramId)?.id;
+    if (!customerId) return res.json({ found: false });
+    return res.json({ found: true, ...getCustomerCashbackSummary(customerId) });
+  },
+);
+
+publicRouter.post(
+  "/api/cashback/validate-redemption",
+  publicMiniAppMutationLimiter,
+  requireMiniAppAccess,
+  (req, res) => {
+    const telegramId = String(req.telegramAuth?.telegramId || "").trim();
+    const customerId = db
+      .prepare("SELECT id FROM customers WHERE telegram_id = ?")
+      .get(telegramId)?.id;
+    if (!customerId) return res.status(404).json({ error: "customer_not_found" });
+    const { redemption_byn, order_total_byn } = req.body;
+    const result = validateRedemption({ customerId, redemptionByn: redemption_byn, orderTotalByn: order_total_byn });
+    return res.json(result);
+  },
+);

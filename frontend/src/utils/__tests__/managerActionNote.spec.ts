@@ -29,10 +29,8 @@ describe("parseManagerActionNote", () => {
     ]);
   });
 
-  it("parses quantity changes and promo code updates", () => {
-    const summary = parseManagerActionNote(
-      "количество: Liquid Cherry 1→2; промокод: SAVE10",
-    );
+  it("parses quantity changes", () => {
+    const summary = parseManagerActionNote("количество: Liquid Cherry 1→2");
 
     expect(summary.hasStructuredContent).toBe(true);
     expect(summary.changed).toEqual([
@@ -40,12 +38,6 @@ describe("parseManagerActionNote", () => {
         label: "Liquid Cherry",
         quantityLabel: "1 шт. -> 2 шт.",
         raw: "Liquid Cherry 1→2",
-      },
-    ]);
-    expect(summary.promo).toEqual([
-      {
-        label: "Применен: SAVE10",
-        raw: "промокод: SAVE10",
       },
     ]);
   });

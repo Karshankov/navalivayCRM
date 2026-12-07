@@ -4,7 +4,7 @@
  *
  * Что делает:
  *  1. Собирает все ИСПОЛЬЗУЕМЫЕ URL картинок из БД (product_images,
- *     banners, wheel_prizes, product_variants.color_image, settings).
+ *     banners, product_variants.color_image, settings).
  *     Аватары клиентов не трогает (они мелкие, 28 КБ в среднем).
  *  2. Файлы больше порога (>150 КБ или сторона >1600px) пересжимает
  *     в webp теми же правилами, что автосжатие при загрузке.
@@ -73,7 +73,7 @@ const MIN_BYTES = 150 * 1024;
 const MAX_SIDE = 1600;
 
 /** Правила сжатия по каталогу — зеркально utils/upload-image-optimize.js. */
-const SMALL_DIRS = new Set(['wheel-prizes', 'staff', 'settings', 'pos']);
+const SMALL_DIRS = new Set(['staff', 'settings', 'pos']);
 const WIDE_DIRS = new Set(['banners']);
 
 function specForUrl(url) {
@@ -112,10 +112,6 @@ function collectReferencedUrls() {
     .forEach((r) => add('product_images', 'url', { productId: r.productId, url: r.url }, r.url));
   db.prepare('SELECT id, image FROM banners').all()
     .forEach((r) => add('banners', 'image', { id: r.id }, r.image));
-  try {
-    db.prepare('SELECT id, image_url FROM wheel_prizes').all()
-      .forEach((r) => add('wheel_prizes', 'image_url', { id: r.id }, r.image_url));
-  } catch { /* нет таблицы на старых копиях */ }
   try {
     db.prepare("SELECT id, color_image FROM product_variants WHERE color_image LIKE '/uploads/%'").all()
       .forEach((r) => add('product_variants', 'color_image', { id: r.id }, r.color_image));
@@ -203,7 +199,6 @@ async function compressFile(cand) {
   const updateStmts = {
     product_images: (occ) => db.prepare('UPDATE product_images SET url = ? WHERE productId = ? AND url = ?'),
     banners: (occ) => db.prepare('UPDATE banners SET image = ? WHERE id = ?'),
-    wheel_prizes: (occ) => db.prepare('UPDATE wheel_prizes SET image_url = ? WHERE id = ?'),
     product_variants: (occ) => db.prepare('UPDATE product_variants SET color_image = ? WHERE id = ?'),
     settings: (occ) => db.prepare('UPDATE settings SET value = ? WHERE key = ?'),
     employees: (occ) => db.prepare('UPDATE employees SET avatar_url = ? WHERE id = ?'),

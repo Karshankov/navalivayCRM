@@ -63,8 +63,7 @@ const statusLabels: Record<string, string> = {
 }
 const fieldLabels: Record<string, string> = {
   status: 'Статус', quantity: 'Количество', price_per_unit: 'Цена за единицу',
-  manual_discount_amount: 'Ручная скидка строки', loyalty_discount_amount: 'Скидка лояльности',
-  loyalty_units_applied: 'Бонусные единицы', discount_amount: 'Скидка BYN',
+  manual_discount_amount: 'Ручная скидка строки', discount_amount: 'Скидка BYN',
   discount_percent: 'Скидка %', additional_cost: 'Надбавка', final_amount: 'Итого к оплате',
   total_amount: 'Сумма позиций', profit: 'Прибыль', total_price: 'Сумма строки',
   cost_per_unit: 'Себестоимость единицы', total_cost: 'Себестоимость строки',
@@ -73,7 +72,6 @@ const fieldLabels: Record<string, string> = {
   payment_account_id: 'Счёт оплаты', payment_notes: 'Комментарий к оплате',
   card_amount_minor: 'Оплата картой (коп.)', cash_due_minor: 'Наличные (коп.)',
   completed_at: 'Дата выдачи', archived: 'Архив', stock_deducted: 'Списание остатков',
-  promo_code_text: 'Промокод', promo_code_id: 'ID промокода',
   manager_action_type: 'Действие менеджера', needs_manager_action: 'Требуется обработка',
   manager_action_note: 'Описание изменений', manager_action_resolved_at: 'Дата обработки',
   assembled_at: 'Дата сборки', assembled_by_employee_id: 'Сотрудник сборки',

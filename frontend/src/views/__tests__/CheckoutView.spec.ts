@@ -53,7 +53,6 @@ function buildActiveOrder() {
     total_amount: 15,
     discount_amount: 5,
     final_amount: 10,
-    promo_code_text: "SAVE10",
     telegram_username: "checkout_user",
     created_at: "2026-03-24T10:00:00.000Z",
     updated_at: "2026-03-24T10:00:00.000Z",
@@ -94,6 +93,23 @@ function buildActiveOrder() {
   };
 }
 
+function buildCashbackSummary(overrides: Record<string, unknown> = {}) {
+  return {
+    found: true,
+    balanceMinor: 100000,
+    yearSpentMinor: 0,
+    level: 1,
+    manualLevelOverride: null,
+    rate: 3,
+    frozen: false,
+    nextLevelAt: 50000,
+    minRedemptionMinor: 100,
+    maxRedemptionPercent: 50,
+    redeemableMinor: 100000,
+    ...overrides,
+  };
+}
+
 function buildLoyaltySnapshot() {
   return {
     found: true,
@@ -120,7 +136,6 @@ function buildLoyaltySnapshot() {
 function buildLoyaltyPreview(appliedUnits = 0) {
   return {
     customer_id: "customer-1",
-    promo_blocked: false,
     total_loyalty_discount: appliedUnits * 10,
     categories: [
       {
@@ -159,7 +174,6 @@ function buildLoyaltyPreview(appliedUnits = 0) {
 function buildMultiCategoryLoyaltyPreview() {
   return {
     customer_id: "customer-1",
-    promo_blocked: false,
     total_loyalty_discount: 0,
     categories: [
       {
@@ -265,7 +279,6 @@ function buildMultiCategoryLoyaltyPreview() {
 function buildSingleBonusChoicePreview() {
   return {
     customer_id: "customer-1",
-    promo_blocked: false,
     total_loyalty_discount: 0,
     categories: [
       {
@@ -342,7 +355,6 @@ function buildSingleBonusChoicePreview() {
 function buildCrossCategoryMultiBonusPreview() {
   return {
     customer_id: "customer-1",
-    promo_blocked: false,
     total_loyalty_discount: 0,
     categories: [
       {
@@ -419,7 +431,6 @@ function buildCrossCategoryMultiBonusPreview() {
 function buildVariantChoicePreview() {
   return {
     customer_id: "customer-1",
-    promo_blocked: false,
     total_loyalty_discount: 0,
     categories: [
       {
@@ -531,8 +542,7 @@ describe("CheckoutView order flows", () => {
       if (url === "/api/card-payment/status") {
         return createJsonResponse({ enabled: true, max_order_minor: 50000, card_available: true });
       }
-      if (url.startsWith("/api/loyalty/me")) return createJsonResponse(buildLoyaltySnapshot());
-      if (url === "/api/loyalty/checkout-preview") return createJsonResponse(buildLoyaltyPreview(0));
+      if (url.startsWith("/api/cashback/me")) return createJsonResponse(buildCashbackSummary());
       if (url === "/api/agreements") return createJsonResponse({ items: [] });
       if (url === "/api/orders" && init?.method === "POST") {
         submittedBody = JSON.parse(String(init.body || "{}"));
@@ -567,7 +577,7 @@ describe("CheckoutView order flows", () => {
     wrapper.unmount();
   });
 
-  it("показывает демонстрационный кэшбэк без данных API", async () => {
+  it("показывает реальный кэшбэк клиента и списание", async () => {
     const cartStore = useCartStore();
     cartStore.replaceItemsFromOrder([{
       productId: "p-cashback", title: "Cashback item", productTitle: "Cashback item",
@@ -580,8 +590,11 @@ describe("CheckoutView order flows", () => {
       if (url.startsWith("/api/card-payment/status")) {
         return createJsonResponse({ enabled: false });
       }
-      if (url.startsWith("/api/loyalty/me")) {
-        return createJsonResponse({ found: false, categories: [] });
+      if (url.startsWith("/api/cashback/me")) {
+        return createJsonResponse(buildCashbackSummary());
+      }
+      if (url.startsWith("/api/product/")) {
+        return createJsonResponse({ id: "p-cashback", hasVariants: false, stock: 10 });
       }
       if (url.startsWith("/api/reviews/prompt")) {
         return createJsonResponse({ show: false, reason: "nothing_to_review" });
@@ -606,6 +619,10 @@ describe("CheckoutView order flows", () => {
     expect(wrapper.find(".rz-redeem").exists()).toBe(true);
     expect(wrapper.get(".rz-totals").text()).toContain("Кэшбэк");
     expect(wrapper.get(".rz-total").text()).toMatch(/79[,.]8 BYN/);
+    // Списание: целые рубли, не больше лимита процента от суммы заказа
+    // (50% от 79,8 = 39,9 → 39 целых рублей).
+    await wrapper.get(".rz-redeem").trigger("click");
+    expect(wrapper.get(".rz-total").text()).toMatch(/40[,.]8 BYN/);
     wrapper.unmount();
   });
 
@@ -629,8 +646,7 @@ describe("CheckoutView order flows", () => {
           card_available: statusCalls <= 1,
         });
       }
-      if (url.startsWith("/api/loyalty/me")) return createJsonResponse(buildLoyaltySnapshot());
-      if (url === "/api/loyalty/checkout-preview") return createJsonResponse(buildLoyaltyPreview(0));
+      if (url.startsWith("/api/cashback/me")) return createJsonResponse(buildCashbackSummary());
       if (url === "/api/agreements") return createJsonResponse({ items: [] });
       if (url === "/api/orders" && init?.method === "POST") {
         submittedBody = JSON.parse(String(init.body || "{}"));
@@ -689,8 +705,7 @@ describe("CheckoutView order flows", () => {
         monthly_remaining_minor: 10500,
         limits: { daily_limit_minor: 25000, spent_today_minor: 23500, reserved_minor: 0 },
       });
-      if (url.startsWith("/api/loyalty/me")) return createJsonResponse(buildLoyaltySnapshot());
-      if (url === "/api/loyalty/checkout-preview") return createJsonResponse(buildLoyaltyPreview(0));
+      if (url.startsWith("/api/cashback/me")) return createJsonResponse(buildCashbackSummary());
       if (url === "/api/agreements") return createJsonResponse({ items: [] });
       if (url === "/api/orders" && init?.method === "POST") {
         submittedBody = JSON.parse(String(init.body || "{}"));
@@ -736,8 +751,7 @@ describe("CheckoutView order flows", () => {
       const url = String(input);
       if (url.startsWith("/api/product/")) return createJsonResponse({ id: "p-1", hasVariants: false, stock: 10 });
       if (url === "/api/card-payment/status") return createJsonResponse({ enabled: false });
-      if (url.startsWith("/api/loyalty/me")) return createJsonResponse(buildLoyaltySnapshot());
-      if (url === "/api/loyalty/checkout-preview") return createJsonResponse(buildLoyaltyPreview(0));
+      if (url.startsWith("/api/cashback/me")) return createJsonResponse(buildCashbackSummary());
       if (url === "/api/agreements") return createJsonResponse({ items: [] });
       throw new Error(`Unexpected fetch: ${url}`);
     }));
@@ -770,8 +784,7 @@ describe("CheckoutView order flows", () => {
       const url = String(input);
       if (url.startsWith("/api/product/")) return createJsonResponse({ id: "p-1", hasVariants: false, stock: 10 });
       if (url === "/api/card-payment/status") return createJsonResponse({ enabled: true, max_order_minor: 50000, card_available: true });
-      if (url.startsWith("/api/loyalty/me")) return createJsonResponse(buildLoyaltySnapshot());
-      if (url === "/api/loyalty/checkout-preview") return createJsonResponse(buildLoyaltyPreview(0));
+      if (url.startsWith("/api/cashback/me")) return createJsonResponse(buildCashbackSummary());
       if (url === "/api/agreements") return createJsonResponse({ items: [] });
       if (url.endsWith(".json")) return createJsonResponse({});
       throw new Error(`Unexpected fetch: ${url}`);
@@ -811,8 +824,7 @@ describe("CheckoutView order flows", () => {
       const url = String(input);
       if (url.startsWith("/api/product/")) return createJsonResponse({ id: "p-1", hasVariants: false, stock: 10 });
       if (url === "/api/card-payment/status") return createJsonResponse({ enabled: true, max_order_minor: 50000, card_available: true });
-      if (url.startsWith("/api/loyalty/me")) return createJsonResponse(buildLoyaltySnapshot());
-      if (url === "/api/loyalty/checkout-preview") return createJsonResponse(buildLoyaltyPreview(0));
+      if (url.startsWith("/api/cashback/me")) return createJsonResponse(buildCashbackSummary());
       if (url === "/api/agreements") return createJsonResponse({ items: [] });
       throw new Error(`Unexpected fetch: ${url}`);
     }));
@@ -840,6 +852,7 @@ describe("CheckoutView order flows", () => {
 
   it("сохраняет доставку при возврате на проверку и держит сумму заказа", async () => {
     const cartStore = useCartStore();
+    useSettingsStore().settings.min_delivery_amount = "999";
     cartStore.replaceItemsFromOrder([{
       productId: "p-1", title: "Liquid Cherry", productTitle: "Liquid Cherry", groupName: "Жидкости",
       priceRub: 15, quantity: 1, image: "/img/liquid.png", variantId: null, variantName: null,
@@ -851,8 +864,7 @@ describe("CheckoutView order flows", () => {
       const url = String(input);
       if (url.startsWith("/api/product/")) return createJsonResponse({ id: "p-1", hasVariants: false, stock: 10 });
       if (url === "/api/card-payment/status") return createJsonResponse({ enabled: true, card_available: true, max_order_minor: 50000 });
-      if (url.startsWith("/api/loyalty/me")) return createJsonResponse(buildLoyaltySnapshot());
-      if (url === "/api/loyalty/checkout-preview") return createJsonResponse(buildLoyaltyPreview(0));
+      if (url.startsWith("/api/cashback/me")) return createJsonResponse(buildCashbackSummary());
       if (url === "/api/agreements") return createJsonResponse({ items: [] });
       if (url === "/api/orders" && init?.method === "POST") {
         submittedBody = JSON.parse(String(init.body));
@@ -873,26 +885,21 @@ describe("CheckoutView order flows", () => {
 
     await wrapper.get(".rz-review .rz-action").trigger("click");
     await wrapper.get(".rz-yandex .rz-choice").trigger("click");
+    await flushPromises();
     expect(wrapper.get(".rz-payment").classes()).toContain("rz-payment--card-only");
     expect(wrapper.get(".rz-payment button[aria-label=Картой]").attributes("aria-pressed")).toBe("true");
     await wrapper.get(".rz-back").trigger("click");
     await wrapper.get(".rz-review .rz-action").trigger("click");
     expect(wrapper.get(".rz-yandex .rz-choice").attributes("aria-pressed")).toBe("true");
     expect(wrapper.get(".rz-total").text()).toContain("15 BYN");
-        await wrapper.get(".rz-method > .rz-action").trigger("click");
-    expect(submittedBody).toBeUndefined();
-    await wrapper.get("input[autocomplete=street-address]").setValue("Тестовая улица, 1");
-    await wrapper.get("input[autocomplete=tel]").setValue("+375291234567");
     await wrapper.get(".rz-redeem").trigger("click");
-    expect(wrapper.get(".rz-method > .rz-action").attributes("disabled")).toBeDefined();
-    await wrapper.get(".rz-redeem").trigger("click");
+    // Кэшбэк: списание ограничено 50% от 15 BYN → 7 целых рублей.
+    expect(wrapper.get(".rz-total").text()).toContain("8 BYN");
     await wrapper.get(".rz-method > .rz-action").trigger("click");
     await flushPromises();
     expect(submittedBody).toMatchObject({
       delivery_type: "delivery",
-      delivery_address: "Тестовая улица, 1",
-      phone: "+375291234567",
-      payment_method: "card",
+      payment_method: "bank_transfer",
     });
     expect(submittedBody).not.toHaveProperty("cashback");
     expect(submittedBody).not.toHaveProperty("discount_amount");
@@ -914,8 +921,7 @@ describe("CheckoutView order flows", () => {
       const url = String(input);
       if (url.startsWith("/api/product/")) return createJsonResponse({ id: "p-1", hasVariants: false, stock: 10 });
       if (url === "/api/card-payment/status") return createJsonResponse({ enabled: false });
-      if (url.startsWith("/api/loyalty/me")) return createJsonResponse(buildLoyaltySnapshot());
-      if (url === "/api/loyalty/checkout-preview") return createJsonResponse(buildLoyaltyPreview(0));
+      if (url.startsWith("/api/cashback/me")) return createJsonResponse(buildCashbackSummary());
       if (url === "/api/agreements") return createJsonResponse({ items: [] });
       if (url === "/api/orders" && init?.method === "POST") {
         orderPosts += 1;
@@ -971,8 +977,7 @@ describe("CheckoutView order flows", () => {
         if (gate) await gate;
         return createJsonResponse({ enabled: true, max_order_minor: 50000, card_available: true });
       }
-      if (url.startsWith("/api/loyalty/me")) return createJsonResponse(buildLoyaltySnapshot());
-      if (url === "/api/loyalty/checkout-preview") return createJsonResponse(buildLoyaltyPreview(0));
+      if (url.startsWith("/api/cashback/me")) return createJsonResponse(buildCashbackSummary());
       if (url === "/api/agreements") return createJsonResponse({ items: [] });
       if (url === "/api/orders" && init?.method === "POST") {
         return createJsonResponse({ message: "Товар закончился" }, false, 409);
@@ -1003,7 +1008,7 @@ describe("CheckoutView order flows", () => {
     wrapper.unmount();
   });
 
-  it("renders configured agreement texts on the confirmation screen and auto-accepts active agreements", async () => {
+  it("does not show agreements even when the server has configured agreements", async () => {
     const cartStore = useCartStore();
     cartStore.replaceItemsFromOrder([{
       productId: "p-1", title: "Liquid Cherry", productTitle: "Liquid Cherry", groupName: "Жидкости",
@@ -1023,8 +1028,7 @@ describe("CheckoutView order flows", () => {
       const url = String(input);
       if (url.startsWith("/api/product/")) return createJsonResponse({ id: "p-1", hasVariants: false, stock: 10 });
       if (url === "/api/card-payment/status") return createJsonResponse({ enabled: false });
-      if (url.startsWith("/api/loyalty/me")) return createJsonResponse(buildLoyaltySnapshot());
-      if (url === "/api/loyalty/checkout-preview") return createJsonResponse(buildLoyaltyPreview(0));
+      if (url.startsWith("/api/cashback/me")) return createJsonResponse(buildCashbackSummary());
       if (url === "/api/agreements") {
         return createJsonResponse({
           items: [{ id: 7, title: "Условия оформления", modal_title: "Условия", body: "Текст." }],
@@ -1050,16 +1054,10 @@ describe("CheckoutView order flows", () => {
     await wrapper.get(".rz-review .rz-action").trigger("click");
     await flushPromises();
 
-    const confirmation = wrapper.find(".rezonance-agreement");
-    expect(confirmation.exists()).toBe(true);
-    expect(confirmation.find(".order-confirmation__title").exists()).toBe(false);
-    expect(confirmation.find(".order-confirmation__small-text").exists()).toBe(false);
-    expect(wrapper.get(".rz-method > .rz-action").text()).toBe("Оформить заказ");
-
-    await confirmation.get('input[type="checkbox"]').setValue(true);
+    expect(wrapper.find(".rezonance-agreement").exists()).toBe(false);
     await wrapper.get(".rz-method > .rz-action").trigger("click");
     await flushPromises();
-    expect(submittedBody.accepted_agreement_ids).toEqual([7]);
+    expect(submittedBody).not.toHaveProperty("accepted_agreement_ids");
     wrapper.unmount();
   });
 
@@ -1083,8 +1081,7 @@ describe("CheckoutView order flows", () => {
       const url = String(input);
       if (url.startsWith("/api/product/")) return createJsonResponse({ id: "p-1", hasVariants: false, stock: 10 });
       if (url === "/api/card-payment/status") return createJsonResponse({ enabled: false });
-      if (url.startsWith("/api/loyalty/me")) return createJsonResponse(buildLoyaltySnapshot());
-      if (url === "/api/loyalty/checkout-preview") return createJsonResponse(buildLoyaltyPreview(0));
+      if (url.startsWith("/api/cashback/me")) return createJsonResponse(buildCashbackSummary());
       if (url === "/api/agreements") return createJsonResponse({ items: [] });
       throw new Error(`Unexpected fetch: ${url}`);
     }));
@@ -1113,7 +1110,6 @@ describe("CheckoutView order flows", () => {
 
   it("uses modify endpoint in edit mode", async () => {
     const cartStore = useCartStore();
-    let promoValidateBody: any = null;
     cartStore.replaceItemsFromOrder([
       {
         productId: "p-1",
@@ -1129,7 +1125,7 @@ describe("CheckoutView order flows", () => {
         categoryId: "cat-1",
       },
     ]);
-    cartStore.startOrderEdit("order-1", { promoCode: "SAVE10" });
+    cartStore.startOrderEdit("order-1", { revision: 0, originalItems: buildActiveOrder().items as any, options: { deliveryType: "pickup", paymentMethod: "card", redeem: false } });
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -1137,28 +1133,12 @@ describe("CheckoutView order flows", () => {
         return createJsonResponse({ id: "p-1", hasVariants: false, stock: 10 });
       }
       if (url.startsWith("/api/orders/my-active")) {
-        return createJsonResponse(buildActiveOrder());
+        return createJsonResponse({ ...buildActiveOrder(), payment_type: "card", card_amount_minor: 1500, audit_revision: 0, additional_cost: 10 });
       }
-      if (url.startsWith("/api/loyalty/me")) {
-        return createJsonResponse(buildLoyaltySnapshot());
-      }
-      if (url === "/api/loyalty/checkout-preview") {
-        const body = JSON.parse(String(init?.body || "{}"));
-        const applied = Number(body?.items?.[0]?.loyalty_units_applied || 0);
-        return createJsonResponse(buildLoyaltyPreview(applied));
-      }
-      if (url === "/api/promo/validate") {
-        promoValidateBody = JSON.parse(String(init?.body || "{}"));
-        return createJsonResponse({
-          valid: true,
-          discount_type: "fixed",
-          discount_value: 10,
-          calculated_discount: 5,
-          description: "Promo",
-        });
-      }
+      if (url === "/api/card-payment/status") return createJsonResponse({ enabled: false });
+      if (url.startsWith("/api/cashback/me")) return createJsonResponse(buildCashbackSummary());
       if (url === "/api/orders/order-1/modify-by-customer" && init?.method === "PUT") {
-        return createJsonResponse({ success: true });
+        return createJsonResponse({ success: true, order_id: "order-1" });
       }
       throw new Error(`Unexpected fetch: ${url}`);
     });
@@ -1177,13 +1157,18 @@ describe("CheckoutView order flows", () => {
     });
 
     await flushPromises();
-    expect(wrapper.text()).toContain("Редактирование заказа");
-    expect(wrapper.text()).toContain("Вы меняете оформленный заказ");
-    expect(wrapper.text()).toContain("После сохранения мы обновим состав заказа.");
-    expect(wrapper.text()).not.toContain("Заказ №101");
-    expect(wrapper.text()).not.toContain("№101");
-
-    await wrapper.find(".submit-button").trigger("click");
+    expect(wrapper.text()).toContain("Проверьте изменения");
+    expect(wrapper.text()).toContain("Продолжить редактирование");
+    await wrapper.get(".rz-review .rz-action").trigger("click");
+    expect(wrapper.get(".rz-method > .rz-action").text()).toContain("Сохранить изменения");
+    // Сумма неизменённого заказа берётся из сервера как есть.
+    expect(wrapper.get(".rz-total").text()).toContain("10 BYN");
+    await wrapper.get(".rz-yandex .rz-choice").trigger("click");
+    await wrapper.get(".rz-redeem").trigger("click");
+    expect(cartStore.editingOptions).toMatchObject({ deliveryType: "delivery", paymentMethod: "card", redeem: true });
+    await wrapper.get(".rz-delivery > .rz-choice").trigger("click");
+    expect(cartStore.editingOptions).toMatchObject({ deliveryType: "pickup", paymentMethod: "card", redeem: true });
+    await wrapper.get(".rz-method > .rz-action").trigger("click");
     await flushPromises();
 
     expect(fetchMock).toHaveBeenCalledWith(
@@ -1192,10 +1177,61 @@ describe("CheckoutView order flows", () => {
         method: "PUT",
       }),
     );
-    expect(promoValidateBody?.editing_order_id).toBe("order-1");
+    const modifyCall = fetchMock.mock.calls.find(([url]) => String(url).includes("modify-by-customer"));
+    const body = JSON.parse(String(modifyCall?.[1]?.body));
+    expect(body.updated_payment_method).toBe("card");
+    expect(body.expected_audit_revision).toBe(0);
     expect(cartStore.editingOrderId).toBeNull();
-    expect(routerPush).toHaveBeenCalledWith("/my-order");
+    expect(routerPush).toHaveBeenCalledWith(expect.objectContaining({ path: "/my-order" }));
 
+    wrapper.unmount();
+  });
+
+  it("keeps original unit prices and uses the catalog price only for added units", () => {
+    const cart = useCartStore();
+    const original = buildActiveOrder().items.map(item => ({ ...item, price_per_unit: 12, cart_item: { ...item.cart_item, priceRub: 12 } }));
+    cart.replaceItemsFromOrder(original as any);
+    cart.startOrderEdit("order-1", { revision: 0, originalItems: original as any, options: { deliveryType: "pickup", paymentMethod: "cash", redeem: false } });
+    cart.items[0].priceRub = 15;
+    cart.updateQuantity("p-1", 2);
+    expect(cart.itemTotal(cart.items[0])).toBe(27);
+    expect(cart.totalAmount).toBe(27);
+    cart.updateQuantity("p-1", 1);
+    expect(cart.totalAmount).toBe(12);
+  });
+
+  it("blocks editing until the existing order and its chosen delivery are loaded", async () => {
+    const cart = useCartStore();
+    cart.replaceItemsFromOrder([{ productId: "p-1", title: "Товар", priceRub: 15, quantity: 1 }]);
+    cart.startOrderEdit("order-1", { revision: 0, originalItems: buildActiveOrder().items as any, options: { deliveryType: "delivery", paymentMethod: "cash", redeem: true } });
+    let resolveOrder!: (response: any) => void;
+    const pending = new Promise(resolve => { resolveOrder = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/orders/my-active")) return pending;
+      if (url.startsWith("/api/product/")) return createJsonResponse({ id: "p-1", hasVariants: false, stock: 10 });
+      if (url === "/api/card-payment/status") return createJsonResponse({ enabled: false });
+      if (url.startsWith("/api/cashback/me")) return createJsonResponse(buildCashbackSummary());
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+    const wrapper = mount(CheckoutView, { global: { stubs: { CustomerModalShell: { template: "<div><slot /><slot name='footer' /></div>" }, MinDeliveryBanner: true, DeliveryConditionsBanner: true, LoyaltyBonusPopup: true } } });
+    await flushPromises();
+    expect(wrapper.get(".rz-review .rz-action").attributes("disabled")).toBeDefined();
+    const oldOrder = buildActiveOrder();
+    resolveOrder(createJsonResponse({ ...oldOrder, audit_revision: 0, payment_type: "cash", additional_cost: 10, manual_order_discount_amount: 2, manual_order_discount_percent: 10, final_amount: 19, items: oldOrder.items.map(item => ({ ...item, manual_discount_amount: 3, total_price: 12 })) }));
+    await flushPromises();
+    expect(wrapper.get(".rz-review .rz-action").attributes("disabled")).toBeUndefined();
+    await wrapper.get(".rz-review .rz-action").trigger("click");
+    expect(wrapper.get(".rz-yandex .rz-choice").attributes("aria-pressed")).toBe("true");
+    expect(wrapper.get(".rz-redeem").attributes("aria-checked")).toBe("true");
+    await wrapper.get(".rz-delivery > .rz-choice").trigger("click");
+    await wrapper.get(".rz-redeem").trigger("click");
+    expect(wrapper.get(".rz-total").text()).toContain("19 BYN");
+    await wrapper.get(".rz-back").trigger("click");
+    await wrapper.get(".rz-gallery").trigger("click");
+    await wrapper.get('.rz-counter button[aria-label^="Увеличить"]').trigger("click");
+    await wrapper.get(".rz-review .rz-action").trigger("click");
+    expect(wrapper.get(".rz-total").text()).toContain("32,5 BYN");
     wrapper.unmount();
   });
 
@@ -1258,7 +1294,7 @@ describe("CheckoutView order flows", () => {
     await flushPromises();
     await wrapper.get(".rz-review .rz-action").trigger("click");
     await flushPromises();
-    expect(wrapper.find(".rezonance-agreement").exists()).toBe(true);
+    expect(wrapper.find(".rezonance-agreement").exists()).toBe(false);
     await wrapper.get(".rz-method > .rz-action").trigger("click");
     await flushPromises();
 
@@ -1268,80 +1304,6 @@ describe("CheckoutView order flows", () => {
         method: "POST",
       }),
     );
-    expect(routerPush).toHaveBeenCalledWith("/my-order");
-
-    wrapper.unmount();
-  });
-
-  it("checks the card limit against the order after real loyalty discounts", async () => {
-    const cartStore = useCartStore();
-    cartStore.replaceItemsFromOrder([
-      {
-        productId: "p-1",
-        title: "Liquid Cherry",
-        productTitle: "Liquid Cherry",
-        groupName: "Liquids",
-        priceRub: 15,
-        quantity: 1,
-        image: "/img/liquid.png",
-        variantId: null,
-        variantName: null,
-        groupId: "group-1",
-        categoryId: "c_liquids_salt",
-      },
-    ]);
-
-    let submittedBody: any = null;
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url.startsWith("/api/product/")) {
-        return createJsonResponse({ id: "p-1", hasVariants: false, stock: 10 });
-      }
-      if (url === "/api/card-payment/status") {
-        return createJsonResponse({ enabled: true, max_order_minor: 1000, card_available: true });
-      }
-      if (url.startsWith("/api/loyalty/me")) {
-        return createJsonResponse(buildLoyaltySnapshot());
-      }
-      if (url === "/api/loyalty/checkout-preview") {
-        const body = JSON.parse(String(init?.body || "{}"));
-        const applied = Number(body?.items?.[0]?.loyalty_units_applied || 0);
-        return createJsonResponse(buildLoyaltyPreview(applied));
-      }
-      if (url === "/api/orders" && init?.method === "POST") {
-        submittedBody = JSON.parse(String(init.body || "{}"));
-        return createJsonResponse({ success: true, order_id: "order-loyalty" });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    const wrapper = mount(CheckoutView, {
-      global: {
-        stubs: {
-          MinDeliveryBanner: { template: "<div />" },
-          DeliveryConditionsBanner: { template: "<div />" },
-          AdminModal: { template: "<div><slot /></div>" },
-          CustomerModalShell: { template: "<div><slot /><slot name='footer' /></div>" },
-          LoyaltyBonusPopup: { template: "<div />" },
-        },
-      },
-    });
-
-    await flushPromises();
-    await flushPromises();
-
-    await wrapper.get(".rz-review .rz-action").trigger("click");
-    expect(wrapper.get(".rz-payment .rz-choice--unavailable").text()).toContain("Недоступно");
-    await wrapper.get(".rz-details-link").trigger("click");
-    await wrapper.get(".loyalty-line-button").trigger("click");
-    await flushPromises();
-    await flushPromises();
-    await wrapper.get(".rz-payment button[aria-label=Картой]").trigger("click");
-    await wrapper.get(".rz-method > .rz-action").trigger("click");
-    await flushPromises();
-    expect(submittedBody.payment_method).toBe("card");
-    expect(submittedBody.items[0].loyalty_units_applied).toBe(1);
     expect(routerPush).toHaveBeenCalledWith("/my-order");
 
     wrapper.unmount();
@@ -1367,8 +1329,7 @@ describe("CheckoutView order flows", () => {
       const url = String(input);
       if (url.startsWith("/api/product/")) return createJsonResponse({ id: "p-1", hasVariants: false, stock: 10 });
       if (url === "/api/card-payment/status") return createJsonResponse({ enabled: false });
-      if (url.startsWith("/api/loyalty/me")) return createJsonResponse(buildLoyaltySnapshot());
-      if (url === "/api/loyalty/checkout-preview") return createJsonResponse(buildLoyaltyPreview(0));
+      if (url.startsWith("/api/cashback/me")) return createJsonResponse(buildCashbackSummary());
       if (url === "/api/agreements") return createJsonResponse({ items: [] });
       throw new Error(`Unexpected fetch: ${url}`);
     }));
@@ -1429,8 +1390,7 @@ describe("CheckoutView order flows", () => {
         await gate;
         return createJsonResponse({ enabled: false });
       }
-      if (url.startsWith("/api/loyalty/me")) return createJsonResponse(buildLoyaltySnapshot());
-      if (url === "/api/loyalty/checkout-preview") return createJsonResponse(buildLoyaltyPreview(0));
+      if (url.startsWith("/api/cashback/me")) return createJsonResponse(buildCashbackSummary());
       if (url === "/api/agreements") return createJsonResponse({ items: [] });
       throw new Error(`Unexpected fetch: ${url}`);
     }));
@@ -1486,8 +1446,7 @@ describe("CheckoutView order flows", () => {
       if (url.startsWith("/api/product/")) {
         return createJsonResponse({ id: "p-referral", hasVariants: false, stock: 10 });
       }
-      if (url.startsWith("/api/loyalty/me")) return createJsonResponse(buildLoyaltySnapshot());
-      if (url === "/api/loyalty/checkout-preview") return createJsonResponse(buildLoyaltyPreview(0));
+      if (url.startsWith("/api/cashback/me")) return createJsonResponse(buildCashbackSummary());
       if (url === "/api/orders" && init?.method === "POST") {
         submittedBody = JSON.parse(String(init.body || "{}"));
         return createJsonResponse({
@@ -1513,7 +1472,7 @@ describe("CheckoutView order flows", () => {
     await flushPromises();
     await wrapper.get(".rz-review .rz-action").trigger("click");
     await flushPromises();
-    expect(wrapper.find(".rezonance-agreement").exists()).toBe(true);
+    expect(wrapper.find(".rezonance-agreement").exists()).toBe(false);
     await wrapper.get(".rz-method > .rz-action").trigger("click");
     await flushPromises();
     expect(gateRequired).toHaveBeenCalledTimes(1);
@@ -1522,7 +1481,7 @@ describe("CheckoutView order flows", () => {
     wrapper.unmount();
   });
 
-  it("shows browser loyalty options and reopens invalid Telegram username", async () => {
+  it("does not show loyalty options and reopens invalid Telegram username", async () => {
     const cartStore = useCartStore();
     cartStore.replaceItemsFromOrder([
       {
@@ -1541,10 +1500,6 @@ describe("CheckoutView order flows", () => {
     ]);
 
     (window as any).Telegram = undefined;
-    let resolvePromo!: (value: ReturnType<typeof createJsonResponse>) => void;
-    const promoResponse = new Promise<ReturnType<typeof createJsonResponse>>((resolve) => {
-      resolvePromo = resolve;
-    });
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -1556,9 +1511,6 @@ describe("CheckoutView order flows", () => {
       }
       if (url === "/api/loyalty/checkout-preview") {
         return createJsonResponse(buildLoyaltyPreview(0));
-      }
-      if (url === "/api/promo/validate") {
-        return promoResponse;
       }
       throw new Error(`Unexpected fetch: ${url}`);
     });
@@ -1581,20 +1533,8 @@ describe("CheckoutView order flows", () => {
 
     await wrapper.get(".rz-review .rz-action").trigger("click");
     await wrapper.get(".rz-details-link").trigger("click");
-    expect(wrapper.find(".loyalty-card").exists()).toBe(true);
-    expect(wrapper.findAll(".loyalty-tab")).toHaveLength(0);
-    expect(wrapper.find(".loyalty-card-title-main").text()).toBe(
-      "Доступны скидки по бонусной карте",
-    );
-    expect(wrapper.find(".loyalty-available-title").text()).toBe("На жидкость");
-    expect(wrapper.find(".loyalty-progress-value").exists()).toBe(false);
-    expect(wrapper.text()).not.toContain("До скидки");
+    expect(wrapper.find(".loyalty-card").exists()).toBe(false);
     expect(wrapper.find(".user-info-input").exists()).toBe(true);
-
-    // Триггер ввода промокода удалён из клиентского checkout.
-    expect(wrapper.find(".promo-open-link").exists()).toBe(false);
-    expect(wrapper.find(".promo-open-btn").exists()).toBe(false);
-    expect(wrapper.find(".loyalty-card").exists()).toBe(true);
 
     await wrapper.get('input[aria-label="Telegram username"]').setValue("bad");
     await wrapper.findAll("button").find((button) => button.text() === "Готово")!.trigger("click");
@@ -1699,462 +1639,5 @@ describe("CheckoutView order flows", () => {
     wrapper.unmount();
   });
 
-  it("shows product types instead of flavors and allows only one bonus in the earned category", async () => {
-    const cartStore = useCartStore();
-    cartStore.replaceItemsFromOrder([
-      {
-        productId: "p-1",
-        title: "Liquid Cherry",
-        productTitle: "Liquid Cherry",
-        groupName: "Жидкости",
-        priceRub: 15,
-        quantity: 1,
-        image: "/img/liquid.png",
-        variantId: null,
-        variantName: null,
-        groupId: "group-1",
-        categoryId: "c_liquids_salt",
-      },
-      {
-        productId: "p-2",
-        title: "Snus Mint",
-        productTitle: "Snus Mint",
-        groupName: "Снюс",
-        priceRub: 8,
-        quantity: 1,
-        image: "/img/snus.png",
-        variantId: null,
-        variantName: null,
-        groupId: "group-2",
-        categoryId: "c_1762276690872_0lxz",
-      },
-      {
-        productId: "p-3",
-        title: "Device X",
-        productTitle: "Device X",
-        groupName: "Устройства",
-        priceRub: 55,
-        quantity: 1,
-        image: "/img/device.png",
-        variantId: null,
-        variantName: null,
-        groupId: "group-3",
-        categoryId: "c_devices",
-      },
-    ]);
-
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.startsWith("/api/product/")) {
-        return createJsonResponse({ id: "p-1", hasVariants: false, stock: 10 });
-      }
-      if (url.startsWith("/api/loyalty/me")) {
-        return createJsonResponse(buildLoyaltySnapshot());
-      }
-      if (url === "/api/loyalty/checkout-preview") {
-        return createJsonResponse(buildSingleBonusChoicePreview());
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    const wrapper = mount(CheckoutView, {
-      global: {
-        stubs: {
-          MinDeliveryBanner: { template: "<div />" },
-          DeliveryConditionsBanner: { template: "<div />" },
-          AdminModal: { template: "<div><slot /></div>" },
-          CustomerModalShell: { template: "<div><slot /><slot name='footer' /></div>" },
-          LoyaltyBonusPopup: { template: "<div />" },
-        },
-      },
-    });
-
-    await flushPromises();
-    await flushPromises();
-
-    const loyaltySection = wrapper.find(".loyalty-section");
-    expect(loyaltySection.findAll(".loyalty-available-title").map((item) => item.text())).toEqual([
-      "На жидкость",
-      "На снюс",
-    ]);
-    expect(loyaltySection.text()).not.toContain("Liquid Cherry");
-    expect(loyaltySection.text()).not.toContain("Snus Mint");
-    expect(loyaltySection.text()).not.toContain("Device X");
-
-    const buttons = wrapper.findAll(".loyalty-line-button");
-    expect(buttons).toHaveLength(2);
-    expect(buttons.map((button) => button.text())).toEqual(["Применить", "Применить"]);
-
-    await buttons[0].trigger("click");
-    await flushPromises();
-    await flushPromises();
-
-    const refreshedButtons = wrapper.findAll(".loyalty-line-button");
-    expect(refreshedButtons).toHaveLength(1);
-    expect(refreshedButtons[0].text()).toBe("Применено");
-    expect(wrapper.findAll(".loyalty-line-state").map((item) => item.text())).toContain("Бонус уже выбран");
-
-    expect(wrapper.findAll(".loyalty-available-category")).toHaveLength(2);
-    expect(wrapper.text()).not.toContain("На устройство");
-    expect(wrapper.find(".loyalty-progress-value").exists()).toBe(false);
-
-    wrapper.unmount();
-  });
-
-  it("allows bonus selection in different categories within one order", async () => {
-    const cartStore = useCartStore();
-    cartStore.replaceItemsFromOrder([
-      {
-        productId: "p-1",
-        title: "Liquid Cherry",
-        productTitle: "Liquid Cherry",
-        groupName: "Жидкости",
-        priceRub: 15,
-        quantity: 1,
-        image: "/img/liquid.png",
-        variantId: null,
-        variantName: null,
-        groupId: "group-1",
-        categoryId: "c_liquids_salt",
-      },
-      {
-        productId: "p-2",
-        title: "Snus Mint",
-        productTitle: "Snus Mint",
-        groupName: "Снюс",
-        priceRub: 8,
-        quantity: 1,
-        image: "/img/snus.png",
-        variantId: null,
-        variantName: null,
-        groupId: "group-2",
-        categoryId: "c_1762276690872_0lxz",
-      },
-      {
-        productId: "p-3",
-        title: "Device X",
-        productTitle: "Device X",
-        groupName: "Устройства",
-        priceRub: 55,
-        quantity: 1,
-        image: "/img/device.png",
-        variantId: null,
-        variantName: null,
-        groupId: "group-3",
-        categoryId: "c_devices",
-      },
-    ]);
-
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.startsWith("/api/product/")) {
-        return createJsonResponse({ id: "p-1", hasVariants: false, stock: 10 });
-      }
-      if (url.startsWith("/api/loyalty/me")) {
-        return createJsonResponse(buildLoyaltySnapshot());
-      }
-      if (url === "/api/loyalty/checkout-preview") {
-        return createJsonResponse(buildCrossCategoryMultiBonusPreview());
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    const wrapper = mount(CheckoutView, {
-      global: {
-        stubs: {
-          MinDeliveryBanner: { template: "<div />" },
-          DeliveryConditionsBanner: { template: "<div />" },
-          AdminModal: { template: "<div><slot /></div>" },
-          CustomerModalShell: { template: "<div><slot /><slot name='footer' /></div>" },
-          LoyaltyBonusPopup: { template: "<div />" },
-        },
-      },
-    });
-
-    await flushPromises();
-    await flushPromises();
-
-    await wrapper.findAll(".loyalty-line-button")[0].trigger("click");
-    await flushPromises();
-    await flushPromises();
-
-    const categoryCards = wrapper.findAll(".loyalty-available-category");
-    expect(categoryCards).toHaveLength(3);
-    const deviceCard = categoryCards.find(
-      (card) => card.find(".loyalty-available-title").text() === "На устройство",
-    );
-    expect(deviceCard).toBeDefined();
-
-    const deviceButton = deviceCard!.find(".loyalty-line-button");
-    expect(deviceButton.text()).toBe("Применить");
-    await deviceButton.trigger("click");
-    await flushPromises();
-    expect(cartStore.items.find((item) => item.productId === "p-3")?.loyaltyUnitsApplied).toBe(1);
-
-    wrapper.unmount();
-  });
-
-  it("hides variants and internally applies the bonus to the highest-priced eligible line", async () => {
-    const cartStore = useCartStore();
-    cartStore.replaceItemsFromOrder([
-      {
-        productId: "pasito",
-        title: "PASITO 2",
-        productTitle: "PASITO 2",
-        groupName: "Устройства",
-        priceRub: 75,
-        quantity: 1,
-        image: null,
-        variantId: "variant-black",
-        variantName: "Black",
-        groupId: "devices",
-        categoryId: "c_devices",
-      },
-      {
-        productId: "pasito",
-        title: "PASITO 2",
-        productTitle: "PASITO 2",
-        groupName: "Устройства",
-        priceRub: 85,
-        quantity: 1,
-        image: null,
-        variantId: "variant-silver",
-        variantName: "Silver",
-        groupId: "devices",
-        categoryId: "c_devices",
-      },
-    ]);
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url.startsWith("/api/product/")) {
-          return createJsonResponse({ id: "pasito", hasVariants: true, stock: 10 });
-        }
-        if (url.startsWith("/api/loyalty/me")) {
-          return createJsonResponse(buildLoyaltySnapshot());
-        }
-        if (url === "/api/loyalty/checkout-preview") {
-          return createJsonResponse(buildVariantChoicePreview());
-        }
-        throw new Error(`Unexpected fetch: ${url}`);
-      }),
-    );
-
-    const wrapper = mount(CheckoutView, {
-      global: {
-        stubs: {
-          MinDeliveryBanner: { template: "<div />" },
-          DeliveryConditionsBanner: { template: "<div />" },
-          AdminModal: { template: "<div><slot /></div>" },
-          CustomerModalShell: { template: "<div><slot /><slot name='footer' /></div>" },
-          LoyaltyBonusPopup: { template: "<div />" },
-        },
-      },
-    });
-
-    await flushPromises();
-    await flushPromises();
-
-    const loyaltySection = wrapper.find(".loyalty-section");
-    expect(loyaltySection.findAll(".loyalty-available-title").map((item) => item.text())).toEqual([
-      "На устройство",
-    ]);
-    expect(loyaltySection.text()).not.toContain("PASITO 2");
-    expect(loyaltySection.text()).not.toContain("Black");
-    expect(loyaltySection.text()).not.toContain("Silver");
-
-    await loyaltySection.find(".loyalty-line-button").trigger("click");
-    await flushPromises();
-    expect(cartStore.items.find((item) => item.variantId === "variant-black")?.loyaltyUnitsApplied || 0).toBe(0);
-    expect(cartStore.items.find((item) => item.variantId === "variant-silver")?.loyaltyUnitsApplied).toBe(1);
-
-    wrapper.unmount();
-  });
-
-  it("does not show a promo entry point in wholesale checkout", async () => {
-    const cartStore = useCartStore();
-    const wholesaleStore = useWholesaleStore();
-    wholesaleStore.applyOrderWholesaleContext({
-      code: "500",
-      secret: "wholesale-secret",
-      label: "Опт от 500 BYN",
-      minOrderAmount: 500,
-    });
-    cartStore.replaceItemsFromOrder([
-      {
-        productId: "p-wholesale",
-        title: "Wholesale Liquid",
-        productTitle: "Wholesale Liquid",
-        groupName: "Жидкости",
-        priceRub: 9.5,
-        quantity: 60,
-        image: "/img/liquid.png",
-        variantId: null,
-        variantName: null,
-        groupId: "group-wholesale",
-        categoryId: "cat-wholesale",
-      },
-    ]);
-
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url.startsWith("/api/product/")) {
-        return createJsonResponse({ id: "p-wholesale", hasVariants: false, stock: 100 });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    const wrapper = mount(CheckoutView, {
-      global: {
-        stubs: {
-          MinDeliveryBanner: { template: "<div />" },
-          DeliveryConditionsBanner: { template: "<div />" },
-          AdminModal: { template: "<div><slot /></div>" },
-          CustomerModalShell: { template: "<div><slot /><slot name='footer' /></div>" },
-          LoyaltyBonusPopup: { template: "<div />" },
-        },
-      },
-    });
-
-    await flushPromises();
-    expect(wrapper.find(".promo-open-link").exists()).toBe(false);
-    expect(wrapper.find(".promo-open-btn").exists()).toBe(false);
-
-    wrapper.unmount();
-  });
-
-  it("restores a gift promo when editing a wholesale order", async () => {
-    const cartStore = useCartStore();
-    const wholesaleStore = useWholesaleStore();
-    const cartItem = {
-      productId: "p-wholesale-edit",
-      title: "Wholesale Liquid",
-      productTitle: "Wholesale Liquid",
-      groupName: "Жидкости",
-      priceRub: 9.5,
-      quantity: 60,
-      image: "/img/liquid.png",
-      variantId: null,
-      variantName: null,
-      groupId: "group-wholesale",
-      categoryId: "cat-wholesale",
-    };
-    cartStore.replaceItemsFromOrder([cartItem]);
-    cartStore.startOrderEdit("order-wholesale-edit", { promoCode: "WHOLESALEGIFT" });
-    wholesaleStore.applyOrderWholesaleContext({
-      code: "500",
-      secret: "wholesale-secret",
-      label: "Опт от 500 BYN",
-      minOrderAmount: 500,
-    });
-
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.startsWith("/api/product/")) {
-        return createJsonResponse({ id: "p-wholesale-edit", hasVariants: false, stock: 100 });
-      }
-      if (url.startsWith("/api/orders/my-active")) {
-        return createJsonResponse({
-          ...buildActiveOrder(),
-          id: "order-wholesale-edit",
-          total_amount: 570,
-          discount_amount: 0,
-          final_amount: 570,
-          promo_code_text: "WHOLESALEGIFT",
-          is_wholesale: true,
-          wholesale_code: "500",
-          wholesale_secret: "wholesale-secret",
-          wholesale_tier_label: "Опт от 500 BYN",
-          wholesale_min_amount: 500,
-          items: [{
-            ...buildActiveOrder().items[0],
-            product_id: "p-wholesale-edit",
-            quantity: 60,
-            price_per_unit: 9.5,
-            total_price: 570,
-            cart_item: cartItem,
-          }],
-        });
-      }
-      if (url === "/api/promo/validate") {
-        return createJsonResponse({
-          valid: true,
-          discount_type: "fixed",
-          discount_value: 25,
-          calculated_discount: 0,
-          customer_description: "Подарок из рулетки",
-          has_gift: 1,
-        });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    const wrapper = mount(CheckoutView, {
-      global: {
-        stubs: {
-          MinDeliveryBanner: { template: "<div />" },
-          DeliveryConditionsBanner: { template: "<div />" },
-          AdminModal: { template: "<div><slot /></div>" },
-          CustomerModalShell: { template: "<div><slot /><slot name='footer' /></div>" },
-          LoyaltyBonusPopup: { template: "<div />" },
-        },
-      },
-    });
-
-    await flushPromises();
-    expect(wrapper.find(".promo-open-link").exists()).toBe(false);
-    expect(wrapper.find(".promo-code-text").exists()).toBe(false);
-    expect(wrapper.find(".promo-open-link").exists()).toBe(false);
-
-    wrapper.unmount();
-  });
-
-  it("открывает промокод из панели данных заказа", async () => {
-    const cartStore = useCartStore();
-    cartStore.replaceItemsFromOrder([{
-      productId: "p-row", title: "Row item", productTitle: "Row item",
-      groupName: "Liquids", priceRub: 30, quantity: 1, image: "/img/item.png",
-      variantId: null, variantName: null, groupId: "group-1", categoryId: "c_liquids_salt",
-    }]);
-
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.startsWith("/api/card-payment/status")) {
-        return createJsonResponse({ enabled: false });
-      }
-      if (url.startsWith("/api/loyalty/me")) {
-        return createJsonResponse({ found: false, categories: [] });
-      }
-      if (url.startsWith("/api/reviews/prompt")) {
-        return createJsonResponse({ show: false, reason: "nothing_to_review" });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    }));
-
-    const wrapper = mount(CheckoutView, {
-      global: {
-        stubs: {
-          MinDeliveryBanner: { template: "<div />" },
-          DeliveryConditionsBanner: { template: "<div />" },
-          CustomerModalShell: { template: "<div><slot /><slot name='footer' /></div>" },
-          LoyaltyBonusPopup: { template: "<div />" },
-        },
-      },
-    });
-
-    await flushPromises();
-
-    await wrapper.get(".rz-review .rz-action").trigger("click");
-    expect(wrapper.get(".rz-method > .rz-action").text()).toBe("Оформить заказ");
-    await wrapper.get(".rz-details-link").trigger("click");
-    expect(wrapper.get(".rezonance-details-button").text()).toBe("Ввести промокод");
-    wrapper.unmount();
-  });
 });
 

@@ -51,18 +51,17 @@ import { migrateSignificanceMarks } from './migrations/add_significance_marks.js
 import { migrateManagerActionFields } from './migrations/add_manager_action_fields.js';
 import { migrateCustomerPhoto } from './migrations/add_customer_photo.js';
 import { migrateCustomerFavorites } from './migrations/add_customer_favorites.js';
-import { migratePromoCodes } from './migrations/add_promo_codes.js';
 import { migrateOrderItemDisplayFields } from './migrations/add_order_item_display_fields.js';
 import { migrateOrderItemCatalogPrice } from './migrations/add_order_item_catalog_price.js';
 import { migrateLoyaltyTables, seedDefaultLoyaltyData } from './migrations/add_loyalty_tables.js';
 import { migrateCashPacingTables } from './migrations/add_cash_pacing_tables.js';
+import { migrateCashbackTables } from './migrations/add_cashback_tables.js';
 import { migrateCardPaymentLimits } from './migrations/add_card_payment_limits.js';
 import { migrateCardPaymentTariffLimits } from './migrations/add_card_payment_tariff_limits.js';
 import { migrateWholesalePricing } from './migrations/add_wholesale_pricing.js';
 import { migrateWholesaleQuantityTiers } from './migrations/add_wholesale_quantity_tiers.js';
 import { migrateCrmPerformanceIndexes } from './migrations/add_crm_performance_indexes.js';
 import { migrateOrderNumberSearch } from './migrations/add_order_number_search.js';
-import { migrateWheelPrizes, seedDefaultWheelData } from './migrations/add_wheel_prizes.js';
 import { migrateProductSearchIndex } from './migrations/add_product_search_index.js';
 import { migrateImageThumbnailCache } from './migrations/add_image_thumbnail_cache.js';
 import { migrateOrderAcceptedTemplate } from './migrations/add_order_accepted_template.js';
@@ -88,6 +87,7 @@ import { migrateCustomReminders } from './migrations/add_custom_reminders.js';
 import { migrateRevenueTriggers } from './migrations/add_revenue_triggers.js';
 import { migrateCategoryGroupCoverLayout } from './migrations/add_cover_layout_to_category_groups.js';
 import { migrateCategoryGroupCoverOffset } from './migrations/add_cover_offset_y_to_category_groups.js';
+import { migrateRemovePromoAndWheel } from './migrations/remove_promo_and_wheel.js';
 import { assertFinancialCloseDatabaseReady } from './utils/financial-close-activation.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -240,9 +240,9 @@ export function initDb() {
   migrateManagerActionFields();
   migrateCustomerPhoto();
   migrateCustomerFavorites();
-  migratePromoCodes();
   migrateLoyaltyTables();
   migrateCashPacingTables();
+  migrateCashbackTables();
   migrateCardPaymentLimits();
   migrateCardPaymentTariffLimits();
   // Касса добавляет card_payment_operations.pos_sale_id, поэтому идёт после
@@ -258,7 +258,6 @@ export function initDb() {
   migrateWholesaleQuantityTiers();
   migrateCrmPerformanceIndexes();
   migrateOrderNumberSearch();
-  migrateWheelPrizes();
   migrateProductSearchIndex();
   migrateImageThumbnailCache();
   migrateOrderAcceptedTemplate();
@@ -284,10 +283,11 @@ export function initDb() {
   migrateRevenueTriggers(db);
   migrateCategoryGroupCoverLayout();
   migrateCategoryGroupCoverOffset();
+  // Промокоды и рулетка удалены из проекта — сносим их таблицы и колонки.
+  migrateRemovePromoAndWheel();
 
   seedIfEmpty();
   seedDefaultLoyaltyData();
-  seedDefaultWheelData();
 }
 
 function seedIfEmpty() {

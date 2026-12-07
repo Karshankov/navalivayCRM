@@ -86,10 +86,12 @@ import type { Product } from "@/stores/catalog";
 interface Props {
   product: Product;
   quantity?: number;
+  reservedStock?: number;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   quantity: 0,
+  reservedStock: 0,
 });
 
 const emit = defineEmits<{
@@ -138,9 +140,9 @@ const formattedPrice = computed(() => {
 });
 
 const canAdd = computed(() => {
-  if (props.product.isAvailable === false) return false;
+  if (props.product.isAvailable === false && props.reservedStock <= 0) return false;
   if (typeof props.product.stock === "number") {
-    const stock = Math.max(props.product.stock, 0);
+    const stock = Math.max(props.product.stock, 0) + props.reservedStock;
     if (stock === 0) return false;
     return props.quantity < stock;
   }
@@ -148,9 +150,9 @@ const canAdd = computed(() => {
 });
 
 const isAtStockLimit = computed(() => {
-  if (props.product.isAvailable === false) return true;
+  if (props.product.isAvailable === false && props.reservedStock <= 0) return true;
   if (typeof props.product.stock === "number") {
-    const stock = Math.max(props.product.stock, 0);
+    const stock = Math.max(props.product.stock, 0) + props.reservedStock;
     if (stock === 0) return true;
     return props.quantity >= stock;
   }

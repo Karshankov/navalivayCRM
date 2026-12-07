@@ -14,7 +14,7 @@ import sharp from 'sharp';
  */
 
 /** Каталоги с мелкими картинками: 800px достаточно. */
-const SMALL_TARGETS = new Set(['wheel-prizes', 'staff', 'settings', 'pos']);
+const SMALL_TARGETS = new Set(['staff', 'settings', 'pos']);
 
 /** Баннеры: широкие, но тонкие — 1920px по большей стороне. */
 const WIDE_TARGETS = new Set(['banners']);

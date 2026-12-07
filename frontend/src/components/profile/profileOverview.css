@@ -289,6 +289,25 @@
   overflow: hidden;
 }
 
+.cashback-track-fill {
+  display: block;
+  height: 100%;
+  border-radius: 20px;
+  background: linear-gradient(90deg, #05b8ff, #185dff);
+  transition: width .4s ease;
+}
+
+.cashback-frozen {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #fff4f6;
+  color: #b82648;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
 /* Telegram places its fullscreen controls below the system safe area. */
 :global(.profile-safe-area) {
   --profile-safe-top: calc(max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px));

@@ -105,3 +105,10 @@ test-delivered-orders.js
 check-db.js
 output/
 .playwright-cli/
+
+# Локальная SQLite-база разработки (может содержать боевые данные клиентов).
+# Правила выше покрывают только server/data/, а сервер смотрит и в ./data.
+data/
+data/*.db
+data/*.db-wal
+data/*.db-shm
