@@ -27,6 +27,7 @@
           </div>
           <div v-if="showSearch" class="category-content category-filters--last">
             <CategoryFilterBar
+              ref="filterBarRef"
               :profile="storefrontFiltersProfile"
               search-only
               :search-query="searchQuery"
@@ -276,13 +277,14 @@
       />
     </div>
 
-    <!-- Поиск по вкусам: оверлей для ввода, выдача живёт в каталоге.
-         Оверлей не закрывается по вводу: человек печатает сколько
-         угодно слов, а каталог под ним уже показывает результаты. -->
+    <!-- Поиск по вкусам: оверлей только до 2 символов. Дальше он
+         закрывается, а фокус переезжает в постоянное поле каталога —
+         клавиатура не гаснет, ввод продолжается сколько угодно. -->
     <CatalogOverlay
       v-model="searchQuery"
       :open="searchOpen"
       @close="searchOpen = false"
+      @search-started="searchOpen = false"
     />
 
     <!-- Toast Notification -->
@@ -384,6 +386,19 @@ function setStrengthFilter(value: string) {
 const searchOpen = ref(false);
 /** Живой запрос: пишется в оверлее и в постоянном поле каталога. */
 const searchQuery = ref("");
+
+/** Ссылка на компонент фильтра для управления фокусом. */
+const filterBarRef = ref<{ focusQueryInput: () => void } | null>(null);
+
+/* Как только запрос стал поисковым (2+ символа), оверлей закрываем —
+   клавиатура не гаснет: фокус сразу переезжает в постоянное поле
+   поиска в каталоге, и ввод продолжается сколько угодно. */
+watch(searchQuery, (q) => {
+  if (q.trim().length >= MIN_QUERY_LENGTH && searchOpen.value) {
+    searchOpen.value = false;
+    filterBarRef.value?.focusQueryInput();
+  }
+});
 
 function clearSearch() {
   searchQuery.value = "";
