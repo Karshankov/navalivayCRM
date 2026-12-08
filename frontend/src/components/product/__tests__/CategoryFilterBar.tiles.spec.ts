@@ -22,7 +22,6 @@ describe("CategoryFilterBar: нативные плитки", () => {
     await flushPromises();
 
     console.log("поиск:", w.find("[data-test=filter-search]").exists());
-    console.log("плейсхолдер:", w.find("[data-test=filter-search]").attributes("placeholder"));
     console.log("часто берут:", w.find("[data-test=filter-top]").exists());
     console.log("крепость:", w.find("[data-test=filter-strength]").exists());
     console.log("тип поля крепости:", w.find("[data-test=filter-strength]").element.tagName);
@@ -103,22 +102,19 @@ describe("CategoryFilterBar: нативные плитки", () => {
     w.unmount();
   });
 
-  it("поиск принимает ввод и очищается крестиком", async () => {
+  it("поиск — кнопка, которая открывает оверлей (событие open-search)", async () => {
     const w = mountBar();
     await flushPromises();
 
-    const input = w.find("[data-test=filter-search]");
-    await input.setValue("вишня");
+    const search = w.find("[data-test=filter-search]");
+    // Это кнопка-приглашение, а не поле ввода: ввод живёт в оверлее.
+    expect(search.element.tagName).toBe("BUTTON");
+
+    await search.trigger("click");
     await flushPromises();
 
-    console.log("введено:", (input.element as HTMLInputElement).value);
-    console.log("крестик:", w.find(".filter-search__clear").exists());
-    expect(w.find(".filter-search__clear").exists()).toBe(true);
-
-    await w.find(".filter-search__clear").trigger("click");
-    await flushPromises();
-    console.log("после очистки:", (w.find("[data-test=filter-search]").element as HTMLInputElement).value);
-    expect((w.find("[data-test=filter-search]").element as HTMLInputElement).value).toBe("");
+    console.log("событие open-search:", w.emitted("open-search")?.length ?? 0);
+    expect(w.emitted("open-search")).toHaveLength(1);
     w.unmount();
   });
 
@@ -128,15 +124,6 @@ describe("CategoryFilterBar: нативные плитки", () => {
 
     console.log("крепость у снюса:", w.find("[data-test=filter-strength]").exists());
     expect(w.find("[data-test=filter-strength]").exists()).toBe(false);
-    w.unmount();
-  });
-
-  it("крестик поиска не виден, пока поле пустое", async () => {
-    const w = mountBar();
-    await flushPromises();
-
-    console.log("крестик при пустом поле:", w.find(".filter-search__clear").exists());
-    expect(w.find(".filter-search__clear").exists()).toBe(false);
     w.unmount();
   });
 });

@@ -26,7 +26,11 @@
             <button type="button" @click="exitOrderEdit">К заказу</button>
           </div>
           <div v-if="showSearch" class="category-content category-filters--last">
-            <CategoryFilterBar :profile="storefrontFiltersProfile" search-only />
+            <CategoryFilterBar
+              :profile="storefrontFiltersProfile"
+              search-only
+              @open-search="searchOpen = true"
+            />
           </div>
 
       <section class="category-content">
@@ -254,8 +258,9 @@
     </Transition>
 
     <!-- Быстрая навигация по категориям: закреплена снизу, не
-         пропадает внутри «Наш ассортимент» — переключение экранов. -->
-    <div class="qnav-dock">
+         пропадает внутри «Наш ассортимент» — переключение экранов.
+         Пока открыт поиск, панель прячется за оверлеем. -->
+    <div v-show="!searchOpen" class="qnav-dock">
       <CategoryQuickNav
         :category-slug="props.slug"
         :strength-tier="filterStrengthTier"
@@ -268,6 +273,9 @@
         @update:discount-active="toggleDiscountFilter()"
       />
     </div>
+
+    <!-- Поиск по вкусам: оверлей поверх каталога. -->
+    <CatalogOverlay :open="searchOpen" @close="searchOpen = false" />
 
     <!-- Toast Notification -->
     <ToastNotification
@@ -306,6 +314,7 @@ import GroupLineItem from "@/components/product/GroupLineItem.vue";
 import CompatibilityNotice from "@/components/product/CompatibilityNotice.vue";
 import type { ProductMark } from "@/stores/catalog";
 import CategoryFilterBar from "@/components/product/CategoryFilterBar.vue";
+import CatalogOverlay from "@/components/product/CatalogOverlay.vue";
 import { hasDiscountForProduct } from "@/components/product/groupPrice";
 // Остаётся для товаров без линейки: у них прежний вид карточки.
 import SingleProductCard from "@/components/product/SingleProductCard.vue";
@@ -366,6 +375,8 @@ function setStrengthFilter(value: string) {
 
 // Toast notification
 const toastMessage = ref("");
+/** Открыт поиск по вкусам: оверлей поверх каталога. */
+const searchOpen = ref(false);
 const toastType = ref<"error" | "success" | "info">("info");
 const toastKey = ref(0);
 const toastDuration = ref(3500);
@@ -412,13 +423,16 @@ const storefrontFiltersProfile = computed(
 );
 
 /**
- * Панель фильтров нужна не только жидкостям и снюсу: кнопка скидок работает в
- * любом разделе, где акции сейчас есть. В остальных категориях панель по-
- * прежнему не появляется, пока скидок нет.
+ * Разделы, где есть поиск по вкусам.
+ *
+ * Ищем только там, где вкусы — это и есть товар: жидкости, снюс, одноразки
+ * и кальянка. В расходниках и устройствах вкусов нет (там цвета, сопротивления
+ * и аксессуары), поэтому поля поиска там не показываем.
  */
-const showSearch = computed(() =>
-  storefrontFiltersProfile.value === "liquids" || storefrontFiltersProfile.value === "snus_plates",
-);
+const FLAVOR_CATEGORY_SLUGS = ["zhidkosti", "snyus-i-plastiny", "odnorazki", "kalyanka"];
+
+const showSearch = computed(() => FLAVOR_CATEGORY_SLUGS.includes(props.slug));
+
 const showCategoryFilters = computed(() =>
   ["zhidkosti", "snyus-i-plastiny", "odnorazki", "ustrojstva"].includes(props.slug),
 );

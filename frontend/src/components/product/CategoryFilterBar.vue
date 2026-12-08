@@ -1,17 +1,21 @@
 <template>
   <section v-if="visible" class="category-filter-bar" aria-label="Фильтры категории">
-    <!-- Поиск по вкусам. Логика подключится позже: сейчас поле только
-         показывает ввод и очищается крестиком. -->
-    <label class="filter-search">
+    <!-- Поиск по вкусам. Ввод происходит в отдельном оверлее поверх
+         каталога: здесь только кнопка-приглашение с бегущей подсказкой. -->
+    <button
+      type="button"
+      class="filter-search"
+      :aria-label="searchAriaLabel"
+      data-test="filter-search"
+      @click="emit('open-search')"
+    >
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <circle cx="10.5" cy="10.5" r="6.5" />
         <path d="m16 16 4.5 4.5" />
       </svg>
-      <!-- Анимированная подсказка: пока поле пустое, вместо placeholder
-           печатается фраза и примеры вкусов. Как только покупатель
-           начал вводить — подсказка уходит. -->
+      <!-- Анимированная подсказка: вместо placeholder печатается фраза
+           и примеры вкусов. -->
       <span
-        v-if="!searchQuery"
         class="filter-search__hint"
         :class="{ 'is-careless': isCarelessPause }"
         aria-hidden="true"
@@ -20,23 +24,7 @@
           class="filter-search__caret"
         />
       </span>
-      <input
-        v-model="searchQuery"
-        type="search"
-        :aria-label="searchAriaLabel"
-        autocomplete="off"
-        data-test="filter-search"
-      />
-      <button
-        v-if="searchQuery"
-        type="button"
-        class="filter-search__clear"
-        aria-label="Очистить поиск"
-        @click="clearSearch"
-      >
-        ×
-      </button>
-    </label>
+    </button>
 
     <div v-if="!searchOnly" class="filter-tiles">
       <!-- «Часто берут»: плитка с чекбоксом внутри. Выбранное
@@ -109,7 +97,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   (e: "toggle-top"): void;
   (e: "toggle-strength", tier: StrengthTier): void;
-
+  (e: "open-search"): void;
 }>();
 
 /**
@@ -231,7 +219,6 @@ const HOLD_MS = 1600;
 const HOLD_LONG_MS = 2400;
 const LONG_PHRASE_LENGTH = 30;
 
-const searchQuery = ref("");
 const typedHint = ref("");
 const isCarelessPause = ref(false);
 
@@ -303,17 +290,9 @@ function stopHint() {
   }
 }
 
-/* Подсказка живёт, только пока поле пустое и экран не скрыт. */
-watch(
-  [() => searchQuery.value, () => props.profile],
-  () => {
-    if (searchQuery.value) {
-      stopHint();
-      return;
-    }
-    if (!hintRunning) startHint();
-  },
-);
+/* Подсказка живёт, пока кнопка на экране. Ввод идёт в оверлее, поэтому
+   собственного состояния у кнопки больше нет — подсказка не останавливается
+   по вводу. */
 
 onMounted(() => {
   // Уважаем системную настройку: при отключённой анимации текст статичен.
@@ -335,12 +314,6 @@ function prefersReducedMotion(): boolean {
   if (typeof window === "undefined" || !window.matchMedia) return false;
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
-
-function clearSearch() {
-  searchQuery.value = "";
-  // Поле опустело — возвращаем бегущую подсказку.
-  if (!hintRunning && !prefersReducedMotion()) startHint();
-}
 </script>
 
 <style scoped>
@@ -358,13 +331,15 @@ function clearSearch() {
 }
 
 /* ===== Поиск по вкусам =====
-   Размеры и отступы взяты из присланного макета: высота 50px, радиус
-   16px, отступ снизу 23px, внутренний 0 15px, зазор 10px. */
+   Кнопка-приглашение: ввод открывается в отдельном оверлее. Размеры
+   из макета: высота 50px, радиус 16px, отступ снизу 13px, внутренний 0 15px. */
 .filter-search {
   position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
   height: 50px;
   /* Тот же зазор, что между плитками и никобустером: блок фильтров
      читается единым, без провала после поиска. */
@@ -373,17 +348,21 @@ function clearSearch() {
   border: 1px solid #e5e8ef;
   border-radius: 16px;
   background: #ffffff;
-  transition: border-color 0.2s ease;
+  text-align: left;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
 }
 
-/* Поле лежит выше подсказки: каретка ввода и выделение текста
-   не должны упираться в подсказку. */
-.filter-search input {
-  position: relative;
-  z-index: 1;
+.filter-search:active {
+  background: #fafbfc;
 }
 
-.filter-search:focus-within {
+.filter-search:focus-visible {
+  outline: 2px solid #147cec;
+  outline-offset: 2px;
   border-color: #c1ccd9;
 }
 
@@ -393,18 +372,6 @@ function clearSearch() {
   fill: none;
   stroke: #99a1ad;
   stroke-width: 1.7;
-}
-
-.filter-search input {
-  width: 100%;
-  min-width: 0;
-  border: 0;
-  background: none;
-  color: #191919;
-  font-family: inherit;
-  /* 16px: при меньшем iOS зумит страницу при фокусе. */
-  font-size: 16px;
-  outline: none;
 }
 
 /* Подсказка: на месте placeholder, поверх пустого поля. Ввод начинается
@@ -450,27 +417,6 @@ function clearSearch() {
   .filter-search__caret {
     animation: none;
   }
-}
-
-/* Крестик очистки: родной у type=search выглядит иначе. */
-.filter-search input::-webkit-search-cancel-button {
-  display: none;
-}
-
-.filter-search__clear {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: #f0f2f7;
-  color: #7e8998;
-  font-size: 17px;
-  line-height: 1;
-  cursor: pointer;
 }
 
 .filter-search__clear:focus-visible {
