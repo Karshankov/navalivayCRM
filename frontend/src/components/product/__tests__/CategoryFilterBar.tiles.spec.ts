@@ -126,4 +126,24 @@ describe("CategoryFilterBar: нативные плитки", () => {
     expect(w.find("[data-test=filter-strength]").exists()).toBe(false);
     w.unmount();
   });
+
+  it("в режиме «только поиск» поле видно и без профиля фильтров (одноразки, кальянка)", async () => {
+    const w = mountBar({ profile: "none", searchOnly: true });
+    await flushPromises();
+
+    // У одноразок и кальянки профиль фильтров «none», но поиск по вкусам
+    // там нужен — раньше бар скрывался и поиска не было вовсе.
+    console.log("поиск при profile=none:", w.find("[data-test=filter-search]").exists());
+    expect(w.find("[data-test=filter-search]").exists()).toBe(true);
+    expect(w.find("[data-test=filter-tiles]").exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("без searchOnly и без профиля бар скрыт", async () => {
+    const w = mountBar({ profile: "none" });
+    await flushPromises();
+
+    expect(w.find("[data-test=filter-search]").exists()).toBe(false);
+    w.unmount();
+  });
 });

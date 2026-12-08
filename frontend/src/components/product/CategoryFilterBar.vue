@@ -166,7 +166,10 @@ defineExpose({ focusQueryInput });
  * спокойно занимает всю ширину.
  */
 const visible = computed(
-  () => props.profile === "liquids" || props.profile === "snus_plates",
+  () =>
+    props.searchOnly ||
+    props.profile === "liquids" ||
+    props.profile === "snus_plates",
 );
 
 const showTop = computed(

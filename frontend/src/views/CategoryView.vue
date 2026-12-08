@@ -753,21 +753,49 @@ const categoryProductsAll = computed<Product[]>(() => {
   return productsPool.filter((p) => p.categoryId === category.id);
 });
 
+/**
+ * Дерево линеек для поиска. Жидкости (liquid-режим) ищем по liquidGroups,
+ * остальные разделы (снюс, одноразки, кальянка — default-режим) по groupCards:
+ * раньше поиск всегда брал liquidGroups, а в default-режиме то дерево пустое,
+ * и снюс с одноразками ничего не находили.
+ */
+const searchTree = computed(() =>
+  showLiquidShowcase.value ? liquidGroups.value : groupCards.value,
+);
+
 const searchResults = computed(() => {
   if (!isFlavorSearchActive.value) return null;
   return searchFlavorGroups(
-    liquidGroups.value,
+    searchTree.value,
     categoryProductsAll.value,
     searchQuery.value,
   );
 });
+
+/**
+ * Все линейки дерева, включая подлинейки: поиск выдаёт конечные линейки,
+ * а в снюсе и части других разделов они лежат не в корне. Без этого обхода
+ * совпавшие вкусы находились, но карточки не рисовались.
+ */
+function flattenGroups<G extends { children?: G[] }>(groups: G[]): G[] {
+  const out: G[] = [];
+  const walk = (list: G[]) => {
+    for (const group of list) {
+      out.push(group);
+      const children = group.children ?? [];
+      if (children.length) walk(children);
+    }
+  };
+  walk(groups);
+  return out;
+}
 
 /** Плоский список совпавших конечных линеек для витрины жидкостей. */
 const searchResultGroups = computed<LiquidGroup[]>(() => {
   const results = searchResults.value;
   if (!results) return [];
 
-  const byId = new Map(liquidGroups.value.map((group) => [group.id, group]));
+  const byId = new Map(flattenGroups(liquidGroups.value).map((group) => [group.id, group]));
   return results
     .map((result) => {
       const group = byId.get(result.group.id);
@@ -784,7 +812,7 @@ const searchResultGroupNodes = computed<GroupCardNode[]>(() => {
   const results = searchResults.value;
   if (!results) return [];
 
-  const byId = new Map(groupCards.value.map((group) => [group.id, group]));
+  const byId = new Map(flattenGroups(groupCards.value).map((group) => [group.id, group]));
   return results
     .map((result) => {
       const group = byId.get(result.group.id);
