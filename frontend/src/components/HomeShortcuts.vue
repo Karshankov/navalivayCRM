@@ -44,7 +44,7 @@
     >
       <span class="home-shortcuts__cashback-panel">
         <span class="home-shortcuts__cashback-amount">
-          <b>{{ cashbackAmount }}</b><small v-if="hasCashback">BYN</small>
+          <b :data-value="cashbackAmount">{{ cashbackAmount }}</b><small v-if="hasCashback">BYN</small>
         </span>
         <span class="r-coin r-coin--cashback">
           <img
@@ -290,7 +290,9 @@ function openFavorites() {
 }
 
 .home-shortcuts__cashback-amount b::before {
-  content: "15";
+  /* Цифра-фон дублирует реальный баланс кэшбэка (attr читает data-value
+     у <b>), а не захардкоженное «15». */
+  content: attr(data-value);
   position: absolute;
   z-index: -1;
   left: 65%;
