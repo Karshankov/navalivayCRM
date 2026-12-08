@@ -379,6 +379,8 @@ function setStrengthFilter(value: string) {
   }
 }
 
+/** Открыт оверлей ввода поиска. */
+const searchOpen = ref(false);
 const searchQuery = ref("");
 const activeSearchQuery = computed(() => searchQuery.value);
 
