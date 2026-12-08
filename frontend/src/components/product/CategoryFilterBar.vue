@@ -2,7 +2,29 @@
   <section v-if="visible" class="category-filter-bar" aria-label="Фильтры категории">
     <!-- Поиск по вкусам. Ввод происходит в отдельном оверлее поверх
          каталога: здесь только кнопка-приглашение с бегущей подсказкой. -->
+    <!-- Активный поиск: поле с запросом и кнопка сброса на месте каталога. -->
+    <div v-if="hasQuery" class="filter-search filter-search--active">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="10.5" cy="10.5" r="6.5" />
+        <path d="m16 16 4.5 4.5" />
+      </svg>
+      <span class="filter-search__query">{{ searchQuery }}</span>
+      <button
+        type="button"
+        class="filter-search__clear"
+        aria-label="Отменить поиск"
+        data-test="filter-search-clear"
+        @click="emit('clear-search')"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M6 6l12 12M18 6L6 18" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- Приглашение к поиску: клик открывает оверлей ввода. -->
     <button
+      v-else
       type="button"
       class="filter-search"
       :aria-label="searchAriaLabel"
@@ -83,6 +105,8 @@ const props = withDefaults(
     topActive?: boolean;
     strengthTier?: StrengthTier | null;
     topLoading?: boolean;
+    /** Текущий запрос поиска по вкусам: непустой — показываем активное поле. */
+    searchQuery?: string;
 
   }>(),
   {
@@ -90,6 +114,7 @@ const props = withDefaults(
     topActive: false,
     strengthTier: null,
     topLoading: false,
+    searchQuery: "",
 
   },
 );
@@ -98,7 +123,10 @@ const emit = defineEmits<{
   (e: "toggle-top"): void;
   (e: "toggle-strength", tier: StrengthTier): void;
   (e: "open-search"): void;
+  (e: "clear-search"): void;
 }>();
+
+const hasQuery = computed(() => props.searchQuery.trim().length > 0);
 
 /**
  * Кнопка скидок появляется, только когда скидки в разделе есть. Пустой фильтр,
@@ -372,6 +400,57 @@ function prefersReducedMotion(): boolean {
   fill: none;
   stroke: #99a1ad;
   stroke-width: 1.7;
+}
+
+/* ===== Активный поиск =====
+   Не кнопка: показывает запрос и крестик сброса. */
+.filter-search--active {
+  cursor: default;
+}
+
+.filter-search--active:active {
+  background: #ffffff;
+}
+
+.filter-search__query {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #191919;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.filter-search__clear {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-right: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #f0f2f7;
+  cursor: pointer;
+}
+
+.filter-search__clear svg {
+  width: 14px;
+  height: 14px;
+  stroke: #7e8998;
+  stroke-width: 2;
+}
+
+.filter-search__clear:active {
+  background: #e4e8ee;
+}
+
+.filter-search__clear:focus-visible {
+  outline: 2px solid #147cec;
+  outline-offset: 2px;
 }
 
 /* Подсказка: на месте placeholder, поверх пустого поля. Ввод начинается

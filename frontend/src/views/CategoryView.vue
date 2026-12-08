@@ -29,14 +29,16 @@
             <CategoryFilterBar
               :profile="storefrontFiltersProfile"
               search-only
+              :search-query="activeSearchQuery"
               @open-search="searchOpen = true"
+              @clear-search="clearSearch"
             />
           </div>
 
       <section class="category-content">
         <Transition name="fade" mode="out-in">
           <div
-            v-if="groupCards.length && !showLiquidShowcase && activeGroupCard"
+            v-if="groupCards.length && !showLiquidShowcase && activeGroupCard && !isFlavorSearchActive"
             key="group-focus"
             class="group-focus-panel"
           >
@@ -80,13 +82,13 @@
             class="group-list-container"
           >
             <GroupLineItem
-              v-for="group in filteredGroupCards"
+              v-for="group in effectiveGroupCards"
               :key="group.id"
               :node="group"
               :top-rank="categoryFilters.getTopRank(group.id)"
               :top-rank-by-group-id="filterTopActive ? topRankMap : undefined"
               :category-image="selectedCategory?.coverImage"
-              :expanded-groups="groupExpansionState"
+              :expanded-groups="effectiveGroupExpansionState"
               @toggle="toggleGroupExpansion"
               @productClick="openProduct"
               @showToast="showToast"
@@ -94,12 +96,12 @@
           </div>
         </Transition>
 
+        <!-- Ничего не нашлось: у поиска своё сообщение, у фильтров — своё. -->
         <p
-          v-if="!filteredGroupCards.length && !showLiquidShowcase && groupCards.length"
+          v-if="!effectiveGroupCards.length && !showLiquidShowcase && groupCards.length"
           class="text-gray-600 bg-gray-100 border border-dashed border-gray-300 rounded-xl px-5 py-4 text-sm font-medium"
         >
-          По выбранным фильтрам линеек не найдено. Сбросьте фильтры и попробуйте
-          снова.
+          {{ emptySearchMessage }}
         </p>
 
         <p
@@ -116,21 +118,20 @@
           ref="ungroupedContainer"
         >
           <p
-            v-if="!filteredLiquidGroups.length && (filterDiscountActive ? !visibleLiquidUngrouped.length : liquidGroups.length)"
+            v-if="!effectiveLiquidGroups.length && (filterDiscountActive ? !visibleLiquidUngrouped.length : liquidGroups.length)"
             class="text-gray-600 bg-gray-100 border border-dashed border-gray-300 rounded-xl px-5 py-4 text-sm font-medium"
           >
-            По выбранным фильтрам линеек не найдено. Сбросьте фильтры и попробуйте
-            снова.
+            {{ emptySearchMessage }}
           </p>
 
           <LiquidLineTree
-            v-for="group in filteredLiquidGroups"
+            v-for="group in effectiveLiquidGroups"
             :key="group.id"
             :group="group"
             :top-rank="categoryFilters.getTopRank(group.id)"
             :top-rank-by-group-id="filterTopActive ? topRankMap : undefined"
             :fallback-image="selectedCategory?.coverImage || PLACEHOLDER_IMAGE"
-            :expanded-groups="liquidExpansionState"
+            :expanded-groups="effectiveLiquidExpansionState"
             :viewed-new-arrivals="viewedNewArrivals"
             @toggle="toggleLiquidExpansion"
             @showToast="showToast"
@@ -274,8 +275,14 @@
       />
     </div>
 
-    <!-- Поиск по вкусам: оверлей поверх каталога. -->
-    <CatalogOverlay :open="searchOpen" @close="searchOpen = false" />
+    <!-- Поиск по вкусам: оверлей нужен только для ввода. С двух символов
+         он закрывается, и выдачу показывает сам каталог, как фильтр. -->
+    <CatalogOverlay
+      v-model="searchQuery"
+      :open="searchOpen"
+      @close="searchOpen = false"
+      @search-started="searchOpen = false"
+    />
 
     <!-- Toast Notification -->
     <ToastNotification
@@ -315,9 +322,8 @@ import CompatibilityNotice from "@/components/product/CompatibilityNotice.vue";
 import type { ProductMark } from "@/stores/catalog";
 import CategoryFilterBar from "@/components/product/CategoryFilterBar.vue";
 import CatalogOverlay from "@/components/product/CatalogOverlay.vue";
+import { searchFlavorGroups, MIN_QUERY_LENGTH } from "@/utils/flavorSearch";
 import { hasDiscountForProduct } from "@/components/product/groupPrice";
-// Остаётся для товаров без линейки: у них прежний вид карточки.
-import SingleProductCard from "@/components/product/SingleProductCard.vue";
 import { useProductCardLayout } from "@/composables/useProductCardLayout";
 import { useCategoryFilters, type StrengthTier } from "@/composables/useCategoryFilters";
 import CategoryQuickNav from "@/components/CategoryQuickNav.vue";
@@ -373,10 +379,24 @@ function setStrengthFilter(value: string) {
   }
 }
 
-// Toast notification
-const toastMessage = ref("");
-/** Открыт поиск по вкусам: оверлей поверх каталога. */
-const searchOpen = ref(false);
+const searchQuery = ref("");
+const activeSearchQuery = computed(() => searchQuery.value);
+
+function clearSearch() {
+  searchQuery.value = "";
+}
+
+const isFlavorSearchActive = computed(
+  () => searchQuery.value.trim().length >= MIN_QUERY_LENGTH,
+);
+
+/** Ничего не нашлось и при поиске, и при фильтрах — текст различаем. */
+const emptySearchMessage = computed(() =>
+  isFlavorSearchActive.value
+    ? `По запросу «${searchQuery.value.trim()}» вкусов в наличии нет. Попробуйте другой вкус.`
+    : "По выбранным фильтрам линеек не найдено. Сбросьте фильтры и попробуйте снова.",
+);
+
 const toastType = ref<"error" | "success" | "info">("info");
 const toastKey = ref(0);
 const toastDuration = ref(3500);
@@ -700,6 +720,62 @@ const liquidStructure = computed(() => {
 
 const liquidGroups = computed(() => liquidStructure.value.groups);
 
+/* ===== Поиск по вкусам внутри каталога =====
+   С двух символов оверлей закрывается, и выдачу рисует сам каталог:
+   те же карточки линеек, что при обычном просмотре, но только совпавшие
+   линейки, только совпавшие вкусы внутри и всё сразу раскрыто. */
+
+/** Все товары категории: полный пул важнее пагинированного. */
+const categoryProductsAll = computed<Product[]>(() => {
+  const category = selectedCategory.value;
+  if (!category) return [];
+  const productsPool = catalogStore.allProducts.length
+    ? catalogStore.allProducts
+    : catalogStore.products;
+  return productsPool.filter((p) => p.categoryId === category.id);
+});
+
+const searchResults = computed(() => {
+  if (!isFlavorSearchActive.value) return null;
+  return searchFlavorGroups(
+    liquidGroups.value,
+    categoryProductsAll.value,
+    searchQuery.value,
+  );
+});
+
+/** Плоский список совпавших конечных линеек для витрины жидкостей. */
+const searchResultGroups = computed<LiquidGroup[]>(() => {
+  const results = searchResults.value;
+  if (!results) return [];
+
+  const byId = new Map(liquidGroups.value.map((group) => [group.id, group]));
+  return results
+    .map((result) => {
+      const group = byId.get(result.group.id);
+      if (!group) return null;
+      // Дети (подлинейки) в выдачу не выводим: их вкусы уже отфильтрованы
+      // по своим собственным конечным линейкам.
+      return { ...group, children: [], products: result.products };
+    })
+    .filter((group): group is LiquidGroup => group !== null);
+});
+
+/** Плоский список совпавших линеек для режима «default» (одноразки и т.д.). */
+const searchResultGroupNodes = computed<GroupCardNode[]>(() => {
+  const results = searchResults.value;
+  if (!results) return [];
+
+  const byId = new Map(groupCards.value.map((group) => [group.id, group]));
+  return results
+    .map((result) => {
+      const group = byId.get(result.group.id);
+      if (!group) return null;
+      return { ...group, children: [], products: result.products };
+    })
+    .filter((group): group is GroupCardNode => group !== null);
+});
+
 const filteredLiquidGroups = computed(() =>
   categoryFilters.filterGroupTree(liquidGroups.value),
 );
@@ -707,6 +783,32 @@ const filteredLiquidGroups = computed(() =>
 const filteredGroupCards = computed(() =>
   categoryFilters.filterGroupTree(groupCards.value),
 );
+
+const effectiveLiquidGroups = computed<LiquidGroup[]>(() =>
+  isFlavorSearchActive.value ? searchResultGroups.value : filteredLiquidGroups.value,
+);
+
+const effectiveGroupCards = computed<GroupCardNode[]>(() =>
+  isFlavorSearchActive.value ? searchResultGroupNodes.value : filteredGroupCards.value,
+);
+
+const effectiveLiquidExpansionState = computed(() => {
+  if (isFlavorSearchActive.value) {
+    const state: Record<string, boolean> = {};
+    for (const group of effectiveLiquidGroups.value) state[group.id] = true;
+    return state;
+  }
+  return liquidExpansionState.value;
+});
+
+const effectiveGroupExpansionState = computed(() => {
+  if (isFlavorSearchActive.value) {
+    const state: Record<string, boolean> = {};
+    for (const group of effectiveGroupCards.value) state[group.id] = true;
+    return state;
+  }
+  return groupExpansionState.value;
+});
 
 /**
  * Сколько линеек раздела сейчас со скидкой. Считаем по неотфильтрованному
