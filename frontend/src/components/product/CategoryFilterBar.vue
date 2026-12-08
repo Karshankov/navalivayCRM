@@ -2,13 +2,26 @@
   <section v-if="visible" class="category-filter-bar" aria-label="Фильтры категории">
     <!-- Поиск по вкусам. Ввод происходит в отдельном оверлее поверх
          каталога: здесь только кнопка-приглашение с бегущей подсказкой. -->
-    <!-- Активный поиск: поле с запросом и кнопка сброса на месте каталога. -->
+    <!-- Активный поиск: живое поле ввода прямо в каталоге. Запрос можно
+         дописывать и менять сколь угодно долго — выдача сужается на лету. -->
     <div v-if="hasQuery" class="filter-search filter-search--active">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <circle cx="10.5" cy="10.5" r="6.5" />
         <path d="m16 16 4.5 4.5" />
       </svg>
-      <span class="filter-search__query">{{ searchQuery }}</span>
+      <input
+        ref="queryInputRef"
+        :value="searchQuery"
+        class="filter-search__input"
+        type="search"
+        inputmode="search"
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+        aria-label="Поиск по вкусам"
+        data-test="filter-search-input"
+        @input="emit('update:search-query', $event.target.value)"
+      />
       <button
         type="button"
         class="filter-search__clear"
@@ -94,7 +107,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { StorefrontFiltersProfile, StrengthTier } from "@/composables/useCategoryFilters";
 import { getStrengthLabel } from "@/composables/useCategoryFilters";
 
@@ -124,9 +137,28 @@ const emit = defineEmits<{
   (e: "toggle-strength", tier: StrengthTier): void;
   (e: "open-search"): void;
   (e: "clear-search"): void;
+  (e: "update:search-query", value: string): void;
 }>();
 
 const hasQuery = computed(() => props.searchQuery.trim().length > 0);
+
+/* ===== Живое поле активного поиска =====
+   Когда оверлей отдал запрос каталогу, фокус переезжает в постоянное
+   поле: покупатель дописывает и правит запрос сколько угодно — выдача
+   сужается на лету. Поле появляется только при непустом запросе,
+   поэтому захват фокуса там безопасен. */
+const queryInputRef = ref<HTMLInputElement | null>(null);
+
+watch(hasQuery, (active) => {
+  if (!active) return;
+  void nextTick(() => queryInputRef.value?.focus());
+});
+
+function focusQueryInput() {
+  void nextTick(() => queryInputRef.value?.focus());
+}
+
+defineExpose({ focusQueryInput });
 
 /**
  * Кнопка скидок появляется, только когда скидки в разделе есть. Пустой фильтр,
@@ -403,24 +435,30 @@ function prefersReducedMotion(): boolean {
 }
 
 /* ===== Активный поиск =====
-   Не кнопка: показывает запрос и крестик сброса. */
+   Живое поле ввода на месте приглашения: запрос дописывается свободно. */
 .filter-search--active {
-  cursor: default;
+  cursor: text;
 }
 
 .filter-search--active:active {
   background: #ffffff;
 }
 
-.filter-search__query {
+.filter-search__input {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  border: 0;
+  padding: 0;
+  background: none;
   color: #191919;
+  font-family: inherit;
   font-size: 14px;
   font-weight: 600;
+  outline: none;
+}
+
+.filter-search__input::-webkit-search-cancel-button {
+  display: none;
 }
 
 .filter-search__clear {

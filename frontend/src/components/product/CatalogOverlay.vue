@@ -63,14 +63,11 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
 import { useCatalogStore, type Category } from "@/stores/catalog";
-import { MIN_QUERY_LENGTH } from "@/utils/flavorSearch";
 
 const props = withDefaults(defineProps<{ open: boolean }>(), { open: false });
 
 const emit = defineEmits<{
   (e: "close"): void;
-  /** Запрос стал поисковым (2+ символа): оверлей больше не нужен. */
-  (e: "search-started"): void;
 }>();
 
 const catalogStore = useCatalogStore();
@@ -86,14 +83,9 @@ const selectedCategory = computed<Category | null>(() => {
 
 const categoryName = computed(() => selectedCategory.value?.name ?? "каталог");
 
-/** С двух символов оверлей закрывается: выдачу показывает каталог. */
-const isSearching = computed(
-  () => query.value.trim().length >= MIN_QUERY_LENGTH,
-);
-
-watch(isSearching, (searching) => {
-  if (searching) emit("search-started");
-});
+/* Два символа — порог, когда каталог начинает показывать выдачу за
+   оверлеем, но сам оверлей НЕ закрывается: покупатель продолжает
+   печатать здесь, слова можно дописывать сколько угодно. */
 
 /* ===== Открытие / закрытие ===== */
 const inputRef = ref<HTMLInputElement | null>(null);

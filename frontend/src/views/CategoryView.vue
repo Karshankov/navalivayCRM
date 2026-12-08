@@ -29,9 +29,10 @@
             <CategoryFilterBar
               :profile="storefrontFiltersProfile"
               search-only
-              :search-query="activeSearchQuery"
+              :search-query="searchQuery"
               @open-search="searchOpen = true"
               @clear-search="clearSearch"
+              @update:search-query="searchQuery = $event"
             />
           </div>
 
@@ -275,13 +276,13 @@
       />
     </div>
 
-    <!-- Поиск по вкусам: оверлей нужен только для ввода. С двух символов
-         он закрывается, и выдачу показывает сам каталог, как фильтр. -->
+    <!-- Поиск по вкусам: оверлей для ввода, выдача живёт в каталоге.
+         Оверлей не закрывается по вводу: человек печатает сколько
+         угодно слов, а каталог под ним уже показывает результаты. -->
     <CatalogOverlay
       v-model="searchQuery"
       :open="searchOpen"
       @close="searchOpen = false"
-      @search-started="searchOpen = false"
     />
 
     <!-- Toast Notification -->
@@ -381,8 +382,8 @@ function setStrengthFilter(value: string) {
 
 /** Открыт оверлей ввода поиска. */
 const searchOpen = ref(false);
+/** Живой запрос: пишется в оверлее и в постоянном поле каталога. */
 const searchQuery = ref("");
-const activeSearchQuery = computed(() => searchQuery.value);
 
 function clearSearch() {
   searchQuery.value = "";
