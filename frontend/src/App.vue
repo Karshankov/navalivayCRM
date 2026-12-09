@@ -196,7 +196,20 @@ onBeforeUnmount(() => { generation++; controller?.abort(); window.removeEventLis
     <div v-else-if="!isAdminRoute && authError && !entered" class="startup-auth-error" role="alert">
       <p>{{ authError }}</p><button type="button" @click="refresh()">Повторить</button>
     </div>
-    <RezonanceLaunch v-else-if="!isAdminRoute && !entered" :screen="screen" :first-name="firstName" :block-reason="currentBlock?.reason" :busy="busy" :error-version="errorVersion" @continue="enter" @invite="invite" @check-referral="authorize" @check-username="refresh(true)" @retry="refresh()" />
+    <RezonanceLaunch
+      v-else-if="!isAdminRoute && !entered"
+      :screen="screen"
+      :first-name="firstName"
+      :photo-url="userStore.photoUrl"
+      :block-reason="currentBlock?.reason"
+      :busy="busy"
+      :error-version="errorVersion"
+      @continue="enter"
+      @invite="invite"
+      @check-referral="authorize"
+      @check-username="refresh(true)"
+      @retry="refresh()"
+    />
   </div>
 </template>
 

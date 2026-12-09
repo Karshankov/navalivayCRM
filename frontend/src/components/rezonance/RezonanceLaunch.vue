@@ -12,7 +12,8 @@ const props = withDefaults(defineProps<{
   blockReason?: string | null
   busy?: boolean
   errorVersion?: number
-}>(), { busy: false, errorVersion: 0 })
+  photoUrl?: string | null
+}>(), { busy: false, errorVersion: 0, photoUrl: null })
 
 const emit = defineEmits<{
   continue: []
@@ -252,7 +253,16 @@ onBeforeUnmount(() => {
       >
         <RezonanceIntro v-if="activeScreen !== 'offline'" />
         <div v-if="activeScreen === 'returning'" class="welcome">
-        <div aria-label="Анимированная аватарка" class="welcome-avatar welcome-step" role="img"></div>
+        <!-- Аватар из Telegram: анимированный останется анимированным
+             (GIF/WebP-анимация), статичный — статичным. Если аватара нет,
+             остаётся прежний визуал с заглушкой из CSS. -->
+        <img
+          v-if="photoUrl"
+          :src="photoUrl"
+          class="welcome-avatar welcome-avatar--photo welcome-step"
+          alt=""
+        />
+        <div v-else aria-label="Аватар" class="welcome-avatar welcome-step" role="img"></div>
         <div class="welcome-copy welcome-step"><div class="welcome-kicker">Добро пожаловать,</div><h1>{{ firstName || 'клиент' }}</h1></div>
         <div class="welcome-action welcome-step"><button class="enter-app" data-action="continue" :disabled="busy" @click="$emit('continue')" type="button"><span class="action-label">Продолжить</span><svg aria-hidden="true" class="action-icon" fill="none" focusable="false" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path></svg></button><button aria-label="Пригласи друга" class="invite-friend" data-action="invite" :disabled="busy" @click="$emit('invite')" type="button"><span class="action-label">Пригласи друга</span><svg aria-hidden="true" class="action-icon" fill="none" focusable="false" viewBox="0 0 24 24"><path d="M21 3 10 14m11-11-6 18-5-7-7-5 18-6Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path></svg></button></div>
         </div>
@@ -274,4 +284,14 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .blocked-reason { max-height: min(36vh, 260px); overflow-y: auto; overscroll-behavior: contain; }
+
+/* Аватар из Telegram поверх заглушки: <img> наследует у .welcome-avatar
+   размер, круглую рамку и тень. Свои правила только для заливки кадра и
+   отключения фоновой картинки-заглушки. Анимированные аватары Telegram
+   (GIF/WebP) играются браузером как есть, статичные JPEG остаются статичными. */
+img.welcome-avatar--photo {
+  display: block;
+  object-fit: cover;
+  background: #09090a;
+}
 </style>
