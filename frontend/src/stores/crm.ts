@@ -423,6 +423,8 @@ export interface Order {
   discount_amount: number;
   discount_percent: number;
   additional_cost?: number;
+  /** Списание кэшбэка на заказе, целые копейки (0 — не списывали). */
+  cashback_redeemed_minor?: number;
   final_amount: number;
   profit: number;
   notes: string | null;
@@ -486,6 +488,44 @@ export interface Order {
     customer_id: string;
     access_authorization_source: string | null;
     access_authorized_by: string | null;
+  } | null;
+}
+
+/** Ответ поиска заказа по постоянному номеру клиента (штрихкод). */
+export interface ClientCodeLookup {
+  result: "ready" | "order_not_found" | "client_not_found" | "invalid_code";
+  reason?: string;
+  customer?: {
+    id: string;
+    client_number: string | null;
+    first_name: string | null;
+    last_name: string | null;
+    telegram_username: string | null;
+    phone: string | null;
+  } | null;
+  order?: {
+    id: string;
+    order_number: number;
+    status: string;
+    delivery_type: string;
+    pickup_cell_number: number | null;
+    total_amount: number;
+    final_amount: number;
+    amount_due: number;
+    payment_type: string | null;
+    card_amount_minor: number;
+    cash_due_minor: number;
+    created_at: string;
+    items: Array<{
+      id: string;
+      product_id: string | null;
+      product_title: string;
+      variant_id: string | null;
+      variant_name: string | null;
+      quantity: number;
+      price_per_unit: number;
+      total_price: number;
+    }>;
   } | null;
 }
 
@@ -4610,6 +4650,14 @@ export const useCrmStore = defineStore("crm", () => {
     return order;
   }
 
+  async function lookupClientCode(code: string) {
+    const query = new URLSearchParams();
+    query.set("code", String(code ?? "").trim());
+    return await fetchAPI<ClientCodeLookup>(
+      `${API_BASE}/client-code?${query.toString()}`,
+    );
+  }
+
   async function issueOrder(
     id: string,
     data: {
@@ -6382,6 +6430,7 @@ export const useCrmStore = defineStore("crm", () => {
     updateOrder,
     resolveManagerAction,
     issueOrder,
+    lookupClientCode,
 
     // Procurements
     procurements,

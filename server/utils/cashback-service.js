@@ -233,6 +233,11 @@ export function redeemForOrder({ orderId, customerId, redemptionByn }) {
   db.prepare(
     "INSERT INTO order_cashback_redemptions (order_id, customer_id, units_minor) VALUES (?, ?, ?)",
   ).run(orderId, customerId, toMinor(redemptionByn));
+  // Дублируем сумму на самом заказе для отображения/отчётности.
+  db.prepare("UPDATE orders SET cashback_redeemed_minor = ? WHERE id = ?").run(
+    toMinor(redemptionByn),
+    orderId,
+  );
 }
 
 /** Откат списания при отмене заказа. */
@@ -246,6 +251,7 @@ export function revertRedemptionForOrder(orderId) {
     orderId,
   });
   db.prepare("DELETE FROM order_cashback_redemptions WHERE order_id = ?").run(orderId);
+  db.prepare("UPDATE orders SET cashback_redeemed_minor = 0 WHERE id = ?").run(orderId);
   return row.customer_id;
 }
 

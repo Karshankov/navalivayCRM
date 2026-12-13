@@ -81,7 +81,7 @@
       :stage="rezonanceStage"
       :editing="isEditingOrder"
       :accepted-message="rezonanceAcceptanceMessage"
-      :initial-redeem="cartStore.editingOptions?.redeem || false"
+      :initial-redeem="isCashbackApplied"
       :cashback="hasCashback ? cashbackSummary : null"
       :cashback-order-total="cashbackBaseAmount"
       :items="cartStore.items"
@@ -110,7 +110,7 @@
       @increment="incrementQuantity($event.productId, $event.variantId)"
       @decrement="decrementQuantity($event.productId, $event.variantId)"
       @submit="rezonancePreview ? rezonanceStage = 'accepted' : submitRezonance()"
-      @redeem="cartStore.updateEditingOptions({ redeem: $event })"
+      @redeem="isCashbackApplied = $event"
       @retry="hydrateEditingOrder"
     >
       <template v-if="!rezonancePreview" #details="{ close }"><ReuseOrderDetails :close="close" /></template>
@@ -988,7 +988,11 @@ const isCheckingCardPaymentStatus = ref(false);
    /api/cashback/validate-redemption. Списывать можно только целыми
    рублями и не больше настроенного процента от суммы заказа. */
 const cashbackSummary = ref<CustomerCashbackSummary | null>(null);
-const isCashbackApplied = ref(false);
+const cashbackAppliedForNewOrder = ref(false);
+const isCashbackApplied = computed({
+  get: () => isEditingOrder.value ? (cartStore.editingOptions?.redeem ?? false) : cashbackAppliedForNewOrder.value,
+  set: (val) => isEditingOrder.value ? cartStore.updateEditingOptions({ redeem: val }) : (cashbackAppliedForNewOrder.value = val)
+});
 const cashbackChecking = ref(false);
 const cashbackValidateError = ref("");
 const cashbackFreezeNotice = ref(false);
@@ -996,19 +1000,8 @@ const cashbackFreezeNotice = ref(false);
 const hasCashback = computed(() => Boolean(cashbackSummary.value));
 const cashbackFrozen = computed(() => Boolean(cashbackSummary.value?.frozen));
 
-/** Сумма заказа, от которой считается начисление (без списания кэшбэка). */
+/** Сумма заказа до списания кэшбэка (база для лимита списания). */
 const cashbackBaseAmount = computed(() => Math.max(0, Number(finalTotal.value || 0)));
-
-/** Начисление за этот заказ: ставка клиента от суммы заказа. */
-const cashbackForOrder = computed(() => {
-  const rate = Number(cashbackSummary.value?.rate || 0);
-  if (!rate || cashbackFrozen.value) return 0;
-  return Math.floor(cashbackBaseAmount.value * 100 * rate / 100) / 100;
-});
-const cashbackNumberFormat = {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-};
 
 /** Сколько целых рублей можно списать: баланс и лимит % от заказа. */
 const cashbackRedeemableByn = computed(() => {
@@ -1016,19 +1009,38 @@ const cashbackRedeemableByn = computed(() => {
   if (!summary || summary.frozen) return 0;
   const balanceByn = Number(summary.balanceMinor || 0) / 100;
   const wholeRubleBalance = Math.floor(balanceByn);
-  const maxPercent = Number(summary.maxRedemptionPercent ?? 50);
-  const capByn = Math.floor((cashbackBaseAmount.value * maxPercent) / 100);
+  const capByn = Math.floor((cashbackBaseAmount.value * Number(summary.maxRedemptionPercent ?? 50)) / 100);
   const minByn = Math.ceil(Number(summary.minRedemptionMinor || 0) / 100);
   const limit = Math.min(wholeRubleBalance, capByn);
   return limit >= minByn ? limit : 0;
 });
 
-const cashbackAppliedAmount = computed(() =>
-  isCashbackApplied.value ? Math.min(cashbackRedeemableByn.value, Math.max(cashbackBaseAmount.value, 0)) : 0,
-);
+const cashbackAppliedAmount = computed(() => {
+  const val = isCashbackApplied.value ? Math.min(cashbackRedeemableByn.value, Math.max(cashbackBaseAmount.value, 0)) : 0;
+  console.log('DEBUG: cashbackAppliedAmount recalculated:', val, 'isCashbackApplied:', isCashbackApplied.value);
+  return val;
+});
+
+/** Итог к оплате: сумма заказа минус списанный кэшбэк. */
 const displayedFinalTotal = computed(() =>
   Math.max(cashbackBaseAmount.value - cashbackAppliedAmount.value, 0),
 );
+
+/**
+ * Начисление за этот заказ: ставка клиента от СУММЫ К ОПЛАТЕ (после
+ * списания кэшбэка). Так же считает и сервер при выдаче — от final_amount.
+ * Поэтому заказ, полностью оплаченный кэшбэком, кэшбэка не начисляет:
+ * процент от нуля всегда 0.
+ */
+const cashbackForOrder = computed(() => {
+  const rate = Number(cashbackSummary.value?.rate || 0);
+  if (!rate || cashbackFrozen.value) return 0;
+  return Math.floor(displayedFinalTotal.value * 100 * rate / 100) / 100;
+});
+const cashbackNumberFormat = {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+};
 
 function toggleCashback(next: boolean) {
   if (next && !cashbackRedeemableByn.value) return;
@@ -1647,6 +1659,11 @@ async function hydrateEditingOrder() {
     }
 
     editingOrderDetails.value = activeOrder;
+    // Кэшбэк: если на заказе уже было списание — восстанавливаем тумблер,
+    // чтобы повторное сохранение не потеряло его (и наоборот, выключение
+    // тумблера при сохранении корректно вернёт кэшбэк на баланс).
+    const existingRedeemByn = Number(activeOrder.cashback_redeemed_minor || 0) / 100;
+    cartStore.updateEditingOptions({ redeem: existingRedeemByn > 0 });
     if (activeOrder.is_wholesale) {
       wholesaleStore.applyOrderWholesaleContext({
         code: activeOrder.wholesale_code,

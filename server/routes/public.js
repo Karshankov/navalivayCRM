@@ -77,6 +77,7 @@ import { resolveCatalogUnitPrice } from "../utils/order-line-pricing.js";
 import { resolveCoverImage } from "../services/image-thumbnail-service.js";
 import { getCustomerCashbackSummary, validateRedemption, revertAccrualForOrder, revertRedemptionForOrder, redeemForOrder } from "../utils/cashback-service.js";
 import { roundMoney } from "../utils/money.js";
+import { ensureCustomerClientNumber } from "../utils/client-number.js";
 
 // Ошибки списания кэшбэка — общие для создания и редактирования заказа.
 const CASHBACK_ERROR_CODES = new Set([
@@ -539,6 +540,7 @@ function findOwnedActiveOrder({ orderId = null, telegramId = "", telegramUsernam
       c.telegram_id AS customer_telegram_id,
       c.first_name AS customer_first_name,
       c.last_name AS customer_last_name,
+      c.client_number AS customer_client_number,
       COALESCE(o.telegram_username, c.telegram_username) AS resolved_telegram_username
     FROM orders o
     LEFT JOIN customers c ON c.id = o.customer_id
@@ -750,6 +752,7 @@ function serializeCustomerOrder(order) {
     notes: order.notes || null,
     total_amount: Number(order.total_amount || 0),
     discount_amount: Number(order.discount_amount || 0),
+    cashback_redeemed_minor: Number(order.cashback_redeemed_minor || 0),
     final_amount: Number(order.final_amount || 0),
     additional_cost: Number(order.additional_cost || 0),
     manual_order_discount_amount: Number(order.discount_amount || 0),
@@ -771,6 +774,7 @@ function serializeCustomerOrder(order) {
     telegram_username: normalizeTelegramUsername(
       order.resolved_telegram_username || order.telegram_username,
     ) || null,
+    client_number: order.customer_client_number || null,
     created_at: order.created_at,
     updated_at: order.updated_at,
     needs_manager_action: Number(order.needs_manager_action || 0),
@@ -902,6 +906,10 @@ function upsertPublicCustomer({
     lastName || null,
     phone || null,
   );
+
+  // Постоянный номер клиента (для штрихкода). Выдаём сразу при создании,
+  // чтобы клиент мог показать штрихкод в любой момент. Идемпотентно.
+  ensureCustomerClientNumber(customerId, db);
 
   // Свежесозданный клиент: проверяем есть ли pending-бан по его @username
   // (превентивный бан, оформленный админом до первого визита). Если есть —
@@ -3601,16 +3609,24 @@ publicRouter.put(
           return Number(item.quantity) === oldQuantities.get(key);
         });
         if (updated_payment_method !== undefined && sameItems && delivery_type === order.delivery_type && requestedPayment === existingPayment) {
-          if (expected_final_amount !== undefined && roundMoney(Number(expected_final_amount)) !== roundMoney(Number(order.final_amount || 0))) {
+          // Списание кэшбэка — тоже изменение заказа: клиент мог включить или
+          // выключить его, не трогая товары. Тогда «unchanged»-выход нельзя
+          // делать, иначе списание молча теряется (200 без эффекта).
+          const requestedRedeem = Number(req.body?.cashback_redeem_byn || 0);
+          const currentRedeem = Number(order.cashback_redeemed_minor || 0) / 100;
+          const redeemChanged = Math.abs(requestedRedeem - currentRedeem) > 1e-9;
+          if (expected_final_amount !== undefined && !redeemChanged && roundMoney(Number(expected_final_amount)) !== roundMoney(Number(order.final_amount || 0))) {
             const error = new Error("Сумма заказа изменилась. Вернитесь в ассортимент и проверьте цены.");
             error.code = "price_changed";
             throw error;
           }
-          unchanged = true;
-          nextPaymentType = existingPayment;
-          nextCardAmountMinor = Number(order.card_amount_minor || 0);
-          nextCashDueMinor = Number(order.cash_due_minor || 0);
-          return;
+          if (!redeemChanged) {
+            unchanged = true;
+            nextPaymentType = existingPayment;
+            nextCardAmountMinor = Number(order.card_amount_minor || 0);
+            nextCashDueMinor = Number(order.cash_due_minor || 0);
+            return;
+          }
         }
         if (order.stock_deducted) {
           restoreStockForOrderItems(previousItems);
@@ -3696,6 +3712,7 @@ publicRouter.put(
         revertRedemptionForOrder(id);
         let nextCashbackRedeem = 0;
         const requestedNextRedeem = Number(req.body?.cashback_redeem_byn || 0);
+        // No-op for logging removal
         if (requestedNextRedeem > 0 && order.customer_id && !wholesaleContext) {
           const cashbackCheck = validateRedemption({
             customerId: order.customer_id,
@@ -3887,6 +3904,7 @@ publicRouter.put(
               payment_type = ?,
               card_amount_minor = ?,
               cash_due_minor = ?,
+              cashback_redeemed_minor = ?,
               stock_deducted = 0,
               cancelled_at = NULL,
               updated_at = DATETIME('now')
@@ -3922,6 +3940,7 @@ publicRouter.put(
           nextPaymentType,
           nextCardAmountMinor,
           nextCashDueMinor,
+          toMinorUnits(nextCashbackRedeem),
           id,
         );
 
@@ -4330,6 +4349,7 @@ publicRouter.post(
         // Опт — кэшбэк не списываем. Заморозка блокирует.
         let createdCashbackRedeem = 0;
         const requestedCashbackRedeem = Number(req.body?.cashback_redeem_byn || 0);
+        // No-op for logging removal
         if (requestedCashbackRedeem > 0 && resolvedCustomerId && !wholesaleContext) {
           const check = validateRedemption({
             customerId: resolvedCustomerId,
@@ -4376,9 +4396,9 @@ publicRouter.post(
             id, order_number, customer_id, status, delivery_type, delivery_address,
             total_amount, discount_amount, discount_percent, final_amount, profit, notes, phone, telegram_username,
             is_wholesale, wholesale_tier_id, wholesale_tier_label, wholesale_min_amount, wholesale_min_quantity,
-            accepted_agreements, payment_type, card_amount_minor, cash_due_minor
+            accepted_agreements, payment_type, card_amount_minor, cash_due_minor, cashback_redeemed_minor
           ) VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
           )
         `,
         ).run(
@@ -4414,6 +4434,7 @@ publicRouter.post(
           payment_method === "cash" ? null : payment_method,
           cardPayment.cardAmountMinor,
           cardPayment.cashDueMinor,
+          toMinorUnits(createdCashbackRedeem),
         );
 
         if (payment_method === "card") {

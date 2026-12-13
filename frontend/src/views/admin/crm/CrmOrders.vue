@@ -44,31 +44,27 @@
             <span class="crm-restock-flag-count" aria-hidden="true">{{ restockFlagCount }}</span>
           </button>
         </div>
-        <div class="crm-orders-search">
-          <input
-            v-model="searchQuery"
-            type="search"
-            placeholder="Ячейка 7, заказ #10456 или клиент..."
-            class="crm-orders-search-input"
-            aria-label="Поиск по ячейке, заказу или клиенту"
-            @input="handleSearch"
-          />
-          <svg
-            v-if="!searchQuery"
-            class="crm-orders-search-icon"
-            aria-hidden="true"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
-            />
+        <!-- Поле сканера штрихкода клиента: USB-сканер «печатает» номер и
+             жмёт Enter — открываем модалку выдачи. Работает и ручной ввод. -->
+        <form class="crm-scanner" data-test="client-code-scanner" @submit.prevent="submitClientCode">
+          <svg class="crm-scanner-icon" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M3 5h2M3 9h2M3 13h2M3 17h2M7 3v18M11 7v10M14 7v10M17 7v10M20 7v10" />
           </svg>
-        </div>
+          <input
+            ref="clientCodeInputRef"
+            v-model="clientCodeValue"
+            type="text"
+            inputmode="numeric"
+            autocomplete="off"
+            placeholder="Сканируйте штрихкод клиента"
+            class="crm-scanner-input"
+            aria-label="Штрихкод клиента"
+            :disabled="isLookingUpClientCode"
+          />
+          <span v-if="isLookingUpClientCode" class="crm-scanner-status" aria-live="polite">Ищем заказ…</span>
+          <span v-else-if="lastClientCodeMessage" class="crm-scanner-status" role="status">{{ lastClientCodeMessage }}</span>
+        </form>
 
       </div>
 
@@ -1008,6 +1004,13 @@
                       class="mt-1 space-y-0.5 text-xs"
                     >
                       <div
+                        v-if="getOrderCashbackRedeemed(order) > 0"
+                        class="flex items-center gap-1 text-amber-600"
+                      >
+                        <span class="text-gray-500">Кэшбэк:</span>
+                        <span class="font-medium">-{{ formatCurrency(getOrderCashbackRedeemed(order)) }}</span>
+                      </div>
+                      <div
                         v-if="getOrderOrderLevelDiscount(order) > 0"
                         class="flex items-center gap-1 text-emerald-600"
                       >
@@ -1500,6 +1503,10 @@
           </div>
         </fieldset>
         <p v-if="discountPercent > 0" class="crm-order-price-hint">Сохранена скидка {{ discountPercent }}% на товары после скидки в BYN.</p>
+        <p v-if="discountOrder && getOrderCashbackRedeemed(discountOrder) > 0" class="crm-order-price-hint">
+          Списано кэшбэка: −{{ formatCurrency(getOrderCashbackRedeemed(discountOrder)) }} (учитывается в итоге, здесь не редактируется).
+          <button type="button" class="crm-order-price-reset-inline" :disabled="isApplyingDiscount" @click="removeCashback">Убрать списание кэшбэка</button>
+        </p>
         <div class="crm-order-price-result" aria-live="polite" aria-atomic="true">
           <div><span>Итого к оплате</span><strong data-test="order-price-preview">{{ orderPriceValidation ? '—' : formatCurrency(orderPriceFinal) }}</strong></div>
           <p v-if="!orderPriceValidation && Number(additionalCost) > 0">Включая добавочную стоимость +{{ formatCurrency(Number(additionalCost)) }}</p>
@@ -2512,6 +2519,13 @@ const cashReceived = ref(0);
 // Поле «Клиент дал» — курсор встаёт сюда сразу при открытии окна.
 const cashReceivedInput = ref<HTMLInputElement | null>(null);
 const isIssuing = ref(false);
+
+// --- Сканер штрихкода клиента (поиск заказа по номеру клиента) ---
+const clientCodeValue = ref("");
+const clientCodeInputRef = ref<HTMLInputElement | null>(null);
+const isLookingUpClientCode = ref(false);
+const lastClientCodeMessage = ref("");
+let clientCodeLookupSeq = 0;
 const dragOrder = ref<Order | null>(null);
 const activeDropColumn = ref<string | null>(null);
 const updatingOrderId = ref<string | null>(null);
@@ -2711,6 +2725,11 @@ function hideDotaOverlay() {
   dotaOverlayActive.value = false;
 }
 
+function submitClientCodeLookup(code: string) {
+  clientCodeValue.value = code;
+  submitClientCode();
+}
+
 function handleGlobalKeydown(event: KeyboardEvent) {
   // Ignore if user is typing in an input, textarea, select, or contenteditable
   const target = event.target as HTMLElement | null;
@@ -2730,16 +2749,21 @@ function handleGlobalKeydown(event: KeyboardEvent) {
 
     // Append digit to buffer
     dotaKeyBuffer += event.key;
-    // Keep max 2 digits for cell numbers (e.g. up to 99 or specific 2-digit cell numbers)
-    if (dotaKeyBuffer.length > 2) {
-      dotaKeyBuffer = dotaKeyBuffer.slice(-2);
+    // Keep max 4 digits for client code (to capture barcodes)
+    if (dotaKeyBuffer.length > 4) {
+      dotaKeyBuffer = dotaKeyBuffer.slice(-4);
     }
 
     if (dotaKeyTimer) {
       clearTimeout(dotaKeyTimer);
     }
 
-    // Set search query immediately for responsive Dota-style feel
+    // Авто-поиск по номеру: если 4 цифры — пробуем найти клиента
+    if (dotaKeyBuffer.length === 4) {
+       submitClientCodeLookup(dotaKeyBuffer);
+    }
+
+    // Set search query immediately
     searchQuery.value = dotaKeyBuffer;
     handleSearch();
     triggerDotaOverlay();
@@ -2865,7 +2889,9 @@ function copyToastValue(value: string) {
 }
 
 function getOrderOrderLevelDiscount(order: Order) {
-  return getOrderTotalDiscount(order);
+  // Скидка менеджера на заказ = общее уменьшение минус списание кэшбэка,
+  // чтобы не показывать одно и то же дважды («На заказ» и «Кэшбэк»).
+  return Math.max(0, getOrderTotalDiscount(order) - getOrderCashbackRedeemed(order));
 }
 
 function getOrderTotalDiscount(order: Order) {
@@ -2873,6 +2899,11 @@ function getOrderTotalDiscount(order: Order) {
     0,
     Number(order.total_amount || 0) + Number(order.additional_cost || 0) - Number(order.final_amount || 0),
   );
+}
+
+/** Списание кэшбэка на заказе (BYN). 0 — кэшбэк не использовали. */
+function getOrderCashbackRedeemed(order: Order) {
+  return Number(order.cashback_redeemed_minor || 0) / 100;
 }
 
 function handleNewOrders(newOrders: Order[]) {
@@ -2948,10 +2979,16 @@ const orderPriceValidation = computed(() => {
     return "Добавочная стоимость: неотрицательная сумма с точностью до копеек.";
   return "";
 });
-const orderPriceFinal = computed(() => Math.round((
-  Math.max(0, orderPriceSubtotal.value - Number(discountAmount.value))
-  * (1 - discountPercent.value / 100) + Number(additionalCost.value)
-) * 100) / 100);
+const orderPriceFinal = computed(() => {
+  // Списание кэшбэка не редактируется в модалке — просто вычитается,
+  // как на сервере (PATCH сохраняет cashback_redeemed_minor в final).
+  const order = discountOrder.value;
+  const cashback = order ? getOrderCashbackRedeemed(order) : 0;
+  return Math.round((
+    Math.max(0, orderPriceSubtotal.value - Number(discountAmount.value))
+    * (1 - discountPercent.value / 100) + Number(additionalCost.value) - cashback
+  ) * 100) / 100;
+});
 
 // Cancel order modal state
 const cancelModalOpen = ref(false);
@@ -3387,6 +3424,60 @@ function submitIssuePayment() {
   });
 }
 
+function speak(text: string) {
+  try {
+    if (!("speechSynthesis" in window)) return;
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "ru-RU";
+    u.rate = 1.1;
+    window.speechSynthesis.speak(u);
+  } catch {
+    /* озвучка не критична — при недоступности просто молчим */
+  }
+}
+
+// Сканирование штрихкода клиента (или ручной ввод номера).
+// Результат: если есть собранный заказ — открываем модалку выдачи и
+// озвучиваем «Заказ номер …».
+async function submitClientCode() {
+  const code = clientCodeValue.value.trim();
+  if (!code) return;
+  const seq = ++clientCodeLookupSeq;
+  isLookingUpClientCode.value = true;
+  lastClientCodeMessage.value = "";
+  try {
+    const lookup = await crmStore.lookupClientCode(code);
+    if (seq !== clientCodeLookupSeq) return;
+    if (lookup.result === "ready" && lookup.order) {
+      const orderForIssue = lookup.order;
+      lastClientCodeMessage.value = "";
+      // Загружаем полный обогащённый заказ для модалки выдачи (items, поля).
+      let fullOrder: Order;
+      try {
+        fullOrder = await crmStore.fetchOrder(orderForIssue.id);
+      } catch {
+        // Если полный заказ не подгрузился — открываем по данным лукапа.
+        fullOrder = orderForIssue as unknown as Order;
+      }
+      await openPaymentModal(fullOrder);
+      speak(`Заказ номер ${orderForIssue.pickup_cell_number ?? ""}, к оплате ${orderForIssue.final_amount ?? 0} рублей. Проверьте заказ на месте.`);
+    } else {
+      lastClientCodeMessage.value = "Заказ не найден.";
+      speak("Заказ не найден.");
+    }
+  } catch {
+    if (seq !== clientCodeLookupSeq) return;
+    lastClientCodeMessage.value = "Не удалось найти заказ по коду. Повторите попытку.";
+    speak("Не удалось найти заказ по коду.");
+  } finally {
+    if (seq === clientCodeLookupSeq) {
+      isLookingUpClientCode.value = false;
+      clientCodeValue.value = "";
+    }
+  }
+}
+
 async function openPaymentModal(order: Order) {
   paymentOrder.value = order;
   paymentAmount.value = order.final_amount;
@@ -3671,6 +3762,8 @@ async function contactClient(orderId: string) {
 }
 
 onMounted(async () => {
+  // Сканер штрихкода сразу готов к работе (USB-сканер «печатает» в поле).
+  await nextTick(() => clientCodeInputRef.value?.focus());
   void refreshToolbarCardLimit();
   cardLimitTimer = setInterval(() => { void refreshToolbarCardLimit(); }, 30_000);
   void refreshUserbotStatus();
@@ -3937,6 +4030,22 @@ async function removeDiscount() {
   return applyDiscount();
 }
 
+async function removeCashback() {
+  if (!discountOrder.value || isApplyingDiscount.value) return false;
+  isApplyingDiscount.value = true;
+  try {
+    await crmStore.updateOrder(discountOrder.value.id, { cashback_redeemed_minor: 0 });
+    // Reload local order data from store
+    const updatedOrder = crmStore.orders.find(o => o.id === discountOrder.value?.id);
+    if (updatedOrder) discountOrder.value = updatedOrder;
+    showOrderToast({ kind: 'success', message: 'Списание кэшбэка отменено' });
+  } catch (error: any) {
+    showOrderToast({ kind: 'error', message: error?.message || 'Не удалось убрать кэшбэк' });
+  } finally {
+    isApplyingDiscount.value = false;
+  }
+}
+
 // Cancel order modal functions
 function openCancelModal(order: Order) {
   cancelOrder.value = order;
@@ -4155,6 +4264,7 @@ async function confirmCancelOrder() {
 .crm-order-price-primary { border: 1px solid transparent; background: linear-gradient(100deg, #05b8ff, #185dff); color: #fff; box-shadow: 0 6px 14px #148cff24; }
 .crm-order-price-secondary { border: 1px solid #dce8fa; background: linear-gradient(#f7faff, #e9f0fa); color: #233e70; }
 .crm-order-price-reset { border: 1px solid #ffd4dc; background: #fff4f6; color: #c92b4f; }
+.crm-order-price-reset-inline { display: block; margin-top: 8px; font-size: 13px; color: #c92b4f; text-decoration: underline; cursor: pointer; }
 .crm-order-price :is(input, button):focus-visible { outline: 2px solid #0958ff; outline-offset: 3px; }
 .crm-order-price button:not(:disabled):hover { filter: brightness(1.04); }
 .crm-order-price :disabled { opacity: .6; cursor: not-allowed; }

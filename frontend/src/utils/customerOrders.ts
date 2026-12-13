@@ -52,6 +52,8 @@ export interface CustomerActiveOrder {
   notes: string | null;
   total_amount: number;
   discount_amount: number;
+  /** Списание кэшбэка на заказе, копейки (0 — не списывали). */
+  cashback_redeemed_minor?: number;
   final_amount: number;
   additional_cost?: number;
   manual_order_discount_amount?: number;
@@ -65,6 +67,8 @@ export interface CustomerActiveOrder {
   /** Снапшот применённого минимума в позициях (null для старых заказов). */
   wholesale_min_quantity: number | null;
   telegram_username: string | null;
+  /** Постоянный номер клиента (штрихкод для выдачи). null у старых записей. */
+  client_number: string | null;
   created_at: string;
   updated_at: string;
   needs_manager_action: number;

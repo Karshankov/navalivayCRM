@@ -393,8 +393,12 @@ export const useCartStore = defineStore('cart', () => {
   }
 
   function updateEditingOptions(patch: Partial<EditingOrderOptions>) {
-    if (!editingOrderId.value || !editingOptions.value) return
-    editingOptions.value = { ...editingOptions.value, ...patch }
+    if (!editingOrderId.value) return
+    if (!editingOptions.value) {
+      editingOptions.value = { deliveryType: 'pickup', paymentMethod: 'cash', redeem: false, ...patch }
+    } else {
+      editingOptions.value = { ...editingOptions.value, ...patch }
+    }
     saveEditState()
   }
 

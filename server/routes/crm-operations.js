@@ -715,7 +715,7 @@ crmOperationsRouter.get(
       SELECT 
         o.*,
         COALESCE(o.telegram_username, c.telegram_username) as telegram_username,
-        c.first_name || ' ' || COALESCE(c.last_name, '') as customer_name,
+        c.first_name || ' ' || COALESCE(c.last_name, '') as customer_name
       FROM orders o
       LEFT JOIN customers c ON c.id = o.customer_id
       ${whereClause}
@@ -732,7 +732,7 @@ crmOperationsRouter.get(
           SELECT 
             o.*,
             COALESCE(o.telegram_username, c.telegram_username) as telegram_username,
-            c.first_name || ' ' || COALESCE(c.last_name, '') as customer_name,
+            c.first_name || ' ' || COALESCE(c.last_name, '') as customer_name
           FROM orders o
           LEFT JOIN customers c ON c.id = o.customer_id
           WHERE o.archived = 1
@@ -836,7 +836,7 @@ crmOperationsRouter.get(
         SELECT
           o.*,
           COALESCE(o.telegram_username, c.telegram_username) as telegram_username,
-          c.first_name || ' ' || COALESCE(c.last_name, '') as customer_name,
+          c.first_name || ' ' || COALESCE(c.last_name, '') as customer_name
         FROM orders o
         LEFT JOIN customers c ON c.id = o.customer_id
         ${whereClause}
@@ -846,15 +846,19 @@ crmOperationsRouter.get(
 
       const orders = db.prepare(ordersSql).all(...params, parseInt(limit), offset);
 
-      // Считаем статистику по ВСЕМ заказам периода (не только по странице)
+      // Считаем статистику по ВСЕМ заказам периода (не только по странице).
+      // Выручка — по final_amount: он уже учитывает и скидку по позициям, и
+      // скидку на заказ, и списание кэшбэка, и добавочную стоимость. Раньше
+      // считали total_amount - discount_amount, из-за чего заказ, оплаченный
+      // кэшбэком, показывался по полной цене, а скидка по позициям терялась.
       const statsSql = `
         SELECT
           COUNT(*) as totalCount,
-          COALESCE(SUM(CASE WHEN o.discount_amount > 0 THEN o.total_amount - o.discount_amount ELSE o.total_amount END), 0) as totalAmount,
+          COALESCE(SUM(COALESCE(o.final_amount, o.total_amount)), 0) as totalAmount,
           SUM(CASE WHEN o.delivery_type = 'delivery' THEN 1 ELSE 0 END) as deliveryCount,
-          COALESCE(SUM(CASE WHEN o.delivery_type = 'delivery' THEN (CASE WHEN o.discount_amount > 0 THEN o.total_amount - o.discount_amount ELSE o.total_amount END) ELSE 0 END), 0) as deliveryAmount,
+          COALESCE(SUM(CASE WHEN o.delivery_type = 'delivery' THEN COALESCE(o.final_amount, o.total_amount) ELSE 0 END), 0) as deliveryAmount,
           SUM(CASE WHEN o.delivery_type = 'pickup' OR o.delivery_type IS NULL THEN 1 ELSE 0 END) as pickupCount,
-          COALESCE(SUM(CASE WHEN o.delivery_type = 'pickup' OR o.delivery_type IS NULL THEN (CASE WHEN o.discount_amount > 0 THEN o.total_amount - o.discount_amount ELSE o.total_amount END) ELSE 0 END), 0) as pickupAmount
+          COALESCE(SUM(CASE WHEN o.delivery_type = 'pickup' OR o.delivery_type IS NULL THEN COALESCE(o.final_amount, o.total_amount) ELSE 0 END), 0) as pickupAmount
         FROM orders o
         LEFT JOIN customers c ON c.id = o.customer_id
         ${whereClause}
@@ -930,7 +934,7 @@ crmOperationsRouter.get(
           NULLIF(TRIM(COALESCE(c.telegram_username, o.telegram_username, '')), ''),
           CASE WHEN c.telegram_id IS NOT NULL OR NULLIF(TRIM(COALESCE(o.telegram_username, '')), '') IS NOT NULL
             THEN 'Пользователь Telegram' ELSE 'Гость' END) AS customer_name,
-        c.phone,
+        c.phone
       FROM orders o
       LEFT JOIN customers c ON c.id = o.customer_id
       WHERE o.id = ?
@@ -1505,6 +1509,15 @@ crmOperationsRouter.patch(
         const updateFields = [];
         const updateValues = [];
 
+        // Кэшбэк: админ может убрать списание кэшбэка с заказа
+        // (cashback_redeemed_minor: 0) — сумма вернётся на баланс клиента.
+        if (req.body?.cashback_redeemed_minor !== undefined
+          && Number(req.body.cashback_redeemed_minor) === 0
+          && Number(order.cashback_redeemed_minor || 0) > 0
+          && !["delivered", "cancelled"].includes(order.status)) {
+          revertRedemptionForOrder(id);
+        }
+
         if (
           shiftActor
           && desiredStatus === "in_progress"
@@ -1874,11 +1887,16 @@ crmOperationsRouter.patch(
           totalAmount = Number(orderBuild.totalAmount || 0);
           totalCost = Number(orderBuild.totalCost || 0);
 
-          const finalAmount = roundMoney(applyDiscounts(
+          // Кэшбэк могли только что отменить в этом же PATCH-запросе —
+          // перечитываем актуальное значение из БД, а не из снимка order.
+          const cashbackRedeemedByn = Number(
+            db.prepare("SELECT cashback_redeemed_minor FROM orders WHERE id = ?").get(id)?.cashback_redeemed_minor || 0,
+          ) / 100;
+          const finalAmount = Math.max(0, roundMoney(applyDiscounts(
             itemsSubtotal,
             updatedDiscountAmount,
             updatedDiscountPercent,
-          ) + updatedAdditionalCost);
+          ) + updatedAdditionalCost - cashbackRedeemedByn));
           const profit = roundMoney(finalAmount - totalCost);
 
           db.prepare(
@@ -1914,11 +1932,16 @@ crmOperationsRouter.patch(
             .get(id);
           const itemsSubtotal = Number(totals?.items_subtotal || 0);
           const totalCost = Number(totals?.total_cost || 0);
-          const finalAmount = roundMoney(applyDiscounts(
+
+          // Перечитываем актуальное значение из БД
+          const cashbackRedeemedByn = Number(
+            db.prepare("SELECT cashback_redeemed_minor FROM orders WHERE id = ?").get(id)?.cashback_redeemed_minor || 0,
+          ) / 100;
+          const finalAmount = Math.max(0, roundMoney(applyDiscounts(
             itemsSubtotal,
             updatedDiscountAmount,
             updatedDiscountPercent,
-          ) + updatedAdditionalCost);
+          ) + updatedAdditionalCost - cashbackRedeemedByn));
           const profit = roundMoney(finalAmount - totalCost);
 
           db.prepare(
@@ -1988,7 +2011,7 @@ crmOperationsRouter.patch(
             COALESCE(o.telegram_username, c.telegram_username) as telegram_username,
             c.first_name,
             c.last_name,
-            c.phone,
+            c.phone
           FROM orders o
           LEFT JOIN customers c ON c.id = o.customer_id
           WHERE o.id = ?
@@ -2249,7 +2272,7 @@ crmOperationsRouter.post(
             COALESCE(o.telegram_username, c.telegram_username) as telegram_username,
             c.first_name,
             c.last_name,
-            c.phone,
+            c.phone
           FROM orders o
           LEFT JOIN customers c ON c.id = o.customer_id
           WHERE o.id = ?

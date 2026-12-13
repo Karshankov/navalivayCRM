@@ -116,8 +116,8 @@
         :class="{ 'rz-redeem--active': redeem }"
         role="switch"
         :aria-checked="redeem"
-        :disabled="busy || !cashbackRedeemableByn"
-        @click="redeem = !redeem"
+        :disabled="busy || (cashbackRedeemableByn === 0 && !redeem)"
+        @click="console.log('Click details: busy=', busy, 'redeemable=', cashbackRedeemableByn, 'redeem=', redeem); redeem = !redeem"
       >
         <span class="rz-redeem-icon" aria-hidden="true"><svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15 8.5c-.7-.8-1.8-1.2-3-1.2-1.7 0-3 .9-3 2.3 0 3.3 6 1.5 6 4.8 0 1.4-1.3 2.3-3 2.3-1.2 0-2.3-.4-3-1.2M12 5.8v12.4"/></svg></span>
         <span class="rz-redeem-copy">
@@ -273,7 +273,8 @@ const cashbackRedeemableByn = computed(() => {
   const capByn = Math.floor((orderTotal.value * Number(summary.maxRedemptionPercent ?? 50)) / 100);
   const minByn = Math.ceil(Number(summary.minRedemptionMinor || 0) / 100);
   const limit = Math.min(wholeRubleBalance, capByn);
-  return limit >= minByn ? limit : 0;
+  // Разрешаем списание, если лимит соблюдается ИЛИ кэшбэк уже активирован (redeem)
+  return (limit >= minByn || redeem.value) ? Math.max(limit, 0) : 0;
 });
 
 /** Реально списываемая сумма: переключатель разрешён только при лимите ≥ 1. */
@@ -284,10 +285,14 @@ const cashbackAppliedByn = computed(() =>
 /** Итог к оплате: заказ минус списанный кэшбэк. */
 const payableTotal = computed(() => Math.max(0, orderTotal.value - cashbackAppliedByn.value));
 
-/** Начисление за заказ: ставка от суммы заказа (списание не уменьшает базу). */
+/**
+ * Начисление за заказ: ставка от суммы К ОПЛАТЕ (после списания кэшбэка) —
+ * так же считает сервер при выдаче. Заказ, оплаченный кэшбэком целиком,
+ * кэшбэка не начисляет (процент от нуля = 0).
+ */
 const cashbackForOrder = computed(() => {
   if (!cashbackRate.value) return 0;
-  return Math.floor(orderTotal.value * 100 * cashbackRate.value / 100) / 100;
+  return Math.floor(payableTotal.value * 100 * cashbackRate.value / 100) / 100;
 });
 const rewardAmount = (value: number) => value.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const previewTier = computed(() => payableTotal.value >= 125 ? { minimum: 125, paid: 14 } : payableTotal.value >= 100 ? { minimum: 100, paid: 10 } : payableTotal.value >= 70 ? { minimum: 70, paid: 5 } : { minimum: 50, paid: 0 });

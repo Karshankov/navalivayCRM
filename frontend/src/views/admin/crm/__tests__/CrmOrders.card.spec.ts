@@ -474,6 +474,33 @@ describe('CrmOrders: redesign preserves order-card behavior', () => {
     expect((wrapper.get('#order-price-additional').element as HTMLInputElement).value).toBe('2');
   });
 
+  it('shows cashback redemption on the card and keeps it out of the discount field', async () => {
+    // Заказ 30 BYN (одна позиция на 30), оплачен кэшбэком целиком:
+    // final 0, discount 0, кэшбэк 3000 копеек.
+    const base = makeOrder();
+    const { wrapper } = await setup(makeOrder({
+      total_amount: 30, final_amount: 0, profit: -10,
+      discount_amount: 0, discount_percent: 0, cashback_redeemed_minor: 3000,
+      items: [{ ...base.items![0], quantity: 1, price_per_unit: 30,
+        cost_per_unit: 20, total_price: 30, total_cost: 20 }],
+    }));
+    const cardText = wrapper.find('article').text();
+    expect(cardText).toContain('Кэшбэк');
+    expect(cardText.replace(/\s/g, '')).toContain('-30BYN');
+    // Поле «Скидка на заказ» не содержит сумму кэшбэка.
+    await wrapper.get('[data-test="order-total"]').trigger('click');
+    expect((wrapper.get('#order-price-discount').element as HTMLInputElement).value).toBe('0');
+    expect(wrapper.get('[data-test="order-price-preview"]').text().replace(/\s/g, '')).toBe('0BYN');
+  });
+
+  it('subtracts cashback when the manager edits the order price', async () => {
+    // Товар 58, кэшбэк 20 → итог в модалке 38 без ручной скидки.
+    const { wrapper } = await setup(pricedOrder({ final_amount: 38, cashback_redeemed_minor: 2000 }));
+    await wrapper.get('[data-test="order-total"]').trigger('click');
+    expect(wrapper.get('[data-test="order-price-preview"]').text().replace(/\s/g, '')).toBe('38BYN');
+    expect(wrapper.find('[data-test="existing-modal"]').text()).toContain('Списано кэшбэка');
+  });
+
   it.each(['-1', '1.234', '', '1000000000'])('rejects invalid surcharge %j without a request', async value => {
     const { store, wrapper } = await setup(pricedOrder());
     const update = vi.spyOn(store, 'updateOrder');
