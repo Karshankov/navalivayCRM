@@ -58,6 +58,18 @@ import {
   softDeleteCustomer,
 } from '../utils/pos-customers.js';
 import {
+  CLIENT_CODE_LOOKUP_RESULT,
+  lookupClientCode,
+} from '../utils/client-code-lookup.js';
+import { normalizePickupBarcode } from '../utils/pickup-barcode.js';
+import { createPermissionAccessMiddleware } from '../utils/staff-service.js';
+import {
+  getCrmCustomerReferralDetails,
+  getReferralProgramSettings,
+  setCustomerCustomReferralTerms,
+  updateReferralProgramSettings,
+} from '../utils/referral-program-service.js';
+import {
   PAUSE_REASONS,
   computeLowStockGroups,
   getGroupStockItems,
@@ -622,6 +634,7 @@ crmRouter.get('/api/admin/crm/customer-hub/:query', authMiddleware, (req, res) =
       recent_orders: recentOrders,
       last_order_at: recentOrders[0]?.created_at ?? null,
       stats,
+      referral_program: getCrmCustomerReferralDetails(customerRow.id),
     });
   } catch (error) {
     console.error('[crm] Failed to load customer hub:', error);
@@ -1106,17 +1119,19 @@ crmRouter.get('/api/admin/crm/dashboard-timeseries', authMiddleware, requireDash
     }
 
     if (period === 'today') {
-      // По часам только в рабочее время магазина (10:00–21:00, Минск).
-      // Вне этих часов продаж нет — столбики-нули только мешали чтению.
+      // Исторический график сохраняет рабочие часы. Новые кассовые продажи
+      // вне этого окна добавляем отдельными точками, не меняя прошлые дни.
       const WORK_DAY_START_HOUR = 10;
       const WORK_DAY_END_HOUR = 21; // последний отображаемый час включительно
-      for (let h = WORK_DAY_START_HOUR; h <= WORK_DAY_END_HOUR; h++) {
+      const POS_OUTSIDE_HOURS_FROM = '2026-12-09 23:32:56'; // UTC, граница внедрения исправления
+      for (let h = 0; h < 24; h++) {
+        const workingHour = h >= WORK_DAY_START_HOUR && h <= WORK_DAY_END_HOUR;
         // start - это начало календарного дня в UTC (например 21:00 UTC предыдущего дня). 
         // В Минске это 00:00 местного времени. Прибавляем h часов + 3 часа (для перехода к локальному времени Минска в UTC объекте Date для точного toSqliteUtcString).
         const hourStart = new Date(start.getTime() + h * 3600 * 1000);
         const hourEnd = new Date(hourStart.getTime() + 3600 * 1000);
 
-        const stats = db.prepare(`
+        const stats = workingHour ? db.prepare(`
           SELECT 
             COALESCE(COUNT(o.id), 0)                              AS orders,
             COALESCE(SUM(COALESCE(o.final_amount, o.total_amount)), 0) AS revenue,
@@ -1126,7 +1141,7 @@ crmRouter.get('/api/admin/crm/dashboard-timeseries', authMiddleware, requireDash
             AND o.paid_at IS NOT NULL
             AND o.paid_at >= ?
             AND o.paid_at < ?
-        `).get(toSqliteDate(hourStart), toSqliteDate(hourEnd));
+        `).get(toSqliteDate(hourStart), toSqliteDate(hourEnd)) : { orders: 0, revenue: 0, profit: 0 };
 
         const posStats = db.prepare(`
           SELECT 
@@ -1137,7 +1152,10 @@ crmRouter.get('/api/admin/crm/dashboard-timeseries', authMiddleware, requireDash
           WHERE status = 'completed'
             AND datetime(completed_at) >= ?
             AND datetime(completed_at) < ?
-        `).get(toSqliteDate(hourStart), toSqliteDate(hourEnd));
+            AND (? = 1 OR datetime(completed_at) >= ?)
+        `).get(toSqliteDate(hourStart), toSqliteDate(hourEnd), workingHour ? 1 : 0, POS_OUTSIDE_HOURS_FROM);
+
+        if (!workingHour && !posStats.orders) continue;
 
         data.push({
           label: `${String(h).padStart(2, '0')}:00`,
@@ -1722,6 +1740,56 @@ crmRouter.put('/api/admin/crm/referral-authorization/settings', authMiddleware, 
   return res.json({ enabled });
 });
 
+const requireReferralManageAccess = createPermissionAccessMiddleware('manage_referrals');
+
+crmRouter.get('/api/admin/crm/referral-program/settings', authMiddleware, (_req, res) => {
+  res.json(getReferralProgramSettings());
+});
+
+crmRouter.put(
+  '/api/admin/crm/referral-program/settings',
+  authMiddleware,
+  requireReferralManageAccess,
+  (req, res) => {
+    try {
+      const result = updateReferralProgramSettings({
+        status: req.body?.status,
+        required_orders: req.body?.required_orders,
+        reward_minor: req.body?.reward_minor,
+        apply_to_existing: Boolean(req.body?.apply_to_existing),
+      });
+      return res.json(result);
+    } catch (error) {
+      if (error?.status) {
+        return res.status(error.status).json({ error: error.code || 'invalid_settings', message: error.message });
+      }
+      console.error('[crm] Update referral program settings error:', error);
+      return res.status(500).json({ error: 'referral_settings_update_failed' });
+    }
+  },
+);
+
+crmRouter.put(
+  '/api/admin/crm/customers/:id/referral-terms',
+  authMiddleware,
+  requireReferralManageAccess,
+  (req, res) => {
+    try {
+      const terms = setCustomerCustomReferralTerms(req.params.id, {
+        required_orders: req.body?.required_orders,
+        reward_minor: req.body?.reward_minor,
+      });
+      return res.json({ ok: true, ...terms });
+    } catch (error) {
+      if (error?.status) {
+        return res.status(error.status).json({ error: error.code || 'invalid_terms', message: error.message });
+      }
+      console.error('[crm] Update customer referral terms error:', error);
+      return res.status(500).json({ error: 'customer_referral_terms_failed' });
+    }
+  },
+);
+
 crmRouter.get('/api/admin/crm/referral-authorization/disallowed-usernames', authMiddleware, (req, res) => {
   const paging = parseListPaging(req.query);
   if (paging.paged) return res.json(listDisallowedInviterUsernamesPage(paging));
@@ -2256,6 +2324,29 @@ crmRouter.get('/api/admin/crm/customers/search', authMiddleware, (req, res) => {
   } catch (error) {
     console.error('[crm] Search customers error:', error);
     res.status(500).json({ error: 'failed', message: error.message });
+  }
+});
+
+// Поиск заказа по постоянному номеру клиента (штрихкод).
+// Продавец сканирует штрихкод → получаем клиента и его собранный заказ.
+// Не 404: ответ всегда 200 с полем `result`, чтобы фронт мог озвучить
+// «Заказ не найден» и не путать с ошибкой сервера.
+crmRouter.post('/api/admin/crm/client-code', authMiddleware, (req, res) => {
+  try {
+    const rawCode = String(req.body?.code ?? '').trim();
+    const code = normalizePickupBarcode(rawCode);
+    if (!code) {
+      return res.json({ result: CLIENT_CODE_LOOKUP_RESULT.INVALID_CODE, reason: 'code_required' });
+    }
+    const lookup = lookupClientCode(code, db);
+    return res.json(lookup);
+  } catch (error) {
+    console.error('[crm] Client code lookup error:', error);
+    return res.status(500).json({
+      result: CLIENT_CODE_LOOKUP_RESULT.ORDER_NOT_FOUND,
+      error: 'client_code_lookup_failed',
+      message: 'Не удалось найти заказ по коду. Повторите попытку.',
+    });
   }
 });
 

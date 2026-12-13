@@ -724,6 +724,7 @@
               </section>
 
               <AdminSignificanceMarksSection />
+              <AdminReferralSettingsSection />
               <AdminBotSection />
             </div>
           </div>
@@ -1110,6 +1111,16 @@
       </div>
     </AdminModal>
 
+    <!-- Глобальная модалка выдачи заказа по скану Q-штрихкода из любого раздела CRM -->
+    <OrderIssueModal
+      :isOpen="globalIssueModalOpen && !!globalIssueOrder"
+      :order="globalIssueOrder"
+      :scannedBarcode="globalIssueBarcode"
+      topmost
+      @close="closeGlobalIssueModal"
+      @toast="handleGlobalIssueToast"
+    />
+
     <!-- Global Toast for Admin actions -->
     <Transition
       enter-active-class="transition-all duration-300 ease-out"
@@ -1138,7 +1149,8 @@ import { useRouter, useRoute } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { ChevronUpIcon, ChevronDownIcon, PencilSquareIcon, TrashIcon, PlusIcon, ArrowTrendingUpIcon, CurrencyDollarIcon, ChartBarIcon, BoltIcon, TruckIcon, ClipboardDocumentCheckIcon, SparklesIcon, LockOpenIcon, Cog6ToothIcon, PhotoIcon } from '@heroicons/vue/24/outline'
 import { useAdminStore, type Category, type CategoryGroup, type Product } from '@/stores/admin'
-import { useCrmStore } from '@/stores/crm'
+import { useCrmStore, type Order } from '@/stores/crm'
+import OrderIssueModal from '@/components/admin/crm/OrderIssueModal.vue'
 import { formatChartValueCompact } from '@/utils/chartValue'
 import AdminBannersList from '@/components/admin/AdminBannersList.vue'
 import AdminCategoriesList from '@/components/admin/AdminCategoriesList.vue'
@@ -1161,6 +1173,7 @@ import AdminWholesaleLinksPanel from '@/components/admin/AdminWholesaleLinksPane
 import IncompleteGroupsPanel from '@/components/admin/IncompleteGroupsPanel.vue'
 import AdminBotSection from '@/components/admin/AdminBotSection.vue'
 import AdminSignificanceMarksSection from '@/components/admin/AdminSignificanceMarksSection.vue'
+import AdminReferralSettingsSection from '@/components/admin/AdminReferralSettingsSection.vue'
 import CashierLockScreen from '@/components/admin/CashierLockScreen.vue'
 import ProfitAccessGate from '@/components/admin/ProfitAccessGate.vue'
 import '@/styles/crm-reference-page.css'
@@ -3166,8 +3179,186 @@ async function handlePasswordChange() {
   }
 }
 
+// --- Глобальный сканер штрихкодов выдачи (префикс Q + 12 цифр) по всей CRM ---
+const globalIssueModalOpen = ref(false)
+const globalIssueOrder = ref<Order | null>(null)
+const globalIssueBarcode = ref('')
+const isGlobalBarcodeLookingUp = ref(false)
+let qScanBuffer = ''
+let qScanTimer: ReturnType<typeof setTimeout> | null = null
+let swallowTrailingEnterUntil = 0
+let qInputBurst: {
+  target: HTMLInputElement | HTMLTextAreaElement
+  chars: string
+  prevValue: string
+  lastTime: number
+} | null = null
+
+function closeGlobalIssueModal() {
+  globalIssueModalOpen.value = false
+  globalIssueOrder.value = null
+  globalIssueBarcode.value = ''
+}
+
+function handleGlobalIssueToast(payload: { kind: 'success' | 'error' | 'warning'; message: string }) {
+  showToast(payload.message, payload.kind === 'error' ? 'error' : 'success', 3500)
+}
+
+function speakGlobalIssue(text: string) {
+  try {
+    if (!('speechSynthesis' in window)) return
+    window.speechSynthesis.cancel()
+    const u = new SpeechSynthesisUtterance(text)
+    u.lang = 'ru-RU'
+    u.rate = 1.1
+    window.speechSynthesis.speak(u)
+  } catch {
+    /* озвучка не критична */
+  }
+}
+
+async function openGlobalOrderByBarcode(code: string) {
+  if (isGlobalBarcodeLookingUp.value || globalIssueModalOpen.value) return
+  isGlobalBarcodeLookingUp.value = true
+  try {
+    const lookup = await crmStore.lookupClientCode(code)
+    if (lookup.result === 'ready' && lookup.order) {
+      let fullOrder: Order
+      try {
+        fullOrder = await crmStore.fetchOrder(lookup.order.id)
+      } catch {
+        fullOrder = lookup.order as unknown as Order
+      }
+      globalIssueBarcode.value = code
+      globalIssueOrder.value = fullOrder
+      globalIssueModalOpen.value = true
+      speakGlobalIssue(
+        `Заказ номер ${lookup.order.pickup_cell_number ?? ''}, к оплате ${lookup.order.final_amount ?? 0} рублей. Проверьте заказ на месте.`,
+      )
+    } else {
+      showToast('Заказ не найден', 'error', 3500)
+      speakGlobalIssue('Заказ не найден.')
+    }
+  } catch {
+    showToast('Не удалось найти заказ по штрихкоду', 'error', 3500)
+    speakGlobalIssue('Не удалось найти заказ по коду.')
+  } finally {
+    isGlobalBarcodeLookingUp.value = false
+  }
+}
+
+function resetQScanBuffer() {
+  qScanBuffer = ''
+  if (qScanTimer) {
+    clearTimeout(qScanTimer)
+    qScanTimer = null
+  }
+}
+
+function handleGlobalPickupBarcodeKeydown(event: KeyboardEvent) {
+  if (!adminStore.isAuthenticated || isLocked.value) return
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+
+  // Гасим завершающий Enter от сканера даже если модалка выдачи уже успела открыться.
+  if (event.key === 'Enter' && Date.now() < swallowTrailingEnterUntil) {
+    event.preventDefault()
+    event.stopPropagation()
+    swallowTrailingEnterUntil = 0
+    return
+  }
+
+  // Если модалка уже открыта, всё равно перехватываем повторный Q-скан,
+  // чтобы цифры не попали в поле «Клиент дал» (новая модалка не откроется, т.к. openGlobalOrderByBarcode проверит флаг).
+  // Модификаторы (Shift/CapsLock) от сканера перед заглавной Q не должны сбрасывать буфер.
+  if (
+    event.key === 'Shift' ||
+    event.key === 'CapsLock' ||
+    event.key === 'NumLock' ||
+    event.key === 'ScrollLock'
+  ) {
+    return
+  }
+
+  const isQKey = event.code === 'KeyQ' || /^[qQйЙ]$/.test(event.key)
+  const isDigitKey = /^[0-9]$/.test(event.key)
+  const target = event.target as HTMLElement | null
+  const isEditable =
+    target &&
+    (target.tagName === 'INPUT' ||
+      target.tagName === 'TEXTAREA' ||
+      target.tagName === 'SELECT' ||
+      target.isContentEditable)
+
+  if (isEditable) {
+    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+      const now = Date.now()
+      if (isQKey) {
+        qInputBurst = { target, chars: 'Q', prevValue: target.value, lastTime: now }
+        return
+      }
+      if (
+        isDigitKey &&
+        qInputBurst &&
+        qInputBurst.target === target &&
+        now - qInputBurst.lastTime <= 250
+      ) {
+        qInputBurst.chars += event.key
+        qInputBurst.lastTime = now
+        if (qInputBurst.chars.length === 13) {
+          const code = qInputBurst.chars
+          const restoredValue = qInputBurst.prevValue
+          qInputBurst = null
+          event.preventDefault()
+          event.stopPropagation()
+          swallowTrailingEnterUntil = now + 500
+          // Восстанавливаем исходное значение поля (например «Себестоимость»), чтобы скан в него не попал.
+          if (target.value !== restoredValue) {
+            target.value = restoredValue
+            target.dispatchEvent(new Event('input', { bubbles: true }))
+            target.dispatchEvent(new Event('change', { bubbles: true }))
+          }
+          void openGlobalOrderByBarcode(code)
+        }
+        return
+      }
+      qInputBurst = null
+    }
+    return
+  }
+
+  if (isQKey && !qScanBuffer) {
+    event.preventDefault()
+    event.stopPropagation()
+    qScanBuffer = 'Q'
+    if (qScanTimer) clearTimeout(qScanTimer)
+    qScanTimer = setTimeout(resetQScanBuffer, 1200)
+    return
+  }
+
+  if (qScanBuffer && isDigitKey) {
+    event.preventDefault()
+    event.stopPropagation()
+    qScanBuffer += event.key
+    if (qScanTimer) clearTimeout(qScanTimer)
+    if (qScanBuffer.length === 13) {
+      const code = qScanBuffer
+      resetQScanBuffer()
+      swallowTrailingEnterUntil = Date.now() + 300
+      void openGlobalOrderByBarcode(code)
+      return
+    }
+    qScanTimer = setTimeout(resetQScanBuffer, 1200)
+    return
+  }
+
+  if (qScanBuffer) {
+    resetQScanBuffer()
+  }
+}
+
 // Init
 onMounted(async () => {
+  window.addEventListener('keydown', handleGlobalPickupBarcodeKeydown, true)
   // Check lock state
   const savedLockState = localStorage.getItem(LOCK_STATE_KEY)
   if (savedLockState === 'true') {
@@ -3189,6 +3380,8 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('keydown', handleGlobalPickupBarcodeKeydown, true)
+  resetQScanBuffer()
   // Останавливаем realtime и polling при выходе из админки
   crmStore.stopRealtime()
   crmStore.stopPolling()

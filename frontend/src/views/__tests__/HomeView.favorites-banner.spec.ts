@@ -49,11 +49,10 @@ describe('HomeView shortcuts (Избранное / Баланс кэшбэка)'
 
     await flushPromises()
 
-    // Три плитки: «Скидки» (только вёрстка), рабочая «Избранное» и
-    // декоративный «Баланс кэшбэка».
+    // Две плитки: «Избранное» и «Баланс кэшбэка» («Скидки» скрыты).
     const tiles = wrapper.findAll('.nvl-discounts, .home-shortcuts__item')
-    expect(tiles.length).toBe(3)
-    expect(wrapper.find('.nvl-discounts__label').text()).toBe('Скидки')
+    expect(tiles.length).toBe(2)
+    expect(wrapper.find('.nvl-discounts').exists()).toBe(false)
     // Подписи ищутся по своей плитке, а не «первая попавшаяся»:
     // порядок плиток в сетке менялся и больше не совпадает с DOM.
     expect(wrapper.find('.home-shortcuts__item--favorites .home-shortcuts__label').text()).toBe('Избранное')

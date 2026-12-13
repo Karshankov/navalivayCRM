@@ -504,7 +504,7 @@ async function testCardPaymentConsumesDailyLimit() {
 
   const check = await requestJson('/api/admin/pos/sales/check', {
     method: 'POST',
-    headers: authHeaders(),
+    headers: { ...authHeaders(), 'Idempotency-Key': 'card-finance-regression-1' },
     body: JSON.stringify({
       confirmation_code: '5599',
       payment_method: 'card',
@@ -514,9 +514,28 @@ async function testCardPaymentConsumesDailyLimit() {
 
   assert.equal(check.response.status, 200, JSON.stringify(check.data));
   assert.equal(check.data.payment_method, 'card');
-  // Карта не увеличивает кассу наличных.
-  assert.equal(check.data.transaction_id, null);
-  assert.equal(getDefaultAccount().balance, cashBalanceBefore);
+  // Учётная касса включает платежи картой, которые затем сверяются с терминалом.
+  assert.ok(check.data.transaction_id);
+  assert.equal(getDefaultAccount().balance, cashBalanceBefore + 25);
+  const transaction = db.prepare('SELECT * FROM cash_transactions WHERE id = ?').get(check.data.transaction_id);
+  assert.equal(transaction.amount, 25);
+  assert.equal(transaction.type, 'income');
+
+  const retry = await requestJson('/api/admin/pos/sales/check', {
+    method: 'POST',
+    headers: { ...authHeaders(), 'Idempotency-Key': 'card-finance-regression-1' },
+    body: JSON.stringify({ confirmation_code: '5599', payment_method: 'card', items: [{ source: 'custom', pos_product_id: custom.id, quantity: 1 }] }),
+  });
+  assert.equal(retry.data.id, check.data.id);
+  assert.equal(getDefaultAccount().balance, cashBalanceBefore + 25);
+
+  const { calculateFinancialClosure } = await import('../utils/financial-close-calculations.js');
+  const closing = calculateFinancialClosure({
+    cashBalanceMinor: 12500, countedCashMinor: 10000, terminalCashMinor: 0,
+    terminalCardMinor: 2500, revenueMinor: 12500, profitMinor: 3000,
+    retainedCashMinor: 0, revenueBalanceMinor: 0,
+  });
+  assert.equal(closing.discrepancy_minor, 0);
 
   const operation = db.prepare('SELECT * FROM card_payment_operations WHERE pos_sale_id = ?')
     .get(check.data.id);
@@ -639,6 +658,7 @@ async function testDeleteCardSaleReversesCardOperation() {
     quantity: 3,
   });
 
+  const balanceBefore = getDefaultAccount().balance;
   const check = await requestJson('/api/admin/pos/sales/check', {
     method: 'POST',
     headers: authHeaders(),
@@ -649,6 +669,7 @@ async function testDeleteCardSaleReversesCardOperation() {
     }),
   });
   assert.equal(check.response.status, 200, JSON.stringify(check.data));
+  assert.equal(getDefaultAccount().balance, balanceBefore + 30);
 
   const deleted = await requestJson(`/api/admin/pos/sales/${check.data.id}`, {
     method: 'DELETE',
@@ -660,7 +681,31 @@ async function testDeleteCardSaleReversesCardOperation() {
     .get(check.data.id);
   assert.equal(operation.operation_status, 'reversed');
   assert.ok(operation.reversed_at);
+  assert.equal(getDefaultAccount().balance, balanceBefore);
+  assert.equal(db.prepare('SELECT id FROM cash_transactions WHERE id = ?').get(check.data.transaction_id), undefined);
   assert.equal(getPosProduct(custom.id).quantity, 3);
+}
+
+async function testCardSaleRollsBackWithoutCashAccount() {
+  setDailyLimitOverride(100000);
+  const custom = await createCustomProduct({ title: 'Нет счёта', cost_price: 5, retail_price: 25, quantity: 2 });
+  const accounts = db.prepare('SELECT id, active FROM cash_accounts').all();
+  const beforeSales = db.prepare('SELECT COUNT(*) AS n FROM pos_sales').get().n;
+  const beforeOperations = db.prepare('SELECT COUNT(*) AS n FROM card_payment_operations').get().n;
+  try {
+    db.prepare('UPDATE cash_accounts SET active = 0').run();
+    const result = await requestJson('/api/admin/pos/sales/check', {
+      method: 'POST', headers: authHeaders(),
+      body: JSON.stringify({ confirmation_code: '5599', payment_method: 'card', items: [{ source: 'custom', pos_product_id: custom.id, quantity: 1 }] }),
+    });
+    assert.equal(result.response.status, 400);
+    assert.equal(result.data.error, 'cash_account_not_found');
+    assert.equal(getPosProduct(custom.id).quantity, 2);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM pos_sales').get().n, beforeSales);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM card_payment_operations').get().n, beforeOperations);
+  } finally {
+    for (const account of accounts) db.prepare('UPDATE cash_accounts SET active = ? WHERE id = ?').run(account.active, account.id);
+  }
 }
 
 async function testEditingCompletedCheckIsForbidden() {
@@ -981,6 +1026,7 @@ async function main() {
   await testCardPaymentConsumesDailyLimit();
   await testDeleteSaleRestoresStockAndMoney();
   await testDeleteCardSaleReversesCardOperation();
+  await testCardSaleRollsBackWithoutCashAccount();
   await testCardOverDailyLimitIsRejected();
   await testEditingCompletedCheckIsForbidden();
   await testDeleteCustomProductInUseIsRejected();

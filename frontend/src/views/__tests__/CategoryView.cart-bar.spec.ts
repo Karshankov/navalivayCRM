@@ -148,3 +148,64 @@ describe("CategoryView: нижняя кнопка корзины удалена"
     wrapper.unmount();
   });
 });
+
+describe("Поиск по вкусам", () => {
+  it.each(["liquid", "default"] as const)("совмещает запрос с фильтрами в режиме %s", async (displayMode) => {
+    setActivePinia(createPinia());
+    const catalog = installCatalogData();
+    const slug = displayMode === "liquid" ? "zhidkosti" : "odnorazki";
+    Object.assign(catalog.categories[0], {
+      slug, displayMode, name: slug,
+      groups: ["strong", "light"].map((id, order) => ({
+        id, slug: id, order, name: id, strengthTier: id, productCount: 2,
+      })),
+    });
+    const product = catalog.products[0];
+    catalog.allProducts = [
+      { ...product, id: "1", groupId: "strong", title: "Малина" },
+      { ...product, id: "2", groupId: "strong", title: "Мята", hasDiscount: true },
+      { ...product, id: "3", groupId: "light", title: "Малиновый лёд", hasDiscount: true },
+      { ...product, id: "4", groupId: "light", title: "Малина", stock: 0 },
+      { ...product, id: "5", groupId: "strong", title: "Малина с мятой", hasVariants: true,
+        variants: [
+          { name: "А", stock: 0, hasDiscount: true, images: [] },
+          { name: "Б", stock: 1, hasDiscount: false, images: [] },
+        ] },
+
+    ];
+    vi.spyOn(catalog, "loadGroupImages").mockResolvedValue(undefined);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ items: [{ groupId: "strong", rank: 1 }] }))));
+    const wrapper = mount(CategoryView, { props: { slug }, global: {
+      stubs: { SmokeParticles: true, LiquidLineTree: true, GroupLineItem: true, CategoryQuickNav: true },
+    } });
+    try {
+      await flushPromises();
+      const input = wrapper.get(".filter-search__input");
+      const dock = wrapper.getComponent({ name: "CategoryQuickNav" });
+      await input.setValue("малина");
+      expect(wrapper.get(".search-summary b").text()).toBe("3");
+      if (displayMode === "liquid") {
+        dock.vm.$emit("update:strengthTier", "strong");
+        await flushPromises();
+        expect(wrapper.get(".search-summary b").text()).toBe("2");
+      }
+      dock.vm.$emit("update:topActive", true);
+      await flushPromises();
+      expect(wrapper.get(".search-summary b").text()).toBe("2");
+      dock.vm.$emit("update:discountActive", true);
+      await flushPromises();
+      expect(wrapper.get(".search-empty").text()).toContain("убрать фильтры");
+      await wrapper.get(".search-summary button").trigger("click");
+      expect((input.element as HTMLInputElement).value).toBe("малина");
+      expect(wrapper.get(".search-summary b").text()).toBe("3");
+      dock.vm.$emit("update:discountActive", true);
+      await flushPromises();
+      expect(wrapper.get(".search-summary b").text()).toBe("1");
+      await wrapper.get(".filter-search__clear").trigger("click");
+      expect(dock.props("discountActive")).toBe(true);
+    } finally {
+      wrapper.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+});

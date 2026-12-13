@@ -360,3 +360,91 @@
 .crm-hub-cashback-open:hover { background: #f5f9ff; border-color: #b8cef5; }
 .crm-hub-cashback-open .crm-hub-action-arrow { width: 16px; height: 16px; margin-left: auto; color: #8999b7; }
 
+.crm-hub-referrals-block,
+.crm-hub-referral-terms {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #eef3fb;
+}
+.crm-hub-referrals-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: #425778;
+}
+.crm-hub-referrals-list {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.crm-hub-referral-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid #eaf0f9;
+  border-radius: 10px;
+  background: #fff;
+}
+.crm-hub-referral-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.crm-hub-referral-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #1555e8;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+.crm-hub-referral-link:hover { text-decoration: underline; }
+.crm-hub-referral-progress {
+  font-size: 11px;
+  color: #5b6e91;
+}
+.crm-hub-terms-form {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid #eaf0f9;
+  border-radius: 12px;
+  background: #fff;
+}
+.crm-hub-terms-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.crm-hub-terms-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #233e70;
+}
+.crm-hub-terms-grid input {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid #d5e2f5;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #081b4b;
+}
+.crm-hub-terms-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+

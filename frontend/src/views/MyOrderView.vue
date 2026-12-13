@@ -113,81 +113,10 @@
               </span>
               <div>
                 <h1>Заказ собран</h1>
-                <p v-if="order.pickup_cell_number != null" class="pickup-number">
-                  Заказ №{{ order.pickup_cell_number }}
-                </p>
                 <p v-if="order.delivery_type === 'delivery'">Дождитесь сообщения в Telegram для дальнейших действий.</p>
-                <p v-else>Можно забирать! Покажите код продавцу.</p>
+                <p v-else-if="barcode.bars.length">Можно забирать! Покажите штрих-код продавцу.</p>
+                <p v-else>Обновите заказ, чтобы получить штрихкод.</p>
               </div>
-            </div>
-            <!-- TODO: render a scannable code only when one is provided by the pickup API. -->
-            <div v-if="order.delivery_type === 'pickup'" class="pickup ao-code">
-              <svg class="barcode" viewBox="8 0 143 49" preserveAspectRatio="none" aria-hidden="true">
-                  <rect height="49" width="1" x="29" y="0">
-                  </rect>
-                  <rect height="49" width="2" x="31" y="0">
-                  </rect>
-                  <rect height="49" width="1" x="36" y="0">
-                  </rect>
-                  <rect height="49" width="1" x="40" y="0">
-                  </rect>
-                  <rect height="49" width="2" x="44" y="0">
-                  </rect>
-                  <rect height="49" width="1" x="47" y="0">
-                  </rect>
-                  <rect height="49" width="1" x="51" y="0">
-                  </rect>
-                  <rect height="49" width="3" x="53" y="0">
-                  </rect>
-                  <rect height="49" width="2" x="57" y="0">
-                  </rect>
-                  <rect height="49" width="1" x="62" y="0">
-                  </rect>
-                  <rect height="49" width="3" x="66" y="0">
-                  </rect>
-                  <rect height="49" width="2" x="70" y="0">
-                  </rect>
-                  <rect height="49" width="1" x="73" y="0">
-                  </rect>
-                  <rect height="49" width="2" x="76" y="0">
-                  </rect>
-                  <rect height="49" width="3" x="79" y="0">
-                  </rect>
-                  <rect height="49" width="1" x="84" y="0">
-                  </rect>
-                  <rect height="49" width="3" x="86" y="0">
-                  </rect>
-                  <rect height="49" width="4" x="90" y="0">
-                  </rect>
-                  <rect height="49" width="2" x="95" y="0">
-                  </rect>
-                  <rect height="49" width="2" x="98" y="0">
-                  </rect>
-                  <rect height="49" width="2" x="102" y="0">
-                  </rect>
-                  <rect height="49" width="1" x="106" y="0">
-                  </rect>
-                  <rect height="49" width="1" x="110" y="0">
-                  </rect>
-                  <rect height="49" width="2" x="113" y="0">
-                  </rect>
-                  <rect height="49" width="2" x="117" y="0">
-                  </rect>
-                  <rect height="49" width="2" x="120" y="0">
-                  </rect>
-                  <rect height="49" width="2" x="124" y="0">
-                  </rect>
-                  <rect height="49" width="2" x="128" y="0">
-                  </rect>
-                  <rect height="49" width="3" x="133" y="0">
-                  </rect>
-                  <rect height="49" width="1" x="137" y="0">
-                  </rect>
-                  <rect height="49" width="2" x="139" y="0">
-                  </rect>
-                  </svg>
-              <small>Код для получения</small>
-              <small>Штрихкод пока недоступен</small>
             </div>
           </div>
         </section>
@@ -197,6 +126,18 @@
           <button class="btn secondary" type="button" :disabled="isLoading" @click="loadOrder()">
             {{ isLoading ? "Обновляем…" : "Обновить заказ" }}
           </button>
+        </section>
+
+        <section v-if="isReady && order.delivery_type !== 'delivery'" class="pickup ao-code">
+          <template v-if="barcode.bars.length">
+            <svg class="barcode" :viewBox="`0 0 ${barcode.width} 56`" preserveAspectRatio="none"
+              role="img" aria-label="Штрихкод для получения заказа">
+              <rect v-for="bar in barcode.bars" :key="bar.x" :x="bar.x" y="0"
+                :width="bar.width" height="56" fill="currentColor" />
+            </svg>
+            <small>Штрих-код для получения</small>
+          </template>
+          <button v-else type="button" :disabled="isLoading" @click="loadOrder()">Код для получения пока недоступен · Обновить</button>
         </section>
 
         <section class="ao-body">
@@ -214,7 +155,12 @@
               </span>
             </span>
           </button>
-          <div class="total"><span>Итого</span><strong>{{ formatPrice(order.final_amount) }} BYN</strong></div>
+          <dl class="order-facts">
+            <div><dt>Получение</dt><dd>{{ order.delivery_type === "delivery" ? "Доставка" : "Самовывоз" }}</dd></div>
+            <div><dt>Оплата</dt><dd>{{ paymentLabel }}</dd></div>
+            <div class="order-due"><dt>Итого</dt><dd>{{ formatPrice(order.final_amount) }} BYN</dd></div>
+            <div class="order-reward"><dt>Кэшбэк после покупки</dt><dd>{{ rewardLabel }}</dd></div>
+          </dl>
         </section>
 
         <div class="actions">
@@ -285,6 +231,7 @@ import {
   type CustomerActiveOrder,
 } from "@/utils/customerOrders";
 import { withTelegramAuthHeaders } from "@/utils/telegramAuth";
+import { buildBarcode } from "@/utils/code128";
 
 const router = useRouter();
 const cartStore = useCartStore();
@@ -292,6 +239,20 @@ const catalogStore = useCatalogStore();
 const wholesaleStore = useWholesaleStore();
 
 const order = ref<CustomerActiveOrder | null>(null);
+
+const barcode = computed(() => buildBarcode(order.value?.pickup_barcode));
+const rewardLabel = computed(() => {
+  const minor = order.value?.expected_cashback_minor;
+  return minor == null ? "—" : "+" + (minor / 100).toFixed(2).replace(".", ",") + " BYN";
+});
+const paymentLabel = computed(() => {
+  const current = order.value;
+  if (!current) return "";
+  if (current.final_amount === 0) return current.cashback_redeemed_minor ? "Кэшбэком" : "Без доплаты";
+  if (current.delivery_type === "delivery" || current.payment_type === "bank_transfer") return "Переводом";
+  if (current.card_amount_minor && current.cash_due_minor) return "Картой и наличными";
+  return current.payment_type === "card" ? "Картой" : "Наличными";
+});
 const isLoading = ref(true);
 const loadError = ref("");
 const compositionOpen = ref(false);
@@ -437,7 +398,7 @@ async function handleEditOrder() {
     cartStore.startOrderEdit(order.value.id, {
       revision: order.value.audit_revision,
       originalItems: order.value.items,
-      options: { deliveryType: order.value.delivery_type, paymentMethod: order.value.payment_type === "card" ? "card" : "cash", redeem: false },
+      options: { deliveryType: order.value.delivery_type, paymentMethod: order.value.payment_type === "card" ? "card" : "cash", redeem: Number(order.value.cashback_redeemed_minor || 0) > 0 },
       reservedItems: order.value.stock_deducted ? order.value.items : [],
     });
     await catalogStore.fetchAllProducts({ force: true, strict: true });

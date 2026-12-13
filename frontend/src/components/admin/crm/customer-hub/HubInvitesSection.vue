@@ -53,12 +53,109 @@
         >Разрешить приглашать</button>
       </div>
     </div>
+
+    <!-- Список приглашённых этим клиентом рефералов -->
+    <div v-if="referrals.length" class="crm-hub-referrals-block" data-test="customer-hub-referrals-list">
+      <div class="crm-hub-referrals-head">
+        <span>Приглашённые клиенты ({{ referrals.length }})</span>
+        <button type="button" class="crm-hub-btn" @click="referralsExpanded = !referralsExpanded">
+          {{ referralsExpanded ? 'Свернуть' : 'Показать' }}
+        </button>
+      </div>
+      <ul v-if="referralsExpanded" class="crm-hub-referrals-list">
+        <li v-for="refItem in referrals" :key="refItem.customer_id" class="crm-hub-referral-row">
+          <div class="crm-hub-referral-main">
+            <button
+              v-if="refItem.telegram_username || refItem.telegram_id"
+              type="button"
+              class="crm-hub-referral-link"
+              @click="$emit('open-customer', refItem.telegram_username || refItem.telegram_id || '')"
+            >
+              {{ refItem.name }}
+            </button>
+            <strong v-else>{{ refItem.name }}</strong>
+            <span class="crm-hub-referral-progress">
+              <template v-if="refItem.reward_status === 'legacy'">
+                Историческая связь
+              </template>
+              <template v-else>
+                {{ refItem.completed_orders }} / {{ refItem.required_orders }} заказов ·
+                {{ formatByn(refItem.reward_minor) }} BYN
+              </template>
+            </span>
+          </div>
+          <span
+            class="crm-hub-plate"
+            :class="
+              refItem.reward_status === 'rewarded'
+                ? 'crm-hub-plate--ok'
+                : refItem.reward_status === 'legacy'
+                  ? ''
+                  : 'crm-hub-plate--warn'
+            "
+          >
+            {{
+              refItem.reward_status === 'rewarded'
+                ? 'Начислено'
+                : refItem.reward_status === 'legacy'
+                  ? 'Ранее'
+                  : 'В процессе'
+            }}
+          </span>
+        </li>
+      </ul>
+    </div>
+
+    <!-- Индивидуальные реферальные условия -->
+    <div v-if="hub.customer && hub.referral_program" class="crm-hub-referral-terms" data-test="customer-hub-referral-terms">
+      <div class="crm-hub-referrals-head">
+        <span>
+          Условия для будущих рефералов:
+          <strong>
+            {{ hub.referral_program.effective_terms.required_orders }} зак. /
+            {{ formatByn(hub.referral_program.effective_terms.reward_minor) }} BYN
+          </strong>
+          ({{ hub.referral_program.effective_terms.conditions_source === 'custom' ? 'индивидуальные' : 'общие' }})
+        </span>
+        <button type="button" class="crm-hub-btn" :disabled="disabled" @click="termsExpanded = !termsExpanded">
+          {{ termsExpanded ? 'Скрыть' : 'Настроить' }}
+        </button>
+      </div>
+      <form v-if="termsExpanded" class="crm-hub-terms-form" @submit.prevent="saveCustomTerms">
+        <div class="crm-hub-terms-grid">
+          <label>
+            Заказов
+            <input v-model="customOrdersInput" type="number" min="1" max="1000" step="1" placeholder="Общие" :disabled="savingTerms" />
+          </label>
+          <label>
+            Кэшбэк, BYN
+            <input v-model="customRewardBynInput" type="number" min="0.01" step="0.01" placeholder="Общие" :disabled="savingTerms" />
+          </label>
+        </div>
+        <p class="crm-note-hint">Изменение применяется только к будущим рефералам этого клиента.</p>
+        <p v-if="termsError" class="crm-note-error" role="alert">{{ termsError }}</p>
+        <div class="crm-hub-terms-actions">
+          <button type="submit" class="crm-hub-btn crm-hub-btn--primary" :disabled="savingTerms">
+            {{ savingTerms ? 'Сохраняем…' : 'Сохранить' }}
+          </button>
+          <button
+            v-if="hub.referral_program.effective_terms.conditions_source === 'custom'"
+            type="button"
+            class="crm-hub-btn"
+            :disabled="savingTerms"
+            @click="resetCustomTerms"
+          >
+            Сбросить к общим
+          </button>
+        </div>
+      </form>
+    </div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
-import type { CustomerHubData } from '@/utils/crmCustomerHubApi'
+import { computed, ref, watch } from 'vue'
+import { hubErrorText, updateCustomerReferralTerms, type CustomerHubData } from '@/utils/crmCustomerHubApi'
 import type { HubInviterAction } from '../CustomerHubModal.vue'
 import { formatHubDate } from './hubFormat'
 
@@ -68,14 +165,86 @@ const props = defineProps<{
   disabled: boolean
   inviterExpanded: boolean
 }>()
-defineEmits<{
+const emit = defineEmits<{
   (e: 'inviter-action', action: HubInviterAction): void
   (e: 'toggle-inviter'): void
+  (e: 'open-customer', query: string): void
+  (e: 'referral-terms-updated'): void
 }>()
 
 const inviterName = computed(() =>
   [props.hub.inviter?.first_name, props.hub.inviter?.last_name].filter(Boolean).join(' '),
 )
 const invitedAt = computed(() => formatHubDate(props.hub.inviter?.invited_at, false))
+const referrals = computed(() => props.hub.referral_program?.referrals ?? [])
+const referralsExpanded = ref(false)
+const termsExpanded = ref(false)
+const customOrdersInput = ref('')
+const customRewardBynInput = ref('')
+const savingTerms = ref(false)
+const termsError = ref('')
+
+watch(
+  () => props.hub.referral_program,
+  (rp) => {
+    customOrdersInput.value =
+      rp?.custom_terms?.required_orders != null ? String(rp.custom_terms.required_orders) : ''
+    customRewardBynInput.value =
+      rp?.custom_terms?.reward_minor != null ? String(rp.custom_terms.reward_minor / 100) : ''
+    termsError.value = ''
+  },
+  { immediate: true },
+)
+
+function formatByn(minor?: number | null): string {
+  const val = Number(minor || 0) / 100
+  return Number.isInteger(val) ? String(val) : val.toFixed(2)
+}
+
+async function saveCustomTerms() {
+  if (!props.hub.customer?.id || savingTerms.value) return
+  termsError.value = ''
+  const reqOrders = customOrdersInput.value.trim() ? Number(customOrdersInput.value) : null
+  const rewardMinor = customRewardBynInput.value.trim() ? Math.round(Number(customRewardBynInput.value) * 100) : null
+  if (reqOrders !== null && (!Number.isInteger(reqOrders) || reqOrders < 1 || reqOrders > 1000)) {
+    termsError.value = 'Количество заказов: целое число от 1 до 1000'
+    return
+  }
+  if (rewardMinor !== null && (!Number.isInteger(rewardMinor) || rewardMinor <= 0)) {
+    termsError.value = 'Сумма кэшбэка должна быть больше 0'
+    return
+  }
+  savingTerms.value = true
+  try {
+    await updateCustomerReferralTerms(props.hub.customer.id, {
+      required_orders: reqOrders,
+      reward_minor: rewardMinor,
+    })
+    termsExpanded.value = false
+    emit('referral-terms-updated')
+  } catch (err) {
+    termsError.value = hubErrorText(err, 'Не удалось сохранить условия')
+  } finally {
+    savingTerms.value = false
+  }
+}
+
+async function resetCustomTerms() {
+  if (!props.hub.customer?.id || savingTerms.value) return
+  savingTerms.value = true
+  termsError.value = ''
+  try {
+    await updateCustomerReferralTerms(props.hub.customer.id, {
+      required_orders: null,
+      reward_minor: null,
+    })
+    termsExpanded.value = false
+    emit('referral-terms-updated')
+  } catch (err) {
+    termsError.value = hubErrorText(err, 'Не удалось сбросить условия')
+  } finally {
+    savingTerms.value = false
+  }
+}
 
 </script>

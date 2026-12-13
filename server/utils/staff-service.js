@@ -175,6 +175,7 @@ function publicEmployee(row) {
     avatar_url: row.avatar_url || null,
     color: row.color || null,
     role: row.role === 'manager' ? 'manager' : 'employee',
+    permissions: parseJson(row.permissions, []),
     active: Number(row.active || 0),
     deactivated_at: row.deactivated_at || null,
     created_at: row.created_at || null,
@@ -600,6 +601,7 @@ export function createStaffService(database, {
         employee.avatar_url,
         employee.color,
         employee.role,
+        employee.permissions,
         employee.active,
         employee.deactivated_at,
         employee.created_at,
@@ -1518,6 +1520,25 @@ export function createStaffAccessMiddleware({ manager = false } = {}) {
     try {
       const token = req.get('X-Staff-Token');
       const auth = staffService.authenticateToken(token, { manager });
+      req.staffAccess = auth;
+      next();
+    } catch (error) {
+      staffErrorResponse(res, error);
+    }
+  };
+}
+
+export function createPermissionAccessMiddleware(permissionKey) {
+  return (req, res, next) => {
+    if (!staffService.isTrackingEnabled()) return next();
+    try {
+      const token = req.get('X-Staff-Token');
+      const auth = staffService.authenticateToken(token);
+      const isManager = auth.employee.role === 'manager' && auth.session.scope === 'manager';
+      const hasPerm = Array.isArray(auth.employee.permissions) && auth.employee.permissions.includes(permissionKey);
+      if (!isManager && !hasPerm) {
+        throw new StaffServiceError('referral_access_required', 403);
+      }
       req.staffAccess = auth;
       next();
     } catch (error) {

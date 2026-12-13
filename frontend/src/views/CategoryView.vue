@@ -25,16 +25,19 @@
             <div><b>Редактирование заказа</b><small>Изменения пока не сохранены</small></div>
             <button type="button" @click="exitOrderEdit">К заказу</button>
           </div>
-          <div v-if="showSearch" class="category-content category-filters--last">
-            <CategoryFilterBar
-              ref="filterBarRef"
-              :profile="storefrontFiltersProfile"
-              search-only
-              :search-query="searchQuery"
-              @open-search="searchOpen = true"
-              @clear-search="clearSearch"
-              @update:search-query="searchQuery = $event"
-            />
+          <div v-if="showSearch" ref="searchBar" class="category-content category-filters--last" :class="{ 'search-pinned': isFlavorSearchActive }">
+            <CategoryFilterBar v-model:search-query="searchQuery" :profile="storefrontFiltersProfile" search-only />
+            <div v-if="searchQuery.trim()" class="search-summary" role="status" aria-live="polite">
+              <span v-if="!isFlavorSearchActive">Введите ещё один символ</span>
+              <span v-else-if="catalogStore.isLoading">Ищем вкусы…</span>
+              <span v-else>Найдено <b>{{ resultCount }}</b></span>
+              <button v-if="filterHasActiveFilters" type="button" @click="clearFilters">Сбросить фильтры</button>
+            </div>
+            <div v-if="isFlavorSearchActive && !catalogStore.isLoading && !resultCount" class="search-empty">
+              <strong>Нет совпадений</strong>
+              <p v-if="filterHasActiveFilters">Попробуйте убрать фильтры или изменить запрос.</p>
+              <p v-else>Попробуйте другой вкус или введите часть названия.</p>
+            </div>
           </div>
 
       <section class="category-content">
@@ -100,14 +103,14 @@
 
         <!-- Ничего не нашлось: у поиска своё сообщение, у фильтров — своё. -->
         <p
-          v-if="!effectiveGroupCards.length && !showLiquidShowcase && groupCards.length"
+          v-if="!isFlavorSearchActive && !effectiveGroupCards.length && !showLiquidShowcase && groupCards.length"
           class="text-gray-600 bg-gray-100 border border-dashed border-gray-300 rounded-xl px-5 py-4 text-sm font-medium"
         >
           {{ emptySearchMessage }}
         </p>
 
         <p
-          v-else-if="!groupCards.length && !showLiquidShowcase"
+          v-else-if="!isFlavorSearchActive && !groupCards.length && !showLiquidShowcase"
           class="text-gray-600 bg-gray-100 border border-dashed border-gray-300 rounded-xl px-5 py-4 text-sm font-medium"
         >
           Для категории пока не добавлены подгруппы - товары будут показаны в
@@ -120,7 +123,7 @@
           ref="ungroupedContainer"
         >
           <p
-            v-if="!effectiveLiquidGroups.length && (filterDiscountActive ? !visibleLiquidUngrouped.length : liquidGroups.length)"
+            v-if="!isFlavorSearchActive && !effectiveLiquidGroups.length && (filterDiscountActive ? !visibleLiquidUngrouped.length : liquidGroups.length)"
             class="text-gray-600 bg-gray-100 border border-dashed border-gray-300 rounded-xl px-5 py-4 text-sm font-medium"
           >
             {{ emptySearchMessage }}
@@ -152,8 +155,8 @@
         </section>
       </section>
 
-      <section v-if="showProducts" class="mt-12 category-content">
-        <div class="flex items-center justify-between mb-6">
+      <section v-if="showProducts" class="category-content" :class="{ 'mt-12': !isFlavorSearchActive }">
+        <div v-if="!isFlavorSearchActive" class="flex items-center justify-between mb-6">
           <button
             class="back-chip"
             @click="catalogStore.activeGroup ? backToGroups() : goBack()"
@@ -237,7 +240,7 @@
 
         <div
           v-if="
-            !catalogStore.isLoading && !visibleProducts.length
+            !isFlavorSearchActive && !catalogStore.isLoading && !visibleProducts.length
           "
           class="text-center py-20"
         >
@@ -260,10 +263,7 @@
       </div>
     </Transition>
 
-    <!-- Быстрая навигация по категориям: закреплена снизу, не
-         пропадает внутри «Наш ассортимент» — переключение экранов.
-         Пока открыт поиск, панель прячется за оверлеем. -->
-    <div v-show="!searchOpen" class="qnav-dock">
+    <div class="qnav-dock">
       <CategoryQuickNav
         :category-slug="props.slug"
         :strength-tier="filterStrengthTier"
@@ -276,16 +276,6 @@
         @update:discount-active="toggleDiscountFilter()"
       />
     </div>
-
-    <!-- Поиск по вкусам: оверлей только до 2 символов. Дальше он
-         закрывается, а фокус переезжает в постоянное поле каталога —
-         клавиатура не гаснет, ввод продолжается сколько угодно. -->
-    <CatalogOverlay
-      v-model="searchQuery"
-      :open="searchOpen"
-      @close="searchOpen = false"
-      @search-started="searchOpen = false"
-    />
 
     <!-- Toast Notification -->
     <ToastNotification
@@ -317,6 +307,7 @@ import { useCartFlight } from "@/composables/useCartFlight";
 import { resolveCategoryDisplayMode } from "@/utils/categoryDisplayMode";
 import { useWholesaleStore } from "@/stores/wholesale";
 import SmokeParticles from "@/components/SmokeParticles.vue";
+import SingleProductCard from "@/components/product/SingleProductCard.vue";
 import LiquidLineTree from "@/components/product/liquid/LiquidLineTree.vue";
 import { arrangeLineups } from "@/utils/lineupOrder";
 import ToastNotification from "@/components/ToastNotification.vue";
@@ -324,8 +315,7 @@ import GroupLineItem from "@/components/product/GroupLineItem.vue";
 import CompatibilityNotice from "@/components/product/CompatibilityNotice.vue";
 import type { ProductMark } from "@/stores/catalog";
 import CategoryFilterBar from "@/components/product/CategoryFilterBar.vue";
-import CatalogOverlay from "@/components/product/CatalogOverlay.vue";
-import { searchFlavorGroups, MIN_QUERY_LENGTH } from "@/utils/flavorSearch";
+import { searchFlavorGroups, MIN_QUERY_LENGTH, buildSearchStems, isProductInStock, productMatchesQuery } from "@/utils/flavorSearch";
 import { hasDiscountForProduct } from "@/components/product/groupPrice";
 import { useProductCardLayout } from "@/composables/useProductCardLayout";
 import { useCategoryFilters, type StrengthTier } from "@/composables/useCategoryFilters";
@@ -382,39 +372,20 @@ function setStrengthFilter(value: string) {
   }
 }
 
-/** Открыт оверлей ввода поиска. */
-const searchOpen = ref(false);
-/** Живой запрос: пишется в оверлее и в постоянном поле каталога. */
+const searchBar = ref<HTMLElement | null>(null);
 const searchQuery = ref("");
+const isFlavorSearchActive = computed(
+  () => showSearch.value && searchQuery.value.trim().length >= MIN_QUERY_LENGTH,
+);
 
-/** Ссылка на компонент фильтра для управления фокусом. */
-const filterBarRef = ref<{ focusQueryInput: () => void } | null>(null);
-
-/* Как только запрос стал поисковым (2+ символа), оверлей закрываем —
-   клавиатура не гаснет: фокус сразу переезжает в постоянное поле
-   поиска в каталоге, и ввод продолжается сколько угодно. */
-watch(searchQuery, (q) => {
-  if (q.trim().length >= MIN_QUERY_LENGTH && searchOpen.value) {
-    searchOpen.value = false;
-    filterBarRef.value?.focusQueryInput();
-  }
-});
-
-function clearSearch() {
-  searchQuery.value = "";
+function clearFilters() {
+  filterStrengthTier.value = null;
+  filterTopActive.value = false;
+  filterDiscountActive.value = false;
 }
 
-const isFlavorSearchActive = computed(
-  () => searchQuery.value.trim().length >= MIN_QUERY_LENGTH,
-);
-
-/** Ничего не нашлось и при поиске, и при фильтрах — текст различаем. */
-const emptySearchMessage = computed(() =>
-  isFlavorSearchActive.value
-    ? `По запросу «${searchQuery.value.trim()}» вкусов в наличии нет. Попробуйте другой вкус.`
-    : "По выбранным фильтрам линеек не найдено. Сбросьте фильтры и попробуйте снова.",
-);
-
+const emptySearchMessage = "По выбранным фильтрам линеек не найдено. Сбросьте фильтры и попробуйте снова.";
+const toastMessage = ref("");
 const toastType = ref<"error" | "success" | "info">("info");
 const toastKey = ref(0);
 const toastDuration = ref(3500);
@@ -596,6 +567,7 @@ function isGroupExpanded(groupId: string): boolean {
 }
 
 function toggleGroupExpansion(groupId: string) {
+  if (isFlavorSearchActive.value) return toggleSearchGroup(groupId);
   const nextExpanded = !isGroupExpanded(groupId);
 
   groupExpansionState.value = {
@@ -738,11 +710,6 @@ const liquidStructure = computed(() => {
 
 const liquidGroups = computed(() => liquidStructure.value.groups);
 
-/* ===== Поиск по вкусам внутри каталога =====
-   С двух символов оверлей закрывается, и выдачу рисует сам каталог:
-   те же карточки линеек, что при обычном просмотре, но только совпавшие
-   линейки, только совпавшие вкусы внутри и всё сразу раскрыто. */
-
 /** Все товары категории: полный пул важнее пагинированного. */
 const categoryProductsAll = computed<Product[]>(() => {
   const category = selectedCategory.value;
@@ -753,74 +720,26 @@ const categoryProductsAll = computed<Product[]>(() => {
   return productsPool.filter((p) => p.categoryId === category.id);
 });
 
-/**
- * Дерево линеек для поиска. Жидкости (liquid-режим) ищем по liquidGroups,
- * остальные разделы (снюс, одноразки, кальянка — default-режим) по groupCards:
- * раньше поиск всегда брал liquidGroups, а в default-режиме то дерево пустое,
- * и снюс с одноразками ничего не находили.
- */
-const searchTree = computed(() =>
-  showLiquidShowcase.value ? liquidGroups.value : groupCards.value,
-);
-
-const searchResults = computed(() => {
-  if (!isFlavorSearchActive.value) return null;
-  return searchFlavorGroups(
-    searchTree.value,
-    categoryProductsAll.value,
-    searchQuery.value,
+function matchesDiscount(product: Product) {
+  if (!filterDiscountActive.value) return true;
+  if (!isFlavorSearchActive.value || !product.hasVariants || !product.variants?.length)
+    return hasDiscountForProduct(product);
+  return product.variants.some(variant =>
+    variant.hasDiscount && variant.isAvailable !== false && (variant.stock ?? 1) > 0,
   );
-});
-
-/**
- * Все линейки дерева, включая подлинейки: поиск выдаёт конечные линейки,
- * а в снюсе и части других разделов они лежат не в корне. Без этого обхода
- * совпавшие вкусы находились, но карточки не рисовались.
- */
-function flattenGroups<G extends { children?: G[] }>(groups: G[]): G[] {
-  const out: G[] = [];
-  const walk = (list: G[]) => {
-    for (const group of list) {
-      out.push(group);
-      const children = group.children ?? [];
-      if (children.length) walk(children);
-    }
-  };
-  walk(groups);
-  return out;
 }
 
-/** Плоский список совпавших конечных линеек для витрины жидкостей. */
-const searchResultGroups = computed<LiquidGroup[]>(() => {
-  const results = searchResults.value;
-  if (!results) return [];
-
-  const byId = new Map(flattenGroups(liquidGroups.value).map((group) => [group.id, group]));
-  return results
-    .map((result) => {
-      const group = byId.get(result.group.id);
-      if (!group) return null;
-      // Дети (подлинейки) в выдачу не выводим: их вкусы уже отфильтрованы
-      // по своим собственным конечным линейкам.
-      return { ...group, children: [], products: result.products };
-    })
-    .filter((group): group is LiquidGroup => group !== null);
-});
-
-/** Плоский список совпавших линеек для режима «default» (одноразки и т.д.). */
-const searchResultGroupNodes = computed<GroupCardNode[]>(() => {
-  const results = searchResults.value;
-  if (!results) return [];
-
-  const byId = new Map(flattenGroups(groupCards.value).map((group) => [group.id, group]));
-  return results
-    .map((result) => {
-      const group = byId.get(result.group.id);
-      if (!group) return null;
-      return { ...group, children: [], products: result.products };
-    })
-    .filter((group): group is GroupCardNode => group !== null);
-});
+// Сначала ограничиваем товары по вкусу и наличию. Так скидка на другой
+// вкус той же линейки не добавит её в выдачу, а «Топ» сохранит ранги.
+function searchGroups<G extends CategoryGroup & { products: Product[]; children: G[] }>(groups: G[]): G[] {
+  const matches = searchFlavorGroups<Product, G>(groups, categoryProductsAll.value.filter(matchesDiscount), searchQuery.value);
+  const nodes = matches.map(({ group, products }) => ({
+    ...group, products, children: [], isNew: false,
+  }));
+  return categoryFilters.filterGroupTree(nodes).map(node => ({
+    ...node, productCount: node.products.length, totalProductCount: node.products.length,
+  }));
+}
 
 const filteredLiquidGroups = computed(() =>
   categoryFilters.filterGroupTree(liquidGroups.value),
@@ -831,35 +750,34 @@ const filteredGroupCards = computed(() =>
 );
 
 const effectiveLiquidGroups = computed<LiquidGroup[]>(() =>
-  isFlavorSearchActive.value ? searchResultGroups.value : filteredLiquidGroups.value,
+  isFlavorSearchActive.value ? searchGroups(liquidGroups.value) : filteredLiquidGroups.value,
 );
 
 const effectiveGroupCards = computed<GroupCardNode[]>(() =>
-  isFlavorSearchActive.value ? searchResultGroupNodes.value : filteredGroupCards.value,
+  isFlavorSearchActive.value ? searchGroups(groupCards.value) : filteredGroupCards.value,
 );
 
-const effectiveLiquidExpansionState = computed(() => {
-  if (isFlavorSearchActive.value) {
-    const state: Record<string, boolean> = {};
-    for (const group of effectiveLiquidGroups.value) state[group.id] = true;
-    return state;
+// Результаты изначально открыты. Сворачивание не меняет состояние обычного каталога.
+const searchExpansion = ref<Record<string, boolean>>({});
+watch([searchQuery, filterStrengthTier, filterTopActive, filterDiscountActive], () => {
+  searchExpansion.value = {};
+  if (searchBar.value && (isFlavorSearchActive.value || searchBar.value.classList.contains("search-pinned"))) {
+    const parent = searchBar.value.offsetParent;
+    if (parent && parent.getBoundingClientRect().top < 0) window.scrollTo(0, 0);
   }
-  return liquidExpansionState.value;
 });
-
-const effectiveGroupExpansionState = computed(() => {
-  if (isFlavorSearchActive.value) {
-    const state: Record<string, boolean> = {};
-    for (const group of effectiveGroupCards.value) state[group.id] = true;
-    return state;
-  }
-  return groupExpansionState.value;
-});
-
-/**
- * Сколько линеек раздела сейчас со скидкой. Считаем по неотфильтрованному
- * дереву: число на кнопке не должно меняться от того, что фильтр уже нажат.
- */
+function toggleSearchGroup(id: string) {
+  searchExpansion.value[id] = !(searchExpansion.value[id] ?? true);
+}
+function expandedResults(groups: { id: string }[]) {
+  return Object.fromEntries(groups.map(({ id }) => [id, searchExpansion.value[id] ?? true]));
+}
+const effectiveLiquidExpansionState = computed(() =>
+  isFlavorSearchActive.value ? expandedResults(effectiveLiquidGroups.value) : liquidExpansionState.value,
+);
+const effectiveGroupExpansionState = computed(() =>
+  isFlavorSearchActive.value ? expandedResults(effectiveGroupCards.value) : groupExpansionState.value,
+);
 
 const liquidUngrouped = computed(() => liquidStructure.value.ungrouped);
 
@@ -940,13 +858,24 @@ watch(
   },
 );
 
-const discountedLiquidUngrouped = computed(() =>
-  liquidUngrouped.value.filter(hasDiscountForProduct),
-);
+const searchStems = computed(() => buildSearchStems(searchQuery.value));
+function matchesFlavor(product: Product) {
+  return isProductInStock(product) && productMatchesQuery(product, searchStems.value);
+}
 
-const visibleLiquidUngrouped = computed(() =>
-  filterDiscountActive.value ? discountedLiquidUngrouped.value : liquidUngrouped.value,
-);
+const visibleLiquidUngrouped = computed(() => {
+  if (filterTopActive.value || filterStrengthTier.value) return [];
+  return liquidUngrouped.value.filter(product =>
+    (!isFlavorSearchActive.value || matchesFlavor(product)) &&
+    matchesDiscount(product),
+  );
+});
+
+const resultCount = computed(() => {
+  const ungrouped = showLiquidShowcase.value ? visibleLiquidUngrouped.value : visibleProducts.value;
+  const groups = showLiquidShowcase.value ? effectiveLiquidGroups.value : effectiveGroupCards.value;
+  return groups.reduce((count, group) => count + group.products.length, ungrouped.length);
+});
 
 const discountedCategoryProducts = computed(() => {
   const category = selectedCategory.value;
@@ -968,6 +897,13 @@ watch(discountedProductsCount, (count) => {
 });
 
 const visibleProducts = computed(() => {
+  if (isFlavorSearchActive.value) {
+    return categoryProductsAll.value.filter(product =>
+      (!groupCards.value.length || !product.groupId) && !filterStrengthTier.value &&
+      matchesFlavor(product) && matchesDiscount(product) &&
+      (!filterTopActive.value || (product.groupId && topRankMap.value[product.groupId])),
+    );
+  }
   if (!filterDiscountActive.value) {
     return filterTopActive.value
       ? catalogStore.filteredProducts.filter((product) => product.groupId && topRankMap.value[String(product.groupId)])
@@ -1007,6 +943,7 @@ const showProducts = computed(() => {
   if (!selectedCategory.value) {
     return false;
   }
+  if (isFlavorSearchActive.value) return !groupCards.value.length || visibleProducts.value.length > 0;
   if (resolvedDisplayMode.value === "visual") {
     return true;
   }
@@ -1095,6 +1032,7 @@ function openProduct(product: Product) {
 }
 
 function toggleLiquidExpansion(groupId: string) {
+  if (isFlavorSearchActive.value) return toggleSearchGroup(groupId);
   const nextExpanded = !isLiquidGroupExpanded(groupId);
 
   liquidExpansionState.value = {
@@ -1224,6 +1162,7 @@ watch(
   () => props.slug,
   async (newSlug) => {
     if (newSlug) {
+      searchQuery.value = "";
       groupExpansionState.value = {};
       liquidExpansionState.value = {};
       categoryFilters.resetFilters();
@@ -1237,6 +1176,32 @@ watch(
 <style scoped>
 .edit-order-banner { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:12px; border-radius:15px; background:#fff; border:1px solid #e6e6ea; margin:0 12px 12px; box-shadow:0 3px 12px #24242905; font-family:"Rezonance Checkout Montserrat",Montserrat,sans-serif; }
 .edit-order-banner b,.edit-order-banner small { display:block; } .edit-order-banner b { font-size:12px; font-weight:700; color:#303234; } .edit-order-banner small { font-size:10px; line-height:1.4; margin-top:3px; color:#777982; font-weight:550; } .edit-order-banner button { font:650 11px "Rezonance Checkout Montserrat",Montserrat,sans-serif; background:#f1f1f4; color:#565862; padding:8px 10px; border:0; border-radius:10px; white-space:nowrap; cursor:pointer; }
+
+/* overflow:hidden создаёт отдельную область прокрутки и мешает sticky. */
+:global(.app-shell:has(.search-pinned)) { overflow-x: clip; }
+.category-content.search-pinned {
+  position: sticky;
+  top: 0;
+  z-index: 18;
+  padding-block: 8px;
+  margin-top: -8px;
+  background: var(--customer-bg, #f5f7fa);
+}
+.search-pinned:not(:has(.search-empty)) { margin-bottom: 5px; }
+.search-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  margin: -9px 2px -5px;
+  color: #656970;
+  font: 550 12px/1.35 Montserrat, sans-serif;
+}
+.search-summary b { margin-left: 3px; color: #202126; font-weight: 700; font-variant-numeric: tabular-nums; }
+.search-summary button { padding: 10px 0 10px 8px; color: #cf0a12; font-weight: 650; }
+.search-empty { text-align: center; padding: 36px 20px; font-family: Montserrat, sans-serif; }
+.search-empty strong { font-size: 17px; color: #25262a; }
+.search-empty p { max-width: 270px; margin: 8px auto 0; color: #686b73; font-size: 14px; line-height: 1.5; }
 
 .category-filters--last {
   margin-bottom: 13px;

@@ -1,3 +1,8 @@
+import { scannedCustomer } from "../utils/pickup-barcode.js";
+import {
+  handleOrderDeliveredForReferral,
+  handleOrderRevertedForReferral,
+} from "../utils/referral-program-service.js";
 import crypto from "node:crypto";
 import express from "express";
 import { db } from "../db.js";
@@ -1485,7 +1490,7 @@ crmOperationsRouter.patch(
 
         // Выдача идёт только через свой эндпоинт, иначе её некому записать.
         if (
-          isStaffTrackingEnabled()
+          (isStaffTrackingEnabled() || (order.customer_id && order.delivery_type !== "delivery"))
           && ["completed", "delivered"].includes(desiredStatus)
           && desiredStatus !== statusAtTxStart
         ) {
@@ -1633,6 +1638,7 @@ crmOperationsRouter.patch(
             try {
               revertAccrualForOrder(id);
               revertRedemptionForOrder(id);
+              handleOrderRevertedForReferral({ orderId: id });
             } catch (cashbackErr) {
               console.error("[cashback] cancel revert failed:", cashbackErr);
             }
@@ -2334,10 +2340,6 @@ crmOperationsRouter.post(
       const payment_account_id = requestedPaymentAccountId
         || (payment_type === "card" ? "acc_default" : null);
 
-      if (payment_type !== "card" && !payment_account_id) {
-        return res.status(400).json({ error: "payment_account_required" });
-      }
-
       const order = db.prepare("SELECT * FROM orders WHERE id = ?").get(id);
       if (!order) {
         return res.status(404).json({ error: "not_found" });
@@ -2347,10 +2349,14 @@ crmOperationsRouter.post(
         return res.status(400).json({ error: "invalid_payment_type", message: "Способ оплаты должен соответствовать способу получения заказа." });
       }
       const parsedAmount = amount === undefined
-        ? Number(order.final_amount || order.total_amount || 0)
+        ? Number(order.final_amount ?? order.total_amount ?? 0)
         : Number(amount);
-      if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      if (!Number.isFinite(parsedAmount) || parsedAmount < 0 || (parsedAmount === 0 && Number(order.final_amount ?? order.total_amount) !== 0)) {
         return res.status(400).json({ error: "invalid_amount" });
+      }
+
+      if (parsedAmount > 0 && payment_type !== "card" && !payment_account_id) {
+        return res.status(400).json({ error: "payment_account_required" });
       }
 
       if (order.status !== "in_progress" && order.status !== "completed") {
@@ -2366,7 +2372,7 @@ crmOperationsRouter.post(
           .prepare("SELECT * FROM cash_accounts WHERE id = ? AND active = 1")
           .get(payment_account_id)
         : null;
-      if (!account) {
+      if (parsedAmount > 0 && !account) {
         return res.status(404).json({ error: "account_not_found" });
       }
 
@@ -2394,10 +2400,18 @@ crmOperationsRouter.post(
           throw new StaffServiceError("already_paid", 409);
         }
         if ((freshOrder.delivery_type === "delivery") !== (payment_type === "bank_transfer")) throw new StaffServiceError("invalid_payment_type", 409);
+        const hasPickupBarcode =
+          typeof req.body.pickup_barcode === "string"
+          && req.body.pickup_barcode.trim() !== "";
+        if (hasPickupBarcode && freshOrder.customer_id &&
+            scannedCustomer(db, req.body.pickup_barcode) !== freshOrder.customer_id) {
+          throw new StaffServiceError("pickup_barcode_required", 409);
+        }
         previousStatus = freshOrder.status;
         const totalAmount = Number(
-          freshOrder.final_amount || freshOrder.total_amount || 0,
+          freshOrder.final_amount ?? freshOrder.total_amount ?? 0,
         );
+        if ((parsedAmount === 0) !== (totalAmount === 0)) throw new StaffServiceError("invalid_amount", 400);
         if (payment_type === "bank_transfer" && roundMoney(parsedAmount) !== roundMoney(totalAmount)) throw new StaffServiceError("invalid_amount", 400);
         const reservedCard = db.prepare(`
           SELECT amount_minor
@@ -2405,7 +2419,10 @@ crmOperationsRouter.post(
           WHERE order_id = ? AND operation_type = 'order' AND operation_status = 'reserved'
         `).get(id);
 
-        if (payment_type === "card") {
+        if (totalAmount === 0 && parsedAmount === 0) {
+          if (reservedCard) reverseCardOrder(id, new Date());
+          cashAmount = 0;
+        } else if (payment_type === "card") {
           if (reservedCard && Number(reservedCard.amount_minor || 0) > 0) {
             // Заказ оформлялся как карточный: резерва хватает, проводим его.
             const cardAmount = Number(reservedCard.amount_minor) / 100;
@@ -2449,13 +2466,13 @@ crmOperationsRouter.post(
         // Historical transactions are deliberately left unchanged: reversing
         // payment continues to undo exactly the rows that were actually posted.
         cashAmount = roundMoney(payment_type === "card" ? totalAmount : parsedAmount);
-        if (!Number.isFinite(cashAmount) || cashAmount <= 0) {
+        if (!Number.isFinite(cashAmount) || cashAmount < 0 || (totalAmount > 0 && cashAmount === 0)) {
           throw new StaffServiceError("invalid_amount", 400);
         }
         const freshAccount = db.prepare(
           "SELECT id FROM cash_accounts WHERE id = ? AND active = 1",
         ).get(payment_account_id);
-        if (!freshAccount) {
+        if (cashAmount > 0 && !freshAccount) {
           throw new StaffServiceError("account_not_found", 404);
         }
 
@@ -2469,6 +2486,8 @@ crmOperationsRouter.post(
             payment_type = ?,
             payment_account_id = ?,
             paid_amount = ?,
+            card_amount_minor = CASE WHEN ? = 0 THEN 0 ELSE card_amount_minor END,
+            cash_due_minor = CASE WHEN ? = 0 THEN 0 ELSE cash_due_minor END,
             paid_at = ?,
             payment_notes = ?,
             completed_at = ?,
@@ -2482,8 +2501,10 @@ crmOperationsRouter.post(
         ).run(
           previousStatus,
           payment_type,
-            payment_account_id || null,
+            cashAmount > 0 ? payment_account_id : null,
             payment_type === "card" ? totalAmount : parsedAmount,
+          totalAmount,
+          totalAmount,
           completedAtSqlite,
           payment_notes || null,
           completedAt,
@@ -2535,6 +2556,11 @@ crmOperationsRouter.post(
               customerId: freshOrder.customer_id,
               finalAmountByn: Number(freshOrder.final_amount),
               isWholesale: Boolean(freshOrder.is_wholesale),
+              actor: "crm.issue",
+            });
+            handleOrderDeliveredForReferral({
+              orderId: id,
+              customerId: freshOrder.customer_id,
               actor: "crm.issue",
             });
           } catch (cashbackError) {
@@ -2631,7 +2657,8 @@ crmOperationsRouter.delete(
         return res.status(404).json({ error: "not_found" });
       }
 
-      if (!order.paid_amount || Number(order.paid_amount) <= 0) {
+      const isZeroIssue = (row) => row?.status === "delivered" && row.paid_at && row.issued_at && row.paid_amount != null && Number(row.paid_amount) === 0 && row.final_amount != null && Number(row.final_amount) === 0;
+      if (Number(order.paid_amount || 0) <= 0 && !isZeroIssue(order)) {
         return res.status(400).json({ error: "payment_not_found" });
       }
 
@@ -2645,7 +2672,7 @@ crmOperationsRouter.delete(
         LIMIT 1
       `).get(id));
 
-      if (!transactions.length && !hasCardOperation) {
+      if (!transactions.length && !hasCardOperation && !isZeroIssue(order)) {
         return res.status(400).json({ error: "transaction_not_found" });
       }
 
@@ -2662,7 +2689,7 @@ crmOperationsRouter.delete(
         const freshOrder = db
           .prepare("SELECT * FROM orders WHERE id = ?")
           .get(id);
-        if (!freshOrder || Number(freshOrder.paid_amount || 0) <= 0) {
+        if (!freshOrder || (Number(freshOrder.paid_amount || 0) <= 0 && !isZeroIssue(freshOrder))) {
           throw new StaffServiceError("payment_not_found", 409);
         }
         restoredStatus = freshOrder.previous_status || "in_progress";
@@ -2675,7 +2702,7 @@ crmOperationsRouter.delete(
             AND operation_status IN ('spent', 'reserved')
           LIMIT 1
         `).get(id));
-        if (!freshTransactions.length && !freshHasCardOperation) {
+        if (!freshTransactions.length && !freshHasCardOperation && !isZeroIssue(freshOrder)) {
           throw new StaffServiceError("transaction_not_found", 409);
         }
         if (freshHasCardOperation) reverseCardOrder(id);
@@ -2742,10 +2769,11 @@ crmOperationsRouter.delete(
           actor: verifiedRequestAuditActor(req, shiftActor), source: "crm.remove_payment",
         });
 
-        // Кэшбэк: откат выдачи откатывает и начисление, и списание по заказу.
+        // При нулевой выдаче списание остаётся за активным заказом.
         try {
           revertAccrualForOrder(id);
-          revertRedemptionForOrder(id);
+          if (!isZeroIssue(freshOrder)) revertRedemptionForOrder(id);
+          handleOrderRevertedForReferral({ orderId: id });
         } catch (cashbackErr) {
           console.error("[cashback] remove_payment revert failed:", cashbackErr);
         }
@@ -2857,7 +2885,7 @@ crmOperationsRouter.patch(
           throw new StaffServiceError("invalid_status_state", 409);
         }
         const finalMinor = toMinorUnits(
-          freshOrder.final_amount || freshOrder.total_amount || 0,
+          freshOrder.final_amount ?? freshOrder.total_amount ?? 0,
         );
 
         if (paymentType === "cash") {

@@ -18,6 +18,7 @@ import {
 import { assignLowestAvailablePickupCell } from './utils/pickup-cells.js';
 import { applyDiscountToPrice, resolveDiscountPrice } from './utils/catalog-discounts.js';
 import { roundMoney } from './utils/money.js';
+import { ensureCustomerClientNumber } from './utils/client-number.js';
 
 /**
  * Бета-доступ к новой мини-аппе (ops/deploy-beta.sh, /beta/).
@@ -141,6 +142,10 @@ function ensureCustomer(telegramUser) {
         expectedTelegramId: telegramId,
       }).catch(() => {});
     }
+
+    // Постоянный номер клиента для штрихкода — выдаём при создании
+    // клиента, чтобы штрихкод был доступен в любой момент. Идемпотентно.
+    ensureCustomerClientNumber(customer.id, db);
   } else {
     db.prepare(`
       UPDATE customers
@@ -263,6 +268,10 @@ export function createOrderFromBot({ customerId, product, quantity, telegramMess
             updated_at = DATETIME('now')
         WHERE id = ?
       `).run(finalAmount, customerId);
+
+      // Постоянный номер клиента (для штрихкода): выдаётся при первом
+      // заказе, дальше не меняется никогда. Идемпотентно.
+      ensureCustomerClientNumber(customerId, db);
     }
 
     const pickupCell = assignLowestAvailablePickupCell(orderId);
@@ -314,7 +323,13 @@ if (!BOT_TOKEN) {
 
   bot.start(async (ctx) => {
     try {
-      const webAppUrl = getStoreWebAppUrl();
+      const payload = typeof ctx.startPayload === 'string' ? ctx.startPayload.trim() : '';
+      let webAppUrl = getStoreWebAppUrl();
+      if (payload && /^ref_[A-Za-z0-9_-]{12,64}$/.test(payload)) {
+        const parsedUrl = new URL(webAppUrl);
+        parsedUrl.searchParams.set('startapp', payload);
+        webAppUrl = parsedUrl.toString();
+      }
       await ctx.reply('Добро пожаловать в НАВАЛИВАЙ!', Markup.removeKeyboard());
 
       const kb = Markup.inlineKeyboard([

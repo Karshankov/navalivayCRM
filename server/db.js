@@ -76,7 +76,10 @@ import { migrateCatalogDiscounts } from './migrations/add_catalog_discounts.js';
 import { migrateInventoryLocations } from './migrations/add_inventory_locations.js';
 import { migrateReferralAuthorization } from './migrations/add_referral_authorization.js';
 import { migrateReferralWelcomeNotifications } from './migrations/add_referral_welcome_notifications.js';
+import { migrateReferralProgram } from './migrations/add_referral_program.js';
 import { migratePickupCells } from './migrations/add_pickup_cells.js';
+import { migrateClientNumber } from './migrations/add_client_number.js';
+import { migrateOrderCashbackRedeemedMinor } from './migrations/add_cashback_redeemed_minor.js';
 import { migrateRoundMoneyColumns } from './migrations/round_money_columns.js';
 import { migrateOrderAdditionalCost } from './migrations/add_order_additional_cost.js';
 import { migrateOrderAudit } from './migrations/add_order_audit.js';
@@ -236,6 +239,11 @@ export function initDb() {
   migrateBusinessBot();
   migrateUserbotEntities();
   migrateCustomerDeletedAt();
+  migrateClientNumber();
+  db.exec(`CREATE TABLE IF NOT EXISTS pickup_barcodes (
+    customer_id TEXT PRIMARY KEY NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+    code TEXT NOT NULL UNIQUE CHECK(length(code) = 12 AND code NOT GLOB '*[^0-9]*')
+  )`);
   migratePosSaleTransactionLink();
   migrateManagerActionFields();
   migrateCustomerPhoto();
@@ -243,6 +251,7 @@ export function initDb() {
   migrateLoyaltyTables();
   migrateCashPacingTables();
   migrateCashbackTables();
+  migrateOrderCashbackRedeemedMinor();
   migrateCardPaymentLimits();
   migrateCardPaymentTariffLimits();
   // Касса добавляет card_payment_operations.pos_sale_id, поэтому идёт после
@@ -274,6 +283,7 @@ export function initDb() {
   migrateInternalNotifications(db);
   migrateReferralAuthorization();
   migrateReferralWelcomeNotifications();
+  migrateReferralProgram();
   migratePickupCells();
   migrateRoundMoneyColumns();
   migrateOrderAdditionalCost();

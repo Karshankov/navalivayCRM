@@ -1,17 +1,13 @@
 <template>
   <section v-if="visible" class="category-filter-bar" aria-label="Фильтры категории">
-    <!-- Поиск по вкусам. Ввод происходит в отдельном оверлее поверх
-         каталога: здесь только кнопка-приглашение с бегущей подсказкой. -->
-    <!-- Активный поиск: живое поле ввода прямо в каталоге. Запрос можно
-         дописывать и менять сколь угодно долго — выдача сужается на лету. -->
-    <div v-if="hasQuery" class="filter-search filter-search--active">
+    <div class="filter-search" @click.self="queryInputRef?.focus()">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <circle cx="10.5" cy="10.5" r="6.5" />
         <path d="m16 16 4.5 4.5" />
       </svg>
       <input
         ref="queryInputRef"
-        :value="searchQuery"
+        v-model="query"
         class="filter-search__input"
         type="search"
         inputmode="search"
@@ -19,38 +15,26 @@
         autocapitalize="off"
         spellcheck="false"
         aria-label="Поиск по вкусам"
-        data-test="filter-search-input"
-        @input="emit('update:search-query', $event.target.value)"
+        data-test="filter-search"
+        enterkeyhint="search"
+        placeholder="Например, малина"
+        @keydown.enter.prevent="queryInputRef?.blur()"
+        @keydown.esc.prevent="clearQuery"
       />
       <button
         type="button"
+        v-if="query"
         class="filter-search__clear"
-        aria-label="Отменить поиск"
+        aria-label="Очистить поиск"
         data-test="filter-search-clear"
-        @click="emit('clear-search')"
+        @click="clearQuery"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M6 6l12 12M18 6L6 18" />
         </svg>
       </button>
-    </div>
-
-    <!-- Приглашение к поиску: клик открывает оверлей ввода. -->
-    <button
-      v-else
-      type="button"
-      class="filter-search"
-      :aria-label="searchAriaLabel"
-      data-test="filter-search"
-      @click="emit('open-search')"
-    >
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="10.5" cy="10.5" r="6.5" />
-        <path d="m16 16 4.5 4.5" />
-      </svg>
-      <!-- Анимированная подсказка: вместо placeholder печатается фраза
-           и примеры вкусов. -->
       <span
+        v-if="!query"
         class="filter-search__hint"
         :class="{ 'is-careless': isCarelessPause }"
         aria-hidden="true"
@@ -59,7 +43,7 @@
           class="filter-search__caret"
         />
       </span>
-    </button>
+    </div>
 
     <div v-if="!searchOnly" class="filter-tiles">
       <!-- «Часто берут»: плитка с чекбоксом внутри. Выбранное
@@ -107,7 +91,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { StorefrontFiltersProfile, StrengthTier } from "@/composables/useCategoryFilters";
 import { getStrengthLabel } from "@/composables/useCategoryFilters";
 
@@ -118,16 +102,12 @@ const props = withDefaults(
     topActive?: boolean;
     strengthTier?: StrengthTier | null;
     topLoading?: boolean;
-    /** Текущий запрос поиска по вкусам: непустой — показываем активное поле. */
-    searchQuery?: string;
-
   }>(),
   {
     profile: "none",
     topActive: false,
     strengthTier: null,
     topLoading: false,
-    searchQuery: "",
 
   },
 );
@@ -135,30 +115,15 @@ const props = withDefaults(
 const emit = defineEmits<{
   (e: "toggle-top"): void;
   (e: "toggle-strength", tier: StrengthTier): void;
-  (e: "open-search"): void;
-  (e: "clear-search"): void;
-  (e: "update:search-query", value: string): void;
 }>();
 
-const hasQuery = computed(() => props.searchQuery.trim().length > 0);
-
-/* ===== Живое поле активного поиска =====
-   Когда оверлей отдал запрос каталогу, фокус переезжает в постоянное
-   поле: покупатель дописывает и правит запрос сколько угодно — выдача
-   сужается на лету. Поле появляется только при непустом запросе,
-   поэтому захват фокуса там безопасен. */
+const query = defineModel<string>("searchQuery", { default: "" });
 const queryInputRef = ref<HTMLInputElement | null>(null);
 
-watch(hasQuery, (active) => {
-  if (!active) return;
-  void nextTick(() => queryInputRef.value?.focus());
-});
-
-function focusQueryInput() {
-  void nextTick(() => queryInputRef.value?.focus());
+function clearQuery() {
+  query.value = "";
+  queryInputRef.value?.focus();
 }
-
-defineExpose({ focusQueryInput });
 
 /**
  * Кнопка скидок появляется, только когда скидки в разделе есть. Пустой фильтр,
@@ -371,7 +336,7 @@ onBeforeUnmount(() => {
 });
 
 /** Скринридеру отдаём понятную подпись, а не бегущий текст. */
-const searchAriaLabel = computed(() => "Поиск по вкусам");
+
 
 function prefersReducedMotion(): boolean {
   if (typeof window === "undefined" || !window.matchMedia) return false;
@@ -393,9 +358,6 @@ function prefersReducedMotion(): boolean {
   font-family: inherit;
 }
 
-/* ===== Поиск по вкусам =====
-   Кнопка-приглашение: ввод открывается в отдельном оверлее. Размеры
-   из макета: высота 50px, радиус 16px, отступ снизу 13px, внутренний 0 15px. */
 .filter-search {
   position: relative;
   display: flex;
@@ -419,15 +381,15 @@ function prefersReducedMotion(): boolean {
   transition: border-color 0.2s ease, background-color 0.2s ease;
 }
 
-.filter-search:active {
-  background: #fafbfc;
+.filter-search:focus-within {
+  border-color: #e72a30;
+  box-shadow: 0 0 0 3px #e4000910;
 }
-
-.filter-search:focus-visible {
-  outline: 2px solid #147cec;
-  outline-offset: 2px;
-  border-color: #c1ccd9;
-}
+.filter-search:focus-within > svg { stroke: #d60b13; }
+.filter-search:focus-within .filter-search__hint { display: none; }
+.filter-search:not(:focus-within) input::placeholder { color: transparent; }
+.filter-search input::placeholder { color: #858993; font-weight: 500; }
+.filter-search > svg { pointer-events: none; }
 
 .filter-search svg {
   flex: none;
@@ -435,16 +397,6 @@ function prefersReducedMotion(): boolean {
   fill: none;
   stroke: #99a1ad;
   stroke-width: 1.7;
-}
-
-/* ===== Активный поиск =====
-   Живое поле ввода на месте приглашения: запрос дописывается свободно. */
-.filter-search--active {
-  cursor: text;
-}
-
-.filter-search--active:active {
-  background: #ffffff;
 }
 
 .filter-search__input {
@@ -455,7 +407,7 @@ function prefersReducedMotion(): boolean {
   background: none;
   color: #191919;
   font-family: inherit;
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
   outline: none;
 }
@@ -468,13 +420,13 @@ function prefersReducedMotion(): boolean {
   flex: none;
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 40px;
+  height: 40px;
   margin-right: -6px;
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: #f0f2f7;
+  background: radial-gradient(circle, #f0f2f7 50%, transparent 52%);
   cursor: pointer;
 }
 

@@ -443,6 +443,7 @@ export interface Order {
   payment_account_id?: string | null;
   paid_amount?: number | null;
   paid_at?: string | null;
+  issued_at?: string | null;
   payment_notes?: string | null;
   telegram_username?: string;
   customer_name?: string;
@@ -4604,6 +4605,7 @@ export const useCrmStore = defineStore("crm", () => {
       status?: string;
       delivery_address?: string | null;
       notes?: string | null;
+      cashback_redeemed_minor?: 0;
       discount_amount?: number;
       discount_percent?: number;
       additional_cost?: number;
@@ -4651,11 +4653,10 @@ export const useCrmStore = defineStore("crm", () => {
   }
 
   async function lookupClientCode(code: string) {
-    const query = new URLSearchParams();
-    query.set("code", String(code ?? "").trim());
-    return await fetchAPI<ClientCodeLookup>(
-      `${API_BASE}/client-code?${query.toString()}`,
-    );
+    return fetchAPI<ClientCodeLookup>(`${API_BASE}/client-code`, {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    });
   }
 
   async function issueOrder(
@@ -4664,6 +4665,7 @@ export const useCrmStore = defineStore("crm", () => {
       payment_type: "cash" | "card" | "bank_transfer";
       payment_account_id?: string;
       amount: number;
+      pickup_barcode?: string;
       payment_notes?: string;
       actor_employee_id?: string;
       actor_pin?: string;
@@ -4683,6 +4685,7 @@ export const useCrmStore = defineStore("crm", () => {
         payment_type: data.payment_type,
         payment_account_id: data.payment_account_id,
         amount: data.amount,
+        pickup_barcode: data.pickup_barcode,
         payment_notes: data.payment_notes,
         actor_employee_id: data.actor_employee_id,
         actor_pin: data.actor_pin,

@@ -79,9 +79,9 @@ describe("ProfileView sheets", () => {
     try {
       expect(wrapper.find(".orders-stat strong").text()).toBe("0");
       await wrapper.find(".invite-action").trigger("click");
-      expect(wrapper.get(".invite-copyrow").attributes()).toHaveProperty("disabled");
+      expect(wrapper.find(".invite-copyrow").exists()).toBe(false);
       expect(wrapper.get(".invite-share").attributes()).toHaveProperty("disabled");
-      expect(wrapper.get(".invite-link").text()).toBe("Ссылка пока недоступна");
+      expect(wrapper.get(".invite-share").text()).toContain("Создаём ссылку…");
     } finally {
       wrapper.unmount();
     }

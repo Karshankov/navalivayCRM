@@ -62,6 +62,7 @@ try {
   assert.equal(adminPatch.status, 200, JSON.stringify(adminPatch.data));
   assert.equal(db.prepare('SELECT loyalty_units_applied FROM order_items WHERE order_id = ?').get(adminCreate.data.id).loyalty_units_applied, 0);
   assert.equal(db.prepare("SELECT balance FROM customer_loyalty_balances WHERE customer_id = 'delivery_customer' AND loyalty_category_id = 'loyalty_liquids'").get().balance, 10);
+  db.prepare("INSERT INTO order_items (id, order_id, product_id, product_title, quantity, price_per_unit, total_price) VALUES ('delivery_item', 'delivery_order', 'delivery_product', 'Товар', 1, 15, 15)").run();
   const deliveryPatch = await request('/api/admin/crm/orders/delivery_order', 'PATCH', { additional_cost: 3 });
   assert.equal(deliveryPatch.status, 200, JSON.stringify(deliveryPatch.data));
   assert.equal(db.prepare("SELECT cash_due_minor FROM orders WHERE id = 'delivery_order'").get().cash_due_minor, 0);

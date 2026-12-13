@@ -4,7 +4,7 @@ import RezonanceIntro from './RezonanceIntro.vue'
 import './reference.css'
 import './transitions.css'
 
-type Screen = 'pending' | 'returning' | 'referral' | 'no-username' | 'offline' | 'blocked'
+type Screen = 'pending' | 'returning' | 'referral' | 'no-username' | 'offline' | 'blocked' | 'link-exhausted' | 'link-invalid'
 
 const props = withDefaults(defineProps<{
   screen: Screen
@@ -34,6 +34,8 @@ const stageId: Record<Screen, string> = {
   'no-username': 'stage-full-3',
   offline: 'stage-full-4',
   blocked: 'stage-full-5',
+  'link-exhausted': 'stage-full-5',
+  'link-invalid': 'stage-full-5',
 }
 
 const root = ref<HTMLElement>()
@@ -277,6 +279,39 @@ onBeforeUnmount(() => {
         </div>
         <div v-if="activeScreen === 'offline'" class="rz-offline"><div class="rz-offline-content"><svg aria-hidden="true" class="rz-offline-icon" fill="none" viewBox="0 0 88 88"><g stroke="#292930" stroke-linecap="round" stroke-width="4"><path d="M13 31a47 47 0 0 1 62 0"></path><path d="M24 43a30 30 0 0 1 40 0"></path><path d="M35 55a14 14 0 0 1 18 0"></path></g><circle cx="44" cy="65" fill="#292930" r="3.5"></circle><circle cx="67" cy="62" fill="white" r="16"></circle><circle cx="67" cy="62" fill="#e10b0b" r="12.5"></circle><path d="m63 58 8 8m0-8-8 8" stroke="white" stroke-linecap="round" stroke-width="2.4"></path></svg><h1>Нет соединения</h1><p>Проверь подключение к интернету.</p><p>Если включён VPN или настроен частный DNS, попробуй подключиться без них.</p><button class="rz-offline-retry" data-action="retry" :disabled="busy" @click="$emit('retry')" type="button"><span>Повторить</span><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.4 6.7M20 4v7h-7"></path></svg></button></div></div>
         <div v-if="activeScreen === 'blocked'" aria-labelledby="rz-blocked-title" class="welcome blocked-welcome" role="region"><div class="blocked-symbol welcome-step"><svg aria-hidden="true" class="blocked-icon" fill="none" viewBox="0 0 88 88"><g stroke="#292930" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.8"><path d="M29 36V25a15 15 0 0 1 30 0v11"></path><rect height="39" rx="9" width="50" x="19" y="36"></rect><path d="M44 52v9"></path></g><circle cx="44" cy="50" fill="#292930" r="3"></circle><circle cx="68" cy="66" fill="white" r="16"></circle><circle cx="68" cy="66" fill="#e10b0b" r="12.5"></circle><path d="M63 66h10" stroke="white" stroke-linecap="round" stroke-width="2.6"></path></svg></div><div class="blocked-copy welcome-step"><h1 id="rz-blocked-title">Аккаунт заблокирован</h1><div class="blocked-reason" v-if="blockReason"><p class="blocked-reason-label">Причина блокировки</p><p class="blocked-reason-text" id="rz-blocked-reason">{{ blockReason }}</p></div></div></div>
+        <div v-if="activeScreen === 'link-exhausted' || activeScreen === 'link-invalid'" aria-labelledby="rz-link-title" class="welcome blocked-welcome" role="region">
+          <div class="blocked-symbol welcome-step">
+            <svg aria-hidden="true" class="blocked-icon" fill="none" viewBox="0 0 88 88">
+              <g stroke="#292930" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.8">
+                <path d="M36 52 52 36" />
+                <path d="M49 27a12 12 0 0 1 17 17l-7 7" />
+                <path d="M39 61a12 12 0 0 1-17-17l7-7" />
+              </g>
+              <circle cx="68" cy="66" fill="white" r="16"></circle>
+              <circle cx="68" cy="66" fill="#e10b0b" r="12.5"></circle>
+              <path d="m64 62 8 8m0-8-8 8" stroke="white" stroke-linecap="round" stroke-width="2.4"></path>
+            </svg>
+          </div>
+          <div class="blocked-copy welcome-step">
+            <h1 id="rz-link-title">
+              {{ activeScreen === 'link-exhausted' ? 'Ссылка уже использована' : 'Ссылка недействительна' }}
+            </h1>
+            <div class="blocked-reason">
+              <p class="blocked-reason-text">
+                {{
+                  activeScreen === 'link-exhausted'
+                    ? 'Лимит этой ссылки исчерпан. Попросите друга создать новую ссылку.'
+                    : 'Реферальная ссылка недействительна или программа временно приостановлена.'
+                }}
+              </p>
+            </div>
+          </div>
+          <div class="welcome-action welcome-step" style="margin-top: 16px;">
+            <button class="enter-app" data-action="retry-link" :disabled="busy" @click="$emit('retry')" type="button">
+              <span class="action-label">Проверить снова</span>
+            </button>
+          </div>
+        </div>
       </div>
     </section>
   </main>

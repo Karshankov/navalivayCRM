@@ -648,6 +648,7 @@ export function buildOrderVariables(orderOrId, { storeName, pickupCell = null } 
   const customerName =
     fullName ||
     (customer?.telegram_username ? `@${customer.telegram_username}` : 'клиент');
+  const clientNumber = customer?.client_number || '';
   const finalAmount = Number(order.final_amount ?? order.total_amount ?? 0);
   const totalAmount = Number(order.total_amount ?? 0);
   const paymentMethod =
@@ -664,6 +665,7 @@ export function buildOrderVariables(orderOrId, { storeName, pickupCell = null } 
     // В сообщениях клиенту «номер заказа» — короткий номер места выдачи.
     // Постоянный orders.order_number намеренно не отдаём в шаблонизатор.
     order_number: resolvedPickupCell?.cell_number ?? '',
+    client_number: clientNumber,
     final_amount: Number.isFinite(finalAmount) ? finalAmount.toFixed(2).replace(/\.00$/, '') : '0',
     total_amount: Number.isFinite(totalAmount) ? totalAmount.toFixed(2).replace(/\.00$/, '') : '0',
     customer_name: customerName || 'клиент',
@@ -984,7 +986,7 @@ export function prepareStatusNotification({ orderId, event, storeName, pickupCel
     if (!cellNumber) {
       return { ok: false, reason: 'pickup_cell_inactive' };
     }
-    text = `${text.trim()}\n\nВаш номер для получения: заказ №${cellNumber}.`;
+    text = `${text.trim()}\n\nДля получения покажите штрихкод продавцу.`;
   }
   // Старые редактируемые шаблоны могли содержать прежний внутренний термин.
   // Клиенту он не показывается: во внешнем общении это всегда «заказ».

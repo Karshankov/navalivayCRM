@@ -113,10 +113,53 @@ try {
   ok(row.cashback_redeemed_minor === 3000, "cashback_redeemed_minor = 3000 копеек");
   ok(getBalanceMinor(customerId) === 0, "баланс кэшбэка списан до 0");
 
+  async function editRedemption(amount, expectedTotal) {
+    const id = created.data.order_id;
+    const revision = db.prepare("SELECT audit_revision FROM orders WHERE id = ?").get(id).audit_revision;
+    const response = await fetch(`${baseUrl}/api/orders/${id}/modify-by-customer`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...telegramHeaders(identity) },
+      body: JSON.stringify({
+        ...identity, delivery_type: "pickup", updated_payment_method: "cash",
+        expected_audit_revision: revision, expected_final_amount: expectedTotal,
+        items: [{ product_id: "prod_cb", variant_id: null, quantity: 1 }],
+        cashback_redeem_byn: amount,
+      }),
+    });
+    return response;
+  }
+  ok(!(await editRedemption(0, 0)).ok, "неверный итог отклонён");
+  ok(getBalanceMinor(customerId) === 0 && orderRow(created.data.order_id).cashback_redeemed_minor === 3000, "ошибка не вернула списание");
+  const removed = await editRedemption(0, 30);
+  assert.equal(removed.status, 200, await removed.text());
+  ok(orderRow(created.data.order_id).final_amount === 30 && getBalanceMinor(customerId) === 3000, "клиент снял списание без изменения товаров");
+  ok((await editRedemption(0, 30)).ok && getBalanceMinor(customerId) === 3000, "повтор не удвоил возврат");
+  ok((await editRedemption(30, 0)).ok && getBalanceMinor(customerId) === 0 && orderRow(created.data.order_id).final_amount === 0, "повторное списание до нуля");
+
+  const adminToken = issueToken({ u: "cashback-redemption-admin" });
+  db.prepare("UPDATE orders SET status='in_progress' WHERE id=?").run(created.data.order_id);
+  const issue = (body) => fetch(`${baseUrl}/api/admin/crm/orders/${created.data.order_id}/issue`, {
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` }, body: JSON.stringify(body),
+  });
+  const { pickupBarcode } = await import("../utils/pickup-barcode.js");
+  const { lookupClientCode } = await import("../utils/client-code-lookup.js");
+  const code = pickupBarcode(db, customerId);
+  ok(/^Q\d{12}$/.test(code) && lookupClientCode(code, db).order.id === created.data.order_id, "скан нашёл заказ клиента");
+  ok(!(await issue({ payment_type: "cash", amount: 0, pickup_barcode: "000000000000" })).ok, "чужой код отклонён");
+  const wrongAmount = await issue({ payment_type: "cash", amount: 15, payment_account_id: "acc_default" });
+  ok(wrongAmount.status === 400, "положительная оплата нулевого заказа отклонена");
+  const issued = await issue({ payment_type: "cash", amount: 0 });
+  const issuedData = await issued.json();
+  ok(issued.status === 200 && issuedData.order.status === "delivered" && issuedData.order.paid_amount === 0, "нулевой заказ выдан без скана");
+  ok(issuedData.transaction === null && getBalanceMinor(customerId) === 0, "денежная операция и начисление не созданы");
+  ok(!(await issue({ payment_type: "cash", amount: 0, pickup_barcode: code })).ok, "повторная выдача отклонена");
+  const undo = await fetch(`${baseUrl}/api/admin/crm/orders/${created.data.order_id}/payment`, { method: "DELETE", headers: { Authorization: `Bearer ${adminToken}` } });
+  ok(undo.ok && orderRow(created.data.order_id).cashback_redeemed_minor === 3000 && getBalanceMinor(customerId) === 0, "отмена выдачи сохраняет списание за заказом");
+  ok((await issue({ payment_type: "cash", amount: 0, pickup_barcode: code })).ok, "после отмены заказ можно выдать снова");
+
   console.log("--- выручка delivered считается по final_amount ---");
   db.prepare("UPDATE orders SET status='delivered', paid_at=DATETIME('now'), completed_at=DATETIME('now') WHERE id=?")
     .run(created.data.order_id);
-  const adminToken = issueToken({ u: "cashback-redemption-admin" });
   const delivered = await fetch(`${baseUrl}/api/admin/crm/orders/delivered?period=all`, {
     headers: { Authorization: `Bearer ${adminToken}` },
   });
@@ -127,6 +170,7 @@ try {
   addCashbackMinor({ customerId, deltaMinor: 3000, reason: "manual_credit", note: "seed2" });
   const second = await createOrder(20);
   const secondId = second.data.order_id;
+  ok(pickupBarcode(db, customerId) === code, "код клиента сохранился для следующего заказа");
   revertRedemptionForOrder(secondId);
   db.prepare("UPDATE orders SET status='cancelled', cancelled_at=DATETIME('now') WHERE id=?").run(secondId);
   ok(orderRow(secondId).cashback_redeemed_minor === 0, "после отмены cashback_redeemed_minor = 0");

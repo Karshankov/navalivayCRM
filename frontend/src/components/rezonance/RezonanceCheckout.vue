@@ -117,7 +117,7 @@
         role="switch"
         :aria-checked="redeem"
         :disabled="busy || (cashbackRedeemableByn === 0 && !redeem)"
-        @click="console.log('Click details: busy=', busy, 'redeemable=', cashbackRedeemableByn, 'redeem=', redeem); redeem = !redeem"
+        @click="emit('redeem', !redeem)"
       >
         <span class="rz-redeem-icon" aria-hidden="true"><svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15 8.5c-.7-.8-1.8-1.2-3-1.2-1.7 0-3 .9-3 2.3 0 3.3 6 1.5 6 4.8 0 1.4-1.3 2.3-3 2.3-1.2 0-2.3-.4-3-1.2M12 5.8v12.4"/></svg></span>
         <span class="rz-redeem-copy">
@@ -132,7 +132,7 @@
         Кэшбэк заморожен менеджером — списание и начисление приостановлены.
       </div>
       <div class="rz-totals">
-        <div class="rz-discount-reveal" :class="{ 'rz-discount-reveal--open': redeem }"><div class="rz-discount-line"><span>Списание кэшбэка</span><b>−{{ amount(cashbackAppliedByn) }} BYN</b></div></div>
+        <div class="rz-discount-reveal" :class="{ 'rz-discount-reveal--open': cashbackAppliedByn > 0 }"><div class="rz-discount-line"><span>Списание кэшбэка</span><b>−{{ amount(cashbackAppliedByn) }} BYN</b></div></div>
         <div class="rz-total"><span>{{ delivery && payableTotal < 125 ? 'Итого без доставки' : 'Итого к оплате' }}</span><strong>{{ amount(payableTotal) }} BYN</strong></div>
         <div v-if="cashbackRate" class="rz-reward"><span>Кэшбэк за этот заказ <small>{{ cashbackRate }}%</small></span><strong>+{{ rewardAmount(cashbackForOrder) }} BYN</strong></div>
       </div>
@@ -204,7 +204,7 @@ const props = defineProps<{
   preview?: boolean;
   editing?: boolean;
   acceptedMessage?: string;
-  initialRedeem?: boolean;
+  redeem: boolean;
   /** Кэшбэк: реальный баланс/ставка с сервера; null — клиента нет или не загрузился. */
   cashback?: {
     balanceMinor: number;
@@ -213,10 +213,10 @@ const props = defineProps<{
     minRedemptionMinor?: number;
     maxRedemptionPercent?: number;
   } | null;
-  /** Сумма заказа для расчёта начисления и лимита списания. */
-  cashbackOrderTotal?: number;
+  cashbackRedeemableByn: number;
+  cashbackAppliedByn: number;
+  payableTotal: number;
   items: CartItem[];
-  total: number;
   cartTotal: number;
   itemTotal?: (item: CartItem) => number;
   payment: Payment;
@@ -251,39 +251,9 @@ const sheet = ref<"items" | "conditions" | "card" | "details" | null>(null);
 const hintSeen = ref(false);
 const coach = ref(false);
 const entryActive = ref(true);
-// Кэшбэк: реальные данные. Списание кратно 1 BYN, ограничено балансом
-// и настроенным процентом от суммы заказа. Числа уходят в order payload
-// через CheckoutView (cashback_redeem_byn), здесь только отображение.
-const redeem = ref(Boolean(props.initialRedeem));
-watch(() => props.initialRedeem, value => { redeem.value = Boolean(value); });
-watch(redeem, value => emit("redeem", value));
-
-const cashbackAvailable = computed(() => Boolean(props.cashback));
+const cashbackAvailable = computed(() => Boolean(props.cashback || props.redeem || props.cashbackRedeemableByn));
 const cashbackFrozen = computed(() => Boolean(props.cashback?.frozen));
 const cashbackRate = computed(() => (cashbackFrozen.value ? 0 : Number(props.cashback?.rate || 0)));
-
-/** Сумма заказа, от которой считается кэшбэк (без списания). */
-const orderTotal = computed(() => Math.max(0, Number(props.cashbackOrderTotal ?? props.total)));
-
-/** Столько целых рублей можно списать: баланс, % лимит и минимальная сумма. */
-const cashbackRedeemableByn = computed(() => {
-  const summary = props.cashback;
-  if (!summary || summary.frozen) return 0;
-  const wholeRubleBalance = Math.floor(Number(summary.balanceMinor || 0) / 100);
-  const capByn = Math.floor((orderTotal.value * Number(summary.maxRedemptionPercent ?? 50)) / 100);
-  const minByn = Math.ceil(Number(summary.minRedemptionMinor || 0) / 100);
-  const limit = Math.min(wholeRubleBalance, capByn);
-  // Разрешаем списание, если лимит соблюдается ИЛИ кэшбэк уже активирован (redeem)
-  return (limit >= minByn || redeem.value) ? Math.max(limit, 0) : 0;
-});
-
-/** Реально списываемая сумма: переключатель разрешён только при лимите ≥ 1. */
-const cashbackAppliedByn = computed(() =>
-  redeem.value ? Math.min(cashbackRedeemableByn.value, orderTotal.value) : 0,
-);
-
-/** Итог к оплате: заказ минус списанный кэшбэк. */
-const payableTotal = computed(() => Math.max(0, orderTotal.value - cashbackAppliedByn.value));
 
 /**
  * Начисление за заказ: ставка от суммы К ОПЛАТЕ (после списания кэшбэка) —
@@ -292,10 +262,10 @@ const payableTotal = computed(() => Math.max(0, orderTotal.value - cashbackAppli
  */
 const cashbackForOrder = computed(() => {
   if (!cashbackRate.value) return 0;
-  return Math.floor(payableTotal.value * 100 * cashbackRate.value / 100) / 100;
+  return Math.floor(props.payableTotal * 100 * cashbackRate.value / 100) / 100;
 });
 const rewardAmount = (value: number) => value.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const previewTier = computed(() => payableTotal.value >= 125 ? { minimum: 125, paid: 14 } : payableTotal.value >= 100 ? { minimum: 100, paid: 10 } : payableTotal.value >= 70 ? { minimum: 70, paid: 5 } : { minimum: 50, paid: 0 });
+const previewTier = computed(() => props.payableTotal >= 125 ? { minimum: 125, paid: 14 } : props.payableTotal >= 100 ? { minimum: 100, paid: 10 } : props.payableTotal >= 70 ? { minimum: 70, paid: 5 } : { minimum: 50, paid: 0 });
 const quantity = computed(() => props.items.reduce((sum, item) => sum + item.quantity, 0));
 const quantityLabel = computed(() => {
   const n = quantity.value;

@@ -102,19 +102,13 @@ describe("CategoryFilterBar: нативные плитки", () => {
     w.unmount();
   });
 
-  it("поиск — кнопка, которая открывает оверлей (событие open-search)", async () => {
+  it("ввод и очистка запроса работают в одном поле", async () => {
     const w = mountBar();
-    await flushPromises();
-
-    const search = w.find("[data-test=filter-search]");
-    // Это кнопка-приглашение, а не поле ввода: ввод живёт в оверлее.
-    expect(search.element.tagName).toBe("BUTTON");
-
-    await search.trigger("click");
-    await flushPromises();
-
-    console.log("событие open-search:", w.emitted("open-search")?.length ?? 0);
-    expect(w.emitted("open-search")).toHaveLength(1);
+    const search = w.get("[data-test=filter-search]");
+    await search.setValue("малина");
+    await w.get("[data-test=filter-search-clear]").trigger("click");
+    expect(w.emitted("update:searchQuery")).toEqual([["малина"], [""]]);
+    expect(w.get("[data-test=filter-search]").element).toBe(search.element);
     w.unmount();
   });
 

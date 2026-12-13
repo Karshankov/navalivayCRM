@@ -4,15 +4,17 @@ import { useEventListener } from "@vueuse/core";
 import { RouterLink } from "vue-router";
 import inviteArt from "@/assets/profile/invite.png";
 import cashbackArt from "@/assets/profile/cashback.png";
-import type { CashbackSummary } from "@/stores/user";
+import { useUserStore, type CashbackSummary, type ReferralFriendItem, type ReferralOverview } from "@/stores/user";
 
 const props = defineProps<{
   name: string;
   photoUrl: string | null;
   totalOrders?: number;
+  referralCount?: number;
   cashback?: CashbackSummary | null;
 }>();
 const emit = defineEmits<{ dialogChange: [open: boolean] }>();
+const userStore = useUserStore();
 
 type Sheet = "referrals" | "invite";
 const sheet = ref<Sheet | null>(null);
@@ -81,7 +83,130 @@ function openSheet(kind: Sheet, event: MouseEvent) {
   trigger = event.currentTarget as HTMLElement;
   expanded.value = false;
   sheet.value = kind;
+  if (kind === "referrals") {
+    void loadReferralOverview();
+  } else if (kind === "invite") {
+    void generateFreshInviteLink();
+    if (!referralData.value) {
+      void loadReferralOverview();
+    }
+  }
 }
+
+// --- Реферальные данные и одноразовые ссылки ---
+const referralData = ref<ReferralOverview | null>(null);
+const referralLoading = ref(false);
+const referralError = ref("");
+
+const inviteLinkUrl = ref("");
+const inviteLinkLoading = ref(false);
+const inviteLinkError = ref("");
+const inviteCannotInviteReason = ref<string | null>(null);
+
+async function loadReferralOverview() {
+  referralLoading.value = true;
+  referralError.value = "";
+  try {
+    referralData.value = await userStore.fetchReferralOverview();
+  } catch (err: any) {
+    referralError.value = err?.message || "Не удалось загрузить данные о рефералах";
+  } finally {
+    referralLoading.value = false;
+  }
+}
+
+async function generateFreshInviteLink(options: { silent?: boolean } = {}) {
+  if (!options.silent) {
+    inviteLinkLoading.value = true;
+    inviteLinkUrl.value = "";
+  }
+  inviteLinkError.value = "";
+  inviteCannotInviteReason.value = null;
+  try {
+    const res = await userStore.createReferralInviteLink();
+    inviteLinkUrl.value = res.url;
+  } catch (err: any) {
+    const code = err?.code;
+    if (["program_disabled", "no_issued_order", "invite_banned", "customer_blocked"].includes(code)) {
+      inviteCannotInviteReason.value = code;
+    } else if (!options.silent) {
+      inviteLinkError.value = err?.message || "Не удалось создать ссылку";
+    }
+  } finally {
+    if (!options.silent) {
+      inviteLinkLoading.value = false;
+    }
+  }
+}
+
+function handleShareInviteLink() {
+  const url = inviteLinkUrl.value;
+  if (!url) return;
+  const text = "Переходи по моей одноразовой ссылке в НАВАЛИВАЙ!";
+  const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
+  if (window.Telegram?.WebApp?.openTelegramLink) {
+    window.Telegram.WebApp.openTelegramLink(shareUrl);
+  } else {
+    window.open(shareUrl, "_blank", "noopener,noreferrer");
+  }
+  // Сразу под капотом меняем ссылку на новую.
+  void generateFreshInviteLink({ silent: true });
+}
+
+function formatByn(minor?: number | null): string {
+  const val = Number(minor || 0) / 100;
+  return val.toLocaleString("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+}
+
+function formatOrdersCount(count: number): string {
+  const abs = Math.abs(Math.trunc(count));
+  const mod100 = abs % 100;
+  const mod10 = abs % 10;
+  if (mod100 >= 11 && mod100 <= 19) return `${abs} заказов`;
+  if (mod10 === 1) return `${abs} заказ`;
+  if (mod10 >= 2 && mod10 <= 4) return `${abs} заказа`;
+  return `${abs} заказов`;
+}
+
+function formatShortDate(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso.includes("T") ? iso : iso.replace(" ", "T") + "Z");
+  if (!Number.isFinite(d.getTime())) return "";
+  return d.toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
+}
+
+function friendInitials(name: string): string {
+  const parts = String(name || "").replace(/^@/, "").trim().split(/\s+/);
+  if (!parts[0]) return "Д";
+  return ((parts[0][0] || "") + (parts[1]?.[0] || "")).toUpperCase();
+}
+
+function friendProgressPct(friend: ReferralFriendItem): number {
+  if (friend.reward_status === "rewarded") return 100;
+  if (friend.reward_status === "legacy") return 100;
+  const req = Number(friend.required_orders || 0);
+  if (req <= 0) return 0;
+  return Math.min(100, Math.max(0, Math.round((friend.completed_orders / req) * 100)));
+}
+
+const displayReferralCount = computed(() => {
+  if (referralData.value) return referralData.value.referrals.length;
+  return props.referralCount ?? "—";
+});
+
+const cannotInviteText = computed(() => {
+  switch (inviteCannotInviteReason.value) {
+    case "program_disabled":
+      return "Реферальная программа временно приостановлена.";
+    case "no_issued_order":
+      return "Приглашать друзей можно после первого выданного заказа.";
+    case "invite_banned":
+    case "customer_blocked":
+      return "Приглашение друзей недоступно для вашего аккаунта.";
+    default:
+      return "";
+  }
+});
 
 async function closeSheet() {
   if (!sheet.value) return;
@@ -255,7 +380,7 @@ useEventListener("pointercancel", (event) => {
               </span>
             </RouterLink>
             <button type="button" class="stat referrals-stat" aria-haspopup="dialog" @click="openSheet('referrals', $event)">
-              <strong>—</strong>
+              <strong>{{ displayReferralCount }}</strong>
               <span class="stat-caption">Мои рефералы
                 <svg aria-hidden="true" fill="none" height="10" width="10" viewBox="0 0 12 12">
                   <path d="m4 2.5 3.5 3.5L4 9.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" />
@@ -338,38 +463,177 @@ useEventListener("pointercancel", (event) => {
           </header>
 
           <div v-if="sheet === 'referrals'" class="referral-scroll" tabindex="0" role="region" aria-labelledby="profile-friends-title">
-            <section class="referral-reward">
-              <img :src="inviteArt" alt="" />
-              <h3 id="profile-friends-title">Приглашённые друзья</h3>
-              <p>Данные о приглашениях пока недоступны.</p>
-            </section>
+            <div v-if="referralLoading && !referralData" class="rf-state-card">
+              <p>Загружаем данные…</p>
+            </div>
+            <div v-else-if="referralError && !referralData" class="rf-state-card">
+              <p>{{ referralError }}</p>
+              <button type="button" class="rf-retry-btn" @click="loadReferralOverview">Повторить</button>
+            </div>
+            <template v-else-if="referralData">
+              <section class="referral-reward">
+                <img :src="inviteArt" alt="" />
+                <h3 id="profile-friends-title">
+                  Получайте {{ formatByn(referralData.terms.reward_minor) }} BYN за каждого друга
+                </h3>
+                <p>
+                  Когда приглашённый друг получит
+                  <b>{{ referralData.terms.required_orders }}</b>
+                  {{ referralData.terms.required_orders === 1 ? "заказ" : referralData.terms.required_orders < 5 ? "заказа" : "заказов" }},
+                  на ваш баланс кэшбэка автоматически начислится
+                  <b>{{ formatByn(referralData.terms.reward_minor) }} BYN</b>.
+                </p>
+                <div class="rf-earned-pill">
+                  <span>Заработано рефералами</span>
+                  <strong>{{ formatByn(referralData.total_earned_minor) }} BYN</strong>
+                </div>
+              </section>
+
+              <div v-if="referralData.program_status !== 'active'" class="rf-notice">
+                {{
+                  referralData.program_status === "paused_all"
+                    ? "Реферальная программа временно приостановлена."
+                    : "Новые приглашения временно отключены, начисления по текущим рефералам продолжаются."
+                }}
+              </div>
+
+              <div v-if="referralData.invited_by" class="rf-invited-by">
+                <span>Вас пригласил</span>
+                <strong>{{ referralData.invited_by.name }}</strong>
+              </div>
+
+              <div class="rf-tools">
+                <strong>Приглашённые друзья</strong>
+                <span>{{ referralData.referrals.length }}</span>
+              </div>
+
+              <div v-if="!referralData.referrals.length" class="rf-state-card">
+                <p>У вас пока нет приглашённых друзей.</p>
+              </div>
+
+              <div v-else class="rf-list">
+                <article
+                  v-for="friend in referralData.referrals"
+                  :key="friend.customer_id"
+                  class="rf-person"
+                  :class="{ complete: friend.reward_status === 'rewarded' }"
+                >
+                  <div class="rf-avatar" aria-hidden="true">{{ friendInitials(friend.name) }}</div>
+                  <div class="rf-person-content">
+                    <div class="rf-person-title">
+                      <strong>{{ friend.name }}</strong>
+                      <span v-if="friend.reward_status === 'rewarded'" class="rf-tag rf-tag-paid">
+                        +{{ formatByn(friend.reward_minor) }} BYN
+                      </span>
+                      <span v-else-if="friend.reward_status === 'legacy'" class="rf-tag rf-tag-muted">
+                        Ранее
+                      </span>
+                      <span v-else class="rf-tag">
+                        В процессе
+                      </span>
+                    </div>
+                    <template v-if="friend.reward_status === 'legacy'">
+                      <div class="rf-meta">
+                        <span>Приглашён {{ formatShortDate(friend.joined_at) }}</span>
+                        <span class="rf-pending">Историческая связь</span>
+                      </div>
+                    </template>
+                    <template v-else>
+                      <div class="rf-meta">
+                        <span>
+                          Заказов: <b>{{ friend.completed_orders }} из {{ friend.required_orders }}</b>
+                        </span>
+                        <b v-if="friend.reward_status === 'rewarded'" class="rf-paid">Начислено</b>
+                        <span v-else class="rf-pending">Бонус {{ formatByn(friend.reward_minor) }} BYN</span>
+                      </div>
+                      <div class="rf-bar" aria-hidden="true">
+                        <i :style="{ '--stage-fill': friendProgressPct(friend) + '%' }"></i>
+                      </div>
+                    </template>
+                  </div>
+                </article>
+              </div>
+
+              <template v-if="referralData.payout_history.length">
+                <div class="rf-tools">
+                  <strong>История начислений</strong>
+                  <span>{{ referralData.payout_history.length }}</span>
+                </div>
+                <div class="rf-list">
+                  <div v-for="payout in referralData.payout_history" :key="payout.id" class="rf-history-row">
+                    <div>
+                      <strong>+{{ formatByn(payout.amount_minor) }} BYN</strong>
+                      <small>{{ payout.note }}</small>
+                    </div>
+                    <span>{{ formatShortDate(payout.created_at) }}</span>
+                  </div>
+                </div>
+              </template>
+            </template>
           </div>
 
           <div v-else class="invite-content">
             <div class="invite-card">
-              <p class="invite-desc">Поделитесь персональной ссылкой с другом.</p>
-              <strong class="invite-label">Ваша ссылка</strong>
-              <button type="button" class="invite-copyrow" aria-label="Скопировать ссылку" disabled>
-                <span class="invite-link">Ссылка пока недоступна</span>
-                <span class="invite-copy">
-                  <svg aria-hidden="true" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.7" viewBox="0 0 24 24">
-                    <rect height="12" rx="3" width="12" x="8" y="8" />
-                    <path d="M16 8V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3h1" />
-                  </svg>
-                </span>
-              </button>
-              <button type="button" class="invite-share" disabled>
-                <svg aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" viewBox="0 0 24 24">
-                  <path d="M12 16V3m-5 5 5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" />
+              <div class="invite-plane" aria-hidden="true">
+                <svg viewBox="0 0 88 76" fill="none">
+                  <defs>
+                    <linearGradient id="inv-plane-top" x1="12" y1="10" x2="78" y2="38" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#ff3b3b" />
+                      <stop offset="100%" stop-color="#d80808" />
+                    </linearGradient>
+                    <linearGradient id="inv-plane-side" x1="28" y1="30" x2="64" y2="58" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#b80000" />
+                      <stop offset="100%" stop-color="#7a0000" />
+                    </linearGradient>
+                    <radialGradient id="inv-plane-shadow" cx="0.5" cy="0.5" r="0.5">
+                      <stop offset="0%" stop-color="#000000" stop-opacity="0.16" />
+                      <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+                    </radialGradient>
+                  </defs>
+                  <ellipse cx="44" cy="67" rx="22" ry="4.5" fill="url(#inv-plane-shadow)" />
+                  <path d="M74 10 10 34l22 8 42-32Z" fill="url(#inv-plane-top)" />
+                  <path d="M74 10 32 42l5 16 11-11 16 10L74 10Z" fill="url(#inv-plane-side)" />
+                  <path d="M74 10 48 47l16 10L74 10Z" fill="url(#inv-plane-top)" />
+                  <path d="m32 42 5 16 11-11-16-5Z" fill="#630000" />
                 </svg>
-                Поделиться ссылкой
-              </button>
+              </div>
+              <h3 class="invite-title">Вход по приглашению</h3>
+              <template v-if="inviteCannotInviteReason">
+                <p class="invite-desc">{{ cannotInviteText }}</p>
+              </template>
+              <template v-else-if="inviteLinkError && !inviteLinkUrl">
+                <p class="invite-desc">{{ inviteLinkError }}</p>
+                <button type="button" class="invite-share" :disabled="inviteLinkLoading" @click="generateFreshInviteLink">
+                  Попробовать снова
+                </button>
+              </template>
+              <template v-else>
+                <p v-if="referralData?.terms" class="invite-desc">
+                  Друг сразу попадёт в приложение, а вы получите
+                  <strong>{{ formatByn(referralData.terms.reward_minor) }} BYN</strong>
+                  на баланс кэшбэка, как только он заберёт
+                  <strong>{{ formatOrdersCount(referralData.terms.required_orders) }}</strong>.
+                </p>
+                <p v-else class="invite-desc">
+                  Друг сразу попадёт в приложение, а вы получите бонус на баланс кэшбэка после выполнения условий программы.
+                </p>
+                <button
+                  type="button"
+                  class="invite-share"
+                  :disabled="inviteLinkLoading || !inviteLinkUrl"
+                  @click="handleShareInviteLink"
+                >
+                  <svg aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" viewBox="0 0 24 24">
+                    <path d="M12 16V3m-5 5 5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" />
+                  </svg>
+                  {{ inviteLinkLoading ? "Создаём ссылку…" : "Отправить приглашение" }}
+                </button>
+              </template>
             </div>
           </div>
         </section>
       </div>
     </Transition>
-
   </Teleport>
 </template>
 

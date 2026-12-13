@@ -936,6 +936,92 @@ app.post('/send-quick-reply', checkSecret, async (req, res) => {
 // MESSAGE_TOO_LONG. Отрезать самим, чтобы не тратить попытку.
 const MAX_TEXT_LEN = 4096;
 
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024; // 10 МБ — безопасно для PNG штрихкода
+
+app.post('/send-photo', checkSecret, async (req, res) => {
+  try {
+    const chatId = parseUserChatId(req.body?.chat_id);
+    const raw = req.body?.photo;
+    const caption = String(req.body?.caption || '').trim();
+    if (!chatId || !raw) {
+      return res.status(400).json({ ok: false, error: 'chat_id_and_photo_required' });
+    }
+    const buf = Buffer.from(String(raw), 'base64');
+    if (!buf.length) {
+      return res.status(400).json({ ok: false, error: 'empty_photo' });
+    }
+    if (buf.length > MAX_PHOTO_BYTES) {
+      return res.status(400).json({ ok: false, error: 'photo_too_large' });
+    }
+    if (caption.length > 1024) {
+      return res.status(400).json({ ok: false, error: 'caption_too_long' });
+    }
+    if (floodWaitUntil > Date.now()) {
+      const retryAfter = Math.ceil((floodWaitUntil - Date.now()) / 1000);
+      return res.status(429).json({
+        ok: false,
+        error: 'flood_wait',
+        retry_after_seconds: retryAfter,
+      });
+    }
+    if (!client.connected) {
+      return res.status(503).json({ ok: false, error: 'disconnected' });
+    }
+    await rateLimitedDelay();
+
+    const blockRow = stmtCheckBlockForTgId.get(chatId);
+    if (blockRow) {
+      logEvent('blocked', { chat_id: chatId, order_id: req.body?.order_id || null, auto: req.body?.auto === true });
+      return res.status(403).json({ ok: false, error: 'customer_blocked' });
+    }
+
+    const peer = await getKnownRecipientPeer(chatId);
+    if (!peer) {
+      const logObjClient = { outcome: 'failed', error: 'entity_not_found_no_dialog', chat_id: chatId, order_id: req.body?.order_id || null };
+      setImmediate(() => logEvent('send_photo', logObjClient));
+      return res.status(200).json({ ok: false, error: 'entity_not_found_no_dialog' });
+    }
+
+    const result = await client.sendFile(peer, {
+      file: buf,
+      caption: caption || undefined,
+      forceDocument: false,
+    });
+
+    const messageId = Number(result?.id || result?.messageId || 0) || null;
+    res.json({ ok: true, telegram_message_id: messageId });
+    const logObj = {
+      outcome: 'sent',
+      auto: req.body?.auto === true,
+      order_id: req.body?.order_id || null,
+      caption_len: caption.length,
+    };
+    setImmediate(() => logEvent('send_photo', logObj));
+    return;
+  } catch (err) {
+    const rawError = err?.errorMessage || err?.message || String(err);
+    const floodMatch = rawError.match(/FLOOD(?:_WAIT)?[_\s]+(\d+)/i);
+    const floodSeconds = Number(err?.seconds || floodMatch?.[1] || 0);
+    if (floodSeconds > 0) {
+      floodWaitUntil = Date.now() + Math.min(floodSeconds, FLOOD_WAIT_CAP_SEC) * 1000;
+      return res.status(429).json({
+        ok: false,
+        error: 'flood_wait',
+        retry_after_seconds: floodSeconds,
+      });
+    }
+    if (looksLikeSessionDead(rawError)) {
+      sessionDead = true;
+      sessionDeadReason = redactSecrets(rawError);
+      logEvent('session_dead', { source: 'send_photo', error: sessionDeadReason });
+      return res.status(503).json({ ok: false, error: 'session_dead' });
+    }
+    logEvent('send_photo', { outcome: 'failed', error: redactSecrets(rawError), chat_id: chatId, order_id: req.body?.order_id || null });
+    console.error('[userbot] sendPhoto error:', redactSecrets(rawError));
+    return res.status(502).json({ ok: false, error: 'photo_send_failed' });
+  }
+});
+
 // floodWaitUntil объявлен выше (около prefetchDialogs) — prefetchDialogs
 // тоже его читает, чтобы не дёргать getDialogs во время FLOOD_WAIT окна.
 // GramJS бросает err с .seconds или строкой FLOOD_WAIT_N.

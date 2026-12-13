@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
 import SingleProductCard from "@/components/product/SingleProductCard.vue";
-import DiscountTile from "@/components/product/DiscountTile.vue";
+
 import CategoryView from "@/views/CategoryView.vue";
 import { useCartStore } from "@/stores/cart";
 import { useCatalogStore, type Product } from "@/stores/catalog";
@@ -105,7 +105,7 @@ describe("SingleProductCard → CategoryView: один клик = один то�
     });
     await flushPromises();
 
-    const tile = wrapper.getComponent(DiscountTile);
+    const tile = wrapper.get<HTMLInputElement>('input[aria-label="Скидки"]');
     const cardTitles = () => mode === "liquid"
       ? wrapper.findAllComponents(SingleProductCard).map((card) => card.props("product").title)
       : wrapper.findAll(".category-product-card-title").map((card) => card.text());
@@ -113,23 +113,24 @@ describe("SingleProductCard → CategoryView: один клик = один то�
       ? ["Обычный товар", "Товар со скидкой"]
       : ["Обычный товар"];
 
-    expect(tile.text()).toContain("1 товар");
-    expect(tile.attributes("aria-pressed")).toBe("false");
+    expect(wrapper.get(".discount-count").text()).toBe("1");
+    expect(tile.element.checked).toBe(false);
     expect(cardTitles()).toEqual(ordinaryTitles);
 
-    await tile.trigger("click");
-    expect(tile.attributes("aria-pressed")).toBe("true");
-    expect(tile.text()).toContain("Просмотр товаров со скидками");
+    await tile.setValue(!tile.element.checked);
+    expect(tile.element.checked).toBe(true);
+    expect(wrapper.get(".discount-count").text()).toBe("1");
     expect(cardTitles()).toEqual(["Товар со скидкой"]);
 
-    await tile.trigger("click");
-    expect(tile.attributes("aria-pressed")).toBe("false");
+    await tile.setValue(!tile.element.checked);
+    expect(tile.element.checked).toBe(false);
     expect(cardTitles()).toEqual(ordinaryTitles);
 
-    await tile.trigger("click");
+    await tile.setValue(!tile.element.checked);
     catalogStore.allProducts = [makeProduct()];
     await flushPromises();
-    expect(wrapper.findComponent(DiscountTile).exists()).toBe(false);
+    expect(wrapper.get(".qnav").attributes("data-discounts")).toBe("false");
+    expect(tile.element.checked).toBe(false);
     expect(cardTitles()).toEqual(["Обычный товар"]);
 
     wrapper.unmount();

@@ -44,6 +44,7 @@ export interface CustomerActiveOrder {
   audit_revision: number;
   payment_type: string | null;
   card_amount_minor: number;
+  cash_due_minor?: number;
   stock_deducted?: number;
   pickup_cell_number: number | null;
   delivery_type: "pickup" | "delivery";
@@ -69,6 +70,8 @@ export interface CustomerActiveOrder {
   telegram_username: string | null;
   /** Постоянный номер клиента (штрихкод для выдачи). null у старых записей. */
   client_number: string | null;
+  pickup_barcode?: string | null;
+  expected_cashback_minor?: number;
   created_at: string;
   updated_at: string;
   needs_manager_action: number;

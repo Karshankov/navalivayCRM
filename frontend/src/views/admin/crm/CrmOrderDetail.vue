@@ -747,10 +747,11 @@ const deliveryType = computed(() => currentOrder.value?.delivery_type ?? 'pickup
 const deliveryLabel = computed(() => (deliveryType.value === 'delivery' ? 'Доставка' : 'Самовывоз'))
 const hasPayment = computed(() => {
   const paid = Number(currentOrder.value?.paid_amount ?? 0)
-  return paid > 0
+  return paid > 0 || (currentOrder.value?.status === 'delivered' && Boolean(currentOrder.value?.paid_at) && Boolean(currentOrder.value?.issued_at) && currentOrder.value?.paid_amount === 0 && currentOrder.value?.final_amount === 0)
 })
 const paymentDescription = computed(() => {
   if (!currentOrder.value) return ''
+  if (Number(currentOrder.value.paid_amount) === 0) return 'К оплате 0 BYN'
   const account = currentOrder.value.payment_account_id ? `счёт ${currentOrder.value.payment_account_id}` : 'неизвестный счёт'
   return `${formatCurrency(currentOrder.value.paid_amount || 0)} · ${account}`
 })

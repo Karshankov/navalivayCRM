@@ -260,6 +260,91 @@ export async function sendViaUserbot({
   return { ok: true, telegram_message_id: data.telegram_message_id ?? null };
 }
 
+/**
+ * Отправить фото (например, PNG со штрихкодом клиента) через userbot.
+ *
+ * Контракт идентичен sendViaUserbot: caller различает `outcome`, чтобы
+ * безопасно решать про fallback/повтор.
+ *   { ok: true, telegram_message_id }
+ *   { ok: false, outcome: 'rejected' | 'unreachable' | 'ambiguous', error }
+ *
+ * @param {object} args
+ * @param {string|number} args.chatId — Telegram ID получателя
+ * @param {Buffer|string} args.photo — PNG-буфер или base64-строка
+ * @param {string} [args.caption] — подпись к фото (до 1024 символов)
+ * @param {string|number|null} [args.orderId]
+ * @param {boolean} [args.auto=false]
+ */
+export async function sendPhotoViaUserbot({
+  chatId,
+  photo,
+  caption = '',
+  orderId = null,
+  auto = false,
+} = {}) {
+  if (!chatId || !photo) {
+    return { ok: false, outcome: 'rejected', error: 'invalid_payload' };
+  }
+  const photoBase64 = Buffer.isBuffer(photo)
+    ? photo.toString('base64')
+    : String(photo).replace(/^data:[^;]+;base64,/, '');
+  if (!photoBase64) {
+    return { ok: false, outcome: 'rejected', error: 'invalid_photo' };
+  }
+  let response;
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (SHARED_SECRET) headers['X-Userbot-Secret'] = SHARED_SECRET;
+    response = await fetch(`${USERBOT_BASE}/send-photo`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        chat_id: String(chatId),
+        photo: photoBase64,
+        caption: caption ? String(caption).slice(0, 1024) : '',
+        order_id: orderId,
+        auto: auto === true,
+      }),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    });
+  } catch (err) {
+    healthCache = null;
+    return classifyFetchError(err);
+  }
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    healthCache = null;
+    return { ok: false, outcome: 'ambiguous', error: `http_${response.status}_bad_json` };
+  }
+  if (!response.ok) {
+    healthCache = null;
+    const status = response.status;
+    const errorCode = String(data?.error || '');
+    if (
+      (status === 429 && errorCode === 'flood_wait')
+      || (status === 503 && ['disconnected', 'session_dead'].includes(errorCode))
+    ) {
+      return {
+        ok: false,
+        outcome: 'unreachable',
+        error: errorCode || `http_${status}`,
+        retry_after_seconds: data?.retry_after_seconds,
+      };
+    }
+    if (status >= 500) {
+      return { ok: false, outcome: 'ambiguous', error: errorCode || `http_${status}` };
+    }
+    return { ok: false, outcome: 'rejected', error: errorCode || `http_${status}` };
+  }
+  if (data?.ok === false) {
+    healthCache = null;
+    return { ok: false, outcome: 'rejected', error: data?.error || `http_${response.status}` };
+  }
+  return { ok: true, telegram_message_id: data?.telegram_message_id ?? null };
+}
+
 export async function listUserbotQuickReplies() {
   try {
     const headers = {};

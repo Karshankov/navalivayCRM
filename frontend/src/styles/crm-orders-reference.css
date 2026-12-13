@@ -129,6 +129,17 @@
 .crm-orders-search-input::placeholder { color: #9ba8c0; opacity: 1; }
 .crm-orders-search-input:focus-visible { outline: 2px solid #0958ff; outline-offset: 2px; }
 .crm-orders-search-icon { position: absolute; left: 18px; top: 50%; width: 14px; height: 14px; transform: translateY(-50%); color: #9ba8c0; pointer-events: none; }
+/* Поле сканера штрихкода клиента (выдал заказ → сканер → модалка выдачи) */
+.crm-scanner { position: relative; display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; max-width: 560px; padding: 4px; }
+.crm-scanner-icon { width: 24px; height: 24px; flex-shrink: 0; color: #9ba8c0; }
+.crm-scanner-input { flex: 1; min-width: 0; padding: 13px 14px; border: 1px solid #eaf0f9; border-radius: 12px; background: white; color: #081b4b; font: inherit; font-size: 13px; line-height: normal; caret-color: #0958ff; }
+.crm-scanner-input::placeholder { color: #9ba8c0; }
+.crm-scanner-input:focus-visible { outline: 2px solid #0958ff; outline-offset: 2px; }
+.crm-scanner-status { font-size: 12px; font-weight: 600; color: #556380; white-space: nowrap; }
+@media (max-width: 720px) {
+  .crm-scanner { flex-direction: column; align-items: stretch; max-width: none; }
+  .crm-scanner-status { white-space: normal; }
+}
 .crm-orders-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 20px; }
 .crm-orders-toolbar-spacer { flex: 1; }
 .crm-orders-page .crm-reference-button,

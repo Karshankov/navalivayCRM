@@ -42,6 +42,9 @@ function buildOrder(
     discount_amount: 0,
     final_amount: 30,
     telegram_username: "customer_one",
+    client_number: "0042",
+    pickup_barcode: "123456789012",
+    expected_cashback_minor: 90,
     created_at: "2026-03-24T10:00:00.000Z",
     updated_at: "2026-03-24T10:00:00.000Z",
     needs_manager_action: 0,
@@ -117,18 +120,21 @@ describe("MyOrderView", () => {
     expect(wrapper.get(".assembling-slot").text()).toContain("Обычно занимает 2–3 минуты");
     expect(wrapper.find('[role="timer"]').exists()).toBe(false);
     expect(wrapper.find(".ready-slot").exists()).toBe(false);
-    expect(wrapper.find(".pickup-number").exists()).toBe(false);
+    expect(wrapper.find(".pickup").exists()).toBe(false);
 
     await vi.advanceTimersByTimeAsync(120_000);
     expect(wrapper.find(".ready-slot").exists()).toBe(false);
+    expect(wrapper.find(".pickup").exists()).toBe(false);
 
     payload = buildOrder("in_progress", 4);
     await vi.advanceTimersByTimeAsync(12_000);
     expect(wrapper.find(".assembling-slot").exists()).toBe(false);
     expect(wrapper.get(".ready-slot").text()).toContain("Заказ собран");
-    expect(wrapper.get(".pickup-number").text()).toBe("Заказ №4");
-    expect(wrapper.get(".pickup").text()).not.toContain("Заказ №4");
-    expect(wrapper.get(".barcode").attributes("aria-hidden")).toBe("true");
+    expect(wrapper.find(".pickup-number").exists()).toBe(false);
+    expect(wrapper.get(".pickup").text()).toBe("Штрих-код для получения");
+    expect(wrapper.get(".barcode").attributes("aria-label")).toBe("Штрихкод для получения заказа");
+    expect(wrapper.get(".order-facts").text()).toContain("+0,90 BYN");
+    expect(wrapper.text()).not.toContain("0042");
     wrapper.unmount();
   });
 
@@ -149,7 +155,14 @@ describe("MyOrderView", () => {
     await flushPromises();
     expect(wrapper.find(".ready-slot").exists()).toBe(true);
     expect(wrapper.find(".pickup-number").exists()).toBe(false);
-    expect(wrapper.get(".pickup").text()).toContain("Штрихкод пока недоступен");
+    // Когда у клиента ещё нет номера — показываем заглушку без штрихкода.
+    const noNumberPayload = { ...buildOrder("in_progress"), client_number: null, pickup_barcode: null };
+    vi.stubGlobal("fetch", vi.fn(async () => createJsonResponse(noNumberPayload)));
+    const wrapperNoNumber = mountOrder();
+    await flushPromises();
+    expect(wrapperNoNumber.get(".pickup").text()).toContain("Код для получения пока недоступен");
+    wrapperNoNumber.unmount();
+
     wrapper.unmount();
   });
 
@@ -169,7 +182,7 @@ describe("MyOrderView", () => {
     expect(toggle.text()).toContain("24 товара");
     expect(wrapper.findAll(".mini-thumb")).toHaveLength(4);
     expect(wrapper.get(".more-thumbs").text()).toBe("+8");
-    expect(wrapper.get(".total").text()).toContain("359,75");
+    expect(wrapper.get(".order-due").text()).toContain("359,75");
     await toggle.trigger("click");
     expect(toggle.attributes("aria-expanded")).toBe("true");
     expect(wrapper.findAll(".item")).toHaveLength(12);

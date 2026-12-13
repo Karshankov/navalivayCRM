@@ -275,6 +275,8 @@
               :inviter-expanded="inviterExpanded"
               @inviter-action="emitInviterAction"
               @toggle-inviter="toggleInviter"
+              @open-customer="(q) => loadHub(q)"
+              @referral-terms-updated="loadHub(customer.telegram_username || customer.telegram_id || customer.id)"
             />
             <HubAuthorizationSection
               :hub="hub"

@@ -1,3 +1,4 @@
+import { pickupBarcode } from "./pickup-barcode.js";
 /**
  * Автоматическая отправка статусных уведомлений клиенту при смене статуса
  * заказа. Раньше менеджер должен был вручную нажать кнопку «Отправить
@@ -19,6 +20,7 @@ import {
 } from './business-bot.js';
 import {
   sendViaUserbot,
+  sendPhotoViaUserbot,
   isUserbotAvailable,
   resolveUsernameViaUserbot,
 } from './userbot-client.js';
@@ -33,6 +35,7 @@ import {
   getActivePickupCellAssignment,
   getLatestPickupCellAssignment,
 } from './pickup-cells.js';
+import { renderBarcodePng } from './barcode-image.js';
 
 export const ORDER_ACCEPTED_EVENT = 'order_accepted';
 
@@ -330,6 +333,16 @@ export async function executeAutoNotify({ orderId, event, fromRetry = false } = 
       via: 'userbot',
       telegram_message_id: ubResult.telegram_message_id ?? null,
     });
+    // Для события «заказ собран» дополнительно отправляем PNG со штрихкодом
+    // постоянного номера клиента (фото + текст). Это best-effort: если фото
+    // не ушло, основной текст уже доставлен — не роняем уведомление.
+    if (event === 'order_assembled') {
+      await sendAssembledBarcodePhoto({
+        prepared,
+        chatId: prepared.chatId,
+        orderId,
+      });
+    }
     return {
       sent: true,
       event,
@@ -390,6 +403,40 @@ export async function executeAutoNotify({ orderId, event, fromRetry = false } = 
     event,
     via: 'userbot',
   };
+}
+
+/**
+ * Best-effort отправка PNG со штрихкодом клиента после сообщения «заказ
+ * собран». Фото — вторично и НЕ пишет в bot_status_log (иначе ломается
+ * дедупликация "был ли статус уже отправлен"). Никогда не бросает.
+ *
+ * @param {object} args
+ * @param {object} args.prepared — результат prepareStatusNotification
+ * @param {string} args.chatId
+ * @param {string} args.orderId
+ */
+async function sendAssembledBarcodePhoto({ prepared, chatId, orderId }) {
+  let png;
+  try {
+    const order = db.prepare("SELECT customer_id, delivery_type FROM orders WHERE id = ?").get(orderId);
+    if (!order?.customer_id || order.delivery_type === "delivery" || order.customer_id !== prepared.customerId) return;
+    png = await renderBarcodePng(pickupBarcode(db, order.customer_id), { includeText: false });
+  } catch (err) {
+    console.warn('[auto-notify] barcode render failed:', err?.message || err);
+    return;
+  }
+  const caption = "Код для получения. Покажите штрихкод продавцу.";
+  const photoResult = await sendPhotoViaUserbot({
+    chatId,
+    photo: png,
+    caption,
+    orderId,
+    auto: true,
+  });
+  if (!photoResult.ok) {
+    // Фото — вторично, не эскалируем в ретрай: текст уже ушёл.
+    console.warn('[auto-notify] barcode photo not sent:', photoResult.error);
+  }
 }
 
 /**

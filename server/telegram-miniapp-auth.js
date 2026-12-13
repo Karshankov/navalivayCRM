@@ -249,6 +249,7 @@ export function verifyTelegramMiniAppInitData(
     firstName: typeof user?.first_name === "string" ? user.first_name.trim() : "",
     lastName: typeof user?.last_name === "string" ? user.last_name.trim() : "",
     photoUrl: typeof user?.photo_url === "string" ? user.photo_url.trim() : "",
+    startParam: typeof params.get("start_param") === "string" ? params.get("start_param").trim() : null,
     authDate,
     source: "telegram",
     verified: true,

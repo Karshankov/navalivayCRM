@@ -54,8 +54,9 @@
           <input
             ref="clientCodeInputRef"
             v-model="clientCodeValue"
+            @input="onBarcodeInput"
             type="text"
-            inputmode="numeric"
+            inputmode="text"
             autocomplete="off"
             placeholder="Сканируйте штрихкод клиента"
             class="crm-scanner-input"
@@ -1044,150 +1045,15 @@
     </div>
 
     <!-- Оплата и выдача -->
-    <AdminModal
+    <OrderIssueModal
       :isOpen="paymentModalOpen && !!paymentOrder"
-      :title="
-        paymentOrder
-          ? `Выдача заказа #${paymentOrder.order_number}`
-          : 'Выдача заказа'
-      "
-      :description="paymentOrder ? paymentModalDescription : undefined"
-      size="lg"
-      reference-design
-      :showActions="false"
-      :isLoading="isIssuing"
-      :persistent="isIssuing"
-      :initialFocus="cashReceivedInput"
+      :order="paymentOrder"
+      :scannedBarcode="scannedBarcode"
+      :requestShiftRequired="requestIssueShiftRequired"
       @close="closePaymentModal"
-      @cancel="closePaymentModal"
-    >
-      <form class="issue-payment" data-test="issue-payment-form" novalidate @submit.prevent="submitIssuePayment">
-        <fieldset class="issue-payment-method" :disabled="isIssuing">
-          <legend>Тип оплаты</legend>
-          <div class="issue-payment-method-buttons">
-            <button
-              v-if="paymentOrder?.delivery_type !== 'delivery'"
-              type="button"
-              data-test="issue-payment-cash"
-              :class="paymentMethod === 'cash' ? 'issue-payment-method-button issue-payment-method-button--active' : 'issue-payment-method-button'"
-              @click="setPaymentMethod('cash')"
-            >
-              <BanknotesIcon class="h-5 w-5 shrink-0" aria-hidden="true" />
-              <span>Наличными</span>
-            </button>
-            <button
-              v-if="paymentOrder?.delivery_type !== 'delivery'"
-              type="button"
-              data-test="issue-payment-card"
-              :class="paymentMethod === 'card' ? 'issue-payment-method-button issue-payment-method-button--active' : 'issue-payment-method-button'"
-              @click="setPaymentMethod('card')"
-            >
-              <CreditCardIcon class="h-5 w-5 shrink-0" aria-hidden="true" />
-              <span>По карте</span>
-            </button>
-            <button v-if="paymentOrder?.delivery_type === 'delivery'" type="button" class="issue-payment-method-button issue-payment-method-button--active" aria-pressed="true">Доставка</button>
-          </div>
-        </fieldset>
-        <label v-if="paymentMethod === 'bank_transfer'" class="issue-payment-cash">
-          Счёт зачисления
-          <select v-model="selectedAccountId" :disabled="isIssuing" required>
-            <option value="" disabled>Выберите счёт</option>
-            <option v-for="account in cashAccounts.filter(a => a.active)" :key="account.id" :value="account.id">{{ account.name }}</option>
-          </select>
-        </label>
-
-        <!-- Подсчёт сдачи: вводим, сколько дал клиент, сразу после
-             открытия окна — курсор уже в поле, кликать не нужно. -->
-        <div
-          v-if="paymentMethod === 'cash'"
-          class="issue-payment-cash"
-          data-test="change-calculator"
-        >
-          <label for="issue-payment-received">Клиент дал, BYN</label>
-          <input
-            id="issue-payment-received"
-            ref="cashReceivedInput"
-            v-model.number="cashReceived"
-            type="number"
-            min="0"
-            step="0.01"
-            inputmode="decimal"
-            placeholder="0"
-            :disabled="isIssuing"
-          />
-          <div v-if="cashReceived > 0" class="issue-payment-change">
-            <p
-              v-if="changeDue >= 0"
-              class="issue-payment-change-due"
-              data-test="change-due"
-            >
-              Сдача: {{ formatCurrency(changeDue) }}
-            </p>
-            <p v-else class="issue-payment-change-shortfall" role="alert" data-test="change-shortfall">
-              Не хватает {{ formatCurrency(-changeDue) }}
-            </p>
-            <p
-              v-if="convenientChangeHint"
-              class="issue-payment-change-hint"
-              data-test="convenient-change-hint"
-            >
-              {{ convenientChangeHint }}
-            </p>
-          </div>
-        </div>
-
-        <!-- Смешанная оплата: карта + наличная доплата. -->
-        <div
-          v-if="paymentMethod === 'card' && paymentOrder?.card_amount_minor"
-          class="issue-payment-split"
-        >
-          <div><span>По карте</span><strong>{{ formatCurrency(paymentOrder.card_amount_minor / 100) }}</strong></div>
-          <div v-if="paymentOrder.cash_due_minor">
-            <span>Наличными</span>
-            <strong>{{ formatCurrency(paymentOrder.cash_due_minor / 100) }}</strong>
-          </div>
-        </div>
-
-        <div class="issue-payment-total" aria-live="polite">
-          <span>К оплате</span>
-          <strong data-test="issue-payment-amount">{{ formatCurrency(paymentAmount) }}</strong>
-        </div>
-
-        <div class="issue-payment-actions">
-          <button
-            type="button"
-            @click="closePaymentModal"
-            class="issue-payment-cancel"
-            :disabled="isIssuing"
-          >
-            Отмена
-          </button>
-          <button
-            type="submit"
-            class="issue-payment-submit"
-            :disabled="isIssuing || paymentAmount <= 0"
-            @click.prevent="submitIssuePayment"
-          >
-            <svg
-              v-if="isIssuing"
-              class="h-4 w-4 animate-spin"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-              aria-hidden="true"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-              />
-            </svg>
-            {{ isIssuing ? 'Выдаём…' : 'Подтвердить и выдать' }}
-          </button>
-        </div>
-      </form>
-    </AdminModal>
+      @issued="handleOrderIssued"
+      @toast="showOrderToast"
+    />
 
     <CardPaymentsModal
       :isOpen="cardPaymentsModalOpen"
@@ -1627,7 +1493,7 @@
               id="pickup-cell-capacity"
               v-model.number="pickupCellCapacityInput"
               type="number"
-              inputmode="numeric"
+              inputmode="text"
               min="1"
               max="100"
               class="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
@@ -1794,7 +1660,8 @@ import CustomerHubModal, { type CustomerHubAction, type CustomerHubActionContext
 import FindInviterModal, { type InviterAction } from "@/components/admin/crm/FindInviterModal.vue";
 import FinancialDayCloseModal from "@/components/admin/crm/FinancialDayCloseModal.vue";
 import { lookupCrmInviter, type InviterLookupResult } from "@/utils/crmInviterLookup";
-import { LockClosedIcon, NoSymbolIcon, UserCircleIcon, BanknotesIcon, CreditCardIcon } from "@heroicons/vue/24/outline";
+import { LockClosedIcon, NoSymbolIcon, UserCircleIcon } from "@heroicons/vue/24/outline";
+import OrderIssueModal from "@/components/admin/crm/OrderIssueModal.vue";
 import { buildAutoNotifyToast } from "@/utils/auto-notify-message";
 import CrmProfitPasswordField from "@/components/crm/CrmProfitPasswordField.vue";
 import StaffShiftBar from "@/components/admin/staff/StaffShiftBar.vue";
@@ -2510,18 +2377,10 @@ function handleBlockNotifyResult(payload: { ok: boolean; error?: string; text?: 
 
 const paymentModalOpen = ref(false);
 const paymentOrder = ref<Order | null>(null);
-const paymentMethod = ref<"cash" | "card" | "bank_transfer">("cash");
-const selectedAccountId = ref("");
-const paymentAmount = ref(0);
-const paymentNotes = ref("");
-// Подсчёт сдачи: сколько наличных дал клиент.
-const cashReceived = ref(0);
-// Поле «Клиент дал» — курсор встаёт сюда сразу при открытии окна.
-const cashReceivedInput = ref<HTMLInputElement | null>(null);
-const isIssuing = ref(false);
 
 // --- Сканер штрихкода клиента (поиск заказа по номеру клиента) ---
 const clientCodeValue = ref("");
+const scannedBarcode = ref("");
 const clientCodeInputRef = ref<HTMLInputElement | null>(null);
 const isLookingUpClientCode = ref(false);
 const lastClientCodeMessage = ref("");
@@ -2725,6 +2584,18 @@ function hideDotaOverlay() {
   dotaOverlayActive.value = false;
 }
 
+function normalizeScannedBarcode(raw: string): string {
+  const trimmed = raw.trim();
+  if (/^[qQйЙ]\d{12}$/.test(trimmed)) return `Q${trimmed.slice(1)}`;
+  if (/^\d{12}$/.test(trimmed)) return trimmed;
+  return "";
+}
+
+function onBarcodeInput(event: Event) {
+  const code = normalizeScannedBarcode((event.target as HTMLInputElement).value);
+  if (code) submitClientCodeLookup(code);
+}
+
 function submitClientCodeLookup(code: string) {
   clientCodeValue.value = code;
   submitClientCode();
@@ -2749,18 +2620,15 @@ function handleGlobalKeydown(event: KeyboardEvent) {
 
     // Append digit to buffer
     dotaKeyBuffer += event.key;
-    // Keep max 4 digits for client code (to capture barcodes)
-    if (dotaKeyBuffer.length > 4) {
-      dotaKeyBuffer = dotaKeyBuffer.slice(-4);
-    }
-
-    if (dotaKeyTimer) {
-      clearTimeout(dotaKeyTimer);
-    }
-
-    // Авто-поиск по номеру: если 4 цифры — пробуем найти клиента
-    if (dotaKeyBuffer.length === 4) {
-       submitClientCodeLookup(dotaKeyBuffer);
+    if (dotaKeyTimer) clearTimeout(dotaKeyTimer);
+    if (dotaKeyBuffer.length === 12) {
+      const code = dotaKeyBuffer;
+      dotaKeyBuffer = "";
+      searchQuery.value = "";
+      handleSearch();
+      hideDotaOverlay();
+      submitClientCodeLookup(code);
+      return;
     }
 
     // Set search query immediately
@@ -3397,33 +3265,6 @@ function onDrop(columnKey: string) {
   });
 }
 
-// Описание под заголовком окна: кто получает заказ и откуда.
-const paymentModalDescription = computed(() => {
-  const order = paymentOrder.value;
-  if (!order) return undefined;
-  const parts = [order.customer_name || "клиент без имени"];
-  if (order.pickup_cell_number) parts.push(`ячейка ${order.pickup_cell_number}`);
-  else parts.push("самовывоз");
-  return parts.join(" · ");
-});
-
-// Переключение типа оплаты: при возврате к наличным курсор снова
-// в поле «Клиент дал» — кассир продолжает ввод без клика по полю.
-function setPaymentMethod(method: "cash" | "card") {
-  paymentMethod.value = method;
-  if (method === "cash") {
-    void nextTick(() => cashReceivedInput.value?.focus());
-  }
-}
-
-// Enter в поле «Клиент дал» отправляет форму и выдаёт заказ —
-// тот же путь, что и кнопка «Подтвердить и выдать».
-function submitIssuePayment() {
-  deferClick(() => {
-    void submitPayment();
-  });
-}
-
 function speak(text: string) {
   try {
     if (!("speechSynthesis" in window)) return;
@@ -3441,8 +3282,14 @@ function speak(text: string) {
 // Результат: если есть собранный заказ — открываем модалку выдачи и
 // озвучиваем «Заказ номер …».
 async function submitClientCode() {
-  const code = clientCodeValue.value.trim();
-  if (!code) return;
+  const raw = clientCodeValue.value.trim();
+  if (!raw || isLookingUpClientCode.value || paymentModalOpen.value) return;
+  const code = normalizeScannedBarcode(raw);
+  if (!code) {
+    lastClientCodeMessage.value = "Отсканируйте штрихкод из заказа";
+    clientCodeValue.value = "";
+    return;
+  }
   const seq = ++clientCodeLookupSeq;
   isLookingUpClientCode.value = true;
   lastClientCodeMessage.value = "";
@@ -3460,7 +3307,7 @@ async function submitClientCode() {
         // Если полный заказ не подгрузился — открываем по данным лукапа.
         fullOrder = orderForIssue as unknown as Order;
       }
-      await openPaymentModal(fullOrder);
+      await openPaymentModal(fullOrder, code);
       speak(`Заказ номер ${orderForIssue.pickup_cell_number ?? ""}, к оплате ${orderForIssue.final_amount ?? 0} рублей. Проверьте заказ на месте.`);
     } else {
       lastClientCodeMessage.value = "Заказ не найден.";
@@ -3478,161 +3325,23 @@ async function submitClientCode() {
   }
 }
 
-async function openPaymentModal(order: Order) {
+async function openPaymentModal(order: Order, barcode = "") {
+  scannedBarcode.value = barcode;
   paymentOrder.value = order;
-  paymentAmount.value = order.final_amount;
-  paymentMethod.value = order.delivery_type === "delivery" ? "bank_transfer" : order.payment_type === "card" ? "card" : "cash";
-  paymentNotes.value = order.payment_notes || "";
-  cashReceived.value = 0;
-
-  // Счёт кассы больше не выбирается вручную: всегда используем счёт
-  // по умолчанию (у магазина это «Касса»). Подгружаем список тихо,
-  // чтобы дефолт был актуален, но окно выбора в UI не показываем.
-  try {
-    if (cashAccounts.value.length === 0) {
-      await crmStore.fetchCashAccounts();
-    }
-    const defaultAccount =
-      cashAccounts.value.find((account) => account.is_default === 1) ||
-      cashAccounts.value[0] ||
-      null;
-    selectedAccountId.value = defaultAccount ? defaultAccount.id : "";
-  } catch (error) {
-    console.error("[CRM] Failed to preload default cash account:", error);
-    selectedAccountId.value = "";
-  }
-
   paymentModalOpen.value = true;
 }
 
 function closePaymentModal() {
-  if (isIssuing.value) return;
   paymentModalOpen.value = false;
   paymentOrder.value = null;
-  paymentNotes.value = "";
-  cashReceived.value = 0;
 }
 
-// Сдача = сколько дал клиент − сумма к оплате.
-const changeDue = computed(() => {
-  const received = Number(cashReceived.value) || 0;
-  if (received <= 0) return 0;
-  return roundMoneyTo2(received - (Number(paymentAmount.value) || 0));
-});
-
-function roundMoneyTo2(value: number): number {
-  return Math.round((value + Number.EPSILON) * 100) / 100;
+function handleOrderIssued() {
+  void loadPickupCells();
 }
 
-// Подсказка «удобной сдачи»: если клиент доплатит немного, сдача
-// станет круглой. Например, заказ 32р, клиент дал 50 — доплата 2р
-// даст сдачу ровно 20р. Ищем ближайшую круглую сдачу (кратно 5/10).
-const convenientChangeHint = computed(() => {
-  const received = Number(cashReceived.value) || 0;
-  const total = Number(paymentAmount.value) || 0;
-  if (received <= 0 || total <= 0 || changeDue.value < 0) return "";
-  // Кандидаты круглой сдачи: 1, 2, 5, 10, 20, 50, 100 …
-  const roundSteps = [5, 10, 20, 50, 100, 200, 500];
-  let bestHint = "";
-  let bestExtra = Infinity;
-  for (const step of roundSteps) {
-    // Клиенту нужно доплатить extra, чтобы сдача стала ровно step.
-    const extra = roundMoneyTo2(total + step - received);
-    if (extra > 0 && extra < bestExtra && extra <= 10) {
-      bestExtra = extra;
-      bestHint = `Если клиент даст ещё ${formatCurrency(extra)} — сдача будет ровно ${formatCurrency(step)}`;
-    }
-  }
-  return bestHint;
-});
-
-async function submitPayment() {
-  if (!paymentOrder.value || paymentAmount.value <= 0) return false;
-  // Счёт кассы не выбирается: всегда дефолтный. Если его не удалось
-  // подгрузить — пробуем ещё раз перед выдачей.
-  if (!selectedAccountId.value) {
-    try {
-      await crmStore.fetchCashAccounts();
-      const defaultAccount =
-        cashAccounts.value.find((account) => account.is_default === 1) ||
-        cashAccounts.value[0] ||
-        null;
-      selectedAccountId.value = defaultAccount ? defaultAccount.id : "";
-    } catch (error) {
-      console.error("[CRM] Failed to load cash account on submit:", error);
-    }
-  }
-  if (
-    (paymentMethod.value === "cash" || paymentMethod.value === "bank_transfer" ||
-      (paymentOrder.value.cash_due_minor || 0) > 0) &&
-    !selectedAccountId.value
-  ) {
-    showOrderToast({
-      kind: "error",
-      message: "Счёт кассы по умолчанию не найден. Проверьте раздел «Финансы».",
-    });
-    return false;
-  }
-  isIssuing.value = true;
-  // Сохраняем номер и тип доставки заранее: после issueOrder чистим
-  // paymentOrder, а тост строим уже после.
-  const orderNumber = paymentOrder.value.order_number;
-  const deliveryType = paymentOrder.value.delivery_type;
-  try {
-    const result = await crmStore.issueOrder(paymentOrder.value.id, {
-      payment_type: paymentMethod.value,
-      payment_account_id: selectedAccountId.value || undefined,
-      amount: paymentAmount.value,
-      payment_notes: paymentNotes.value || undefined,
-    });
-    paymentModalOpen.value = false;
-    paymentOrder.value = null;
-    paymentNotes.value = "";
-    // Тост по итогу авто-уведомления клиенту (Костя 10.05.2026).
-    const toast = buildAutoNotifyToast(result.auto_notification, {
-      actionDescription: `Заказ #${orderNumber}: ${orderStatusLabel("delivered", deliveryType).toLowerCase()}`,
-    });
-    showOrderToast(toast);
-    void loadPickupCells();
-    return true;
-  } catch (error: any) {
-    if (error?.code === "shift_required" && paymentOrder.value) {
-      const retryState = {
-        order: paymentOrder.value,
-        amount: paymentAmount.value,
-        accountId: selectedAccountId.value,
-        notes: paymentNotes.value,
-      };
-      paymentModalOpen.value = false;
-      await staffShiftBarRef.value?.requestShiftRequired(
-        `Выдать заказ #${orderNumber}`,
-        async () => {
-          paymentOrder.value = retryState.order;
-          paymentAmount.value = retryState.amount;
-          selectedAccountId.value = retryState.accountId;
-          paymentNotes.value = retryState.notes;
-          return submitPayment();
-        },
-      );
-      return false;
-    }
-    console.error("[CRM] Failed to issue order:", error);
-    if (error?.outcomeUnknown) {
-      paymentModalOpen.value = false;
-      paymentOrder.value = null;
-      showOrderToast({
-        kind: "error",
-        message: `Заказ #${orderNumber}: ответ не получен. Проверьте доску и оплату перед повтором.`,
-      });
-      void refreshOrders({ skipNotify: true });
-      return false;
-    }
-    const errorMessage = error?.message || "Не удалось выдать заказ";
-    showOrderToast({ kind: "error", message: `Заказ #${orderNumber}: ${errorMessage}` });
-    return false;
-  } finally {
-    isIssuing.value = false;
-  }
+async function requestIssueShiftRequired(actionLabel: string, retry: () => Promise<boolean>) {
+  await staffShiftBarRef.value?.requestShiftRequired(actionLabel, retry);
 }
 
 function openPasswordModal() {
@@ -4272,47 +3981,4 @@ async function confirmCancelOrder() {
 </style>
 
 <style scoped>
-/* Окно «Оплата и выдача» — эталонный стиль страницы «Заказы»:
-   Inter, ink #081b4b, крупная табличная типографика, панели на белом. */
-.issue-payment { min-width: 0; color: #081b4b; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; }
-.issue-payment *, .issue-payment *::before, .issue-payment *::after { box-sizing: border-box; }
-.issue-payment-method { min-width: 0; margin: 0 0 22px; padding: 0; border: 0; }
-.issue-payment-method legend { margin-bottom: 10px; color: #081b4b; font-size: 12px; font-weight: 800; letter-spacing: .02em; }
-.issue-payment-method-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.issue-payment-method-button { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 48px; padding: 13px 14px; border: 1px solid #dce8fa; border-radius: 13px; background: linear-gradient(#f7faff, #e9f0fa); color: #233e70; font: inherit; font-size: 14px; font-weight: 750; cursor: pointer; box-shadow: none; transition: filter 160ms ease-out, background-color 160ms ease-out; }
-.issue-payment-method-button svg { width: 20px; height: 20px; }
-.issue-payment-method-button:hover:not(:disabled) { filter: brightness(1.04); }
-.issue-payment-method-button--active { border-color: #0958ff; background: #eaf3ff; color: #0a3dbd; box-shadow: 0 8px 18px #148cff26; }
-.issue-payment-cash { min-width: 0; padding: 16px; border: 1px solid #e3ecf9; border-radius: 14px; background: #fff; }
-.issue-payment-cash label { display: block; margin-bottom: 10px; color: #081b4b; font-size: 12px; font-weight: 800; letter-spacing: .02em; }
-.issue-payment-cash input { display: block; width: 100%; min-width: 0; padding: 13px 15px; border: 1px solid #dce8fa; border-radius: 11px; background: #f7fbff; color: #081b4b; font: inherit; font-size: 22px; font-weight: 750; font-variant-numeric: tabular-nums; caret-color: #0958ff; }
-.issue-payment-cash input::placeholder { color: #9ba8c0; opacity: 1; }
-.issue-payment-cash input:disabled { opacity: .6; cursor: not-allowed; }
-.issue-payment-change { margin-top: 12px; }
-.issue-payment-change-due { margin: 0; color: #0d9663; font-size: 25px; font-weight: 850; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
-.issue-payment-change-shortfall { display: inline-block; margin: 0; padding: 9px 13px; border: 1px solid #ffd4dc; border-radius: 10px; background: #fff4f6; color: #c92b4f; font-size: 14px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.issue-payment-change-hint { margin: 8px 0 0; color: #66799e; font-size: 11px; line-height: 1.5; }
-.issue-payment-split { display: grid; gap: 10px; margin: 0 0 22px; padding: 16px; border: 1px solid #e3ecf9; border-radius: 14px; background: #fff; }
-.issue-payment-split > div { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
-.issue-payment-split span { color: #66799e; font-size: 12px; font-weight: 600; }
-.issue-payment-split strong { font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.issue-payment-total { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; margin-top: 22px; padding: 22px; border: 1px solid #dce8fa; border-radius: 16px; background: linear-gradient(140deg, #fff, #edf6ff); }
-.issue-payment-total span { color: #425778; font-size: 13px; font-weight: 700; }
-.issue-payment-total strong { color: #081b4b; font-size: 34px; font-weight: 900; letter-spacing: -.04em; line-height: 1; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.issue-payment-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 22px; }
-.issue-payment-actions button { min-height: 48px; padding: 13px 22px; border: 0; border-radius: 12px; font: inherit; font-size: 14px; font-weight: 750; cursor: pointer; }
-.issue-payment-cancel { border: 1px solid #dce8fa; background: linear-gradient(#f7faff, #e9f0fa); color: #233e70; }
-.issue-payment-submit { display: inline-flex; align-items: center; justify-content: center; gap: 9px; background: linear-gradient(100deg, #05b8ff, #185dff); color: #fff; box-shadow: 0 8px 16px #148cff30; }
-.issue-payment-submit svg { width: 17px; height: 17px; }
-.issue-payment :is(input, button):focus-visible { outline: 2px solid #0958ff; outline-offset: 3px; }
-.issue-payment button:not(:disabled):hover { filter: brightness(1.05); }
-.issue-payment :disabled { opacity: .6; cursor: not-allowed; }
-@media (max-width: 640px) {
-  .issue-payment-method-button { font-size: 13px; }
-  .issue-payment-cash input { font-size: 16px; }
-  .issue-payment-change-due { font-size: 21px; }
-  .issue-payment-total strong { font-size: 27px; }
-  .issue-payment-actions { flex-direction: column-reverse; align-items: stretch; }
-  .issue-payment-actions button { width: 100%; }
-}
 </style>

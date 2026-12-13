@@ -1274,10 +1274,11 @@ posRouter.post('/api/admin/pos/sales/check', posAuthMiddleware, (req, res) => {
           note: `Касса #${saleNumber}`,
         });
         cardSnapshot = checkManualCardFits(toMinorUnits(totals.total)).snapshot ?? cardSnapshot;
-      } else {
-        const created = db.prepare('SELECT * FROM pos_sales WHERE id = ?').get(id);
-        createPosCashTransaction(created);
       }
+      // Баланс «Касса» при закрытии включает и наличные, и оплаты картой.
+      // Карточная операция выше дополнительно ведёт лимит, а не баланс.
+      const created = db.prepare('SELECT * FROM pos_sales WHERE id = ?').get(id);
+      createPosCashTransaction(created);
 
       return cardSnapshot;
     });
@@ -1427,7 +1428,8 @@ posRouter.delete('/api/admin/pos/sales/:id', posAuthMiddleware, (req, res) => {
 
       if (existing.payment_method === 'card') {
         reversePosCardOperation(existing.id);
-      } else if (existing.transaction_id) {
+      }
+      if (existing.transaction_id) {
         deletePosCashTransaction(existing.transaction_id);
       }
 

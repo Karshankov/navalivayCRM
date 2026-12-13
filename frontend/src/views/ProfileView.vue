@@ -5,6 +5,7 @@
         :name="userStore.isLoading ? 'Загрузка...' : userStore.displayName"
         :photo-url="userStore.photoUrl"
         :total-orders="userStore.error && !userStore.profile?.id ? undefined : userStore.profile?.totalOrders"
+        :referral-count="userStore.error && !userStore.profile?.id ? undefined : userStore.profile?.referral?.count"
         :cashback="userStore.profile?.cashback ?? null"
         @dialog-change="profileDialogOpen = $event"
       />

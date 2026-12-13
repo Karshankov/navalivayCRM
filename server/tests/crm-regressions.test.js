@@ -1115,9 +1115,11 @@ async function testUnifiedCardPaymentLedger() {
     }
 
     const operation = () => db.prepare('SELECT * FROM card_payment_operations WHERE order_id = ?').get(orderId);
+    const { pickupBarcode } = await import("../utils/pickup-barcode.js");
+    const barcode = pickupBarcode(db, customerId);
     const issue = (extra = {}) => requestJson(`/api/admin/crm/orders/${orderId}/issue`, {
       method: 'POST', headers: authHeaders(),
-      body: JSON.stringify({ payment_type: 'card', amount: scenario.total, ...extra }),
+      body: JSON.stringify({ pickup_barcode: barcode, payment_type: 'card', amount: scenario.total, ...extra }),
     });
     const removePayment = () => requestJson(`/api/admin/crm/orders/${orderId}/payment`, {
       method: 'DELETE', headers: authHeaders(),
@@ -1190,6 +1192,30 @@ async function testUnifiedCardPaymentLedger() {
   console.log('crm-regressions: общая касса учитывает полную оплату, повторные запросы и legacy-отмена не задваивают движения');
 }
 
+async function testNewPosSalesOutsideWorkingHours() {
+  insertPosSale({ saleNumber: 90001, price: 50, costPrice: 33, completedAt: '2026-12-09T23:24:19.649Z' });
+  const cashId = insertPosSale({ saleNumber: 90002, price: 40, costPrice: 25, completedAt: '2026-12-09T23:40:00.000Z' });
+  const cardId = insertPosSale({ saleNumber: 90003, price: 20, costPrice: 7, completedAt: '2026-12-10T19:30:00.000Z' });
+  insertPosSale({ saleNumber: 90004, price: 5, costPrice: 2, completedAt: '2026-12-09T23:32:56.000Z' });
+  insertPosSale({ saleNumber: 90005, price: 10, costPrice: 4, completedAt: '2026-12-10T07:00:00.000Z' });
+  insertPosSale({ saleNumber: 90006, price: 100, costPrice: 50, completedAt: '2026-12-10T21:00:00.000Z' });
+  db.prepare('UPDATE pos_sales SET payment_method = ? WHERE id = ?').run('cash', cashId);
+  db.prepare('UPDATE pos_sales SET payment_method = ? WHERE id = ?').run('card', cardId);
+  await withMockedNow('2026-12-10T20:00:00.000Z', async () => {
+    const result = await requestJson('/api/admin/crm/dashboard-timeseries?period=today', { headers: authHeaders() });
+    assert.equal(result.response.status, 200);
+    assert.deepEqual(result.data.find(point => point.label === '02:00'), { label: '02:00', orders: 2, revenue: 45, profit: 18 });
+    assert.deepEqual(result.data.find(point => point.label === '22:00'), { label: '22:00', orders: 1, revenue: 20, profit: 13 });
+    assert.deepEqual(result.data.find(point => point.label === '10:00'), { label: '10:00', orders: 1, revenue: 10, profit: 6 });
+    assert.equal(result.data.length, 14);
+    assert.equal(result.data.reduce((sum, point) => sum + point.revenue, 0), 75);
+    const previous = await requestJson('/api/admin/crm/dashboard-timeseries?period=today&offset=-1', { headers: authHeaders() });
+    assert.equal(previous.response.status, 200);
+    assert.equal(previous.data.length, 12);
+    assert.equal(previous.data.reduce((sum, point) => sum + point.revenue, 0), 0);
+  });
+}
+
 async function main() {
   await testUnifiedCardPaymentLedger();
   await testOrderAuditRouteAndConflict();
@@ -1203,6 +1229,7 @@ async function main() {
   await testInsufficientReplacementStockRollsBackAtomically();
   await testIssuedOrderPaymentRollbackAndCancellationRestoreStock();
   await testCatalogPriceSnapshotSurvivesEdits();
+  await testNewPosSalesOutsideWorkingHours();
   console.log("[crm-regressions] OK");
 }
 

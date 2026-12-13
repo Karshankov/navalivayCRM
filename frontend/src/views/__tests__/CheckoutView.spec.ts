@@ -1200,6 +1200,40 @@ describe("CheckoutView order flows", () => {
     expect(cart.totalAmount).toBe(12);
   });
 
+  it.each([[false, false], [true, false], [true, true]])("edits a fully redeemed pickup order, reapply = %s, frozen = %s", async (reapply, frozen) => {
+    const cart = useCartStore();
+    const order = { ...buildActiveOrder(), payment_type: "cash", audit_revision: 0, final_amount: 0, cashback_redeemed_minor: 1000 };
+    cart.replaceItemsFromOrder(order.items);
+    cart.startOrderEdit(order.id, { revision: 0, originalItems: order.items as any,
+      options: { deliveryType: "pickup", paymentMethod: "cash", redeem: true } });
+    let submitted;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("/api/orders/my-active")) return createJsonResponse(order);
+      if (url.startsWith("/api/product/")) return createJsonResponse({ id: "p-1", hasVariants: false, stock: 10 });
+      if (url === "/api/card-payment/status") return createJsonResponse({ enabled: false });
+      if (url.startsWith("/api/cashback/me")) return createJsonResponse(buildCashbackSummary({ balanceMinor: 200, maxRedemptionPercent: 100, frozen }));
+      if (url === "/api/orders/order-1/modify-by-customer" && init?.method === "PUT") {
+        submitted = JSON.parse(String(init.body));
+        return createJsonResponse({ success: true, order_id: order.id });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+    const wrapper = mount(CheckoutView);
+    await flushPromises();
+    await wrapper.get(".rz-review .rz-action").trigger("click");
+    expect(wrapper.get(".rz-redeem").attributes("aria-checked")).toBe("true");
+    expect(wrapper.get(".rz-total strong").text()).toBe("0 BYN");
+    await wrapper.get(".rz-redeem").trigger("click");
+    expect(wrapper.get(".rz-redeem").attributes("aria-checked")).toBe("false");
+    expect(wrapper.get(".rz-total strong").text()).toBe("10 BYN");
+    if (reapply) await wrapper.get(".rz-redeem").trigger("click");
+    await wrapper.get(".rz-method > .rz-action").trigger("click");
+    await flushPromises();
+    expect(submitted).toMatchObject({ cashback_redeem_byn: reapply ? 10 : 0, expected_final_amount: reapply ? 0 : 10 });
+    wrapper.unmount();
+  });
+
   it("blocks editing until the existing order and its chosen delivery are loaded", async () => {
     const cart = useCartStore();
     cart.replaceItemsFromOrder([{ productId: "p-1", title: "Товар", priceRub: 15, quantity: 1 }]);

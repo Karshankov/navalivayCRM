@@ -23,7 +23,7 @@ const { currentBlock, isBlocked, applyBlockFromResponse, clearBlock } = useCusto
 const userStore = useUserStore();
 const catalogStore = useCatalogStore();
 const settingsStore = useSettingsStore();
-type Screen = "pending" | "returning" | "referral" | "no-username" | "offline" | "blocked";
+type Screen = "pending" | "returning" | "referral" | "no-username" | "offline" | "blocked" | "link-exhausted" | "link-invalid";
 const screen = ref<Screen>("pending");
 const authError = ref("");
 const firstName = ref<string | null>(null);
@@ -76,6 +76,20 @@ async function prepare(run: number, signal: AbortSignal) {
 function validAccess(s: any) {
   return typeof s?.enabled === "boolean" && typeof s.required === "boolean" && typeof s.blocked === "boolean" && typeof s.authorized === "boolean" && !(s.required && (!s.enabled || s.authorized || s.blocked)) && (!s.enabled || s.authorized || s.required || s.blocked);
 }
+function readReferralStartParam(): string {
+  if (typeof window === "undefined") return "";
+  const tgParam = String(window.Telegram?.WebApp?.initDataUnsafe?.start_param || "").trim();
+  if (tgParam.startsWith("ref_")) return tgParam;
+  try {
+    const qs = new URLSearchParams(window.location.search);
+    const urlParam = String(qs.get("startapp") || qs.get("tgWebAppStartParam") || "").trim();
+    if (urlParam.startsWith("ref_")) return urlParam;
+  } catch {
+    /* noop */
+  }
+  return "";
+}
+
 async function refresh(recheckUsername = false) {
   const run = ++generation;
   controller?.abort();
@@ -90,8 +104,12 @@ async function refresh(recheckUsername = false) {
     if (run !== generation) return;
     currentController.signal.throwIfAborted();
     if (!getTelegramInitData() && !isDevTelegramMockActive()) throw new AuthFailure();
+    const startParam = readReferralStartParam();
+    const statusUrl = startParam
+      ? `/api/referral-authorization/status?start_param=${encodeURIComponent(startParam)}`
+      : "/api/referral-authorization/status";
     const [access, live] = await Promise.allSettled([
-      request("/api/referral-authorization/status", {}, currentController.signal),
+      request(statusUrl, {}, currentController.signal),
       request("/api/telegram/username-status", {}, currentController.signal),
     ]);
     if (run !== generation) return;
@@ -120,6 +138,14 @@ async function refresh(recheckUsername = false) {
     if (!live.value.data.hasUsername) {
       if (recheckUsername) errorVersion.value++;
       screen.value = "no-username";
+      return;
+    }
+    if (status.referral_link_status === "link_exhausted") {
+      screen.value = "link-exhausted";
+      return;
+    }
+    if (status.referral_link_status === "invalid_link" || status.referral_link_status === "program_disabled") {
+      screen.value = "link-invalid";
       return;
     }
     if (status.enabled && status.required) { screen.value = "referral"; return; }

@@ -81,11 +81,12 @@
       :stage="rezonanceStage"
       :editing="isEditingOrder"
       :accepted-message="rezonanceAcceptanceMessage"
-      :initial-redeem="isCashbackApplied"
+      :redeem="isCashbackApplied"
       :cashback="hasCashback ? cashbackSummary : null"
-      :cashback-order-total="cashbackBaseAmount"
+      :cashback-redeemable-byn="cashbackRedeemableByn"
+      :cashback-applied-byn="cashbackAppliedAmount"
+      :payable-total="displayedFinalTotal"
       :items="cartStore.items"
-      :total="finalTotal"
       :cart-total="cartStore.totalAmount"
       :item-total="cartStore.itemTotal"
       :delivery="rezonancePreview ? rezonancePreviewDelivery : form.deliveryType === 'delivery'"
@@ -94,11 +95,11 @@
       :preview="rezonancePreview"
       :card-unavailable-text="canChooseCheckoutPayment && isCardBlockedForOrder ? cardBlockToast : undefined"
       :busy="!rezonancePreview && (isSubmitting || isConfirmingOrder || isCheckingCardPaymentStatus || editingHydrating)"
-      :disabled="rezonancePreview ? !cartStore.items.length : isSubmitting || isConfirmingOrder || isCheckingCardPaymentStatus || checkoutCalculationPending || editingHydrating || !!editingHydrationError || !cartStore.items.length"
+      :disabled="rezonancePreview ? !cartStore.items.length : isSubmitting || isConfirmingOrder || isCheckingCardPaymentStatus || checkoutCalculationPending || editingHydrating || !!editingHydrationError || !!redemptionError || !cartStore.items.length"
       :has-details="!rezonancePreview && hasRezonanceDetails"
       :details-request="rezonanceDetailsRequest"
       :submit-label="rezonancePreview ? 'Оформить заказ' : checkoutCalculationPending ? 'Рассчитываем скидку…' : isSubmitting || isConfirmingOrder ? 'Оформляем…' : isEditingOrder ? 'Сохранить изменения' : 'Оформить заказ'"
-      :error="rezonancePreview ? '' : (editingHydrationError || submitError)"
+      :error="rezonancePreview ? '' : (editingHydrationError || redemptionError || submitError)"
       :delivery-conditions-image="settingsStore.settings.delivery_conditions_image"
       :can-increment="canIncrement"
       :entry-origin="rezonanceEntryOrigin"
@@ -110,7 +111,7 @@
       @increment="incrementQuantity($event.productId, $event.variantId)"
       @decrement="decrementQuantity($event.productId, $event.variantId)"
       @submit="rezonancePreview ? rezonanceStage = 'accepted' : submitRezonance()"
-      @redeem="isCashbackApplied = $event"
+      @redeem="toggleCashback"
       @retry="hydrateEditingOrder"
     >
       <template v-if="!rezonancePreview" #details="{ close }"><ReuseOrderDetails :close="close" /></template>
@@ -397,7 +398,7 @@
                 aria-label="Списать кэшбек"
                 :checked="isCashbackApplied"
                 :aria-checked="isCashbackApplied"
-                :disabled="!cashbackRedeemableByn"
+                :disabled="!cashbackRedeemableByn && !isCashbackApplied"
                 @change="toggleCashback(($event.target as HTMLInputElement).checked)"
               />
               <span class="payment-switch-track" aria-hidden="true">
@@ -997,6 +998,8 @@ const cashbackChecking = ref(false);
 const cashbackValidateError = ref("");
 const cashbackFreezeNotice = ref(false);
 
+// При сохранении сервер возвращает списание этого заказа перед новой проверкой лимита.
+const previousRedemptionMinor = computed(() => Number(editingOrderDetails.value?.cashback_redeemed_minor || 0));
 const hasCashback = computed(() => Boolean(cashbackSummary.value));
 const cashbackFrozen = computed(() => Boolean(cashbackSummary.value?.frozen));
 
@@ -1005,9 +1008,11 @@ const cashbackBaseAmount = computed(() => Math.max(0, Number(finalTotal.value ||
 
 /** Сколько целых рублей можно списать: баланс и лимит % от заказа. */
 const cashbackRedeemableByn = computed(() => {
+  // Без изменений сервер оставляет исходное списание даже при новых лимитах.
+  if (unchangedOrder.value && previousRedemptionMinor.value > 0) return previousRedemptionMinor.value / 100;
   const summary = cashbackSummary.value;
   if (!summary || summary.frozen) return 0;
-  const balanceByn = Number(summary.balanceMinor || 0) / 100;
+  const balanceByn = (Number(summary.balanceMinor || 0) + previousRedemptionMinor.value) / 100;
   const wholeRubleBalance = Math.floor(balanceByn);
   const capByn = Math.floor((cashbackBaseAmount.value * Number(summary.maxRedemptionPercent ?? 50)) / 100);
   const minByn = Math.ceil(Number(summary.minRedemptionMinor || 0) / 100);
@@ -1015,11 +1020,14 @@ const cashbackRedeemableByn = computed(() => {
   return limit >= minByn ? limit : 0;
 });
 
-const cashbackAppliedAmount = computed(() => {
-  const val = isCashbackApplied.value ? Math.min(cashbackRedeemableByn.value, Math.max(cashbackBaseAmount.value, 0)) : 0;
-  console.log('DEBUG: cashbackAppliedAmount recalculated:', val, 'isCashbackApplied:', isCashbackApplied.value);
-  return val;
-});
+const cashbackAppliedAmount = computed(() =>
+  isCashbackApplied.value ? Math.min(cashbackRedeemableByn.value, cashbackBaseAmount.value) : 0,
+);
+const redemptionError = computed(() =>
+  rezonanceStage.value === "method" && isEditingOrder.value && isCashbackApplied.value && !editingHydrating.value && !cashbackAppliedAmount.value
+    ? "Списание недоступно. Отключите кэшбэк, чтобы сохранить изменения."
+    : "",
+);
 
 /** Итог к оплате: сумма заказа минус списанный кэшбэк. */
 const displayedFinalTotal = computed(() =>
@@ -1092,7 +1100,7 @@ const isSharedCardLimitExhausted = computed(
 );
 // Как и сервер, проверяем лимиты по сумме после промокода и скидок за покупки.
 const cardOrderTotalMinor = computed(() => {
-  const amount = Number(finalTotal.value || 0);
+  const amount = Number(displayedFinalTotal.value || 0);
   return Number.isFinite(amount) ? Math.round(amount * 100) : 0;
 });
 const cardOrderExceedsDailyMinor = computed(() => {
@@ -1152,7 +1160,7 @@ const cardBlockToast = computed(() => {
       : "Оплата картой на паузе. Выберите наличные.";
   }
   if (cardOrderExceedsPersonalLimitMinor.value > 0) {
-    return `Ваш лимит на заказ — ${formatCardMoney(cardPersonalLimitMinor.value)} BYN, заказ — ${formatPrice(finalTotal.value)} BYN. Уберите товары или оплатите наличными.`;
+    return `Ваш лимит на заказ — ${formatCardMoney(cardPersonalLimitMinor.value)} BYN, заказ — ${formatPrice(displayedFinalTotal.value)} BYN. Уберите товары или оплатите наличными.`;
   }
   if (isSharedCardLimitExhausted.value) {
     return "Дневной лимит оплаты картой в магазине исчерпан. Оплатите наличными.";
@@ -1415,17 +1423,23 @@ function isIceProduct(item: (typeof cartStore.items)[0]): boolean {
   return title.includes("ice") || variant.includes("ice");
 }
 
+const unchangedOrder = computed(() => {
+  const order = editingOrderDetails.value;
+  if (!isEditingOrder.value || !order) return false;
+  const quantities: Record<string, number> = {};
+  for (const item of cartStore.items) quantities[JSON.stringify([item.productId, item.variantId || null])] = item.quantity;
+  const keys = new Set([...Object.keys(quantities), ...Object.keys(cartStore.editingOriginalItems)]);
+  const sameItems = [...keys].every(key => (quantities[key] || 0) === (cartStore.editingOriginalItems[key] || 0));
+  const sameOptions = form.deliveryType === order.delivery_type &&
+    (form.deliveryType === "delivery" || effectivePaymentMethod.value === (order.payment_type === "card" ? "card" : "cash"));
+  return sameItems && sameOptions;
+});
+
 const finalTotal = computed(() => {
   if (useRezonance.value) {
     const order = editingOrderDetails.value;
     if (!isEditingOrder.value || !order) return cartStore.totalAmount;
-    const quantities: Record<string, number> = {};
-    for (const item of cartStore.items) quantities[JSON.stringify([item.productId, item.variantId || null])] = item.quantity;
-    const keys = new Set([...Object.keys(quantities), ...Object.keys(cartStore.editingOriginalItems)]);
-    const sameItems = [...keys].every(key => (quantities[key] || 0) === (cartStore.editingOriginalItems[key] || 0));
-    const sameOptions = form.deliveryType === order.delivery_type &&
-      (form.deliveryType === "delivery" || effectivePaymentMethod.value === (order.payment_type === "card" ? "card" : "cash"));
-    if (sameItems && sameOptions) return Number(order.final_amount || 0);
+    if (unchangedOrder.value) return (Math.round(Number(order.final_amount || 0) * 100) + previousRedemptionMinor.value) / 100;
     const itemDiscount = cartStore.items.reduce((sum, item) => {
       const previous = order.items.filter(old => old.product_id === item.productId && (old.variant_id || null) === (item.variantId || null));
       const discount = previous.reduce((total, old) => total + Math.max(0, Number(old.manual_discount_amount || 0)), 0);
@@ -1659,11 +1673,13 @@ async function hydrateEditingOrder() {
     }
 
     editingOrderDetails.value = activeOrder;
-    // Кэшбэк: если на заказе уже было списание — восстанавливаем тумблер,
-    // чтобы повторное сохранение не потеряло его (и наоборот, выключение
-    // тумблера при сохранении корректно вернёт кэшбэк на баланс).
-    const existingRedeemByn = Number(activeOrder.cashback_redeemed_minor || 0) / 100;
-    cartStore.updateEditingOptions({ redeem: existingRedeemByn > 0 });
+    if (cartStore.editingOptions?.redeem == null) {
+      cartStore.updateEditingOptions({
+        deliveryType: cartStore.editingOptions?.deliveryType ?? activeOrder.delivery_type,
+        paymentMethod: cartStore.editingOptions?.paymentMethod ?? (activeOrder.payment_type === "card" ? "card" : "cash"),
+        redeem: previousRedemptionMinor.value > 0,
+      });
+    }
     if (activeOrder.is_wholesale) {
       wholesaleStore.applyOrderWholesaleContext({
         code: activeOrder.wholesale_code,
@@ -1938,7 +1954,7 @@ let rezonanceAcceptanceOrigin: { width: number; from: number } | undefined;
 async function submitRezonance() {
   const bounds = pageEl.value?.querySelector(".rz-method > .rz-action")?.getBoundingClientRect();
   if (bounds?.width) rezonanceAcceptanceOrigin = { width: bounds.width, from: bounds.top + bounds.height / 2 - window.innerHeight / 2 + 18 };
-  if (isSubmitting.value || isConfirmingOrder.value || isCheckingCardPaymentStatus.value || editingHydrating.value || editingHydrationError.value || checkoutCalculationPending.value || !cartStore.items.length) return;
+  if (isSubmitting.value || isConfirmingOrder.value || isCheckingCardPaymentStatus.value || editingHydrating.value || editingHydrationError.value || redemptionError.value || checkoutCalculationPending.value || !cartStore.items.length) return;
   if (!validateForm()) {
     if ((shouldShowManualUsernameInput.value && errors.telegramUsername) || errors.address || errors.phone) {
       rezonanceDetailsRequest.value += 1;
@@ -2142,7 +2158,7 @@ async function submitOrder(paymentMethod: "cash" | "card" = "cash") {
       payment_method: form.deliveryType === "delivery" ? "bank_transfer" : paymentMethod,
       updated_payment_method: form.deliveryType === "delivery" ? "bank_transfer" : paymentMethod,
       expected_audit_revision: cartStore.editingOrderRevision,
-      expected_final_amount: isEditingOrder.value ? finalTotal.value : undefined,
+      expected_final_amount: isEditingOrder.value ? displayedFinalTotal.value : undefined,
       // Списание кэшбэка (только целые рубли); 0 — не списываем.
       cashback_redeem_byn: cashbackAppliedAmount.value > 0 ? cashbackAppliedAmount.value : 0,
     };

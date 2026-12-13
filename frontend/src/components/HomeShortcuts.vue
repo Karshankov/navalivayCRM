@@ -4,7 +4,7 @@
          Только вёрстка: обработчиков, переходов и загрузки данных нет.
          Счётчик подготовлен, но скрыт через hidden — подключим вместе
          с реальным количеством товаров со скидкой. -->
-    <button class="nvl-discounts" type="button">
+    <button v-if="false" class="nvl-discounts" type="button">
       <span class="nvl-discounts__picture">
         <img
           class="nvl-discounts__art"

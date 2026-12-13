@@ -1,3 +1,4 @@
+import { pickupBarcode } from "../utils/pickup-barcode.js";
 import express from "express";
 import rateLimit from "express-rate-limit";
 import { db } from "../db.js";
@@ -63,6 +64,13 @@ import {
   markReferralAuthorized,
   recordReferralOutcome,
 } from "../utils/referral-authorization.js";
+import {
+  attachReferralProgramTerms,
+  createReferralInviteLink,
+  getCustomerReferralOverview,
+  isReferralProgramActive,
+  redeemReferralInviteLink,
+} from "../utils/referral-program-service.js";
 import { getBusinessPeriodRange } from "../utils/business-time.js";
 import { queryTopSalesGroups } from "../utils/top-sales-groups.js";
 import { getPublicMarksByGroupIds, getPublicMarkByCode } from "../utils/significance-marks.js";
@@ -75,7 +83,7 @@ import {
 import { STOREFRONT_FILTER_PROFILES } from "../utils/storefront-filters.js";
 import { resolveCatalogUnitPrice } from "../utils/order-line-pricing.js";
 import { resolveCoverImage } from "../services/image-thumbnail-service.js";
-import { getCustomerCashbackSummary, validateRedemption, revertAccrualForOrder, revertRedemptionForOrder, redeemForOrder } from "../utils/cashback-service.js";
+import { getRateForLevel, resolveLevel, getCustomerCashbackSummary, validateRedemption, revertAccrualForOrder, revertRedemptionForOrder, redeemForOrder } from "../utils/cashback-service.js";
 import { roundMoney } from "../utils/money.js";
 import { ensureCustomerClientNumber } from "../utils/client-number.js";
 
@@ -732,6 +740,12 @@ function loadCustomerOrderItems(orderId) {
 
 function serializeCustomerOrder(order) {
   const items = loadCustomerOrderItems(order.id);
+  const summary = order.customer_id ? getCustomerCashbackSummary(order.customer_id) : null;
+  const dueMinor = Math.round(Number(order.final_amount ?? 0) * 100);
+  const rate = !summary || summary.frozen ? 0 : getRateForLevel(
+    resolveLevel(summary.yearSpentMinor + dueMinor, summary.manualLevelOverride),
+    { wholesale: Boolean(order.is_wholesale) },
+  );
   const isActive = ACTIVE_CUSTOMER_ORDER_STATUSES.has(order.status);
   const pickupCell = getActivePickupCellAssignment(order.id);
   const wholesaleTier = order.wholesale_tier_id
@@ -775,6 +789,8 @@ function serializeCustomerOrder(order) {
       order.resolved_telegram_username || order.telegram_username,
     ) || null,
     client_number: order.customer_client_number || null,
+    pickup_barcode: order.delivery_type === "delivery" ? null : pickupBarcode(db, order.customer_id),
+    expected_cashback_minor: Math.max(0, Math.floor(dueMinor * rate / 100)),
     created_at: order.created_at,
     updated_at: order.updated_at,
     needs_manager_action: Number(order.needs_manager_action || 0),
@@ -2635,11 +2651,120 @@ publicRouter.get(
         lastName: req.telegramAuth?.lastName || null,
       });
     }
+
+    const startParam =
+      req.telegramAuth?.startParam ||
+      (typeof req.query?.start_param === "string" ? req.query.start_param.trim() : "") ||
+      null;
+
+    let linkResult = null;
+    if (startParam) {
+      try {
+        linkResult = redeemReferralInviteLink({
+          startParam,
+          identity: req.telegramAuth,
+          upsertCustomer: (identity) => {
+            const cid = upsertPublicCustomer({
+              telegramId: identity.telegramId,
+              telegramUsername: identity.telegramUsername || null,
+              firstName: identity.firstName || null,
+              lastName: identity.lastName || null,
+              phone: null,
+            });
+            return db.prepare("SELECT * FROM customers WHERE id = ?").get(cid);
+          },
+        });
+      } catch (error) {
+        console.error("[public] Referral invite link redemption failed:", error);
+      }
+    }
+
     return res.set("Cache-Control", "no-store").json({
       ...getReferralAuthorizationStatus(telegramId),
       first_name: req.telegramAuth.firstName || null,
       telegram_username: req.telegramAuth.telegramUsername || null,
+      referral_link_status: linkResult?.outcome || null,
     });
+  },
+);
+
+publicRouter.get(
+  "/api/referrals/me",
+  publicMiniAppReadLimiter,
+  requireMiniAppAccess,
+  (req, res) => {
+    try {
+      res.set("Cache-Control", "no-store");
+      const telegramId = String(req.telegramAuth?.telegramId || "").trim();
+      const customer = db
+        .prepare("SELECT id FROM customers WHERE telegram_id = ? AND deleted_at IS NULL")
+        .get(telegramId);
+      if (!customer) {
+        return res.json(getCustomerReferralOverview(null));
+      }
+      return res.json(getCustomerReferralOverview(customer.id));
+    } catch (error) {
+      console.error("[public] Failed to load customer referrals:", error);
+      return res.status(500).json({
+        error: "referrals_load_failed",
+        message: "Не удалось загрузить реферальные данные",
+      });
+    }
+  },
+);
+
+publicRouter.post(
+  "/api/referrals/invite-links",
+  publicMiniAppMutationLimiter,
+  requireMiniAppAccess,
+  (req, res) => {
+    try {
+      const telegramId = String(req.telegramAuth?.telegramId || "").trim();
+      const customer = db
+        .prepare("SELECT id FROM customers WHERE telegram_id = ? AND deleted_at IS NULL")
+        .get(telegramId);
+      if (!customer) {
+        return res.status(404).json({
+          error: "customer_not_found",
+          message: "Профиль клиента не найден",
+        });
+      }
+      const created = createReferralInviteLink(customer.id);
+      const botRow = db
+        .prepare("SELECT value FROM settings WHERE key = 'telegram_bot_username'")
+        .get();
+      const shortRow = db
+        .prepare("SELECT value FROM settings WHERE key = 'telegram_mini_app_short_name'")
+        .get();
+      const botUsername = String(botRow?.value || "").trim().replace(/^@+/, "");
+      const shortName = String(shortRow?.value || "").trim().replace(/^\/+|\/+$/g, "");
+      let url = "";
+      if (/^[A-Za-z0-9_]{5,32}$/.test(botUsername)) {
+        url = shortName
+          ? `https://t.me/${botUsername}/${shortName}?startapp=${encodeURIComponent(created.start_param)}&mode=compact`
+          : `https://t.me/${botUsername}?startapp=${encodeURIComponent(created.start_param)}`;
+      } else {
+        url = `${req.protocol}://${req.get("host")}/?startapp=${encodeURIComponent(created.start_param)}`;
+      }
+      return res.status(201).json({
+        id: created.id,
+        token: created.token,
+        start_param: created.start_param,
+        url,
+      });
+    } catch (error) {
+      if (error?.status) {
+        return res.status(error.status).json({
+          error: error.code || "invite_link_unavailable",
+          message: error.message,
+        });
+      }
+      console.error("[public] Failed to create referral invite link:", error);
+      return res.status(500).json({
+        error: "invite_link_create_failed",
+        message: "Не удалось создать пригласительную ссылку",
+      });
+    }
   },
 );
 
@@ -2792,6 +2917,13 @@ publicRouter.post(
           submittedUsername: rawUsername,
           orderId: null,
         });
+        if (isReferralProgramActive()) {
+          attachReferralProgramTerms({
+            inviteeCustomerId: customerId,
+            inviterCustomerId: finalInviter.inviter.id,
+            inviteLinkId: null,
+          });
+        }
         return { success: true, status: getReferralAuthorizationStatus(telegramId) };
       }).immediate();
 
@@ -2937,6 +3069,15 @@ publicRouter.get(
         bot_verified: botVerified,
         // Виджет кэшбэка в профиле: баланс, уровень, ставка, заморозка.
         cashback: getCustomerCashbackSummary(customer.id),
+        referral: (() => {
+          const ov = getCustomerReferralOverview(customer.id);
+          return {
+            count: ov.referrals.length,
+            total_earned_minor: ov.total_earned_minor,
+            can_invite: ov.can_invite,
+            program_status: ov.program_status,
+          };
+        })(),
       });
     } catch (error) {
       console.error("[public] Failed to get customer profile:", error);

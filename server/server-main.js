@@ -22,6 +22,7 @@ import { archiveOldDeliveredOrders, scheduleArchiving } from './cleanup-delivere
 import { startAutoNotifyRetryWorker } from './utils/auto-notify-retry.js';
 import { startSignificanceNotifyWorker } from './utils/significance-notify.js';
 import { startReferralWelcomeNotificationWorker } from './utils/referral-welcome-notify.js';
+import { startReferralNotificationWorker } from './utils/referral-notify-worker.js';
 import { startInternalNotificationWorker } from './utils/internal-notification-worker.js';
 import { startSalaryReminderScheduler } from './utils/salary-reminder-scheduler.js';
 import { startCustomReminderScheduler } from './utils/custom-reminder-scheduler.js';
@@ -104,6 +105,7 @@ startAutoNotifyRetryWorker();
 // Отложенные сообщения по пометкам значимости (10 минут после выдачи).
 startSignificanceNotifyWorker();
 startReferralWelcomeNotificationWorker();
+startReferralNotificationWorker();
 startInternalNotificationWorker(db);
 startSalaryReminderScheduler(db);
 startCustomReminderScheduler(db);

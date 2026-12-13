@@ -16,6 +16,52 @@ export interface CashbackSummary {
   redeemableMinor: number
 }
 
+export interface ReferralSummary {
+  count: number
+  total_earned_minor: number
+  can_invite: boolean
+  program_status: 'active' | 'paused_new' | 'paused_all'
+}
+
+export interface ReferralFriendItem {
+  customer_id: string
+  name: string
+  username: string | null
+  completed_orders: number
+  required_orders: number | null
+  reward_minor: number | null
+  reward_status: 'pending' | 'rewarded' | 'legacy'
+  rewarded_at: string | null
+  joined_at: string | null
+}
+
+export interface ReferralPayoutItem {
+  id: string
+  amount_minor: number
+  note: string
+  created_at: string
+}
+
+export interface ReferralOverview {
+  program_status: 'active' | 'paused_new' | 'paused_all'
+  can_invite: boolean
+  cannot_invite_reason: string | null
+  terms: {
+    required_orders: number
+    reward_minor: number
+    conditions_source: 'global' | 'custom'
+  }
+  invited_by: {
+    customer_id: string
+    name: string
+    username: string | null
+    joined_at: string
+  } | null
+  referrals: ReferralFriendItem[]
+  total_earned_minor: number
+  payout_history: ReferralPayoutItem[]
+}
+
 export interface UserProfile {
   id: string | null
   telegramId: string
@@ -27,6 +73,7 @@ export interface UserProfile {
   totalSpent: number
   memberSince: string | null
   cashback: CashbackSummary | null
+  referral?: ReferralSummary | null
 }
 
 export class CustomerProfileHttpError extends Error {
@@ -148,6 +195,7 @@ export const useUserStore = defineStore('user', () => {
         totalSpent: data.total_spent || 0,
         memberSince: data.member_since || null,
         cashback: data.cashback || null,
+        referral: data.referral || null,
       }
     } catch (e: any) {
       if (options.signal?.aborted) throw e
@@ -194,6 +242,34 @@ export const useUserStore = defineStore('user', () => {
     }
   }
 
+  async function fetchReferralOverview(): Promise<ReferralOverview> {
+    const response = await fetch('/api/referrals/me', {
+      credentials: 'include',
+      cache: 'no-store',
+      headers: withTelegramAuthHeaders(),
+    })
+    if (!response.ok) {
+      throw new Error('Не удалось загрузить реферальные данные')
+    }
+    return response.json()
+  }
+
+  async function createReferralInviteLink(): Promise<{ id: string; token: string; start_param: string; url: string }> {
+    const response = await fetch('/api/referrals/invite-links', {
+      method: 'POST',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: withTelegramAuthHeaders({ 'Content-Type': 'application/json' }),
+    })
+    const data = await response.json().catch(() => null)
+    if (!response.ok || !data?.url) {
+      const err: any = new Error(data?.message || 'Не удалось создать ссылку')
+      err.code = data?.error || 'invite_link_failed'
+      throw err
+    }
+    return data
+  }
+
   return {
     profile,
     cardPaymentStatus,
@@ -205,5 +281,7 @@ export const useUserStore = defineStore('user', () => {
     photoUrl,
     fetchProfile,
     fetchCardPaymentStatus,
+    fetchReferralOverview,
+    createReferralInviteLink,
   }
 })
