@@ -219,7 +219,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref } from "vue";
 import CustomerModalShell from "@/components/CustomerModalShell.vue";
 import { useRouter } from "vue-router";
 import { useCartStore } from "@/stores/cart";
@@ -475,7 +475,9 @@ function refreshOnWake() {
   void loadOrder({ silent: true });
 }
 
-onMounted(() => {
+let isPollingActive = false;
+
+function checkAcceptanceHistoryState() {
   if (window.history.state?.rezonanceOrderAccepted) {
     const message = window.history.state.rezonanceAcceptanceMessage;
     if (["Заказ принят", "Заказ изменён", "Заказ сохранён"].includes(message)) acceptanceMessage.value = message;
@@ -484,18 +486,54 @@ onMounted(() => {
     window.history.replaceState({ ...window.history.state, rezonanceOrderAccepted: false, rezonanceAcceptanceOrigin: null, rezonanceAcceptanceMessage: null }, "");
     if (!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) { showAcceptance.value = true; acceptanceTimer = window.setTimeout(finishAcceptance, 1800); }
   }
-  void loadOrder();
+}
+
+function startPolling() {
+  if (isPollingActive) return;
+  isPollingActive = true;
   pollTimer = window.setInterval(() => {
     if (!document.hidden) void loadOrder({ silent: true });
   }, 12000);
   document.addEventListener("visibilitychange", refreshOnWake);
+}
+
+function stopPolling() {
+  if (!isPollingActive) return;
+  isPollingActive = false;
+  window.clearInterval(pollTimer);
+  pollTimer = undefined;
+  document.removeEventListener("visibilitychange", refreshOnWake);
+}
+
+onMounted(() => {
+  checkAcceptanceHistoryState();
+  if (!order.value && activeOrderStore.order) {
+    order.value = activeOrderStore.order;
+  }
+  void loadOrder({ silent: Boolean(order.value) });
+  startPolling();
+});
+
+onActivated(() => {
+  cancelled.value = false;
+  checkAcceptanceHistoryState();
+  if (activeOrderStore.order && !order.value) {
+    order.value = activeOrderStore.order;
+  }
+  void loadOrder({ silent: Boolean(order.value) });
+  startPolling();
+});
+
+onDeactivated(() => {
+  ++loadSequence;
+  window.clearTimeout(acceptanceTimer);
+  stopPolling();
 });
 
 onUnmounted(() => {
   ++loadSequence;
   window.clearTimeout(acceptanceTimer);
-  window.clearInterval(pollTimer);
-  document.removeEventListener("visibilitychange", refreshOnWake);
+  stopPolling();
 });
 </script>
 

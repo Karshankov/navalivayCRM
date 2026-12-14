@@ -100,7 +100,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import ToastNotification from '@/components/ToastNotification.vue'
 import FavoriteGroupHeart from '@/components/product/FavoriteGroupHeart.vue'
@@ -577,28 +577,21 @@ function hapticFeedback() {
   window.Telegram?.WebApp?.HapticFeedback?.impactOccurred?.('light')
 }
 
-onMounted(async () => {
-  // Каталог нужен для карточек линеек: инициализируем, если ещё не загружен.
-  if (!catalogStore.allProducts.length || !catalogStore.categories.length) {
-    void catalogStore.initialize()
-  }
-  // Свежие остатки при каждом входе на экран.
-  void favoritesStore.fetchFavorites()
-  // iOS Telegram WebView игнорирует touch-action:none при активном
-  // нативном скролле: пока идёт drag, глушим touchmove на уровне
-  // документа ({passive:false}) — только это отменяет «резину»
-  // (окно «тянется вниз» вместо карточки).
+let interactionsBound = false
+
+function bindFavoritesInteractions() {
+  if (interactionsBound) return
+  interactionsBound = true
   document.addEventListener('touchmove', preventNativeTouchScroll, { passive: false })
-  // Свайп вниз по WebView в Telegram сворачивает мини-аппу — на экране
-  // сортировки это ломает drag. Отключаем на время экрана, возвращаем
-  // при уходе (API >= 8.0, безопасно на старых клиентах).
   const webapp = window.Telegram?.WebApp
   if (webapp?.disableVerticalSwipes) {
     webapp.disableVerticalSwipes()
   }
-})
+}
 
-onBeforeUnmount(() => {
+function unbindFavoritesInteractions() {
+  if (!interactionsBound) return
+  interactionsBound = false
   document.removeEventListener('touchmove', preventNativeTouchScroll)
   const webapp = window.Telegram?.WebApp
   if (webapp?.enableVerticalSwipes) {
@@ -611,6 +604,30 @@ onBeforeUnmount(() => {
     drag = null
   }
   document.body.classList.remove('is-dragging')
+}
+
+onMounted(async () => {
+  // Каталог нужен для карточек линеек: инициализируем, если ещё не загружен.
+  if (!catalogStore.allProducts.length || !catalogStore.categories.length) {
+    void catalogStore.initialize()
+  }
+  // Свежие остатки при входе на экран (без блокировки уже загруженного списка).
+  void favoritesStore.fetchFavorites()
+  bindFavoritesInteractions()
+})
+
+onActivated(() => {
+  bindFavoritesInteractions()
+  // Фоновая ревалидация избранного при возврате на экран из KeepAlive.
+  void favoritesStore.fetchFavorites()
+})
+
+onDeactivated(() => {
+  unbindFavoritesInteractions()
+})
+
+onBeforeUnmount(() => {
+  unbindFavoritesInteractions()
 })
 </script>
 

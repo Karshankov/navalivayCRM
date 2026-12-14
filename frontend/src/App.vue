@@ -18,6 +18,15 @@ import { topLevelViewKey } from "@/router/view-key";
 import { useTelegramFullscreen } from "@/composables/useTelegramFullscreen";
 import { useEdgeSwipeBack } from "@/composables/useEdgeSwipeBack";
 
+const KEEP_ALIVE_VIEWS = [
+  "HomeView",
+  "CategoryView",
+  "FavoritesView",
+  "ProfileView",
+  "MyOrderView",
+  "ProductView",
+];
+
 const route = useRoute();
 const router = useRouter();
 const contentEl = ref<HTMLElement | null>(null);
@@ -255,7 +264,10 @@ onBeforeUnmount(() => {
     <div v-if="isAdminRoute || readyToEnter" class="app-shell__protected" :class="{ 'rz-entering': entering && !isAdminRoute, 'startup-prepared': !entered && !isAdminRoute }" :inert="!entered && !isAdminRoute" @animationend.self="entering = false">
       <div ref="contentEl" class="app-shell__content">
         <RouterView v-slot="{ Component, route: viewRoute }">
-          <Transition name="page-fade" mode="out-in"><component :is="Component" :key="topLevelViewKey(viewRoute)" /></Transition>
+          <KeepAlive v-if="!isAdminRoute" :include="KEEP_ALIVE_VIEWS" :max="10">
+            <component :is="Component" :key="topLevelViewKey(viewRoute)" />
+          </KeepAlive>
+          <component v-else :is="Component" :key="topLevelViewKey(viewRoute)" />
         </RouterView>
       </div>
       <VapeSmoke />

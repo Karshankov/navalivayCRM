@@ -35,7 +35,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onActivated, onMounted, ref } from "vue";
 import CashbackSpotlight from "@/components/profile/CashbackSpotlight.vue";
 import ProfileOverview from "@/components/profile/ProfileOverview.vue";
 import { useUserStore } from "@/stores/user";
@@ -44,9 +44,13 @@ import { useWholesaleStore } from "@/stores/wholesale";
 const userStore = useUserStore();
 const wholesaleStore = useWholesaleStore();
 const profileDialogOpen = ref(false);
-const profileReady = ref(false);
+const profileReady = ref(Boolean(userStore.profile));
 
 onMounted(() => {
+  void userStore.fetchProfile().finally(() => { profileReady.value = true; });
+});
+
+onActivated(() => {
   void userStore.fetchProfile().finally(() => { profileReady.value = true; });
 });
 </script>
