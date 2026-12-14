@@ -291,7 +291,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch, nextTick } from "vue";
+import { ref, computed, onMounted, onActivated, watch, nextTick } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { ChevronRightIcon, ExclamationTriangleIcon, PhotoIcon } from "@heroicons/vue/24/outline";
 
@@ -1152,22 +1152,29 @@ onMounted(async () => {
     await catalogStore.initialize();
   }
 
-  // Устанавливаем активную категорию
-  await catalogStore.setActiveCategory(props.slug);
-  await syncCategoryFilters();
+  // Устанавливаем активную категорию (синхронно, если allProducts уже в памяти)
+  void catalogStore.setActiveCategory(props.slug);
+  void syncCategoryFilters();
+});
+
+onActivated(() => {
+  if (props.slug && catalogStore.activeCategory !== props.slug) {
+    void catalogStore.setActiveCategory(props.slug);
+    void syncCategoryFilters();
+  }
 });
 
 // Следим за изменением slug в роуте
 watch(
   () => props.slug,
-  async (newSlug) => {
+  (newSlug) => {
     if (newSlug) {
       searchQuery.value = "";
       groupExpansionState.value = {};
       liquidExpansionState.value = {};
       categoryFilters.resetFilters();
-      await catalogStore.setActiveCategory(newSlug);
-      if (props.slug === newSlug) await syncCategoryFilters();
+      void catalogStore.setActiveCategory(newSlug);
+      void syncCategoryFilters();
     }
   },
 );
