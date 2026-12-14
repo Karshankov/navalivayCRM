@@ -260,10 +260,10 @@ export function invalidateTelegramUsernameCache(telegramId) {
 
 async function resolveTelegramUsernameStatus(
   telegramId,
-  { bypassCache = false, expectedUsername = null } = {},
+  { allowCache = false, expectedUsername = null } = {},
 ) {
   const cacheKey = String(telegramId || "").trim();
-  if (!bypassCache && cacheKey) {
+  if (allowCache && cacheKey) {
     const cached = telegramUsernameStatusCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       const hasExpected = expectedUsername !== null && expectedUsername !== undefined;
@@ -2623,7 +2623,7 @@ publicRouter.get(
       res.set("Cache-Control", "no-store, max-age=0");
       res.set("Pragma", "no-cache");
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
-      const status = await resolveTelegramUsernameStatus(telegramId, { bypassCache: true });
+      const status = await resolveTelegramUsernameStatus(telegramId);
       const identity = { ...req.telegramAuth, telegramUsername: status.username };
       const block = resolveMiniAppBlock(identity);
       if (block) return res.status(403).json({ error: "customer_blocked", block });
@@ -2797,7 +2797,7 @@ publicRouter.get(
       }
 
       const username = await resolveTelegramUsernameStatus(telegramId, {
-        bypassCache: recheckUsername,
+        allowCache: !recheckUsername,
         expectedUsername: req.telegramAuth?.verified ? (req.telegramAuth.telegramUsername || "") : null,
       });
 
