@@ -40,6 +40,27 @@ export function prefetchStorefrontChunks(): Promise<void> {
   return chunksPrefetchPromise
 }
 
+const MAX_DECODED_IMAGE_POOL = 250
+const decodedImagePool = new Map<string, HTMLImageElement>()
+
+export function getDecodedImageDimensions(url: string | null | undefined): { width: number; height: number } | null {
+  if (!url) return null
+  const img = decodedImagePool.get(url)
+  if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+    return { width: img.naturalWidth, height: img.naturalHeight }
+  }
+  return null
+}
+
+function retainDecodedImage(url: string, img: HTMLImageElement) {
+  if (!url || !img.naturalWidth) return
+  if (!decodedImagePool.has(url) && decodedImagePool.size >= MAX_DECODED_IMAGE_POOL) {
+    const oldestKey = decodedImagePool.keys().next().value
+    if (oldestKey) decodedImagePool.delete(oldestKey)
+  }
+  decodedImagePool.set(url, img)
+}
+
 function preloadSingleImage(url: string): Promise<void> {
   if (!url || preloadedImages.has(url) || typeof Image === 'undefined') {
     return Promise.resolve()
@@ -49,7 +70,12 @@ function preloadSingleImage(url: string): Promise<void> {
   return new Promise<void>((resolve) => {
     const img = new Image()
     img.decoding = 'async'
-    const done = () => resolve()
+    const done = () => {
+      if (img.complete && img.naturalWidth > 0) {
+        retainDecodedImage(url, img)
+      }
+      resolve()
+    }
     img.onload = () => {
       if (typeof img.decode === 'function') {
         img.decode().catch(() => {}).finally(done)
@@ -102,7 +128,7 @@ export function preloadCriticalStorefrontImages(categories: Category[]): Promise
     }
   }
 
-  return preloadImageQueue(urls, 4)
+  return preloadImageQueue(urls, 8)
 }
 
 /**

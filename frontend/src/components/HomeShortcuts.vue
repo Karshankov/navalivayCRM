@@ -29,7 +29,6 @@
           class="home-shortcuts__art"
           src="/shortcuts/favorites-art.png"
           alt=""
-          loading="lazy"
           decoding="async"
         />
       </span>
@@ -53,7 +52,6 @@
             alt=""
             width="1024"
             height="1024"
-            loading="lazy"
             decoding="async"
           />
         </span>

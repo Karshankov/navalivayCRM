@@ -2,7 +2,7 @@
   <div class="profile-page profile-safe-area">
     <div class="profile-container">
       <ProfileOverview
-        :name="userStore.isLoading ? 'Загрузка...' : userStore.displayName"
+        :name="!userStore.profile?.id && userStore.isLoading ? 'Загрузка...' : userStore.displayName"
         :photo-url="userStore.photoUrl"
         :total-orders="userStore.error && !userStore.profile?.id ? undefined : userStore.profile?.totalOrders"
         :referral-count="userStore.error && !userStore.profile?.id ? undefined : userStore.profile?.referral?.count"
@@ -58,6 +58,10 @@ onMounted(() => {
 onActivated(() => {
   if (firstActivation) {
     firstActivation = false;
+    return;
+  }
+  if (userStore.profile && Date.now() - (userStore.lastFetchedAt || 0) < 30_000) {
+    profileReady.value = true;
     return;
   }
   void userStore.fetchProfile().finally(() => { profileReady.value = true; });

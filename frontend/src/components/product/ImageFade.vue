@@ -1,5 +1,5 @@
 <template>
-  <span ref="areaRef" class="image-fade" :class="{ 'image-fade--loaded': loaded }">
+  <span ref="areaRef" class="image-fade" :class="{ 'image-fade--loaded': loaded, 'image-fade--instant': instant }">
     <img
       v-if="src && !failed"
       ref="imgRef"
@@ -29,6 +29,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useImageFadeGeometry } from "@/composables/useImageFadeGeometry";
+import { getDecodedImageDimensions } from "@/utils/prefetchStorefront";
 
 const props = withDefaults(
   defineProps<{
@@ -63,13 +64,23 @@ const overrides = computed(() => ({
 const {
   imageStyle,
   loaded,
+  instant,
   failed,
   observe,
   setFixedArea,
   handleLoad,
   handleError,
+  hydrateFromPreloaded,
   syncFromImage,
 } = useImageFadeGeometry(overrides);
+
+if (props.slotWidth && props.slotHeight) {
+  setFixedArea(props.slotWidth, props.slotHeight);
+}
+const preloadedDimensions = getDecodedImageDimensions(props.src);
+if (preloadedDimensions) {
+  hydrateFromPreloaded(preloadedDimensions.width, preloadedDimensions.height);
+}
 
 function onLoad(event: Event) {
   handleLoad(event);
@@ -121,6 +132,11 @@ defineExpose({ loaded, failed });
 
 .image-fade--loaded .image-fade__img {
   opacity: 1;
+}
+
+.image-fade--instant .image-fade__img {
+  opacity: 1;
+  transition: none;
 }
 
 /* Заглушка: те же габариты, что у фото, без скачка размеров. */

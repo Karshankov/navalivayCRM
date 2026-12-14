@@ -63,6 +63,7 @@ export function useImageFadeGeometry(overrides: Ref<ImageFadeOverrides | undefin
   const areaHeight = ref(0);
   const failed = ref(false);
   const loaded = ref(false);
+  const instant = ref(false);
 
   /** Пересчитываем только при настоящем изменении размеров. */
   const lastKey = ref("");
@@ -246,6 +247,16 @@ export function useImageFadeGeometry(overrides: Ref<ImageFadeOverrides | undefin
     loaded.value = false;
   }
 
+  /** Картинка уже предзагружена и декодирована: показываем без fade-in. */
+  function hydrateFromPreloaded(nw: number, nh: number) {
+    if (!nw || !nh) return;
+    naturalWidth.value = nw;
+    naturalHeight.value = nh;
+    loaded.value = true;
+    instant.value = true;
+    failed.value = false;
+  }
+
   /** Картинка могла загрузиться до подписки: проверяем сами. */
   function syncFromImage(img: HTMLImageElement | null) {
     if (!img) return;
@@ -253,6 +264,7 @@ export function useImageFadeGeometry(overrides: Ref<ImageFadeOverrides | undefin
       naturalWidth.value = img.naturalWidth;
       naturalHeight.value = img.naturalHeight;
       loaded.value = true;
+      instant.value = true;
       failed.value = false;
     }
   }
@@ -290,6 +302,7 @@ export function useImageFadeGeometry(overrides: Ref<ImageFadeOverrides | undefin
     geometry,
     imageStyle,
     loaded,
+    instant,
     failed,
     observe,
     setFixedArea,
@@ -297,6 +310,7 @@ export function useImageFadeGeometry(overrides: Ref<ImageFadeOverrides | undefin
     measureArea,
     handleLoad,
     handleError,
+    hydrateFromPreloaded,
     syncFromImage,
     /** Для тестов и отладки. */
     _sizes: { naturalWidth, naturalHeight, areaWidth, areaHeight },

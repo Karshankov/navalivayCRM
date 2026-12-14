@@ -105,7 +105,6 @@
                 class="assortment-art"
                 src="/shortcuts/assortment-art.png"
                 alt="Товары из шести категорий: жидкости, расходники, устройства, одноразки, снюс и кальянка"
-                loading="lazy"
                 decoding="async"
               />
               <span class="hose-smoke" aria-hidden="true">
@@ -136,7 +135,6 @@
               alt=""
               width="1280"
               height="1280"
-              loading="lazy"
               decoding="async"
             />
           </span>
