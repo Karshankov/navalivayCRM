@@ -235,13 +235,6 @@ router.beforeEach(async (to, from) => {
   const activeOrderStore = useActiveOrderStore();
   const active = activeOrderStore.order;
 
-  if (activeOrderStore.status === "error") {
-    // A temporary network error must not send a shopper away from the catalog.
-    // Checkout remains blocked until the active order can be verified.
-    if (to.name === "home" || to.name === "category" || to.name === "product") return;
-    return { name: "my-order" };
-  }
-
   if (activeOrderStore.status === "ready") {
     if (from === START_LOCATION && active && cart.editingOrderId) cart.clearOrderEdit();
     if (cart.editingOrderId && (!active || active.id !== cart.editingOrderId || !active.can_edit)) {
@@ -250,6 +243,14 @@ router.beforeEach(async (to, from) => {
   }
 
   if (active && cart.editingOrderId !== active.id) return { name: "my-order" };
+
+  if (activeOrderStore.status === "error") {
+    // A temporary network error must not send a shopper away from the catalog
+    // or wipe an in-progress edit session for a known active order.
+    if (to.name === "home" || to.name === "category" || to.name === "product") return;
+    if (cart.editingOrderId && active && cart.editingOrderId === active.id) return;
+    return { name: "my-order" };
+  }
 });
 
 router.onError((error, to) => {

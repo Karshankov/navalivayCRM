@@ -2346,6 +2346,7 @@ async function submitOrder(paymentMethod: "cash" | "card" = "cash") {
     if (playAcceptance) rezonanceStage.value = "accepted";
     cartStore.clearCart();
     cartStore.finishOrderEdit();
+    activeOrderStore.markPending();
     void activeOrderStore.refresh({ force: true }).catch(() => {});
     // Смешанной оплаты больше нет: заказ либо целиком картой в пределах
     // лимита, либо целиком наличными. Отдельное уведомление о «наличной

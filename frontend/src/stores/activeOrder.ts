@@ -49,6 +49,11 @@ export const useActiveOrderStore = defineStore('activeOrder', () => {
     checkedAt.value = Date.now()
   }
 
+  function markPending() {
+    generation += 1
+    status.value = 'loading'
+  }
+
   function reset() {
     generation += 1
     inFlight = null
@@ -77,7 +82,7 @@ export const useActiveOrderStore = defineStore('activeOrder', () => {
     }
 
     const run = ++generation
-    if (status.value === 'idle') {
+    if (status.value === 'idle' || (options?.force && !order.value)) {
       status.value = 'loading'
     }
 
@@ -110,7 +115,11 @@ export const useActiveOrderStore = defineStore('activeOrder', () => {
       })
       .catch((error) => {
         if (run === generation) {
-          status.value = 'error'
+          // Keep known active order state intact on transient wake errors;
+          // only mark 'error' when we don't have a confirmed active order.
+          if (!order.value) {
+            status.value = 'error'
+          }
           checkedAt.value = Date.now()
         }
         throw error
@@ -138,6 +147,7 @@ export const useActiveOrderStore = defineStore('activeOrder', () => {
     setOrder,
     clearOrder,
     markError,
+    markPending,
     reset,
     refresh,
   }

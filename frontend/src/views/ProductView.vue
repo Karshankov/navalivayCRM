@@ -757,6 +757,8 @@ const loadProduct = async (id: string, { silent = false } = {}) => {
 }
 
 // Lifecycle
+let firstActivation = true
+
 onMounted(async () => {
   void loadProduct(props.id)
 
@@ -769,6 +771,10 @@ onMounted(async () => {
 })
 
 onActivated(() => {
+  if (firstActivation) {
+    firstActivation = false
+    return
+  }
   void loadProduct(props.id, { silent: true })
   updateBottomBarHeight()
 })

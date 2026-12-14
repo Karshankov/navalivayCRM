@@ -45,12 +45,17 @@ const userStore = useUserStore();
 const wholesaleStore = useWholesaleStore();
 const profileDialogOpen = ref(false);
 const profileReady = ref(Boolean(userStore.profile));
+let firstActivation = true;
 
 onMounted(() => {
   void userStore.fetchProfile().finally(() => { profileReady.value = true; });
 });
 
 onActivated(() => {
+  if (firstActivation) {
+    firstActivation = false;
+    return;
+  }
   void userStore.fetchProfile().finally(() => { profileReady.value = true; });
 });
 </script>

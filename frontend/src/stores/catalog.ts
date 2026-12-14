@@ -629,6 +629,7 @@ export const useCatalogStore = defineStore('catalog', () => {
           return
         }
         allProducts.value = processed
+        applyLocalProductsFilter()
         if (allProducts.value.length) {
           const { useCartStore } = await import('./cart')
           options?.signal?.throwIfAborted()
@@ -654,7 +655,10 @@ export const useCatalogStore = defineStore('catalog', () => {
     await promise
   }
 
+  let fetchProductLatestGen = 0
+
   async function fetchProduct(id: string) {
+    const myGen = ++fetchProductLatestGen
     try {
       isLoading.value = true
       error.value = null
@@ -666,10 +670,12 @@ export const useCatalogStore = defineStore('catalog', () => {
       if (!response.ok) throw createHttpError('Product not found', response.status)
       
       let product = await response.json()
+      if (myGen !== fetchProductLatestGen) return
       
       // Если нужна обложка категории
       if (product.needsCategoryImage && product.categoryId) {
         const categoryImage = await fetchCategoryImage(product.categoryId)
+        if (myGen !== fetchProductLatestGen) return
         if (categoryImage) {
           product = { ...product, images: [categoryImage] }
         }
@@ -678,10 +684,13 @@ export const useCatalogStore = defineStore('catalog', () => {
       currentProduct.value = product
       
     } catch (err) {
+      if (myGen !== fetchProductLatestGen) return
       error.value = err instanceof Error ? err.message : 'Unknown error'
       console.error('Error fetching product:', err)
     } finally {
-      isLoading.value = false
+      if (myGen === fetchProductLatestGen) {
+        isLoading.value = false
+      }
     }
   }
 

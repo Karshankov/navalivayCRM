@@ -578,6 +578,7 @@ function hapticFeedback() {
 }
 
 let interactionsBound = false
+let firstActivation = true
 
 function bindFavoritesInteractions() {
   if (interactionsBound) return
@@ -618,6 +619,10 @@ onMounted(async () => {
 
 onActivated(() => {
   bindFavoritesInteractions()
+  if (firstActivation) {
+    firstActivation = false
+    return
+  }
   // Фоновая ревалидация избранного при возврате на экран из KeepAlive.
   void favoritesStore.fetchFavorites()
 })

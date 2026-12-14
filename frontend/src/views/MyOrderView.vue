@@ -367,8 +367,10 @@ async function loadOrder(options: { silent?: boolean } = {}) {
     console.error("[MyOrder] Failed to load order", error);
     loadError.value = error instanceof Error ? error.message : "Не удалось загрузить заказ";
   } finally {
-    isFetching = false;
-    if (sequence === loadSequence) isLoading.value = false;
+    if (sequence === loadSequence) {
+      isFetching = false;
+      isLoading.value = false;
+    }
   }
 }
 
@@ -476,6 +478,7 @@ function refreshOnWake() {
 }
 
 let isPollingActive = false;
+let firstActivation = true;
 
 function checkAcceptanceHistoryState() {
   if (window.history.state?.rezonanceOrderAccepted) {
@@ -515,7 +518,16 @@ onMounted(() => {
 });
 
 onActivated(() => {
+  if (firstActivation) {
+    firstActivation = false;
+    return;
+  }
   cancelled.value = false;
+  cancelledOrderId.value = "";
+  feedbackDone.value = false;
+  feedbackReason.value = "";
+  feedbackText.value = "";
+  feedbackError.value = "";
   checkAcceptanceHistoryState();
   if (activeOrderStore.order && !order.value) {
     order.value = activeOrderStore.order;
@@ -526,7 +538,9 @@ onActivated(() => {
 
 onDeactivated(() => {
   ++loadSequence;
+  isFetching = false;
   window.clearTimeout(acceptanceTimer);
+  showAcceptance.value = false;
   stopPolling();
 });
 

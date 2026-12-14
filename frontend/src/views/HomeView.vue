@@ -443,7 +443,13 @@ onMounted(async () => {
   }
 });
 
+let firstActivation = true;
+
 onActivated(() => {
+  if (firstActivation) {
+    firstActivation = false;
+    return;
+  }
   if (!cartStore.editingOrderId) {
     void activeOrderStore.refresh({ maxAgeMs: 15_000 }).catch(() => {});
   }
