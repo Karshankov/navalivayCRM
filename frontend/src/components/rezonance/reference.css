@@ -143,7 +143,7 @@
 :where(.rz-launch:is([data-design="pending"],[data-design="returning"])) .welcome-up-refined .welcome-copy{gap:3px}}
 @media(max-width:350px){:where(.rz-launch:is([data-design="referral"],[data-design="no-username"],[data-design="blocked"])) .stage.welcome-up-refined .welcome{column-gap:11px;row-gap:10px}}
 :where(.rz-launch:is([data-design="pending"],[data-design="returning"])) .welcome-avatar{overflow:hidden;background:#09090a url("./assets/avatar.webp") center / cover no-repeat;}
-@font-face{font-family:"RezMontserrat";src:url("./assets/montserrat.woff") format("woff");font-style:normal;font-weight:100 900;font-display:swap}
+@font-face{font-family:"RezMontserrat";src:url("/fonts/montserrat.woff") format("woff");font-style:normal;font-weight:100 900;font-display:swap}
 :where(.rz-launch:is([data-design="pending"],[data-design="returning"])) .welcome-up-refined .welcome-copy,:where(.rz-launch:is([data-design="pending"],[data-design="returning"])) .welcome-up-refined .enter-app{font-family:RezMontserrat,Arial,sans-serif;}
 :where(.rz-launch:is([data-design="referral"],[data-design="no-username"])) .welcome-up-refined .enter-app{font-family:RezMontserrat,Arial,sans-serif;}
 :where(.rz-launch:is([data-design="pending"],[data-design="returning"])) .welcome-up-refined .welcome-kicker{font-weight:500;color:#85858d;}

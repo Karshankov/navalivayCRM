@@ -1,9 +1,8 @@
-import { defineConfig, presetUno, presetTypography, transformerDirectives } from 'unocss'
+import { defineConfig, presetUno, transformerDirectives } from 'unocss'
 
 export default defineConfig({
   presets: [
-    presetUno(),
-    presetTypography()
+    presetUno()
   ],
   transformers: [transformerDirectives()],
   theme: {
@@ -165,12 +164,10 @@ export default defineConfig({
     ['touch-pan-x', { 'touch-action': 'pan-x' }],
     ['touch-pan-y', { 'touch-action': 'pan-y' }],
     
-    // Scrollbar hiding
+    // Scrollbar hiding (::-webkit-scrollbar handled in main.css)
     ['scrollbar-hide', {
       'scrollbar-width': 'none',
-      '&::-webkit-scrollbar': {
-        display: 'none'
-      }
+      '-ms-overflow-style': 'none'
     }]
   ]
 })

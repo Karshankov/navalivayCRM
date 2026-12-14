@@ -3,7 +3,7 @@
    ============================================ */
 
 /* Legacy fallback font import for older utility components. */
-@import url('https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700;900&display=swap');
+/* Внешний Google Fonts Roboto убран из критического пути витрины. */
 
 /* Customer display font: local Bebas Neue is available offline in the Mini App. */
 @font-face {

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { RouterView, useRoute, useRouter } from "vue-router";
-import { computed, onMounted, onBeforeUnmount, ref, watch, nextTick } from "vue";
-import VapeSmoke from "@/components/VapeSmoke.vue";
+import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, watch, nextTick } from "vue";
 import BetaBadge from "@/components/BetaBadge.vue";
-import BlockedScreen from "@/components/BlockedScreen.vue";
 import RezonanceLaunch from "@/components/rezonance/RezonanceLaunch.vue";
+
+const VapeSmoke = defineAsyncComponent(() => import("@/components/VapeSmoke.vue"));
+const BlockedScreen = defineAsyncComponent(() => import("@/components/BlockedScreen.vue"));
 import { useCustomerBlock } from "@/composables/useCustomerBlock";
 import { CustomerProfileHttpError, useUserStore } from "@/stores/user";
 import { useCatalogStore } from "@/stores/catalog";

@@ -274,7 +274,7 @@ onUnmounted(() => {
 <style scoped>
 @font-face {
   font-family: "Montserrat Orders";
-  src: url("@/assets/profile/montserrat-profile.woff") format("woff");
+  src: url("/fonts/montserrat.woff") format("woff");
   font-style: normal;
   font-weight: 100 900;
   font-display: swap;

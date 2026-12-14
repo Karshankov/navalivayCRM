@@ -1,6 +1,5 @@
 import { createRouter, createWebHistory, START_LOCATION } from "vue-router";
 import { waitForStartupAccess } from "@/utils/startupAccess";
-import HomeView from "../views/HomeView.vue";
 import { useAdminStore } from "@/stores/admin";
 import { useCartStore } from "@/stores/cart";
 import { useActiveOrderStore } from "@/stores/activeOrder";
@@ -65,7 +64,7 @@ const router = createRouter({
     {
       path: "/",
       name: "home",
-      component: HomeView,
+      component: () => import("../views/HomeView.vue"),
     },
     {
       path: "/category/:slug",

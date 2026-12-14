@@ -42,15 +42,24 @@
     />
     <meta property="og:image" content="/logo-navalivay.png" />
 
-    <!-- Inter используется в CRM. -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <!-- Inter — шрифт CRM. Подключён вариативным: CRM использует 500-800,
-         и все эти веса настоящие, без подделки. -->
+    <!-- Единый локальный шрифт витрины Montserrat: preload для быстрого первого экрана -->
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap"
-      rel="stylesheet"
+      rel="preload"
+      href="/fonts/montserrat.woff"
+      as="font"
+      type="font/woff"
+      crossorigin
     />
+
+    <!-- Inter используется только в CRM (/admin): не блокируем старт витрины внешним Google Fonts -->
+    <script>
+      if (window.location.pathname.startsWith('/admin')) {
+        var l = document.createElement('link');
+        l.rel = 'stylesheet';
+        l.href = 'https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap';
+        document.head.appendChild(l);
+      }
+    </script>
 
     <!-- Telegram WebApp optimization -->
     <meta name="theme-color" content="#DC2626" />
