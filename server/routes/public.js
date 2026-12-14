@@ -258,14 +258,25 @@ export function invalidateTelegramUsernameCache(telegramId) {
   }
 }
 
-async function resolveTelegramUsernameStatus(telegramId, { bypassCache = false } = {}) {
+async function resolveTelegramUsernameStatus(
+  telegramId,
+  { bypassCache = false, expectedUsername = null } = {},
+) {
   const cacheKey = String(telegramId || "").trim();
   if (!bypassCache && cacheKey) {
     const cached = telegramUsernameStatusCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
-      return cached.value;
-    }
-    if (cached) {
+      const hasExpected = expectedUsername !== null && expectedUsername !== undefined;
+      const expectedNormalized = hasExpected
+        ? normalizeTelegramUsername(expectedUsername).toLowerCase()
+        : null;
+      const cachedNormalized = normalizeTelegramUsername(cached.value?.username).toLowerCase();
+      if (!hasExpected || (expectedNormalized !== "" && expectedNormalized === cachedNormalized)) {
+        return cached.value;
+      }
+      // Signed initData reports a removed or changed username: invalidate stale cache.
+      telegramUsernameStatusCache.delete(cacheKey);
+    } else if (cached) {
       telegramUsernameStatusCache.delete(cacheKey);
     }
   }
@@ -2738,38 +2749,11 @@ publicRouter.get(
         });
       }
 
-      const startParam =
-        req.telegramAuth?.startParam ||
-        (typeof req.query?.start_param === "string" ? req.query.start_param.trim() : "") ||
-        null;
-
-      let linkResult = null;
-      if (startParam) {
-        try {
-          linkResult = redeemReferralInviteLink({
-            startParam,
-            identity: req.telegramAuth,
-            upsertCustomer: (identity) => {
-              const cid = upsertPublicCustomer({
-                telegramId: identity.telegramId,
-                telegramUsername: identity.telegramUsername || null,
-                firstName: identity.firstName || null,
-                lastName: identity.lastName || null,
-                phone: null,
-              });
-              return db.prepare("SELECT * FROM customers WHERE id = ?").get(cid);
-            },
-          });
-        } catch (error) {
-          console.error("[public] Bootstrap referral invite link redemption failed:", error);
-        }
-      }
-
       let access = {
         ...getReferralAuthorizationStatus(telegramId),
         first_name: req.telegramAuth.firstName || null,
         telegram_username: req.telegramAuth.telegramUsername || null,
-        referral_link_status: linkResult?.outcome || null,
+        referral_link_status: null,
       };
 
       if (access.blocked) {
@@ -2786,6 +2770,7 @@ publicRouter.get(
 
       const username = await resolveTelegramUsernameStatus(telegramId, {
         bypassCache: recheckUsername,
+        expectedUsername: req.telegramAuth?.verified ? (req.telegramAuth.telegramUsername || "") : null,
       });
 
       const resolvedIdentity = {
@@ -2810,7 +2795,7 @@ publicRouter.get(
           ...getReferralAuthorizationStatus(telegramId),
           first_name: req.telegramAuth.firstName || null,
           telegram_username: username.username || req.telegramAuth.telegramUsername || null,
-          referral_link_status: linkResult?.outcome || null,
+          referral_link_status: null,
         };
         if (access.blocked) {
           return res.json({
@@ -2822,6 +2807,52 @@ publicRouter.get(
             activeOrder: null,
             favorites: [],
           });
+        }
+      }
+
+      // Погашаем реферальную ссылку только после проверки блокировок и подтверждённого username,
+      // чтобы заблокированный или без-юзернейма клиент не сжёг одноразовую ссылку и не обошёл блок.
+      const startParam =
+        req.telegramAuth?.startParam ||
+        (typeof req.query?.start_param === "string" ? req.query.start_param.trim() : "") ||
+        null;
+
+      let linkResult = null;
+      if (startParam && username.status === "confirmed" && username.hasUsername) {
+        try {
+          linkResult = redeemReferralInviteLink({
+            startParam,
+            identity: resolvedIdentity,
+            upsertCustomer: (identity) => {
+              const cid = upsertPublicCustomer({
+                telegramId: identity.telegramId,
+                telegramUsername: identity.telegramUsername || null,
+                firstName: identity.firstName || null,
+                lastName: identity.lastName || null,
+                phone: null,
+              });
+              return db.prepare("SELECT * FROM customers WHERE id = ?").get(cid);
+            },
+          });
+          access = {
+            ...getReferralAuthorizationStatus(telegramId),
+            first_name: req.telegramAuth.firstName || null,
+            telegram_username: username.username || req.telegramAuth.telegramUsername || null,
+            referral_link_status: linkResult?.outcome || null,
+          };
+          if (access.blocked) {
+            return res.json({
+              access,
+              username,
+              profile: null,
+              settings: null,
+              catalogRevision: null,
+              activeOrder: null,
+              favorites: [],
+            });
+          }
+        } catch (error) {
+          console.error("[public] Bootstrap referral invite link redemption failed:", error);
         }
       }
 

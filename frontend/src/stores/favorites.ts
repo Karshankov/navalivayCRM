@@ -144,6 +144,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
         if (capturedVersion !== dataVersion) return // летели дольше, чем меняли стор
         items.value = fetched.items
         groups.value = fetched.groups
+        bootstrapKeys.value = new Set()
         isLoaded.value = true
         isAuthError.value = false
         loadError.value = null
@@ -205,6 +206,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
     // Snapshot до мутации: для офлайн-отката неудачного удаления —
     // сетевой рефетч по той же упавшей сети запись не восстановит.
     const snapshot = wasFavorite ? itemsByKey.value.get(key) ?? null : null
+    const wasInBootstrap = bootstrapKeys.value.has(key)
 
     // Оптимистичное обновление UI. Версию поднимаем: летящий рефетч
     // с этим снимком не должен перетереть свежее состояние.
@@ -233,6 +235,11 @@ export const useFavoritesStore = defineStore('favorites', () => {
       items.value = items.value.filter(
         (item) => favoriteKey(item.productId, item.variantId) !== key,
       )
+      if (wasInBootstrap) {
+        const nextBootstrap = new Set(bootstrapKeys.value)
+        nextBootstrap.delete(key)
+        bootstrapKeys.value = nextBootstrap
+      }
     }
 
     pendingKeys.value = new Set(pendingKeys.value).add(key)
@@ -256,6 +263,10 @@ export const useFavoritesStore = defineStore('favorites', () => {
       } else if (snapshot) {
         // Возврат закэшированной записи без сетевого рефетча.
         items.value = [snapshot, ...items.value]
+      } else if (wasInBootstrap) {
+        const nextBootstrap = new Set(bootstrapKeys.value)
+        nextBootstrap.add(key)
+        bootstrapKeys.value = nextBootstrap
       } else {
         await fetchFavorites()
       }
@@ -451,6 +462,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
   function $reset() {
     items.value = []
     groups.value = []
+    bootstrapKeys.value = new Set()
     isLoading.value = false
     isLoaded.value = false
     loadError.value = null

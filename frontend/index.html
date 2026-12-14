@@ -71,11 +71,23 @@
     />
 
     <script src="/clear-cache.js"></script>
-    <script
-      src="https://telegram.org/js/telegram-web-app.js?59"
-      data-telegram-web-app-sdk="1"
-      async
-    ></script>
+    <script>
+      (function () {
+        if (window.location.pathname.startsWith('/admin') || (window.Telegram && window.Telegram.WebApp)) return;
+        var hasTgContext =
+          (window.location.hash || '').indexOf('tgWebAppData') !== -1 ||
+          (window.location.search || '').indexOf('tgWebAppData') !== -1 ||
+          /\bTelegram\b|\btgios\b/i.test(navigator.userAgent || '');
+        if (!hasTgContext) return;
+        var s = document.createElement('script');
+        s.src = 'https://telegram.org/js/telegram-web-app.js?59';
+        s.async = true;
+        s.dataset.telegramWebAppSdk = '1';
+        s.onload = function () { s.dataset.sdkState = 'loaded'; };
+        s.onerror = function () { s.dataset.sdkState = 'error'; };
+        document.head.appendChild(s);
+      })();
+    </script>
     <title>НАВАЛИВАЙ - все для вейпинга</title>
   </head>
   <body>

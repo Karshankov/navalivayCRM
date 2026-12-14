@@ -28,13 +28,29 @@ export function loadTelegramWebAppSdk(): Promise<void> {
   if (sdkLoadPromise) return sdkLoadPromise;
 
   sdkLoadPromise = new Promise<void>((resolve, reject) => {
-    const script = document.querySelector<HTMLScriptElement>('script[data-telegram-web-app-sdk="1"]') ?? document.createElement("script");
+    const existing = document.querySelector<HTMLScriptElement>('script[data-telegram-web-app-sdk="1"]');
+    if (existing?.dataset.sdkState === "loaded") {
+      resolve();
+      return;
+    }
+    if (existing?.dataset.sdkState === "error") {
+      existing.remove();
+      reject(new Error("Telegram SDK unavailable"));
+      return;
+    }
+    const script = existing ?? document.createElement("script");
     const finish = (ok: boolean) => {
       clearTimeout(timeout);
       script.removeEventListener("load", onLoad);
       script.removeEventListener("error", onError);
-      if (ok) resolve();
-      else { script.remove(); reject(new Error("Telegram SDK unavailable")); }
+      if (ok) {
+        script.dataset.sdkState = "loaded";
+        resolve();
+      } else {
+        script.dataset.sdkState = "error";
+        script.remove();
+        reject(new Error("Telegram SDK unavailable"));
+      }
     };
     const onLoad = () => finish(true);
     const onError = () => finish(false);
