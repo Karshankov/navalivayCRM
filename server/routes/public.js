@@ -2,6 +2,12 @@ import { pickupBarcode } from "../utils/pickup-barcode.js";
 import express from "express";
 import rateLimit from "express-rate-limit";
 import { db } from "../db.js";
+import {
+  isBetaEnv,
+  resolveManagerUsername,
+  resolveTelegramBotUsername,
+  resolveTelegramMiniAppShortName,
+} from "../utils/env-config.js";
 import { getCatalogRevision } from "../utils/catalog-revision.js";
 import { snapshotOrder, recordOrderAudit, verifiedRequestAuditActor } from "../utils/order-audit.js";
 import { isInsecureTelegramFallbackEnabled } from "../telegram-miniapp-auth.js";
@@ -240,7 +246,30 @@ function normalizeTelegramUsername(value) {
   return typeof value === "string" ? value.trim().replace(/^@+/, "") : "";
 }
 
-async function resolveTelegramUsernameStatus(telegramId) {
+const TELEGRAM_USERNAME_CACHE_TTL_MS = 5 * 60 * 1000;
+const telegramUsernameStatusCache = new Map();
+
+export function invalidateTelegramUsernameCache(telegramId) {
+  const key = String(telegramId || "").trim();
+  if (key) {
+    telegramUsernameStatusCache.delete(key);
+  } else {
+    telegramUsernameStatusCache.clear();
+  }
+}
+
+async function resolveTelegramUsernameStatus(telegramId, { bypassCache = false } = {}) {
+  const cacheKey = String(telegramId || "").trim();
+  if (!bypassCache && cacheKey) {
+    const cached = telegramUsernameStatusCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
+    if (cached) {
+      telegramUsernameStatusCache.delete(cacheKey);
+    }
+  }
+
   const dbCustomer = db
     .prepare("SELECT telegram_username, first_name, last_name FROM customers WHERE telegram_id = ?")
     .get(telegramId);
@@ -305,7 +334,7 @@ async function resolveTelegramUsernameStatus(telegramId) {
       ? "Username подтвержден"
       : "Telegram пока не передал ваш username. Если вы только что его установили, закройте магазин и откройте заново - это обновит данные.";
 
-    return {
+    const result = {
       ok: true,
       status,
       hasUsername: Boolean(username),
@@ -314,6 +343,15 @@ async function resolveTelegramUsernameStatus(telegramId) {
       canRetryLive: true,
       message,
     };
+
+    if (status === "confirmed" && cacheKey) {
+      telegramUsernameStatusCache.set(cacheKey, {
+        value: result,
+        expiresAt: Date.now() + TELEGRAM_USERNAME_CACHE_TTL_MS,
+      });
+    }
+
+    return result;
   } catch (telegramError) {
     return {
       ok: true,
@@ -2293,63 +2331,51 @@ publicRouter.get("/api/catalog/version", (req, res) => {
   }
 });
 
+function buildPublicSettings() {
+  const getSettingValue = (key, defaultValue = "") => {
+    const row = db
+      .prepare("SELECT value FROM settings WHERE key = ?")
+      .get(key);
+    return row?.value || defaultValue;
+  };
+
+  return {
+    manager_telegram: isBetaEnv()
+      ? resolveManagerUsername(process.env, getSettingValue("manager_telegram", "dmitriy_mityuk"))
+      : getSettingValue("manager_telegram", "dmitriy_mityuk"),
+    telegram_bot_username: resolveTelegramBotUsername(process.env, ""),
+    telegram_mini_app_short_name: (process.env.TELEGRAM_MINI_APP_SHORT_NAME || "")
+      .trim()
+      .replace(/^\/+|\/+$/g, ""),
+    min_delivery_amount: getSettingValue("min_delivery_amount", "0"),
+    min_delivery_banner_image: getSettingValue("min_delivery_banner_image", ""),
+    min_delivery_banner_button_text: getSettingValue("min_delivery_banner_button_text", "Понятно"),
+    min_delivery_banner_button_color: getSettingValue("min_delivery_banner_button_color", "#FFD700"),
+    delivery_conditions_image: getSettingValue("delivery_conditions_image", ""),
+    order_confirmation_text: getSettingValue(
+      "order_confirmation_text",
+      "Пожалуйста, проверьте заказ и подтвердите, что согласны с условиями оформления и заберёте заказ в выбранный срок.",
+    ),
+    order_agreement_main_text: getSettingValue(
+      "order_agreement_main_text",
+      "Нажав кнопку «Оформить заказ», вы автоматически соглашаетесь с условиями оформления заказа.",
+    ),
+    order_agreement_small_text: getSettingValue(
+      "order_agreement_small_text",
+      "Проверьте состав заказа перед отправкой.",
+    ),
+    order_redirect_telegram: getSettingValue("order_redirect_telegram", ""),
+    order_redirect_text_template: getSettingValue(
+      "order_redirect_text_template",
+      "Здравствуйте, хочу уточнить по покупке",
+    ),
+  };
+}
+
 // Public settings (only specific settings that are safe to expose)
 publicRouter.get("/api/settings", (req, res) => {
   try {
-    const getSettingValue = (key, defaultValue = "") => {
-      const row = db
-        .prepare("SELECT value FROM settings WHERE key = ?")
-        .get(key);
-      return row?.value || defaultValue;
-    };
-
-    res.json({
-      manager_telegram: getSettingValue("manager_telegram", "dmitriy_mityuk"),
-      telegram_bot_username: (process.env.TELEGRAM_BOT_USERNAME || "")
-        .trim()
-        .replace(/^@/, ""),
-      /** Короткое имя Mini App из @BotFather (сегмент t.me/bot/NAME/…). Пусто = только main-ссылка. */
-      telegram_mini_app_short_name: (process.env.TELEGRAM_MINI_APP_SHORT_NAME || "")
-        .trim()
-        .replace(/^\/+|\/+$/g, ""),
-      // РњРёРЅРёРјР°Р»СЊРЅР°СЏ СЃСѓРјРјР° РґР»СЏ РґРѕСЃС‚Р°РІРєРё
-      min_delivery_amount: getSettingValue("min_delivery_amount", "0"),
-      min_delivery_banner_image: getSettingValue(
-        "min_delivery_banner_image",
-        "",
-      ),
-      min_delivery_banner_button_text: getSettingValue(
-        "min_delivery_banner_button_text",
-        "Понятно",
-      ),
-      min_delivery_banner_button_color: getSettingValue(
-        "min_delivery_banner_button_color",
-        "#FFD700",
-      ),
-      // Р‘Р°РЅРЅРµСЂ СѓСЃР»РѕРІРёР№ РґРѕСЃС‚Р°РІРєРё (fullscreen)
-      delivery_conditions_image: getSettingValue(
-        "delivery_conditions_image",
-        "",
-      ),
-      // Р РµРґРёСЂРµРєС‚ РІ Telegram РїРѕСЃР»Рµ Р·Р°РєР°Р·Р°
-      order_confirmation_text: getSettingValue(
-        "order_confirmation_text",
-        "Пожалуйста, проверьте заказ и подтвердите, что согласны с условиями оформления и заберёте заказ в выбранный срок.",
-      ),
-      order_agreement_main_text: getSettingValue(
-        "order_agreement_main_text",
-        "Нажав кнопку «Оформить заказ», вы автоматически соглашаетесь с условиями оформления заказа.",
-      ),
-      order_agreement_small_text: getSettingValue(
-        "order_agreement_small_text",
-        "Проверьте состав заказа перед отправкой.",
-      ),
-      order_redirect_telegram: getSettingValue("order_redirect_telegram", ""),
-      order_redirect_text_template: getSettingValue(
-        "order_redirect_text_template",
-        "Здравствуйте, хочу уточнить по покупке",
-      ),
-    });
+    res.json(buildPublicSettings());
   } catch (error) {
     console.error("[public] Failed to get settings:", error);
     // Р’РѕР·РІСЂР°С‰Р°РµРј РґРµС„РѕР»С‚РЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ РІ СЃР»СѓС‡Р°Рµ РѕС€РёР±РєРё
@@ -2558,7 +2584,7 @@ publicRouter.get(
       res.set("Cache-Control", "no-store, max-age=0");
       res.set("Pragma", "no-cache");
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
-      const status = await resolveTelegramUsernameStatus(telegramId);
+      const status = await resolveTelegramUsernameStatus(telegramId, { bypassCache: true });
       const identity = { ...req.telegramAuth, telegramUsername: status.username };
       const block = resolveMiniAppBlock(identity);
       if (block) return res.status(403).json({ error: "customer_blocked", block });
@@ -2688,6 +2714,179 @@ publicRouter.get(
   },
 );
 
+// Единый однораундовый старт витрины Mini App:
+// access + username-status (с серверным повторным чтением после getChat)
+// + profile + settings + catalogRevision + activeOrder + favoriteIds.
+// Старые эндпоинты сохранены для повторных проверок и экрана реферала.
+publicRouter.get(
+  "/api/bootstrap",
+  publicMiniAppReadLimiter,
+  requireMiniAppAccess,
+  async (req, res) => {
+    res.set("Cache-Control", "no-store, max-age=0");
+    res.set("Pragma", "no-cache");
+    try {
+      const telegramId = String(req.telegramAuth?.telegramId || "").trim();
+      const recheckUsername = String(req.query?.recheck || "") === "1";
+
+      if (req.telegramAuth?.verified) {
+        activatePendingStaffAccess({
+          telegramId,
+          telegramUsername: req.telegramAuth?.telegramUsername || null,
+          firstName: req.telegramAuth?.firstName || null,
+          lastName: req.telegramAuth?.lastName || null,
+        });
+      }
+
+      const startParam =
+        req.telegramAuth?.startParam ||
+        (typeof req.query?.start_param === "string" ? req.query.start_param.trim() : "") ||
+        null;
+
+      let linkResult = null;
+      if (startParam) {
+        try {
+          linkResult = redeemReferralInviteLink({
+            startParam,
+            identity: req.telegramAuth,
+            upsertCustomer: (identity) => {
+              const cid = upsertPublicCustomer({
+                telegramId: identity.telegramId,
+                telegramUsername: identity.telegramUsername || null,
+                firstName: identity.firstName || null,
+                lastName: identity.lastName || null,
+                phone: null,
+              });
+              return db.prepare("SELECT * FROM customers WHERE id = ?").get(cid);
+            },
+          });
+        } catch (error) {
+          console.error("[public] Bootstrap referral invite link redemption failed:", error);
+        }
+      }
+
+      let access = {
+        ...getReferralAuthorizationStatus(telegramId),
+        first_name: req.telegramAuth.firstName || null,
+        telegram_username: req.telegramAuth.telegramUsername || null,
+        referral_link_status: linkResult?.outcome || null,
+      };
+
+      if (access.blocked) {
+        return res.json({
+          access,
+          username: null,
+          profile: null,
+          settings: null,
+          catalogRevision: null,
+          activeOrder: null,
+          favorites: [],
+        });
+      }
+
+      const username = await resolveTelegramUsernameStatus(telegramId, {
+        bypassCache: recheckUsername,
+      });
+
+      const resolvedIdentity = {
+        ...req.telegramAuth,
+        telegramUsername: username.username || req.telegramAuth?.telegramUsername || null,
+      };
+      const blockAfterUsername = resolveMiniAppBlock(resolvedIdentity);
+      if (blockAfterUsername) {
+        return res.status(403).json({
+          error: "customer_blocked",
+          block: blockAfterUsername,
+        });
+      }
+
+      // getChat может активировать отложенные права сотрудника — перечитываем
+      // статус доступа прямо на сервере без второго раунда с клиента.
+      if (username.hasUsername) {
+        if (req.telegramAuth.verified && username.username) {
+          activatePendingStaffAccess(resolvedIdentity);
+        }
+        access = {
+          ...getReferralAuthorizationStatus(telegramId),
+          first_name: req.telegramAuth.firstName || null,
+          telegram_username: username.username || req.telegramAuth.telegramUsername || null,
+          referral_link_status: linkResult?.outcome || null,
+        };
+        if (access.blocked) {
+          return res.json({
+            access,
+            username,
+            profile: null,
+            settings: null,
+            catalogRevision: null,
+            activeOrder: null,
+            favorites: [],
+          });
+        }
+      }
+
+      const settings = buildPublicSettings();
+      const gated =
+        username.status !== "confirmed" ||
+        !username.hasUsername ||
+        access.referral_link_status === "link_exhausted" ||
+        access.referral_link_status === "invalid_link" ||
+        access.referral_link_status === "program_disabled" ||
+        (access.enabled && access.required);
+
+      if (gated) {
+        return res.json({
+          access,
+          username,
+          profile: null,
+          settings,
+          catalogRevision: null,
+          activeOrder: null,
+          favorites: [],
+        });
+      }
+
+      const profile = buildCustomerProfilePayload(req, resolvedIdentity);
+      const catalogRevision = getCatalogRevision(db);
+      const activeOrderRow = findOwnedActiveOrder({
+        telegramId,
+        telegramUsername: normalizeTelegramUsername(resolvedIdentity.telegramUsername),
+      });
+      const activeOrder = activeOrderRow ? serializeCustomerOrder(activeOrderRow) : null;
+
+      const favoriteRows = telegramId
+        ? db
+            .prepare(
+              `
+              SELECT cf.product_id AS productId, cf.variant_id AS variantId, cf.added_group_id AS addedGroupId
+              FROM customer_favorites cf
+              JOIN customers c ON c.id = cf.customer_id
+              WHERE c.telegram_id = ?
+              ORDER BY cf.created_at DESC, cf.id DESC
+            `,
+            )
+            .all(telegramId)
+        : [];
+
+      return res.json({
+        access,
+        username,
+        profile,
+        settings,
+        catalogRevision,
+        activeOrder,
+        favorites: favoriteRows,
+      });
+    } catch (error) {
+      console.error("[public] Failed to bootstrap mini app:", error);
+      return res.status(500).json({
+        error: "bootstrap_failed",
+        message: "Не удалось загрузить стартовые данные",
+      });
+    }
+  },
+);
+
 publicRouter.get(
   "/api/referrals/me",
   publicMiniAppReadLimiter,
@@ -2736,8 +2935,9 @@ publicRouter.post(
       const shortRow = db
         .prepare("SELECT value FROM settings WHERE key = 'telegram_mini_app_short_name'")
         .get();
-      const botUsername = String(botRow?.value || "").trim().replace(/^@+/, "");
-      const shortName = String(shortRow?.value || "").trim().replace(/^\/+|\/+$/g, "");
+      const botUsername = resolveTelegramBotUsername(process.env, botRow?.value || "");
+      const shortName = resolveTelegramMiniAppShortName(process.env, shortRow?.value || "")
+        .replace(/^\/+|\/+$/g, "");
       let url = "";
       if (/^[A-Za-z0-9_]{5,32}$/.test(botUsername)) {
         url = shortName
@@ -2955,130 +3155,122 @@ publicRouter.post(
   },
 );
 
+function buildCustomerProfilePayload(req, authOverride = null) {
+  const auth = authOverride || req.telegramAuth || {};
+  const telegramId = String(auth.telegramId || "").trim();
+  const telegramUsername = normalizeTelegramUsername(auth.telegramUsername);
+
+  let customer = null;
+  if (telegramId) {
+    customer = db.prepare(`
+      SELECT id, telegram_id, telegram_username, first_name, last_name,
+             phone, total_orders, total_spent, photo_url, photo_updated_at,
+             created_at
+      FROM customers
+      WHERE telegram_id = ?
+    `).get(telegramId);
+  }
+
+  if (!customer && telegramUsername) {
+    customer = db.prepare(`
+      SELECT id, telegram_id, telegram_username, first_name, last_name,
+             phone, total_orders, total_spent, photo_url, photo_updated_at,
+             created_at
+      FROM customers
+      WHERE LOWER(COALESCE(telegram_username, '')) = LOWER(?)
+      LIMIT 1
+    `).get(telegramUsername);
+  }
+
+  if (!customer) {
+    return {
+      found: false,
+      telegram_id: telegramId || null,
+      first_name: null,
+      last_name: null,
+      telegram_username: telegramUsername || null,
+      photo_url: null,
+      total_orders: 0,
+      total_spent: 0,
+      member_since: null,
+    };
+  }
+
+  const initPhotoUrl = String(auth.photoUrl || "").trim();
+  warmCustomerPhotoFromInitData(customer.id, initPhotoUrl, db).catch(() => {});
+
+  const latestCustomer = db.prepare(`
+    SELECT photo_url, photo_updated_at
+    FROM customers
+    WHERE id = ?
+  `).get(customer.id);
+  const effectivePhotoUrl = latestCustomer?.photo_url || customer.photo_url;
+  const photoUpdatedAt = latestCustomer?.photo_updated_at || customer.photo_updated_at;
+
+  if (
+    TELEGRAM_BOT_TOKEN
+    && shouldRefreshCustomerPhoto({
+      photoUrl: effectivePhotoUrl,
+      photoUpdatedAt,
+    })
+  ) {
+    const refreshPromise = refreshCustomerPhotoIfStale(
+      { ...customer, photo_url: effectivePhotoUrl, photo_updated_at: photoUpdatedAt },
+      {
+        token: TELEGRAM_BOT_TOKEN,
+        fetchTelegramChat,
+        db,
+      },
+    ).catch((error) => {
+      console.warn(
+        "[customer-photo] Background refresh failed:",
+        error?.message || error,
+      );
+    });
+    refreshPromise.finally?.(() => {}).catch(() => {});
+    void refreshPromise;
+  }
+
+  const botVerified = isCustomerVerified(customer.telegram_id);
+  const storedPhotoUrl = db.prepare(
+    'SELECT photo_url FROM customers WHERE id = ?',
+  ).get(customer.id)?.photo_url || effectivePhotoUrl;
+
+  return {
+    found: true,
+    id: customer.id,
+    telegram_id: customer.telegram_id,
+    telegram_username: customer.telegram_username || null,
+    first_name: customer.first_name || null,
+    last_name: customer.last_name || null,
+    photo_url: resolvePublicCustomerPhotoUrl(
+      { id: customer.id, photo_url: storedPhotoUrl },
+      { hasDiskCache: hasCustomerPhotoOnDisk(customer.id) },
+    ),
+    total_orders: customer.total_orders || 0,
+    total_spent: customer.total_spent || 0,
+    member_since: customer.created_at || null,
+    bot_verified: botVerified,
+    cashback: getCustomerCashbackSummary(customer.id),
+    referral: (() => {
+      const ov = getCustomerReferralOverview(customer.id);
+      return {
+        count: ov.referrals.length,
+        total_earned_minor: ov.total_earned_minor,
+        can_invite: ov.can_invite,
+        program_status: ov.program_status,
+      };
+    })(),
+  };
+}
+
 publicRouter.get(
   "/api/customer/me",
   publicMiniAppReadLimiter,
   requireMiniAppAccess,
   async (req, res) => {
     try {
-      const telegramId = String(req.telegramAuth?.telegramId || "").trim();
-      const telegramUsername = normalizeTelegramUsername(req.telegramAuth?.telegramUsername);
-
-      let customer = null;
-      if (telegramId) {
-        customer = db.prepare(`
-          SELECT id, telegram_id, telegram_username, first_name, last_name,
-                 phone, total_orders, total_spent, photo_url, photo_updated_at,
-                 created_at
-          FROM customers
-          WHERE telegram_id = ?
-        `).get(telegramId);
-      }
-
-      if (!customer && telegramUsername) {
-        customer = db.prepare(`
-          SELECT id, telegram_id, telegram_username, first_name, last_name,
-                 phone, total_orders, total_spent, photo_url, photo_updated_at,
-                 created_at
-          FROM customers
-          WHERE LOWER(COALESCE(telegram_username, '')) = LOWER(?)
-          LIMIT 1
-        `).get(telegramUsername);
-      }
-
-      if (!customer) {
-        return res.json({
-          found: false,
-          telegram_id: telegramId || null,
-          first_name: null,
-          last_name: null,
-          telegram_username: telegramUsername || null,
-          photo_url: null,
-          total_orders: 0,
-          total_spent: 0,
-          member_since: null,
-        });
-      }
-
-      const initPhotoUrl = String(req.telegramAuth?.photoUrl || "").trim();
-      // Прогрев фото в фоне: cacheCustomerPhotoToDisk качает картинку с t.me
-      // (до 8с таймаут) — это не должно держать ответ профиля.
-      warmCustomerPhotoFromInitData(customer.id, initPhotoUrl, db).catch(() => {});
-
-      const latestCustomer = db.prepare(`
-        SELECT photo_url, photo_updated_at
-        FROM customers
-        WHERE id = ?
-      `).get(customer.id);
-      const effectivePhotoUrl = latestCustomer?.photo_url || customer.photo_url;
-      const photoUpdatedAt = latestCustomer?.photo_updated_at || customer.photo_updated_at;
-
-      // Обновление фото — НЕ в пути ответа: Telegram getChat+getFile занимал
-      // 0.5-1.2 с, и мини-аппа ждала профиль, пока сервер ходит за аватаром.
-      // Отдаём текущее фото сразу; фоновое обновление подхватится следующим
-      // запросом. Отдельный маршрут /api/customer-photo/:id по-прежнему
-      // обновляет синхронно (там это и нужно: он сам картинка).
-      if (
-        TELEGRAM_BOT_TOKEN
-        && shouldRefreshCustomerPhoto({
-          photoUrl: effectivePhotoUrl,
-          photoUpdatedAt,
-        })
-      ) {
-        const refreshPromise = refreshCustomerPhotoIfStale(
-          { ...customer, photo_url: effectivePhotoUrl, photo_updated_at: photoUpdatedAt },
-          {
-            token: TELEGRAM_BOT_TOKEN,
-            fetchTelegramChat,
-            db,
-          },
-        ).catch((error) => {
-          console.warn(
-            "[customer-photo] Background refresh failed:",
-            error?.message || error,
-          );
-        });
-        // Не держать процесс и ответ на промисе фоновой задачи.
-        refreshPromise.finally?.(() => {}).catch(() => {});
-        void refreshPromise;
-      }
-
-      // bot_verified: клиент считается верифицированным, если у него есть
-      // bot_verified_at либо хотя бы один заказ (старые клиенты). Используем
-      // util чтобы логика была в одном месте — те же правила применяются
-      // на стороне бота при выдаче доступа.
-      const botVerified = isCustomerVerified(customer.telegram_id);
-      const storedPhotoUrl = db.prepare(
-        'SELECT photo_url FROM customers WHERE id = ?',
-      ).get(customer.id)?.photo_url || effectivePhotoUrl;
-
-      res.json({
-        found: true,
-        id: customer.id,
-        telegram_id: customer.telegram_id,
-        telegram_username: customer.telegram_username || null,
-        first_name: customer.first_name || null,
-        last_name: customer.last_name || null,
-        photo_url: resolvePublicCustomerPhotoUrl(
-          { id: customer.id, photo_url: storedPhotoUrl },
-          { hasDiskCache: hasCustomerPhotoOnDisk(customer.id) },
-        ),
-        total_orders: customer.total_orders || 0,
-        total_spent: customer.total_spent || 0,
-        member_since: customer.created_at || null,
-        bot_verified: botVerified,
-        // Виджет кэшбэка в профиле: баланс, уровень, ставка, заморозка.
-        cashback: getCustomerCashbackSummary(customer.id),
-        referral: (() => {
-          const ov = getCustomerReferralOverview(customer.id);
-          return {
-            count: ov.referrals.length,
-            total_earned_minor: ov.total_earned_minor,
-            can_invite: ov.can_invite,
-            program_status: ov.program_status,
-          };
-        })(),
-      });
+      res.json(buildCustomerProfilePayload(req));
     } catch (error) {
       console.error("[public] Failed to get customer profile:", error);
       res.status(500).json({
