@@ -62,6 +62,15 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
+  function hydrateFromBootstrap(data: PublicSettings | null | undefined): boolean {
+    if (!data || typeof data.telegram_bot_username !== 'string') {
+      return false
+    }
+    settings.value = data
+    error.value = null
+    return true
+  }
+
   return {
     // State
     settings,
@@ -69,6 +78,7 @@ export const useSettingsStore = defineStore('settings', () => {
     error,
     
     // Actions
-    fetchSettings
+    fetchSettings,
+    hydrateFromBootstrap
   }
 })

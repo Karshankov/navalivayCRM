@@ -223,6 +223,27 @@ export const useUserStore = defineStore('user', () => {
     }
   }
 
+  function hydrateFromBootstrap(data: any): boolean {
+    if (!data || typeof data.found !== 'boolean' || !data.telegram_id) {
+      return false
+    }
+    profile.value = {
+      id: data.id || null,
+      telegramId: String(data.telegram_id),
+      telegramUsername: data.telegram_username || null,
+      firstName: data.first_name || null,
+      lastName: data.last_name || null,
+      photoUrl: data.photo_url || null,
+      totalOrders: data.total_orders || 0,
+      totalSpent: data.total_spent || 0,
+      memberSince: data.member_since || null,
+      cashback: data.cashback || null,
+      referral: data.referral || null,
+    }
+    error.value = null
+    return true
+  }
+
   async function fetchCardPaymentStatus(): Promise<void> {
     isLoadingCardPaymentStatus.value = true
     try {
@@ -280,6 +301,7 @@ export const useUserStore = defineStore('user', () => {
     hasUsername,
     photoUrl,
     fetchProfile,
+    hydrateFromBootstrap,
     fetchCardPaymentStatus,
     fetchReferralOverview,
     createReferralInviteLink,

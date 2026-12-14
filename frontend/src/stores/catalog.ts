@@ -3,7 +3,7 @@ import { ref, computed } from 'vue'
 import { useWholesaleStore } from './wholesale'
 import { withTelegramAuthHeaders } from '@/utils/telegramAuth'
 
-type CatalogLoadOptions = { strict?: boolean; signal?: AbortSignal }
+type CatalogLoadOptions = { strict?: boolean; signal?: AbortSignal; knownRevision?: string | null }
 
 /** Пометка значимости линейки: блок в карточке товара + сообщение после выдачи. */
 export interface ProductMark {
@@ -955,8 +955,11 @@ export const useCatalogStore = defineStore('catalog', () => {
     }
 
     // 2) Проверка ревизии: без изменений — каталог по сети не тянем вовсе.
-    // Запрашиваем всегда: без ответа нечем пометить свежезаписанный кэш.
-    const serverRevision = await fetchCatalogRevision(options?.signal)
+    // Если ревизия уже пришла из GET /api/bootstrap (knownRevision), лишний запрос не делаем.
+    const serverRevision =
+      typeof options?.knownRevision === 'string' && options.knownRevision
+        ? options.knownRevision
+        : await fetchCatalogRevision(options?.signal)
     options?.signal?.throwIfAborted()
     if (options?.strict && serverRevision === null) {
       offline.value = true

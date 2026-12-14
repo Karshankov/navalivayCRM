@@ -41,6 +41,7 @@ vi.mock("@/stores/catalog", () => ({
 
 vi.mock("@/stores/settings", () => ({ useSettingsStore: () => ({ fetchSettings: vi.fn().mockResolvedValue({ telegram_bot_username: "test_bot" }), settings: { telegram_bot_username: "" } }) }));
 vi.mock("@/stores/activeOrder", () => ({ useActiveOrderStore: () => ({ order: null, status: "idle", checkedAt: 0, refresh: vi.fn().mockResolvedValue(null), setOrder: vi.fn(), clearOrder: vi.fn() }) }));
+vi.mock("@/stores/favorites", () => ({ useFavoritesStore: () => ({ hydrateFromBootstrap: vi.fn() }) }));
 vi.mock("@/utils/loadTelegramWebAppSdk", () => ({ loadTelegramWebAppSdk: () => Promise.resolve() }));
 vi.mock("@/utils/telegramAuth", () => ({ getTelegramInitData: () => "signed", withTelegramAuthHeaders: (v = {}) => v }));
 vi.mock("@/utils/startupAccess", () => ({ releaseStartupAccess: vi.fn() }));
@@ -87,7 +88,15 @@ function makeRouter(): Router {
 async function mountApp(router: Router, startAt: string) {
   await router.push(startAt);
   await router.isReady();
-  vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(url.includes("/api/categories") ? [] : url.includes("username-status") ? { status: "confirmed", hasUsername: true, username: "client" } : { enabled: true, required: false, authorized: true, blocked: false }), { status: 200 }))));
+  vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(
+    url.includes("/api/categories")
+      ? []
+      : url.includes("/api/bootstrap")
+        ? { access: { enabled: true, required: false, authorized: true, blocked: false }, username: { status: "confirmed", hasUsername: true, username: "client" } }
+        : url.includes("username-status")
+          ? { status: "confirmed", hasUsername: true, username: "client" }
+          : { enabled: true, required: false, authorized: true, blocked: false }
+  ), { status: 200 }))));
   const wrapper = mount(App, {
     global: {
       plugins: [router],

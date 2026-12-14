@@ -45,6 +45,8 @@ export const useFavoritesStore = defineStore('favorites', () => {
   let refreshTimer: ReturnType<typeof setTimeout> | null = null
   let inflightRefresh: Promise<void> | null = null
 
+  const bootstrapKeys = ref<Set<string>>(new Set())
+
   /** Индекс productId::variantId -> item. Пересобирается из items. */
   const itemsByKey = computed(() => {
     const map = new Map<string, FavoriteItem>()
@@ -67,7 +69,27 @@ export const useFavoritesStore = defineStore('favorites', () => {
   }
 
   function isFavorite(productId: string, variantId: string | null = null): boolean {
-    return itemsByKey.value.has(favoriteKey(productId, variantId))
+    const key = favoriteKey(productId, variantId)
+    if (itemsByKey.value.has(key)) return true
+    if (!isLoaded.value && bootstrapKeys.value.has(key)) return true
+    return false
+  }
+
+  function hydrateFromBootstrap(rows: Array<{ productId: string; variantId?: string | null }> | null | undefined) {
+    if (!Array.isArray(rows)) return
+    const nextKeys = new Set<string>()
+    for (const row of rows) {
+      if (row?.productId) {
+        nextKeys.add(favoriteKey(row.productId, row.variantId ?? null))
+      }
+    }
+    bootstrapKeys.value = nextKeys
+    if (rows.length === 0 && !isLoaded.value) {
+      items.value = []
+      groups.value = []
+      isLoaded.value = true
+      isAuthError.value = false
+    }
   }
 
   function isTogglePending(productId: string, variantId: string | null = null): boolean {
@@ -83,6 +105,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
       if (capturedVersion !== dataVersion) return true // оптимистичные правки новее
       items.value = fetched.items
       groups.value = fetched.groups
+      bootstrapKeys.value = new Set()
       isLoaded.value = true
       isAuthError.value = false
       return true
@@ -449,6 +472,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
     isGroupFavorite,
     isGroupTogglePending,
     fetchFavorites,
+    hydrateFromBootstrap,
     refreshQuietly,
     toggleFavorite,
     toggleFavoriteGroup,

@@ -12,6 +12,7 @@ vi.mock('@/stores/user', () => ({ CustomerProfileHttpError: class extends Error 
 vi.mock('@/stores/catalog', () => ({ useCatalogStore: () => ({ initialize: state.catalog, offline: false, categories: [] }) }))
 vi.mock('@/stores/settings', () => ({ useSettingsStore: () => ({ fetchSettings: state.settings, settings: { telegram_bot_username: 'test_bot' } }) }))
 vi.mock('@/stores/activeOrder', () => ({ useActiveOrderStore: () => ({ order: null, status: 'idle', checkedAt: 0, refresh: vi.fn().mockResolvedValue(null), setOrder: vi.fn(), clearOrder: vi.fn() }) }))
+vi.mock('@/stores/favorites', () => ({ useFavoritesStore: () => ({ hydrateFromBootstrap: vi.fn() }) }))
 vi.mock('@/composables/useCustomerBlock', () => {
   const currentBlock = ref<any>(null), isBlocked = ref(false)
   return { useCustomerBlock: () => ({ currentBlock, isBlocked, clearBlock: () => { currentBlock.value = null; isBlocked.value = false }, applyBlockFromResponse: (v: any) => { currentBlock.value = v; isBlocked.value = true } }) }
@@ -19,7 +20,20 @@ vi.mock('@/composables/useCustomerBlock', () => {
 const launchStub = { props: ['screen', 'busy', 'errorVersion', 'firstName', 'blockReason'], emits: ['continue', 'invite', 'check-referral', 'check-username', 'retry'], template: '<div class="launch" :data-screen="screen" />' }
 function response(data: any, status = 200) { return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } }) }
 function mountApp() { return mount(App, { global: { stubs: { RezonanceLaunch: launchStub, VapeSmoke: true, BlockedScreen: true } } }) }
-function api(status: any, live: any) { return vi.fn((url: string) => Promise.resolve(url.includes('/api/categories') ? response([]) : url.includes('username-status') ? live.clone() : status.clone())) }
+function api(status: any, live: any, extra: Record<string, any> = {}) {
+  return vi.fn(async (url: string) => {
+    if (url.includes('/api/categories')) return response([])
+    if (url.includes('/api/bootstrap')) {
+      const s = status.clone()
+      if (!s.ok) return s
+      const accessData = await s.json()
+      const l = live.clone()
+      const liveData = l.ok ? await l.json() : null
+      return response({ access: accessData, username: liveData, ...extra }, s.status)
+    }
+    return url.includes('username-status') ? live.clone() : status.clone()
+  })
+}
 describe('real launch gate', () => {
   beforeEach(() => { vi.clearAllMocks(); state.profile.mockResolvedValue(undefined); state.catalog.mockResolvedValue(undefined); state.settings.mockResolvedValue({ telegram_bot_username: "test_bot" }) })
   afterEach(() => vi.unstubAllGlobals())
@@ -44,7 +58,7 @@ describe('real launch gate', () => {
   })
   it('blocks duplicate referral requests and displays rejection', async () => {
     let finish!: (v: Response) => void; const pending = new Promise<Response>(resolve => { finish = resolve })
-    const fetcher = vi.fn((url: string, init?: RequestInit) => init?.method === 'POST' ? pending : Promise.resolve(url.includes('username-status') ? response({ status: 'confirmed', hasUsername: true, username: 'client' }) : response({ enabled: true, required: true, authorized: false, blocked: false })))
+    const fetcher = vi.fn((url: string, init?: RequestInit) => init?.method === 'POST' ? pending : Promise.resolve(response({ access: { enabled: true, required: true, authorized: false, blocked: false }, username: { status: 'confirmed', hasUsername: true, username: 'client' } })))
     vi.stubGlobal('fetch', fetcher); const w = mountApp(); await flushPromises(); const ui = w.getComponent(launchStub)
     ui.vm.$emit('check-referral', 'inviter'); ui.vm.$emit('check-referral', 'inviter'); await flushPromises(); expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
     finish(response({ error: 'referral_inviter_not_eligible' }, 422)); await flushPromises(); expect(ui.props('errorVersion')).toBe(1); w.unmount()
@@ -54,14 +68,26 @@ describe('real launch gate', () => {
     const w = mountApp(); await flushPromises(); expect(w.get('.launch').attributes('data-screen')).toBe('offline'); expect(state.catalog).not.toHaveBeenCalled(); w.unmount()
   })
   it('does not enter on an incomplete referral success', async () => {
-    const fetcher = vi.fn((url: string, init?: RequestInit) => init?.method === 'POST' ? Promise.resolve(response({ success: true })) : Promise.resolve(url.includes('username-status') ? response({ status: 'confirmed', hasUsername: true, username: 'client' }) : response({ enabled: true, required: true, authorized: false, blocked: false })))
+    const fetcher = vi.fn((url: string, init?: RequestInit) => init?.method === 'POST' ? Promise.resolve(response({ success: true })) : Promise.resolve(response({ access: { enabled: true, required: true, authorized: false, blocked: false }, username: { status: 'confirmed', hasUsername: true, username: 'client' } })))
     vi.stubGlobal('fetch', fetcher); const w = mountApp(); await flushPromises(); w.getComponent(launchStub).vm.$emit('check-referral', 'inviter'); await flushPromises()
     expect(w.get('.launch').attributes('data-screen')).toBe('offline'); expect(state.catalog).not.toHaveBeenCalled(); w.unmount()
   })
   it('enters after the server authorizes a valid inviter', async () => {
-    const fetcher = vi.fn((url: string, init?: RequestInit) => init?.method === 'POST' ? Promise.resolve(response({ success: true, enabled: true, required: false, authorized: true, blocked: false })) : Promise.resolve(url.includes('username-status') ? response({ status: 'confirmed', hasUsername: true, username: 'client' }) : response({ enabled: true, required: true, authorized: false, blocked: false })))
+    const fetcher = vi.fn((url: string, init?: RequestInit) => init?.method === 'POST' ? Promise.resolve(response({ success: true, enabled: true, required: false, authorized: true, blocked: false })) : Promise.resolve(response({ access: { enabled: true, required: true, authorized: false, blocked: false }, username: { status: 'confirmed', hasUsername: true, username: 'client' } })))
     vi.stubGlobal('fetch', fetcher); const w = mountApp(); await flushPromises(); w.getComponent(launchStub).vm.$emit('check-referral', 'inviter'); await flushPromises()
     expect(w.find('.launch').exists()).toBe(false); expect(state.catalog).toHaveBeenCalledOnce(); w.unmount()
+  })
+  it('uses a single /api/bootstrap round and handles link-exhausted and link-invalid screens', async () => {
+    const f1 = api(response({ enabled: true, required: true, authorized: false, blocked: false, referral_link_status: 'link_exhausted' }), response({ status: 'confirmed', hasUsername: true, username: 'client' }))
+    vi.stubGlobal('fetch', f1); const w1 = mountApp(); await flushPromises()
+    expect(w1.get('.launch').attributes('data-screen')).toBe('link-exhausted')
+    expect(f1.mock.calls.filter(([u]) => String(u).includes('/api/bootstrap'))).toHaveLength(1)
+    w1.unmount()
+
+    const f2 = api(response({ enabled: true, required: true, authorized: false, blocked: false, referral_link_status: 'invalid_link' }), response({ status: 'confirmed', hasUsername: true, username: 'client' }))
+    vi.stubGlobal('fetch', f2); const w2 = mountApp(); await flushPromises()
+    expect(w2.get('.launch').attributes('data-screen')).toBe('link-invalid')
+    w2.unmount()
   })
 
 })

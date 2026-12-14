@@ -11,6 +11,7 @@ import { CustomerProfileHttpError, useUserStore } from "@/stores/user";
 import { useCatalogStore } from "@/stores/catalog";
 import { useSettingsStore } from "@/stores/settings";
 import { useActiveOrderStore } from "@/stores/activeOrder";
+import { useFavoritesStore } from "@/stores/favorites";
 import { getTelegramInitData, withTelegramAuthHeaders } from "@/utils/telegramAuth";
 import { isDevTelegramMockActive } from "@/utils/devTelegramMock";
 import { loadTelegramWebAppSdk } from "@/utils/loadTelegramWebAppSdk";
@@ -45,6 +46,7 @@ const userStore = useUserStore();
 const catalogStore = useCatalogStore();
 const settingsStore = useSettingsStore();
 const activeOrderStore = useActiveOrderStore();
+const favoritesStore = useFavoritesStore();
 type Screen = "pending" | "returning" | "referral" | "no-username" | "offline" | "blocked" | "link-exhausted" | "link-invalid";
 const screen = ref<Screen>("pending");
 const authError = ref("");
@@ -88,19 +90,64 @@ function fail(error: unknown) {
     authError.value = "Сессия Telegram устарела. Закройте и заново откройте магазин.";
   } else screen.value = "offline";
 }
-async function prepare(run: number, signal: AbortSignal) {
+interface BootstrapPayload {
+  access?: any;
+  username?: any;
+  profile?: any;
+  settings?: any;
+  catalogRevision?: string | null;
+  activeOrder?: any;
+  favorites?: Array<{ productId: string; variantId?: string | null }>;
+}
+
+async function prepare(run: number, signal: AbortSignal, bootstrap?: BootstrapPayload | null) {
   const abort = new Promise<never>((_, reject) => {
     if (signal.aborted) reject(new Error("timeout"));
     else signal.addEventListener("abort", () => reject(new Error("timeout")), { once: true });
   });
-  const preload = Promise.all([
-    catalogStore.initialize({ strict: true, signal }),
-    userStore.fetchProfile(undefined, { strict: true, signal }),
-    settingsStore.fetchSettings().then(result => { if (!result || typeof result.telegram_bot_username !== "string") throw new Error("settings unavailable"); }),
-    activeOrderStore.refresh({ force: true, signal }).catch(() => null),
+
+  const tasks: Array<Promise<unknown>> = [
+    catalogStore.initialize({
+      strict: true,
+      signal,
+      knownRevision: bootstrap?.catalogRevision ?? null,
+    }),
     prefetchStorefrontChunks(),
-  ]);
-  await Promise.race([preload, abort]);
+  ];
+
+  const profileHydrated =
+    bootstrap?.profile && typeof userStore.hydrateFromBootstrap === "function"
+      ? userStore.hydrateFromBootstrap(bootstrap.profile)
+      : false;
+  if (!profileHydrated) {
+    tasks.push(userStore.fetchProfile(undefined, { strict: true, signal }));
+  }
+
+  const settingsHydrated =
+    bootstrap?.settings && typeof settingsStore.hydrateFromBootstrap === "function"
+      ? settingsStore.hydrateFromBootstrap(bootstrap.settings)
+      : false;
+  if (!settingsHydrated) {
+    tasks.push(
+      settingsStore.fetchSettings().then((result) => {
+        if (!result || typeof result.telegram_bot_username !== "string") {
+          throw new Error("settings unavailable");
+        }
+      }),
+    );
+  }
+
+  if (bootstrap && "activeOrder" in bootstrap) {
+    activeOrderStore.setOrder(bootstrap.activeOrder ?? null);
+  } else {
+    tasks.push(activeOrderStore.refresh({ force: true, signal }).catch(() => null));
+  }
+
+  if (bootstrap?.favorites && typeof favoritesStore.hydrateFromBootstrap === "function") {
+    favoritesStore.hydrateFromBootstrap(bootstrap.favorites);
+  }
+
+  await Promise.race([Promise.all(tasks), abort]);
   if (signal.aborted || run !== generation) throw new Error("cancelled");
   // Запускаем предзагрузку критичных картинок первого экрана и первых линеек в фоне (не блокируя вход).
   void preloadCriticalStorefrontImages(catalogStore.categories);
@@ -144,37 +191,40 @@ async function refresh(recheckUsername = false) {
     currentController.signal.throwIfAborted();
     if (!getTelegramInitData() && !isDevTelegramMockActive()) throw new AuthFailure();
     const startParam = readReferralStartParam();
-    const statusUrl = startParam
-      ? `/api/referral-authorization/status?start_param=${encodeURIComponent(startParam)}`
-      : "/api/referral-authorization/status";
-    const [access, live] = await Promise.allSettled([
-      request(statusUrl, {}, currentController.signal),
-      request("/api/telegram/username-status", {}, currentController.signal),
-    ]);
+    const params = new URLSearchParams();
+    if (startParam) params.set("start_param", startParam);
+    if (recheckUsername) params.set("recheck", "1");
+    const bootstrapQuery = params.toString();
+    const bootstrapUrl = bootstrapQuery ? `/api/bootstrap?${bootstrapQuery}` : "/api/bootstrap";
+
+    const { response, data } = await request(bootstrapUrl, {}, currentController.signal);
     if (run !== generation) return;
-    // A confirmed block takes precedence over username and network errors.
-    for (const result of [access, live]) if (result.status === "rejected" && result.reason instanceof BlockFailure) throw result.reason;
-    if (access.status === "rejected") throw access.reason;
-    if (!access.value.response.ok) throw new Error("access unavailable");
-    let status = access.value.data;
+    currentController.signal.throwIfAborted();
+    if (!response.ok) throw new Error("bootstrap unavailable");
+
+    const status = data.access;
     if (!validAccess(status)) throw new Error("invalid status");
     if (status.blocked) throw new BlockFailure(status.block || { reason: "Авторизация не пройдена", block_until: null });
-    if (live.status === "rejected") throw live.reason;
-    if (!live.value.response.ok || live.value.data.status === "retry") throw new Error("username unavailable");
-    if (!["confirmed", "missing"].includes(live.value.data.status) || typeof live.value.data.hasUsername !== "boolean" || (live.value.data.status === "confirmed" && (!live.value.data.hasUsername || typeof live.value.data.username !== "string" || !live.value.data.username)) || (live.value.data.status === "missing" && live.value.data.hasUsername)) throw new Error("invalid username status");
-    // getChat can activate a pending staff permission. Read access again afterwards.
-    if (live.value.data.hasUsername) {
-      const refreshed = await request("/api/referral-authorization/status", {}, currentController.signal);
-      if (!refreshed.response.ok || !validAccess(refreshed.data)) throw new Error("invalid status");
-      if (run !== generation) return;
-      currentController.signal.throwIfAborted();
-      status = refreshed.data;
-      if (status.blocked) throw new BlockFailure(status.block || { reason: "Авторизация не пройдена", block_until: null });
+
+    const live = data.username;
+    if (!live || live.status === "retry") throw new Error("username unavailable");
+    if (
+      !["confirmed", "missing"].includes(live.status) ||
+      typeof live.hasUsername !== "boolean" ||
+      (live.status === "confirmed" && (!live.hasUsername || typeof live.username !== "string" || !live.username)) ||
+      (live.status === "missing" && live.hasUsername)
+    ) {
+      throw new Error("invalid username status");
     }
+
+    if (data.settings && typeof settingsStore.hydrateFromBootstrap === "function") {
+      settingsStore.hydrateFromBootstrap(data.settings);
+    }
+
     firstName.value = status.first_name || null;
-    username.value = live.value.data.username || "";
+    username.value = live.username || "";
     clearBlock();
-    if (!live.value.data.hasUsername) {
+    if (!live.hasUsername) {
       if (recheckUsername) errorVersion.value++;
       screen.value = "no-username";
       return;
@@ -188,7 +238,7 @@ async function refresh(recheckUsername = false) {
       return;
     }
     if (status.enabled && status.required) { screen.value = "referral"; return; }
-    await prepare(run, currentController.signal);
+    await prepare(run, currentController.signal, data);
     if (run !== generation) return;
     screen.value = "returning";
   } catch (error) {
