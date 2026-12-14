@@ -70,21 +70,19 @@ onActivated(() => {
 }
 
 .profile-page {
-  min-height: 100vh;
-  min-height: 100svh;
+  min-height: calc(100dvh - var(--app-safe-top, 0px));
   background: #f4f5fa;
-  padding-bottom: calc(24px + var(--profile-safe-bottom));
 }
 
 .profile-container {
   width: min(430px, 100%);
   margin: 0 auto;
-  padding: calc(15px + var(--profile-safe-top)) 15px 24px;
+  padding: 8px 15px calc(16px + var(--profile-safe-bottom));
   padding-left: calc(15px + var(--profile-safe-left));
   padding-right: calc(15px + var(--profile-safe-right));
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 20px;
   box-sizing: border-box;
 }
 

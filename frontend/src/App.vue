@@ -413,12 +413,13 @@ html.home-scroll-locked .app-shell {
 }
 
 .app-shell {
-  min-height: 100vh;
+  min-height: 100dvh;
   overflow-x: hidden;
 }
 
 .app-shell:not(.app-shell--admin) {
-  padding-top: max(var(--tg-content-safe-top, 0px), env(safe-area-inset-top, 0px));
+  --app-safe-top: max(var(--tg-content-safe-top, 0px), env(safe-area-inset-top, 0px));
+  padding-top: var(--app-safe-top);
 }
 
 /* Desktop admin content owns its scroll; customer and mobile pages stay in document flow. */

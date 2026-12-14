@@ -175,7 +175,7 @@ watch(
       const preferred = focusable.find(
         (node) => node !== closeButtonRef.value,
       );
-      (preferred || closeButtonRef.value || focusable[0])?.focus();
+      (preferred || closeButtonRef.value || focusable[0])?.focus({ preventScroll: true });
     } else if (!isOpen && wasOpen) {
       const target = lastFocusedBeforeOpen;
       lastFocusedBeforeOpen = null;
@@ -183,7 +183,7 @@ watch(
         // Defer until the modal is removed from DOM so the focus return
         // doesn't fight with autofocus that lived inside it.
         await nextTick();
-        target.focus();
+        target.focus({ preventScroll: true });
       }
     }
   },
@@ -346,6 +346,7 @@ onBeforeUnmount(() => {
 
 .customer-modal-overlay--bottom {
   align-items: flex-end;
+  justify-content: center;
   padding: max(18px, env(safe-area-inset-top)) 0 0;
   background: #17171b55;
   backdrop-filter: blur(4px);
@@ -356,6 +357,7 @@ onBeforeUnmount(() => {
 .customer-modal-overlay--bottom .customer-modal-card {
   border-radius: 23px 23px 0 0;
   padding: 10px 18px calc(19px + env(safe-area-inset-bottom, 0px));
+  transform: translate3d(0, 0, 0);
 }
 
 .customer-modal-handle {
@@ -389,7 +391,7 @@ onBeforeUnmount(() => {
 .customer-modal-overlay--bottom.customer-modal-enter-from .customer-modal-card,
 .customer-modal-overlay--bottom.customer-modal-leave-to .customer-modal-card {
   opacity: 1;
-  transform: translateY(105%);
+  transform: translate3d(0, 105%, 0);
 }
 
 @media (prefers-reduced-motion: reduce) {

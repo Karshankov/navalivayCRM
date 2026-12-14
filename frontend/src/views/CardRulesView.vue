@@ -92,7 +92,7 @@ function goBack() {
 
 <style scoped>
 .card-rules-page {
-  min-height: 100vh;
+  min-height: calc(100dvh - var(--app-safe-top, 0px));
   background: var(--customer-bg, #f5f7fa);
   padding-bottom: 24px;
 }
@@ -104,10 +104,7 @@ function goBack() {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding:
-    calc(12px + env(safe-area-inset-top, 0px))
-    16px
-    12px;
+  padding: 12px 16px;
   background: rgba(245, 247, 250, 0.96);
   backdrop-filter: blur(12px);
 }

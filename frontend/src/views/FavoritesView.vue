@@ -643,12 +643,13 @@ onBeforeUnmount(() => {
 .favorites-app {
   max-width: 430px;
   margin: auto;
-  min-height: 100svh;
-  padding-bottom: 110px;
+  min-height: calc(100dvh - var(--app-safe-top, 0px));
+  padding-bottom: calc(24px + max(var(--tg-content-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
   background: #f5f6fa;
   color: #1c1c1c;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
   position: relative;
+  box-sizing: border-box;
 }
 
 .favorites-header {

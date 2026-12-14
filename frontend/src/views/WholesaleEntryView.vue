@@ -1,5 +1,5 @@
 <template>
-  <div class="min-h-screen bg-[#f5f7fa] px-4 py-10">
+  <div class="min-h-[calc(100dvh-var(--app-safe-top,0px))] bg-[#f5f7fa] px-4 py-10">
     <div class="mx-auto max-w-md rounded-3xl bg-white p-6 shadow-sm">
       <div v-if="needTelegramClient" class="space-y-4 text-center">
         <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-sky-50 text-sky-600 text-xl">

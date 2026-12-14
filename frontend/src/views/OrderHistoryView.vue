@@ -289,8 +289,7 @@ onUnmounted(() => {
   --text: #25272c;
   --line: #edf0f4;
   --gutter: 15px;
-  min-height: 100vh;
-  min-height: 100svh;
+  min-height: calc(100dvh - var(--app-safe-top, 0px));
   background: var(--bg);
   color: var(--text);
   color-scheme: light;
@@ -308,7 +307,7 @@ onUnmounted(() => {
   --safe-left: calc(max(env(safe-area-inset-left, 0px), var(--tg-safe-area-inset-left, 0px)) + var(--tg-content-safe-area-inset-left, 0px));
   max-width: 430px;
   margin: auto;
-  padding: calc(15px + var(--safe-top)) calc(var(--gutter) + var(--safe-right))
+  padding: 12px calc(var(--gutter) + var(--safe-right))
     calc(24px + var(--safe-bottom)) calc(var(--gutter) + var(--safe-left));
 }
 

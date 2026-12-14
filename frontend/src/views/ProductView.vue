@@ -1,5 +1,5 @@
 <template>
-  <div class="product-page min-h-screen bg-white">
+  <div class="product-page min-h-[calc(100dvh-var(--app-safe-top,0px))] bg-white">
     <!-- Loading State -->
     <Transition
       enter-active-class="transition-opacity duration-300"
@@ -29,7 +29,7 @@
       leave-from-class="opacity-100 translate-y-0"
       leave-to-class="opacity-0 translate-y-4"
     >
-      <div v-if="!loading && error" class="flex flex-col items-center justify-center min-h-screen px-6">
+      <div v-if="!loading && error" class="flex flex-col items-center justify-center min-h-[calc(100dvh-var(--app-safe-top,0px))] px-6">
         <div class="text-center">
           <div class="w-24 h-24 mx-auto mb-6 bg-red-100 rounded-full flex items-center justify-center">
             <ExclamationTriangleIcon class="w-12 h-12 text-red-500" />

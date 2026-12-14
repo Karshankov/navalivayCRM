@@ -1,5 +1,5 @@
 <template>
-  <div class="min-h-screen customer-page-surface">
+  <div class="min-h-[calc(100dvh-var(--app-safe-top,0px))] customer-page-surface">
     <!-- Хедер категории удалён: название показывают кнопки быстрой
          навигации снизу, выход — «На главную» в верхней панели. -->
 

@@ -21,10 +21,9 @@
 .order-page {
   display: grid;
   position: relative;
-  min-height: 100vh;
-  min-height: 100svh;
+  min-height: calc(100dvh - var(--app-safe-top, 0px));
   box-sizing: border-box;
-  padding: max(10px, env(safe-area-inset-top)) 16px max(10px, env(safe-area-inset-bottom));
+  padding: 10px 16px max(16px, env(safe-area-inset-bottom));
   background: #fff;
   isolation: isolate;
 }

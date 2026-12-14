@@ -2374,7 +2374,7 @@ async function submitOrder(paymentMethod: "cash" | "card" = "cash") {
   flex-direction: column;
   /* Верхняя панель убрана: высота страницы больше не уменьшается на её
      высоту, доступное место задаёт инлайн-стиль из JS выше. */
-  min-height: 100vh;
+  min-height: calc(100dvh - var(--app-safe-top, 0px));
   background: #f2f3f6;
 }
 
