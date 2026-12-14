@@ -133,9 +133,7 @@ onBeforeUnmount(() => {
   max-width: 377px;
   padding: 22px 20px;
 
-  background: rgba(101, 109, 119, 0.72);
-  backdrop-filter: blur(28px);
-  -webkit-backdrop-filter: blur(28px);
+  background: rgba(42, 46, 54, 0.94);
   border-radius: 20px;
 }
 

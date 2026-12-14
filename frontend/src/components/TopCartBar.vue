@@ -214,8 +214,7 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
   /* Панель плотнее и контрастнее: менее прозрачный белый +
      заметная многослойная тень, чтобы не сливалась с контентом. */
-  background: rgba(255, 255, 255, 0.97);
-  backdrop-filter: blur(12px);
+  background: rgba(255, 255, 255, 0.98);
   border-radius: var(--customer-radius-control, 14px);
   box-shadow: var(--customer-shadow-card, 0 8px 24px rgba(31, 41, 55, 0.08));
 }

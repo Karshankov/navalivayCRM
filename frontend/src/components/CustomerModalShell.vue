@@ -207,9 +207,7 @@ onBeforeUnmount(() => {
     calc(24px + env(safe-area-inset-top, 0px))
     16px
     calc(24px + env(safe-area-inset-bottom, 0px));
-  background: rgba(101, 109, 119, 0.72);
-  backdrop-filter: blur(28px);
-  -webkit-backdrop-filter: blur(28px);
+  background: rgba(23, 23, 27, 0.45);
   box-sizing: border-box;
 }
 

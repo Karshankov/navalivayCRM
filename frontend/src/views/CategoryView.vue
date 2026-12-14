@@ -746,45 +746,7 @@ const effectiveLiquidGroups = computed<LiquidGroup[]>(() =>
   isFlavorSearchActive.value ? searchGroups(liquidGroups.value) : filteredLiquidGroups.value,
 );
 
-// Порционный рендер длинного списка: первые 12 карточек появляются в первом кадре (< 16 мс),
-// остальные дорисовываются в следующем кадре без фриза.
-const LIQUID_INITIAL_BATCH = 12;
-const renderedLiquidCount = ref(LIQUID_INITIAL_BATCH);
-let liquidBatchRaf: number | null = null;
-
-function scheduleFullLiquidBatch(total: number) {
-  if (liquidBatchRaf !== null && typeof cancelAnimationFrame === "function") {
-    cancelAnimationFrame(liquidBatchRaf);
-    liquidBatchRaf = null;
-  }
-  if (total <= LIQUID_INITIAL_BATCH || typeof requestAnimationFrame !== "function") {
-    renderedLiquidCount.value = total;
-    return;
-  }
-  renderedLiquidCount.value = LIQUID_INITIAL_BATCH;
-  liquidBatchRaf = requestAnimationFrame(() => {
-    liquidBatchRaf = null;
-    renderedLiquidCount.value = total;
-  });
-}
-
-watch(
-  () => [props.slug, effectiveLiquidGroups.value.length, isFlavorSearchActive.value] as const,
-  ([, total, searching]) => {
-    if (searching) {
-      renderedLiquidCount.value = total;
-      return;
-    }
-    scheduleFullLiquidBatch(total);
-  },
-  { immediate: true },
-);
-
-const visibleLiquidGroups = computed<LiquidGroup[]>(() =>
-  effectiveLiquidGroups.value.length > renderedLiquidCount.value
-    ? effectiveLiquidGroups.value.slice(0, renderedLiquidCount.value)
-    : effectiveLiquidGroups.value,
-);
+const visibleLiquidGroups = computed<LiquidGroup[]>(() => effectiveLiquidGroups.value);
 
 const effectiveGroupCards = computed<GroupCardNode[]>(() =>
   isFlavorSearchActive.value ? searchGroups(groupCards.value) : filteredGroupCards.value,

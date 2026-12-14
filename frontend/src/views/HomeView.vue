@@ -1184,7 +1184,6 @@ onBeforeUnmount(() => {
     rgba(208, 211, 221, 0.47) 48%,
     transparent 76%
   );
-  filter: blur(0.8px);
   opacity: 0;
   transform-origin: left center;
   animation: hose-drift 3s linear infinite;

@@ -105,8 +105,7 @@ function goBack() {
   align-items: center;
   gap: 12px;
   padding: 12px 16px;
-  background: rgba(245, 247, 250, 0.96);
-  backdrop-filter: blur(12px);
+  background: rgba(245, 247, 250, 0.98);
 }
 
 .card-rules-back {

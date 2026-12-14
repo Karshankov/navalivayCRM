@@ -861,11 +861,6 @@ function closeColorPreview() {
   contain: layout style;
 }
 
-.liquid-line-card:not(.expanded) {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 108px;
-}
-
 /* ===== Эффект «Новинка» =====
    Красный градиент накрывает карточку целиком, в центре всплывает
    надпись. Полный цикл 5,8 с: показ, пауза, повтор. Нажатия не ловит. */

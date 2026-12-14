@@ -132,18 +132,6 @@ function toggleExpand(groupId: string) {
 <style scoped>
 .liquid-tree-item {
   @apply mb-2;
-  /* Пропуск рендера вне вьюпорта: в «Жидкостях» десятки линеек, и
-     одновременный рендер всех карточек фризил первый скролл. */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 88px;
-}
-
-/* У новинки анимация должна идти ровно. Пропущенный рендер её
-   останавливает, и при возврате карточка догоняет рывком — поэтому
-   такие карточки рендерим всегда. Их единицы, на скролл не влияет. */
-.liquid-tree-item:has(.nvl-effect, .catalog-expand-panel),
-.liquid-tree-children .liquid-tree-item {
-  content-visibility: visible;
 }
 
 .liquid-tree-children-wrapper {
