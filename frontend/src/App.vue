@@ -294,16 +294,31 @@ function onAuthorizationRequired() { if (route.path.startsWith("/admin")) leavin
 const swipeBackEnabled = computed(() => !isAdminRoute.value && entered.value);
 useEdgeSwipeBack({ router, enabled: swipeBackEnabled, contentEl });
 
-function revalidateActiveOrderOnWake() {
+let catalogPollTimer: ReturnType<typeof window.setInterval> | null = null;
+let lastWakeRevalidateAt = 0;
+
+function revalidateOnWake() {
   if (isAdminRoute.value || !entered.value) return;
   if (typeof document !== "undefined" && document.hidden) return;
+  const now = Date.now();
+  if (now - lastWakeRevalidateAt < 5000) return;
+  lastWakeRevalidateAt = now;
   void activeOrderStore.refresh({ force: true }).catch(() => {});
+  if (typeof catalogStore.revalidateIfChanged === "function") {
+    void catalogStore.revalidateIfChanged();
+  }
 }
 
 onMounted(() => {
   window.addEventListener("referral-authorization-required", onAuthorizationRequired);
-  document.addEventListener("visibilitychange", revalidateActiveOrderOnWake);
-  window.Telegram?.WebApp?.onEvent?.("activated", revalidateActiveOrderOnWake);
+  document.addEventListener("visibilitychange", revalidateOnWake);
+  window.Telegram?.WebApp?.onEvent?.("activated", revalidateOnWake);
+  catalogPollTimer = window.setInterval(() => {
+    if (isAdminRoute.value || !entered.value || document.hidden) return;
+    if (typeof catalogStore.revalidateIfChanged === "function") {
+      void catalogStore.revalidateIfChanged();
+    }
+  }, 60_000);
   if (!isAdminRoute.value) {
     initFullscreen();
     // Начинаем предзагрузку публичных клиентских view-чанков сразу на 0-й мс,
@@ -315,9 +330,13 @@ onMounted(() => {
 onBeforeUnmount(() => {
   generation++;
   controller?.abort();
+  if (catalogPollTimer !== null) {
+    window.clearInterval(catalogPollTimer);
+    catalogPollTimer = null;
+  }
   window.removeEventListener("referral-authorization-required", onAuthorizationRequired);
-  document.removeEventListener("visibilitychange", revalidateActiveOrderOnWake);
-  window.Telegram?.WebApp?.offEvent?.("activated", revalidateActiveOrderOnWake);
+  document.removeEventListener("visibilitychange", revalidateOnWake);
+  window.Telegram?.WebApp?.offEvent?.("activated", revalidateOnWake);
 });
 </script>
 

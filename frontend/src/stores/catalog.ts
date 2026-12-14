@@ -943,6 +943,42 @@ export const useCatalogStore = defineStore('catalog', () => {
     }
   }
 
+  let lastKnownRevision = ''
+  let revisionCheckInFlight: Promise<boolean> | null = null
+
+  /**
+   * Лёгкая фоновая ревалидация каталога: проверяет /api/catalog/version и
+   * перетягивает каталог только если ревизия реально изменилась.
+   */
+  async function revalidateIfChanged(): Promise<boolean> {
+    if (revisionCheckInFlight) return revisionCheckInFlight
+    const promise = (async () => {
+      try {
+        const serverRevision = await fetchCatalogRevision()
+        if (!serverRevision) return false
+        const currentRevision = lastKnownRevision || readCatalogCache()?.revision || ''
+        if (currentRevision && serverRevision === currentRevision) {
+          return false
+        }
+        lastKnownRevision = serverRevision
+        await Promise.all([
+          fetchCategories(),
+          fetchAllProducts({ force: true }),
+        ])
+        if (categories.value.length || allProducts.value.length) {
+          writeCatalogCache(serverRevision)
+        }
+        return true
+      } catch {
+        return false
+      } finally {
+        revisionCheckInFlight = null
+      }
+    })()
+    revisionCheckInFlight = promise
+    return promise
+  }
+
   // Initialize
   async function initialize(options?: CatalogLoadOptions) {
     options?.signal?.throwIfAborted()
@@ -966,6 +1002,7 @@ export const useCatalogStore = defineStore('catalog', () => {
       throw new Error('Catalog revision unavailable')
     }
     if (cached && serverRevision !== null) {
+      lastKnownRevision = serverRevision
       if (serverRevision === cached.revision) {
         offline.value = false
         cacheIsFresh = true
@@ -1012,6 +1049,7 @@ export const useCatalogStore = defineStore('catalog', () => {
       // Фетчеры ловят ошибки сами и не бросают, поэтому записи кэша
       // предшествует проверка: были ли данные.
       if (options?.strict || categories.value.length || allProducts.value.length) {
+        if (serverRevision) lastKnownRevision = serverRevision
         writeCatalogCache(serverRevision)
       }
     } catch (err) {
@@ -1064,6 +1102,7 @@ export const useCatalogStore = defineStore('catalog', () => {
     clearCurrentProduct,
     fetchCrossSell,
     initialize,
+    revalidateIfChanged,
     // Новые функции для работы с изображениями
     fetchCategoryImage,
     fetchGroupImage,
