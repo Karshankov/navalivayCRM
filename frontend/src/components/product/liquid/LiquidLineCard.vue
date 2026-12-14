@@ -527,8 +527,9 @@ function formatPrice(value?: number | null) {
 }
 
 function getQuantity(productId: string): number {
-  const item = cartStore.items.find((item) => item.productId === productId);
-  return item ? item.quantity : 0;
+  return typeof cartStore.getItemQuantity === "function"
+    ? cartStore.getItemQuantity(productId, null)
+    : (cartStore.items.find((item) => item.productId === productId)?.quantity ?? 0);
 }
 
 function canAdd(product: Product) {
@@ -855,6 +856,12 @@ function closeColorPreview() {
   overflow: clip;
   padding: 16px 16px 16px var(--liquid-card-padding-left);
   margin-bottom: 0;
+  contain: layout style;
+}
+
+.liquid-line-card:not(.expanded) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 108px;
 }
 
 /* ===== Эффект «Новинка» =====
@@ -866,12 +873,7 @@ function closeColorPreview() {
   z-index: 4;
   pointer-events: none;
   opacity: 0;
-  display: grid;
-  place-items: center;
-  /* Тот же красный, что у кнопки никобустера и остальных акцентных
-     поверхностей приложения. */
-  background: var(--customer-red-gradient, linear-gradient(106.76deg, #f50302 -2.64%, #a90f0e 85.78%));
-  animation: nvl-reveal 5.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  display: none;
 }
 
 /* Световой проход слева направо. */
@@ -1202,7 +1204,7 @@ function closeColorPreview() {
   /* Тусклее, чем был: рядом с ценой стрелка — служебная.
      Сдвиг вниз выравнивает её центр по строке валюты. */
   opacity: 0.8;
-  transition: transform 0.3s ease;
+  transition: transform 80ms ease-out;
   transform: translateY(2px) rotate(-90deg);
 }
 
@@ -1305,7 +1307,7 @@ function closeColorPreview() {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background-color 80ms ease;
   flex-shrink: 0;
 }
 
@@ -1321,7 +1323,7 @@ function closeColorPreview() {
   width: 12px;
   height: 12px;
   color: #191919;
-  transition: transform 0.3s ease;
+  transition: transform 80ms ease-out;
   transform: rotate(90deg);
 }
 
@@ -1439,7 +1441,7 @@ function closeColorPreview() {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background-color 80ms ease;
   flex-shrink: 0;
 }
 
@@ -1871,7 +1873,7 @@ function closeColorPreview() {
   max-width: 0;
   overflow: clip;
   overflow-clip-margin: 4px;
-  transition: max-width 160ms cubic-bezier(.22, .75, .24, 1);
+  transition: max-width 80ms cubic-bezier(.22, .75, .24, 1);
 }
 
 .has-quantity .liquid-qty-reveal {
@@ -1884,7 +1886,7 @@ function closeColorPreview() {
   align-items: center;
   opacity: 0;
   transform: translateX(4px);
-  transition: opacity 125ms ease, transform 160ms cubic-bezier(.22, .75, .24, 1);
+  transition: opacity 70ms ease, transform 80ms cubic-bezier(.22, .75, .24, 1);
 }
 
 .has-quantity .liquid-qty-reveal-inner {

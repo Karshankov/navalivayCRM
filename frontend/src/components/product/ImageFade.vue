@@ -108,7 +108,7 @@ defineExpose({ loaded, failed });
   transform-origin: center center;
   /* Пока не загрузилось — не мигаем: размер области уже задан. */
   opacity: 0;
-  transition: opacity 0.2s ease;
+  transition: opacity 60ms ease;
 }
 
 .image-fade--loaded .image-fade__img {

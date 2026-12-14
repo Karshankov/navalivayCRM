@@ -88,7 +88,7 @@ import {
 } from "../utils/catalog-discounts.js";
 import { STOREFRONT_FILTER_PROFILES } from "../utils/storefront-filters.js";
 import { resolveCatalogUnitPrice } from "../utils/order-line-pricing.js";
-import { resolveCoverImage } from "../services/image-thumbnail-service.js";
+import { resolveCoverImage, getCachedCoverUrl } from "../services/image-thumbnail-service.js";
 import { getRateForLevel, resolveLevel, getCustomerCashbackSummary, validateRedemption, revertAccrualForOrder, revertRedemptionForOrder, redeemForOrder } from "../utils/cashback-service.js";
 import { roundMoney } from "../utils/money.js";
 import { ensureCustomerClientNumber } from "../utils/client-number.js";
@@ -1294,6 +1294,7 @@ publicRouter.get("/api/categories", (req, res) => {
       `
     SELECT g.id, g.categoryId, g.slug, g.name, 
            CASE WHEN g.cover_image IS NOT NULL AND g.cover_image != '' THEN 1 ELSE 0 END as hasCoverImage,
+           g.cover_image AS rawCoverImage,
            g.cover_zoom, g.cover_shift, g.cover_offset_y, g.cover_manual,
            g.[order], g.hide_empty, g.parent_group_id, g.meta_label, g.meta_value,
            g.strength_tier,
@@ -1429,6 +1430,7 @@ publicRouter.get("/api/categories", (req, res) => {
 
   const nodes = groupsRaw.map((group) => {
     const revStats = reviewStatsByGroupId.get(String(group.id));
+    const directCover = group.hasCoverImage === 1 ? getCachedCoverUrl(group.rawCoverImage) : null;
     return {
     id: group.id,
     categoryId: group.categoryId,
@@ -1439,9 +1441,8 @@ publicRouter.get("/api/categories", (req, res) => {
     mark: marksByGroupId.get(String(group.id)) || null,
     reviewCount: revStats ? revStats.count : 0,
     reviewAverageRating: revStats ? revStats.avg : null,
-    // Готовый адрес обложки: витрина ставит его прямо в <img>, и картинку
-    // тянет сам браузер — лениво, параллельно и с кэшем.
-    coverImage: group.hasCoverImage === 1 ? `/api/category-groups/${group.id}/cover` : null,
+    // Готовый адрес обложки: если превью уже в кэше — отдаём прямой /uploads/ URL без 302-редиректа.
+    coverImage: group.hasCoverImage === 1 ? (directCover || `/api/category-groups/${group.id}/cover`) : null,
     /* Расположение обложки, подобранное в CRM. null значит автоподбор. */
     coverZoom: group.cover_zoom ?? null,
     coverShift: group.cover_shift ?? null,

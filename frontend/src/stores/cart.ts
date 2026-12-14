@@ -52,6 +52,20 @@ export const useCartStore = defineStore('cart', () => {
   }
   const totalAmount = computed(() => Math.round((items.value.reduce((sum, item) => sum + itemTotal(item), 0) + Number.EPSILON) * 100) / 100)
 
+  /** O(1) индекс количества по (productId, variantId) для списков вкусов. */
+  const quantityByKey = computed(() => {
+    const map = new Map<string, number>()
+    for (const item of items.value) {
+      const key = `${item.productId}::${item.variantId ?? ''}`
+      map.set(key, (map.get(key) ?? 0) + item.quantity)
+    }
+    return map
+  })
+
+  function getItemQuantity(productId: string, variantId: string | null = null): number {
+    return quantityByKey.value.get(`${productId}::${variantId ?? ''}`) ?? 0
+  }
+
   /** Считаемые в оптовом минимуме единицы: штуки товаров без флага исключения. */
   const countableWholesaleUnits = computed(() => {
     return items.value.reduce(
@@ -435,6 +449,7 @@ export const useCartStore = defineStore('cart', () => {
     totalItems,
     totalAmount,
     countableWholesaleUnits,
+    getItemQuantity,
     addItem,
     updateQuantity,
     removeItem,

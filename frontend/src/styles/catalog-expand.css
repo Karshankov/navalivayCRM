@@ -10,25 +10,5 @@
 
 .catalog-expand-enter-active,
 .catalog-expand-leave-active {
-  transition:
-    grid-template-rows 320ms cubic-bezier(0.2, 0.65, 0.3, 1),
-    margin-top 320ms cubic-bezier(0.2, 0.65, 0.3, 1);
-}
-
-.catalog-expand-enter-active > .catalog-expand-content,
-.catalog-expand-leave-active > .catalog-expand-content {
-  overflow: hidden;
-}
-
-.catalog-expand-enter-from,
-.catalog-expand-leave-to {
-  grid-template-rows: 0fr;
-  margin-top: 0;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .catalog-expand-enter-active,
-  .catalog-expand-leave-active {
-    transition: none;
-  }
+  transition: none;
 }

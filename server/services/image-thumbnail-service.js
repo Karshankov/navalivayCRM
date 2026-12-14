@@ -146,6 +146,26 @@ export async function resolveCoverImage(source, meta = {}) {
   return resolveVariant('cover', source, meta);
 }
 
+/**
+ * Быстрая синхронная проверка уже сгенерированных обложек в кэше,
+ * чтобы /api/categories отдавал прямой URL без лишнего 302-редиректа.
+ */
+export function getCachedCoverUrl(source) {
+  if (!source) return null;
+  const value = String(source);
+  if (!value.startsWith('data:image/') && !value.startsWith('/uploads/')) {
+    return value;
+  }
+  const hash = variantHash('cover', value);
+  const cached = db
+    .prepare('SELECT thumbnail_url AS thumbnailUrl FROM image_thumbnail_cache WHERE source_hash = ?')
+    .get(hash);
+  if (cached?.thumbnailUrl && fs.existsSync(uploadsPathFromUrl(cached.thumbnailUrl) || '')) {
+    return cached.thumbnailUrl;
+  }
+  return null;
+}
+
 export async function resolveFirstImageThumbnail(sources) {
   for (const item of sources) {
     const thumbnail = await resolveImageThumbnail(item?.source, item?.meta || {});

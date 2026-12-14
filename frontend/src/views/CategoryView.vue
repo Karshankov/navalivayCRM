@@ -1,7 +1,5 @@
 <template>
   <div class="min-h-screen customer-page-surface">
-    <SmokeParticles :count="4" area="full" />
-
     <!-- Хедер категории удалён: название показывают кнопки быстрой
          навигации снизу, выход — «На главную» в верхней панели. -->
 
@@ -39,7 +37,6 @@
           </div>
 
       <section class="category-content">
-        <Transition name="fade" mode="out-in">
           <div
             v-if="groupCards.length && !showLiquidShowcase && activeGroupCard && !isFlavorSearchActive"
             key="group-focus"
@@ -97,7 +94,6 @@
               @showToast="showToast"
             />
           </div>
-        </Transition>
 
         <!-- Ничего не нашлось: у поиска своё сообщение, у фильтров — своё. -->
         <p
@@ -304,7 +300,6 @@ import { useCartStore } from "@/stores/cart";
 import { useCartFlight } from "@/composables/useCartFlight";
 import { resolveCategoryDisplayMode } from "@/utils/categoryDisplayMode";
 import { useWholesaleStore } from "@/stores/wholesale";
-import SmokeParticles from "@/components/SmokeParticles.vue";
 import SingleProductCard from "@/components/product/SingleProductCard.vue";
 import LiquidLineTree from "@/components/product/liquid/LiquidLineTree.vue";
 import { arrangeLineups } from "@/utils/lineupOrder";
@@ -1124,6 +1119,7 @@ watch(
     cartStore.items.map((i) => i.quantity).join(","),
   ],
   () => {
+    if (showLiquidShowcase.value || !showProducts.value) return;
     // Задержка для завершения рендеринга DOM
     nextTick(() => {
       setTimeout(() => {
