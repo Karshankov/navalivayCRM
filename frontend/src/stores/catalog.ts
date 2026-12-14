@@ -418,7 +418,9 @@ export const useCatalogStore = defineStore('catalog', () => {
               isNew: Boolean(group.isNew),
               newSince: group.newSince ?? null,
               // Пометка значимости линейки: блок в каталоге и карточке товара.
-              mark: group.mark ?? null
+              mark: group.mark ?? null,
+              reviewCount: typeof group.reviewCount === 'number' ? group.reviewCount : undefined,
+              reviewAverageRating: group.reviewAverageRating ?? null,
             }))
           : []
       }))
