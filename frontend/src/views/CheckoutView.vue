@@ -775,6 +775,7 @@ import {
 } from "@/utils/customerOrders";
 import { withTelegramAuthHeaders } from "@/utils/telegramAuth";
 import { useUserStore, type CashbackSummary as CustomerCashbackSummary } from "@/stores/user";
+import { useActiveOrderStore } from "@/stores/activeOrder";
 import {
   buildTelegramMiniAppOpenUrl,
   hasTelegramMiniAppUserContext,
@@ -811,6 +812,7 @@ const editingHydrationError = ref("");
 const settingsStore = useSettingsStore();
 const catalogStore = useCatalogStore();
 const wholesaleStore = useWholesaleStore();
+const activeOrderStore = useActiveOrderStore();
 const { applyBlockFromResponse } = useCustomerBlock();
 
 const isItemsExpanded = ref(false);
@@ -920,7 +922,10 @@ function showToast(message: string, type: "info" | "success" | "error" = "info")
 
 async function fetchCheckoutAgreements() {
   try {
-    const response = await fetch("/api/agreements", { credentials: "include" });
+    const response = await fetch("/api/agreements", {
+      credentials: "include",
+      headers: withTelegramAuthHeaders(),
+    });
     if (!response.ok) return;
     const data = (await response.json()) as { items?: Array<{ id: number; title: string; modal_title?: string; body: string }> };
     loadedAgreements.value = Array.isArray(data.items) ? data.items : [];
@@ -1717,7 +1722,8 @@ async function fetchStockLimits() {
   try {
     for (const item of cartStore.items) {
       const response = await fetch(`/api/product/${item.productId}`, {
-        headers: wholesaleStore.buildHeaders(),
+        credentials: "include",
+        headers: withTelegramAuthHeaders(wholesaleStore.buildHeaders()),
       });
       if (response.ok) {
         const product = await response.json();
@@ -2127,6 +2133,19 @@ async function submitOrder(paymentMethod: "cash" | "card" = "cash") {
       return;
     }
   }
+  // Точечная проверка активного заказа перед созданием нового, если стор ещё не подтверждён.
+  if (!isEditingOrder.value && activeOrderStore.status !== "ready") {
+    try {
+      const existing = await activeOrderStore.refresh({ force: true });
+      if (existing) {
+        await router.push("/my-order");
+        return;
+      }
+    } catch {
+      // Если сеть недоступна — сервер всё равно проверит при POST /api/orders.
+    }
+  }
+
   // Сабмит начинается с чистым списком ошибок — если сервер вернёт missing,
   // мы перезапишем (см. ниже).
   missingAgreementIds.value = [];
@@ -2223,6 +2242,7 @@ async function submitOrder(paymentMethod: "cash" | "card" = "cash") {
         return;
       }
       if (result?.error === "active_order_exists") {
+        void activeOrderStore.refresh({ force: true }).catch(() => {});
         await router.push("/my-order");
         return;
       }
@@ -2326,6 +2346,7 @@ async function submitOrder(paymentMethod: "cash" | "card" = "cash") {
     if (playAcceptance) rezonanceStage.value = "accepted";
     cartStore.clearCart();
     cartStore.finishOrderEdit();
+    void activeOrderStore.refresh({ force: true }).catch(() => {});
     // Смешанной оплаты больше нет: заказ либо целиком картой в пределах
     // лимита, либо целиком наличными. Отдельное уведомление о «наличной
     // части» не требуется.

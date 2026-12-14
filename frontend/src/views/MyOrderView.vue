@@ -224,6 +224,7 @@ import CustomerModalShell from "@/components/CustomerModalShell.vue";
 import { useRouter } from "vue-router";
 import { useCartStore } from "@/stores/cart";
 import { useCatalogStore } from "@/stores/catalog";
+import { useActiveOrderStore } from "@/stores/activeOrder";
 import { useWholesaleStore } from "@/stores/wholesale";
 import {
   fetchMyActiveOrder,
@@ -236,6 +237,7 @@ import { buildBarcode } from "@/utils/code128";
 const router = useRouter();
 const cartStore = useCartStore();
 const catalogStore = useCatalogStore();
+const activeOrderStore = useActiveOrderStore();
 const wholesaleStore = useWholesaleStore();
 
 const order = ref<CustomerActiveOrder | null>(null);
@@ -358,6 +360,7 @@ async function loadOrder(options: { silent?: boolean } = {}) {
       hintSeen.value = false;
     }
     order.value = nextOrder;
+    activeOrderStore.setOrder(nextOrder);
     loadError.value = "";
   } catch (error: unknown) {
     if (sequence !== loadSequence) return;
@@ -439,6 +442,7 @@ async function handleCancelOrder() {
 
     cancelledOrderId.value = orderId;
     cartStore.clearOrderEdit();
+    activeOrderStore.clearOrder();
     order.value = null;
     cancelOpen.value = false;
     cancelled.value = true;

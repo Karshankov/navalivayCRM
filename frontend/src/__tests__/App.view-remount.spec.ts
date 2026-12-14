@@ -40,6 +40,7 @@ vi.mock("@/stores/catalog", () => ({
 }));
 
 vi.mock("@/stores/settings", () => ({ useSettingsStore: () => ({ fetchSettings: vi.fn().mockResolvedValue({ telegram_bot_username: "test_bot" }), settings: { telegram_bot_username: "" } }) }));
+vi.mock("@/stores/activeOrder", () => ({ useActiveOrderStore: () => ({ order: null, status: "idle", checkedAt: 0, refresh: vi.fn().mockResolvedValue(null), setOrder: vi.fn(), clearOrder: vi.fn() }) }));
 vi.mock("@/utils/loadTelegramWebAppSdk", () => ({ loadTelegramWebAppSdk: () => Promise.resolve() }));
 vi.mock("@/utils/telegramAuth", () => ({ getTelegramInitData: () => "signed", withTelegramAuthHeaders: (v = {}) => v }));
 vi.mock("@/utils/startupAccess", () => ({ releaseStartupAccess: vi.fn() }));

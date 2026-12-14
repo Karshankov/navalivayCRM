@@ -2,27 +2,34 @@
 import { RouterView, useRoute, useRouter } from "vue-router";
 import { computed, onMounted, onBeforeUnmount, ref, watch, nextTick } from "vue";
 import VapeSmoke from "@/components/VapeSmoke.vue";
+import BetaBadge from "@/components/BetaBadge.vue";
 import BlockedScreen from "@/components/BlockedScreen.vue";
 import RezonanceLaunch from "@/components/rezonance/RezonanceLaunch.vue";
 import { useCustomerBlock } from "@/composables/useCustomerBlock";
 import { CustomerProfileHttpError, useUserStore } from "@/stores/user";
 import { useCatalogStore } from "@/stores/catalog";
 import { useSettingsStore } from "@/stores/settings";
+import { useActiveOrderStore } from "@/stores/activeOrder";
 import { getTelegramInitData, withTelegramAuthHeaders } from "@/utils/telegramAuth";
 import { isDevTelegramMockActive } from "@/utils/devTelegramMock";
 import { loadTelegramWebAppSdk } from "@/utils/loadTelegramWebAppSdk";
 import { releaseStartupAccess } from "@/utils/startupAccess";
 import { topLevelViewKey } from "@/router/view-key";
+import { useTelegramFullscreen } from "@/composables/useTelegramFullscreen";
+import { useEdgeSwipeBack } from "@/composables/useEdgeSwipeBack";
 
 const route = useRoute();
 const router = useRouter();
+const contentEl = ref<HTMLElement | null>(null);
 const leavingAdmin = ref(false);
 const isAdminRoute = computed(() => !leavingAdmin.value && (route.path.startsWith("/admin") || ((route.matched?.length ?? 0) === 0 && window.location.pathname.startsWith("/admin"))));
 watch(() => route.path, path => { if (!path.startsWith("/admin")) leavingAdmin.value = false; });
+const { initFullscreen } = useTelegramFullscreen();
 const { currentBlock, isBlocked, applyBlockFromResponse, clearBlock } = useCustomerBlock();
 const userStore = useUserStore();
 const catalogStore = useCatalogStore();
 const settingsStore = useSettingsStore();
+const activeOrderStore = useActiveOrderStore();
 type Screen = "pending" | "returning" | "referral" | "no-username" | "offline" | "blocked" | "link-exhausted" | "link-invalid";
 const screen = ref<Screen>("pending");
 const authError = ref("");
@@ -37,23 +44,32 @@ let generation = 0;
 let controller: AbortController | null = null;
 
 class AuthFailure extends Error {}
+class BetaDeniedFailure extends Error { constructor(message?: string) { super(message || "Доступ к BETA-окружению ограничен списком тестировщиков."); } }
 class BlockFailure extends Error { constructor(public block: { reason?: string | null; block_until?: string | null }) { super("blocked"); } }
 async function request(path: string, init: RequestInit = {}, signal = controller?.signal) {
   const response = await fetch(path, { ...init, credentials: "include", cache: "no-store", signal, headers: withTelegramAuthHeaders(init.headers) });
   if (response.status === 401) throw new AuthFailure();
   const data = await response.json().catch(() => null);
   if (!data || typeof data !== "object") throw new Error("Invalid response");
+  if (response.status === 403 && data.error === "beta_access_denied") throw new BetaDeniedFailure(data.message);
   if (response.status === 403 && data.error === "customer_blocked") throw new BlockFailure(data.block || {});
   return { response, data };
 }
 function fail(error: unknown) {
+  const errObj = error as { status?: number; data?: { error?: string; message?: string }; message?: string } | null;
   if (error instanceof BlockFailure) {
     applyBlockFromResponse(error.block);
     screen.value = "blocked";
   } else if (error instanceof CustomerProfileHttpError && error.status === 403 && (error.body as any)?.error === "customer_blocked") {
     applyBlockFromResponse((error.body as any)?.block || {});
     screen.value = "blocked";
-  } else if (error instanceof AuthFailure || (error instanceof CustomerProfileHttpError && error.status === 401)) {
+  } else if (error instanceof BetaDeniedFailure || (errObj?.status === 403 && errObj?.data?.error === "beta_access_denied")) {
+    authError.value = errObj?.data?.message || errObj?.message || "Доступ к BETA-окружению ограничен списком тестировщиков.";
+  } else if (
+    error instanceof AuthFailure ||
+    (error instanceof CustomerProfileHttpError && error.status === 401) ||
+    errObj?.status === 401
+  ) {
     authError.value = "Сессия Telegram устарела. Закройте и заново откройте магазин.";
   } else screen.value = "offline";
 }
@@ -62,7 +78,11 @@ async function prepare(run: number, signal: AbortSignal) {
     if (signal.aborted) reject(new Error("timeout"));
     else signal.addEventListener("abort", () => reject(new Error("timeout")), { once: true });
   });
-  const preload = Promise.all([catalogStore.initialize({ strict: true, signal }), userStore.fetchProfile(undefined, { strict: true, signal }), settingsStore.fetchSettings().then(result => { if (!result || typeof result.telegram_bot_username !== "string") throw new Error("settings unavailable"); }),
+  const preload = Promise.all([
+    catalogStore.initialize({ strict: true, signal }),
+    userStore.fetchProfile(undefined, { strict: true, signal }),
+    settingsStore.fetchSettings().then(result => { if (!result || typeof result.telegram_bot_username !== "string") throw new Error("settings unavailable"); }),
+    activeOrderStore.refresh({ force: true, signal }).catch(() => null),
   ]);
   await Promise.race([preload, abort]);
   if (signal.aborted || run !== generation) throw new Error("cancelled");
@@ -101,6 +121,7 @@ async function refresh(recheckUsername = false) {
   if (!recheckUsername) screen.value = "pending";
   try {
     await Promise.race([loadTelegramWebAppSdk(), new Promise<never>((_, reject) => setTimeout(() => reject(new Error("SDK timeout")), 12000))]);
+    initFullscreen();
     if (run !== generation) return;
     currentController.signal.throwIfAborted();
     if (!getTelegramInitData() && !isDevTelegramMockActive()) throw new AuthFailure();
@@ -201,17 +222,38 @@ function invite() {
 }
 watch(isBlocked, (blocked, previous) => { if (blocked) { entered.value = false; readyToEnter.value = false; screen.value = "blocked"; } else if (previous && screen.value === "blocked" && !busy.value) void refresh(); });
 function onAuthorizationRequired() { if (route.path.startsWith("/admin")) leavingAdmin.value = true; entered.value = false; readyToEnter.value = false; void refresh(); }
+const swipeBackEnabled = computed(() => !isAdminRoute.value && entered.value);
+useEdgeSwipeBack({ router, enabled: swipeBackEnabled, contentEl });
+
+function revalidateActiveOrderOnWake() {
+  if (isAdminRoute.value || !entered.value) return;
+  if (typeof document !== "undefined" && document.hidden) return;
+  void activeOrderStore.refresh({ force: true }).catch(() => {});
+}
+
 onMounted(() => {
   window.addEventListener("referral-authorization-required", onAuthorizationRequired);
-  if (!isAdminRoute.value) void refresh();
+  document.addEventListener("visibilitychange", revalidateActiveOrderOnWake);
+  window.Telegram?.WebApp?.onEvent?.("activated", revalidateActiveOrderOnWake);
+  if (!isAdminRoute.value) {
+    initFullscreen();
+    void refresh();
+  }
 });
-onBeforeUnmount(() => { generation++; controller?.abort(); window.removeEventListener("referral-authorization-required", onAuthorizationRequired); });
+onBeforeUnmount(() => {
+  generation++;
+  controller?.abort();
+  window.removeEventListener("referral-authorization-required", onAuthorizationRequired);
+  document.removeEventListener("visibilitychange", revalidateActiveOrderOnWake);
+  window.Telegram?.WebApp?.offEvent?.("activated", revalidateActiveOrderOnWake);
+});
 </script>
 
 <template>
   <div class="app-shell" :class="{ 'app-shell--admin': isAdminRoute }" style="background: var(--app-page-background, #ffffff)">
+    <BetaBadge v-if="!isAdminRoute" variant="floating" />
     <div v-if="isAdminRoute || readyToEnter" class="app-shell__protected" :class="{ 'rz-entering': entering && !isAdminRoute, 'startup-prepared': !entered && !isAdminRoute }" :inert="!entered && !isAdminRoute" @animationend.self="entering = false">
-      <div class="app-shell__content">
+      <div ref="contentEl" class="app-shell__content">
         <RouterView v-slot="{ Component, route: viewRoute }">
           <Transition name="page-fade" mode="out-in"><component :is="Component" :key="topLevelViewKey(viewRoute)" /></Transition>
         </RouterView>
@@ -247,7 +289,7 @@ onBeforeUnmount(() => { generation++; controller?.abort(); window.removeEventLis
   /* Нижний футер удалён, но переменную оставляем: отступы тостов,
      модалок и виджетов отсчитывались от неё — теперь она задаёт
      безопасный нижний отступ (safe-area) для тех же элементов. */
-  --app-bottom-tab-bar-height: calc(24px + env(safe-area-inset-bottom, 0px));
+  --app-bottom-tab-bar-height: calc(24px + max(var(--tg-content-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
   --app-cart-bottom-offset: var(--app-bottom-tab-bar-height, 130px);
   --app-page-background: #f5f7fa;
 }
@@ -263,6 +305,10 @@ body,
 .app-shell {
   min-height: 100vh;
   overflow-x: hidden;
+}
+
+.app-shell:not(.app-shell--admin) {
+  padding-top: max(var(--tg-content-safe-top, 0px), env(safe-area-inset-top, 0px));
 }
 
 /* Desktop admin content owns its scroll; customer and mobile pages stay in document flow. */

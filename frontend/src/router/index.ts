@@ -3,7 +3,7 @@ import { waitForStartupAccess } from "@/utils/startupAccess";
 import HomeView from "../views/HomeView.vue";
 import { useAdminStore } from "@/stores/admin";
 import { useCartStore } from "@/stores/cart";
-import { fetchMyActiveOrder } from "@/utils/customerOrders";
+import { useActiveOrderStore } from "@/stores/activeOrder";
 
 const requireAdminAuth = (to: any, from: any, next: any) => {
   const adminStore = useAdminStore();
@@ -227,22 +227,24 @@ router.beforeEach(async (to, from) => {
     cart.clearOrderEdit();
     return;
   }
-  try {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 8000);
-    const active = await fetchMyActiveOrder(undefined, controller.signal).finally(() => window.clearTimeout(timer));
-    if (from === START_LOCATION && active && cart.editingOrderId) cart.clearOrderEdit();
-    if (cart.editingOrderId && (!active || active.id !== cart.editingOrderId || !active.can_edit)) {
-      cart.clearOrderEdit();
-    }
-    if (active && cart.editingOrderId !== active.id) return { name: "my-order" };
-  } catch (error) {
-    console.warn("[router] Failed to check active order", error);
+  const activeOrderStore = useActiveOrderStore();
+  const active = activeOrderStore.order;
+
+  if (activeOrderStore.status === "error") {
     // A temporary network error must not send a shopper away from the catalog.
     // Checkout remains blocked until the active order can be verified.
     if (to.name === "home" || to.name === "category" || to.name === "product") return;
     return { name: "my-order" };
   }
+
+  if (activeOrderStore.status === "ready") {
+    if (from === START_LOCATION && active && cart.editingOrderId) cart.clearOrderEdit();
+    if (cart.editingOrderId && (!active || active.id !== cart.editingOrderId || !active.can_edit)) {
+      cart.clearOrderEdit();
+    }
+  }
+
+  if (active && cart.editingOrderId !== active.id) return { name: "my-order" };
 });
 
 router.onError((error, to) => {
@@ -309,9 +311,11 @@ function createVisitLogger() {
         action: resolveAction(fullPath),
       };
 
+      const { withTelegramAuthHeaders } = await import("@/utils/telegramAuth");
       await fetch("/api/visits/log", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        headers: withTelegramAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(payload),
       });
 

@@ -11,6 +11,7 @@ vi.mock('@/utils/devTelegramMock', () => ({ isDevTelegramMockActive: () => false
 vi.mock('@/stores/user', () => ({ CustomerProfileHttpError: class extends Error {}, useUserStore: () => ({ fetchProfile: state.profile }) }))
 vi.mock('@/stores/catalog', () => ({ useCatalogStore: () => ({ initialize: state.catalog, offline: false, categories: [] }) }))
 vi.mock('@/stores/settings', () => ({ useSettingsStore: () => ({ fetchSettings: state.settings, settings: { telegram_bot_username: 'test_bot' } }) }))
+vi.mock('@/stores/activeOrder', () => ({ useActiveOrderStore: () => ({ order: null, status: 'idle', checkedAt: 0, refresh: vi.fn().mockResolvedValue(null), setOrder: vi.fn(), clearOrder: vi.fn() }) }))
 vi.mock('@/composables/useCustomerBlock', () => {
   const currentBlock = ref<any>(null), isBlocked = ref(false)
   return { useCustomerBlock: () => ({ currentBlock, isBlocked, clearBlock: () => { currentBlock.value = null; isBlocked.value = false }, applyBlockFromResponse: (v: any) => { currentBlock.value = v; isBlocked.value = true } }) }
