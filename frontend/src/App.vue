@@ -112,8 +112,10 @@ async function prepare(run: number, signal: AbortSignal, bootstrap?: BootstrapPa
       signal,
       knownRevision: bootstrap?.catalogRevision ?? null,
     }),
-    prefetchStorefrontChunks(),
   ];
+  // Все клиентские view-чанки продолжают догружаться в фоне (запущены на 0-й мс в onMounted)
+  // без блокировки readyToEnter на медленном 3G.
+  void prefetchStorefrontChunks();
 
   const profileHydrated =
     bootstrap?.profile && typeof userStore.hydrateFromBootstrap === "function"

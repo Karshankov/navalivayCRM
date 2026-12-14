@@ -1512,6 +1512,8 @@ publicRouter.get("/api/categories", (req, res) => {
         metaValue: node.metaValue || null,
         strengthTier: node.strengthTier || null,
         mark: node.mark || null,
+        reviewCount: node.reviewCount ?? 0,
+        reviewAverageRating: node.reviewAverageRating ?? null,
         // Линейка без остатка на витрину вообще не попадает, поэтому «кончился
         // товар, плашка снимается» отрабатывает само.
         isNew: node.isNew && node.totalProductCount > 0,

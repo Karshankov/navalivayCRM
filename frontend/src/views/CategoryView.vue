@@ -5,10 +5,8 @@
     <!-- Хедер категории удалён: название показывают кнопки быстрой
          навигации снизу, выход — «На главную» в верхней панели. -->
 
-    <!-- Плавная смена экрана категории: контент мягко уходит вниз
-         с растворением и приходит снизу при переключении в панели. -->
-    <Transition name="qnav-screen" mode="out-in">
-      <div :key="screenKey" class="qnav-screen" :class="{ 'qnav-screen--with-notice': showCompatibilityNotice }">
+    <!-- Мгновенная смена категории без блокирующего mode="out-in" -->
+    <div :key="screenKey" class="qnav-screen" :class="{ 'qnav-screen--with-notice': showCompatibilityNotice }">
         <div v-if="showCompatibilityNotice" class="compatibility-notice-sticky">
           <div class="compatibility-notice-inner">
             <CompatibilityNotice />
@@ -261,7 +259,7 @@
       </section>
         </div>
       </div>
-    </Transition>
+    <!-- /qnav-screen -->
 
     <div class="qnav-dock">
       <CategoryQuickNav
