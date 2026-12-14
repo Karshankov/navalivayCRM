@@ -22,6 +22,7 @@ import { useEdgeSwipeBack } from "@/composables/useEdgeSwipeBack";
 import {
   prefetchStorefrontChunks,
   preloadCriticalStorefrontImages,
+  preloadSecondaryScreenData,
   scheduleIdleProductImagesPreload,
 } from "@/utils/prefetchStorefront";
 
@@ -151,8 +152,11 @@ async function prepare(run: number, signal: AbortSignal, bootstrap?: BootstrapPa
 
   await Promise.race([Promise.all(tasks), abort]);
   if (signal.aborted || run !== generation) throw new Error("cancelled");
-  // Запускаем предзагрузку критичных картинок первого экрана и первых линеек в фоне (не блокируя вход).
+  // Запускаем предзагрузку всех обложек категорий/линеек и данных второстепенных экранов на launch screen.
   void preloadCriticalStorefrontImages(catalogStore.categories);
+  if (typeof preloadSecondaryScreenData === "function") {
+    preloadSecondaryScreenData(catalogStore.categories, favoritesStore);
+  }
   releaseStartupAccess();
   await Promise.race([router.isReady(), abort]);
   if (signal.aborted || run !== generation) throw new Error("cancelled");

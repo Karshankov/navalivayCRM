@@ -35,6 +35,9 @@ const props = withDefaults(
     src: string | null;
     alt?: string;
     showEdgeFade?: boolean;
+    /** Фиксированные габариты слота: если заданы, ResizeObserver и getBoundingClientRect не создаются. */
+    slotWidth?: number;
+    slotHeight?: number;
     /** Ручные поправки из CRM: множитель масштаба и сдвиги по осям. */
     zoom?: number;
     shiftX?: number;
@@ -42,7 +45,7 @@ const props = withDefaults(
     /** Кадр настроен руками: автоподбор не применяется. */
     manual?: boolean;
   }>(),
-  { alt: "", zoom: undefined, shiftX: undefined, shiftY: undefined, manual: false },
+  { alt: "", slotWidth: undefined, slotHeight: undefined, zoom: undefined, shiftX: undefined, shiftY: undefined, manual: false },
 );
 
 const areaRef = ref<HTMLElement | null>(null);
@@ -62,6 +65,7 @@ const {
   loaded,
   failed,
   observe,
+  setFixedArea,
   handleLoad,
   handleError,
   syncFromImage,
@@ -76,7 +80,11 @@ function onError() {
 }
 
 onMounted(() => {
-  observe(areaRef.value);
+  if (props.slotWidth && props.slotHeight) {
+    setFixedArea(props.slotWidth, props.slotHeight);
+  } else {
+    observe(areaRef.value);
+  }
   // Картинка могла успеть загрузиться из кэша до подписки.
   syncFromImage(imgRef.value);
 });

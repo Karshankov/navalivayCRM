@@ -30,6 +30,16 @@ async function bootstrap() {
   app.use(router)
 
   app.mount('#app')
+
+  if (
+    import.meta.env.PROD &&
+    typeof window !== 'undefined' &&
+    !window.location.pathname.startsWith('/admin') &&
+    'serviceWorker' in navigator
+  ) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {})
+  }
+
   await Promise.all([telegramReady, router.isReady()])
   await applyTelegramWholesaleStartParam(router)
 }

@@ -1,4 +1,6 @@
 import type { Category, Product } from '@/stores/catalog'
+import { withTelegramAuthHeaders } from '@/utils/telegramAuth'
+import { setPreloadedTopSales } from '@/composables/useCategoryFilters'
 
 const HOME_CRITICAL_IMAGES = [
   '/shortcuts/assortment-art.png',
@@ -11,6 +13,7 @@ const HOME_CRITICAL_IMAGES = [
 let chunksPrefetchPromise: Promise<void> | null = null
 const preloadedImages = new Set<string>()
 let idlePreloadScheduled = false
+let secondaryDataPreloaded = false
 
 /**
  * Prefetch all customer storefront view chunks during the launch screen.
@@ -74,24 +77,76 @@ async function preloadImageQueue(urls: string[], concurrency = 4): Promise<void>
 }
 
 /**
- * Preload and decode Home screen static art plus first visible category/group covers.
+ * Preload and decode Home screen static art plus ALL category and group covers.
+ * Prioritizes the first visible category ("Жидкости") before remaining categories.
  */
 export function preloadCriticalStorefrontImages(categories: Category[]): Promise<void> {
   const urls: string[] = [...HOME_CRITICAL_IMAGES]
 
-  const firstCategory = categories.find((c) => c.slug === 'zhidkosti') || categories[0]
-  if (firstCategory?.coverImage) {
-    urls.push(firstCategory.coverImage)
-  }
-  if (firstCategory?.groups?.length) {
-    for (const group of firstCategory.groups.slice(0, 8)) {
-      if (group.coverImage) {
-        urls.push(group.coverImage)
+  const orderedCategories = [...categories].sort((a, b) => {
+    if (a.slug === 'zhidkosti') return -1
+    if (b.slug === 'zhidkosti') return 1
+    return (a.order ?? 0) - (b.order ?? 0)
+  })
+
+  for (const cat of orderedCategories) {
+    if (cat?.coverImage) {
+      urls.push(cat.coverImage)
+    }
+    if (cat?.groups?.length) {
+      for (const group of cat.groups) {
+        if (group.coverImage) {
+          urls.push(group.coverImage)
+        }
       }
     }
   }
 
   return preloadImageQueue(urls, 4)
+}
+
+/**
+ * Warm up secondary screen data (favorites, top-sales filters, agreements, cashback, card status)
+ * during RezonanceLaunch so switching to Favorites/Categories/Checkout feels instant.
+ */
+export function preloadSecondaryScreenData(
+  categories: Category[],
+  favoritesStore?: { isLoaded?: boolean; fetchFavorites?: () => Promise<boolean> },
+): void {
+  if (import.meta.env.MODE === 'test' || secondaryDataPreloaded || typeof window === 'undefined') {
+    return
+  }
+  secondaryDataPreloaded = true
+
+  if (favoritesStore && !favoritesStore.isLoaded && typeof favoritesStore.fetchFavorites === 'function') {
+    void favoritesStore.fetchFavorites().catch(() => {})
+  }
+
+  // Warm top-sales cache for categories that expose storefront filters.
+  for (const cat of categories) {
+    if (!cat?.id) continue
+    if (cat.storefrontFiltersProfile && cat.storefrontFiltersProfile !== 'none') {
+      void fetch(`/api/top-sales-groups?category=${encodeURIComponent(cat.id)}&limit=5`, {
+        credentials: 'include',
+        headers: withTelegramAuthHeaders(),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (Array.isArray(data?.items)) {
+            setPreloadedTopSales(
+              cat.id,
+              5,
+              data.items.map((row: Record<string, unknown>) => ({
+                groupId: String(row.groupId),
+                rank: Number(row.rank ?? 0),
+                groupName: typeof row.groupName === 'string' ? row.groupName : undefined,
+              })),
+            )
+          }
+        })
+        .catch(() => {})
+    }
+  }
 }
 
 /**

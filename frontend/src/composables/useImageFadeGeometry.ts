@@ -261,6 +261,13 @@ export function useImageFadeGeometry(overrides: Ref<ImageFadeOverrides | undefin
      вычисленного масштаба, и наблюдение за ней дало бы цикл. */
   let observer: ResizeObserver | null = null;
 
+  function setFixedArea(width: number, height: number) {
+    if (width <= 0 || height <= 0) return;
+    lastKey.value = `${Math.round(width)}x${Math.round(height)}`;
+    areaWidth.value = width;
+    areaHeight.value = height;
+  }
+
   function observe(element: HTMLElement | null) {
     disconnect();
     if (!element || typeof ResizeObserver === "undefined") {
@@ -285,6 +292,7 @@ export function useImageFadeGeometry(overrides: Ref<ImageFadeOverrides | undefin
     loaded,
     failed,
     observe,
+    setFixedArea,
     disconnect,
     measureArea,
     handleLoad,

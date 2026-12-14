@@ -28,6 +28,8 @@
               :key="coverUrl"
               :src="coverUrl ?? null"
               :alt="title"
+              :slot-width="88"
+              :slot-height="104"
               :zoom="coverZoom != null ? coverZoom / 100 : undefined"
               :shift-x="coverShift ?? undefined"
               :shift-y="coverOffsetY ?? undefined"
@@ -112,7 +114,7 @@
             >
               <!-- Область фото вкуса: та же схема, что у линейки. -->
               <div class="liquid-flavour-art">
-                <ImageFade :src="getProductImage(product)" :alt="product.title" />
+                <ImageFade :src="getProductImage(product)" :alt="product.title" :slot-width="64" :slot-height="78" />
               </div>
               <div class="liquid-subline-info">
                 <h4 class="liquid-subline-title">{{ product.title }}</h4>

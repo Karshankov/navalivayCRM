@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { useWholesaleStore } from './wholesale'
 import { withTelegramAuthHeaders } from '@/utils/telegramAuth'
+import { readCatalogIdb, writeCatalogIdb } from '@/utils/catalogCacheIdb'
 
 type CatalogLoadOptions = { strict?: boolean; signal?: AbortSignal; knownRevision?: string | null }
 
@@ -896,23 +897,33 @@ export const useCatalogStore = defineStore('catalog', () => {
     }
   }
 
+  async function readCatalogCacheAsync(): Promise<CatalogCache | null> {
+    const lsCached = readCatalogCache()
+    if (lsCached) return lsCached
+    const idbCached = await readCatalogIdb<Category, Product>(getCatalogCacheKey())
+    return idbCached
+  }
+
   function writeCatalogCache(revision: string | null) {
+    const resolvedRevision = revision || lastKnownRevision || readCatalogCache()?.revision || ''
+    if (!resolvedRevision) return
+
+    const snapshot: CatalogCache = {
+      revision: resolvedRevision,
+      savedAt: Date.now(),
+      categories: categories.value,
+      allProducts: allProducts.value,
+    }
+    const currentKey = getCatalogCacheKey()
+    const retailKey = CATALOG_CACHE_PREFIX + '__retail__'
+
+    // Основное хранилище для больших каталогов (3000+ товаров) — IndexedDB.
+    void writeCatalogIdb(currentKey, JSON.parse(JSON.stringify(snapshot)), [retailKey])
+
     try {
-      const resolvedRevision = revision || readCatalogCache()?.revision || ''
-      if (!resolvedRevision) return
-      localStorage.setItem(
-        getCatalogCacheKey(),
-        JSON.stringify({
-          revision: resolvedRevision,
-          savedAt: Date.now(),
-          categories: categories.value,
-          allProducts: allProducts.value,
-        } satisfies CatalogCache),
-      )
+      localStorage.setItem(currentKey, JSON.stringify(snapshot))
       // Гигиена: не копим чужие wholesale-ключи (розничный ключ не трогаем).
       try {
-        const currentKey = getCatalogCacheKey()
-        const retailKey = CATALOG_CACHE_PREFIX + '__retail__'
         for (let i = localStorage.length - 1; i >= 0; i--) {
           const key = localStorage.key(i)
           if (
@@ -928,7 +939,7 @@ export const useCatalogStore = defineStore('catalog', () => {
         /* очистка — best-effort */
       }
     } catch {
-      // QuotaExceededError или недоступный localStorage: кэш не критичен.
+      // QuotaExceededError на большом каталоге в localStorage — ожидаемо, данные уже в IndexedDB.
     }
   }
 
@@ -987,12 +998,14 @@ export const useCatalogStore = defineStore('catalog', () => {
   // Initialize
   async function initialize(options?: CatalogLoadOptions) {
     options?.signal?.throwIfAborted()
-    // 1) Мгновенная гидрация из кэша, если он есть.
-    const cached = readCatalogCache()
+    // 1) Мгновенная гидрация из кэша (localStorage или IndexedDB для больших каталогов).
+    const cached = await readCatalogCacheAsync()
+    options?.signal?.throwIfAborted()
     let cacheIsFresh = false
     if (cached) {
       categories.value = cached.categories
       allProducts.value = cached.allProducts
+      lastKnownRevision = cached.revision
     }
 
     // 2) Проверка ревизии: без изменений — каталог по сети не тянем вовсе.
@@ -1021,9 +1034,9 @@ export const useCatalogStore = defineStore('catalog', () => {
     }
 
     if (cacheIsFresh) {
-      // Продуктовая пагинация и счётчики не «протухают»: products — только
-      // первая страница, категории/счётчики уже из кэша.
-      if (!products.value.length && cached) {
+      if (allProducts.value.length) {
+        applyLocalProductsFilter()
+      } else if (!products.value.length && cached) {
         products.value = cached.allProducts.slice(0, itemsPerPage.value)
       }
       const { useCartStore } = await import('./cart')
