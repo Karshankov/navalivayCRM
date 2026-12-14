@@ -7,7 +7,7 @@
       :src="src"
       :alt="alt"
       :style="imageStyle"
-      loading="lazy"
+      :loading="slotWidth ? 'eager' : 'lazy'"
       decoding="async"
       @load="onLoad"
       @error="onError"

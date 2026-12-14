@@ -31,6 +31,7 @@ import { startRevenueTriggerScheduler } from './utils/revenue-trigger-scheduler.
 import { startStaffShiftScheduler } from './utils/staff-service.js';
 import { DEV_BACKEND_PORT, PROD_BACKEND_PORT } from '../shared/runtime-ports.js';
 import { resolveUploadsDir } from './utils/uploads-dir.js';
+import { warmupAllCoverThumbnails } from './services/image-thumbnail-service.js';
 import {
   isBetaEnv,
   readBuildInfo,
@@ -326,4 +327,5 @@ app.use(remindersRouter);
 
 app.listen(PORT, () => {
   console.log(`[navalivay] server listening on :${PORT}`);
+  setTimeout(() => { void warmupAllCoverThumbnails(); }, 200);
 });

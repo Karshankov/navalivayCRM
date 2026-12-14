@@ -612,8 +612,10 @@ onMounted(async () => {
   if (!catalogStore.allProducts.length || !catalogStore.categories.length) {
     void catalogStore.initialize()
   }
-  // Свежие остатки при входе на экран (без блокировки уже загруженного списка).
-  void favoritesStore.fetchFavorites()
+  // Если избранное уже загружено на старте (< 30с назад), повторный запрос не делаем.
+  if (!favoritesStore.isLoaded || Date.now() - (favoritesStore.lastFetchedAt || 0) > 30_000) {
+    void favoritesStore.fetchFavorites()
+  }
   bindFavoritesInteractions()
 })
 

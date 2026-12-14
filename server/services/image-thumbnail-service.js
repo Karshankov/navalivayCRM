@@ -173,3 +173,35 @@ export async function resolveFirstImageThumbnail(sources) {
   }
   return null;
 }
+
+/**
+ * Фоновый прогрев обложек категорий и линеек при старте сервера, чтобы
+ * /api/categories сразу отдавал прямые /uploads/thumbnails/covers/*.webp
+ * без 302-редиректов даже на первом холодном запуске.
+ */
+export async function warmupAllCoverThumbnails() {
+  try {
+    const categories = db
+      .prepare("SELECT id, cover_image FROM categories WHERE cover_image IS NOT NULL AND cover_image != ''")
+      .all();
+    for (const cat of categories) {
+      await resolveCoverImage(cat.cover_image, {
+        sourceType: 'category',
+        sourceId: cat.id,
+        sourceField: 'cover_image',
+      });
+    }
+    const groups = db
+      .prepare("SELECT id, cover_image FROM category_groups WHERE cover_image IS NOT NULL AND cover_image != ''")
+      .all();
+    for (const grp of groups) {
+      await resolveCoverImage(grp.cover_image, {
+        sourceType: 'category_group',
+        sourceId: grp.id,
+        sourceField: 'cover_image',
+      });
+    }
+  } catch (error) {
+    console.warn('[thumbnail] warmupAllCoverThumbnails failed:', error?.message || error);
+  }
+}

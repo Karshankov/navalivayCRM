@@ -48,6 +48,10 @@ const profileReady = ref(Boolean(userStore.profile));
 let firstActivation = true;
 
 onMounted(() => {
+  if (userStore.profile && Date.now() - (userStore.lastFetchedAt || 0) < 30_000) {
+    profileReady.value = true;
+    return;
+  }
   void userStore.fetchProfile().finally(() => { profileReady.value = true; });
 });
 

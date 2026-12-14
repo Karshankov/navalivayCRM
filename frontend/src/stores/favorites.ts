@@ -33,6 +33,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
   const groups = ref<FavoriteGroup[]>([])
   const isLoading = ref(false)
   const isLoaded = ref(false)
+  const lastFetchedAt = ref(0)
   const loadError = ref<string | null>(null)
   const isAuthError = ref(false)
   /** Ключи позиций, по которым запрос в полёте: анти-двойной-клик. */
@@ -88,6 +89,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
       items.value = []
       groups.value = []
       isLoaded.value = true
+      lastFetchedAt.value = Date.now()
       isAuthError.value = false
     }
   }
@@ -107,6 +109,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
       groups.value = fetched.groups
       bootstrapKeys.value = new Set()
       isLoaded.value = true
+      lastFetchedAt.value = Date.now()
       isAuthError.value = false
       return true
     } catch (error) {
@@ -146,6 +149,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
         groups.value = fetched.groups
         bootstrapKeys.value = new Set()
         isLoaded.value = true
+        lastFetchedAt.value = Date.now()
         isAuthError.value = false
         loadError.value = null
       } catch {
@@ -465,6 +469,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
     bootstrapKeys.value = new Set()
     isLoading.value = false
     isLoaded.value = false
+    lastFetchedAt.value = 0
     loadError.value = null
     isAuthError.value = false
     pendingKeys.value = new Set()
@@ -475,6 +480,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
     groups,
     isLoading,
     isLoaded,
+    lastFetchedAt,
     loadError,
     isAuthError,
     inStockItems,

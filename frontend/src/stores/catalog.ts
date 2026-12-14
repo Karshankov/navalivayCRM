@@ -700,14 +700,28 @@ export const useCatalogStore = defineStore('catalog', () => {
     }
   }
 
+  const productsByCategoryId = computed(() => {
+    const map = new Map<string, Product[]>()
+    for (const p of allProducts.value) {
+      if (!p.categoryId) continue
+      let arr = map.get(p.categoryId)
+      if (!arr) {
+        arr = []
+        map.set(p.categoryId, arr)
+      }
+      arr.push(p)
+    }
+    return map
+  })
+
   function applyLocalProductsFilter() {
-    let list = allProducts.value.slice()
+    let list: Product[]
 
     if (activeCategory.value) {
       const cat = categories.value.find(c => c.slug === activeCategory.value)
-      if (cat) {
-        list = list.filter(p => p.categoryId === cat.id)
-      }
+      list = cat ? (productsByCategoryId.value.get(cat.id) ?? []).slice() : allProducts.value.slice()
+    } else {
+      list = allProducts.value.slice()
     }
 
     if (activeGroup.value) {

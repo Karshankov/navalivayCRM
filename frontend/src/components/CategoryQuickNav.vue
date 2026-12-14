@@ -877,10 +877,10 @@ onBeforeUnmount(() => {
 .category-state{position:absolute;width:1px;height:1px;opacity:0;clip-path:inset(50%);overflow:hidden;margin:0;padding:0;}
 .qnav__category:has(.category-state:focus-visible){outline:2px solid #e40009;outline-offset:2px;}
 .qnav__category{touch-action:manipulation;}
-.filter-variant{display:grid;grid-template-rows:1fr;padding:0 2px;transition:grid-template-rows 360ms cubic-bezier(.22,.72,.24,1);}
+.filter-variant{display:grid;grid-template-rows:1fr;padding:0 2px;transition:grid-template-rows 110ms cubic-bezier(.22,.72,.24,1);}
 .filter-clip{min-height:0;overflow:hidden;}
 .filter-row{--fg:7px;position:relative;display:block;height:48px;}
-.filter-control{position:absolute;top:12px;left:var(--fx);width:var(--fw);height:36px;opacity:1;visibility:visible;transform:translateY(0) scale(1);transition:left 360ms cubic-bezier(.22,.72,.24,1),width 360ms cubic-bezier(.22,.72,.24,1),opacity 180ms ease 75ms,transform 260ms cubic-bezier(.22,.72,.24,1),visibility 0s,background .16s,color .16s,box-shadow .16s;}
+.filter-control{position:absolute;top:12px;left:var(--fx);width:var(--fw);height:36px;opacity:1;visibility:visible;transform:translateY(0) scale(1);transition:left 110ms cubic-bezier(.22,.72,.24,1),width 110ms cubic-bezier(.22,.72,.24,1),opacity 90ms ease,transform 100ms cubic-bezier(.22,.72,.24,1),visibility 0s,background .1s,color .1s,box-shadow .1s;}
 .filter-control.strength{--fx:0%;--fw:calc((100% - 2 * var(--fg)) * .421875);}
 .filter-control.discount{--fx:calc((100% - 2 * var(--fg)) * .421875 + var(--fg));--fw:calc((100% - 2 * var(--fg)) * .3125);}
 .filter-control.top{--fx:calc((100% - 2 * var(--fg)) * .734375 + 2 * var(--fg));--fw:calc((100% - 2 * var(--fg)) * .265625);}
@@ -895,7 +895,7 @@ onBeforeUnmount(() => {
 .qnav[data-category="rashodniki"] .filter-control,
 .qnav:is([data-category="snyus-i-plastiny"],[data-category="odnorazki"],[data-category="ustrojstva"]) .filter-control.strength,
 .qnav[data-category="kalyanka"] .filter-control:not(.discount),
-.qnav[data-discounts="false"] .filter-control.discount{opacity:0;transform:translateY(8px) scale(.94);visibility:hidden;pointer-events:none;transition:left 360ms cubic-bezier(.22,.72,.24,1),width 360ms cubic-bezier(.22,.72,.24,1),opacity 120ms ease,transform 180ms ease,visibility 0s linear 120ms,background .16s,color .16s,box-shadow .16s;}
+.qnav[data-discounts="false"] .filter-control.discount{opacity:0;transform:translateY(8px) scale(.94);visibility:hidden;pointer-events:none;transition:left 110ms cubic-bezier(.22,.72,.24,1),width 110ms cubic-bezier(.22,.72,.24,1),opacity 80ms ease,transform 90ms ease,visibility 0s linear 80ms,background .1s,color .1s,box-shadow .1s;}
 .qnav[data-category="rashodniki"] .filter-clip,
 .qnav[data-discounts="false"][data-category="kalyanka"] .filter-clip{pointer-events:none;}
 @media(max-width:360px){.filter-row{--fg:5px;}}

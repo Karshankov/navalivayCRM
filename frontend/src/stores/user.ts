@@ -109,6 +109,7 @@ export const useUserStore = defineStore('user', () => {
   const cardPaymentStatus = ref<CustomerCardPaymentStatus | null>(null)
   const isLoadingCardPaymentStatus = ref(false)
   const isLoading = ref(false)
+  const lastFetchedAt = ref(0)
   const error = ref<string | null>(null)
 
   const displayName = computed(() => {
@@ -197,6 +198,7 @@ export const useUserStore = defineStore('user', () => {
         cashback: data.cashback || null,
         referral: data.referral || null,
       }
+      lastFetchedAt.value = Date.now()
     } catch (e: any) {
       if (options.signal?.aborted) throw e
       console.error('[UserStore] Failed to fetch profile:', e)
@@ -241,6 +243,7 @@ export const useUserStore = defineStore('user', () => {
       referral: data.referral || null,
     }
     error.value = null
+    lastFetchedAt.value = Date.now()
     return true
   }
 
@@ -296,6 +299,7 @@ export const useUserStore = defineStore('user', () => {
     cardPaymentStatus,
     isLoadingCardPaymentStatus,
     isLoading,
+    lastFetchedAt,
     error,
     displayName,
     hasUsername,
