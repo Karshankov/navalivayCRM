@@ -1,5 +1,7 @@
 import { ref } from "vue";
+import { getActivePinia } from "pinia";
 import { withTelegramAuthHeaders } from "@/utils/telegramAuth";
+import { useCatalogStore, type CategoryGroup } from "@/stores/catalog";
 
 export interface ReviewPrompt {
   show: boolean;
@@ -350,9 +352,41 @@ export function useCustomerOrders() {
     return parseJsonResponse<GroupReviewsResponse>(response);
   }
 
+  function findGroupInCatalog(groupId: string): CategoryGroup | null {
+    if (!getActivePinia()) return null;
+    try {
+      const catalogStore = useCatalogStore();
+      const search = (list: CategoryGroup[] | undefined): CategoryGroup | null => {
+        if (!Array.isArray(list)) return null;
+        for (const g of list) {
+          if (g.id === groupId) return g;
+          if (g.children?.length) {
+            const nested = search(g.children);
+            if (nested) return nested;
+          }
+        }
+        return null;
+      };
+      for (const cat of catalogStore.categories) {
+        const hit = search(cat.groups);
+        if (hit) return hit;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
   async function fetchGroupReviewSummary(
     groupId: string,
   ): Promise<Pick<GroupReviewsResponse, "review_count" | "average_rating">> {
+    const cachedGroup = findGroupInCatalog(groupId);
+    if (cachedGroup && typeof cachedGroup.reviewCount === "number") {
+      return {
+        review_count: cachedGroup.reviewCount,
+        average_rating: cachedGroup.reviewAverageRating ?? null,
+      };
+    }
     const data = await fetchGroupReviews(groupId, { limit: 1, offset: 0 });
     return {
       review_count: data.review_count,

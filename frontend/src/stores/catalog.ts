@@ -46,6 +46,9 @@ export interface CategoryGroup {
   strengthTier?: string | null
   isNew?: boolean
   newSince?: string | null
+  reviewCount?: number
+  reviewAverageRating?: number | null
+  children?: CategoryGroup[]
 }
 
 export interface Category {

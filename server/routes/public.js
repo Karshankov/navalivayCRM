@@ -1404,7 +1404,32 @@ publicRouter.get("/api/categories", (req, res) => {
   // только краткая форма — тексты сообщений клиенту наружу не уходят.
   const marksByGroupId = getPublicMarksByGroupIds(groupsRaw.map((group) => group.id));
 
-  const nodes = groupsRaw.map((group) => ({
+  // Сводка одобренных отзывов по группам одним запросом (убирает N+1 /api/groups/:id/reviews?limit=1).
+  const reviewStatsByGroupId = new Map();
+  try {
+    const reviewRows = db
+      .prepare(
+        `
+        SELECT group_id, COUNT(*) AS cnt, AVG(rating) AS avg_rating
+        FROM product_reviews
+        WHERE status = 'approved' AND group_id IS NOT NULL
+        GROUP BY group_id
+      `,
+      )
+      .all();
+    for (const row of reviewRows) {
+      reviewStatsByGroupId.set(String(row.group_id), {
+        count: Number(row.cnt || 0),
+        avg: row.avg_rating != null ? Math.round(Number(row.avg_rating) * 10) / 10 : null,
+      });
+    }
+  } catch {
+    // Таблица product_reviews может отсутствовать в минимальных тестовых БД.
+  }
+
+  const nodes = groupsRaw.map((group) => {
+    const revStats = reviewStatsByGroupId.get(String(group.id));
+    return {
     id: group.id,
     categoryId: group.categoryId,
     slug: group.slug,
@@ -1412,6 +1437,8 @@ publicRouter.get("/api/categories", (req, res) => {
     order: group["order"],
     hasCoverImage: group.hasCoverImage === 1,
     mark: marksByGroupId.get(String(group.id)) || null,
+    reviewCount: revStats ? revStats.count : 0,
+    reviewAverageRating: revStats ? revStats.avg : null,
     // Готовый адрес обложки: витрина ставит его прямо в <img>, и картинку
     // тянет сам браузер — лениво, параллельно и с кэшем.
     coverImage: group.hasCoverImage === 1 ? `/api/category-groups/${group.id}/cover` : null,
@@ -1431,7 +1458,8 @@ publicRouter.get("/api/categories", (req, res) => {
     productCount: groupCounts.get(group.id) || 0,
     totalProductCount: 0,
     children: [],
-  }));
+  };
+  });
 
   const nodesById = new Map(nodes.map((node) => [node.id, node]));
   const rootsByCategory = new Map();
