@@ -1,5 +1,5 @@
 <template>
-  <div class="min-h-screen customer-page-surface">
+  <div class="home-page customer-page-surface">
     <SmokeParticles :count="4" area="full" />
 
     <!-- Вход в профиль из navalivay-profile-comment.html: первая строка
@@ -222,7 +222,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onMounted, ref } from "vue";
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 
 import { useCatalogStore } from "@/stores/catalog";
@@ -418,7 +418,16 @@ async function refreshHomeState() {
   }
 }
 
+function setHomeScrollLock(locked: boolean) {
+  if (typeof document === "undefined") return;
+  document.documentElement.classList.toggle("home-scroll-locked", locked);
+  if (locked && typeof window !== "undefined") {
+    window.scrollTo(0, 0);
+  }
+}
+
 onMounted(async () => {
+  setHomeScrollLock(true);
   await refreshHomeState();
 
   // Оценка и количество отзывов на плитке: тянем сразу, чтобы числа
@@ -446,6 +455,7 @@ onMounted(async () => {
 let firstActivation = true;
 
 onActivated(() => {
+  setHomeScrollLock(true);
   if (firstActivation) {
     firstActivation = false;
     return;
@@ -453,6 +463,14 @@ onActivated(() => {
   if (!cartStore.editingOrderId) {
     void activeOrderStore.refresh({ maxAgeMs: 15_000 }).catch(() => {});
   }
+});
+
+onDeactivated(() => {
+  setHomeScrollLock(false);
+});
+
+onBeforeUnmount(() => {
+  setHomeScrollLock(false);
 });
 </script>
 
@@ -797,12 +815,24 @@ onActivated(() => {
    сохранён: строка не закрепляется и уходит при прокрутке.
    Обёртка задаёт боковые отступы и фон: строка стоит
    вне .main-content-wrapper, и без них прилипала бы к краям экрана. */
+.home-page {
+  height: calc(100dvh - max(var(--tg-content-safe-top, 0px), env(safe-area-inset-top, 0px)));
+  max-height: calc(100dvh - max(var(--tg-content-safe-top, 0px), env(safe-area-inset-top, 0px)));
+  overflow: hidden;
+  overscroll-behavior: none;
+  display: flex;
+  flex-direction: column;
+}
+
 .profile-entry-section {
   position: relative;
   z-index: 10;
+  flex-shrink: 0;
+  width: 100%;
   max-width: 1280px;
   margin: 0 auto;
-  padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 0;
+  /* Верхний safe-area уже учтён в .app-shell: здесь оставляем только небольшой отступ от кнопок Telegram */
+  padding: 4px 16px 0;
   box-sizing: border-box;
 }
 .nvl-profile-entry {
@@ -812,9 +842,9 @@ onActivated(() => {
   position: static;
   width: 100%;
   min-width: 0;
-  min-height: 70px;
+  min-height: 56px;
   margin: 0;
-  padding: 5px 0;
+  padding: 4px 0;
   box-sizing: border-box;
   border: 0;
   background: transparent;
@@ -1270,19 +1300,39 @@ onActivated(() => {
     transform: none !important;
   }
 }
-/* Main Content Wrapper: композиция главной занимает всю высоту экрана
-   (верхняя панель убрана, вычитать её высоту больше не нужно); если
-   контента больше экрана, flex переходит в обычный поток без обрезки. */
+/* Main Content Wrapper: занимает оставшуюся высоту экрана под строкой профиля
+   без переполнения и вертикальной прокрутки. */
 .main-content-wrapper {
   max-width: 1280px;
-  min-height: 100dvh;
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
   margin: 0 auto;
-  padding: 24px 16px calc(24px + env(safe-area-inset-bottom, 0px));
+  padding: 8px 16px calc(16px + max(var(--tg-content-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
   position: relative;
   z-index: 10;
   display: flex;
   flex-direction: column;
   justify-content: center;
+}
+
+@media (max-height: 740px) {
+  .main-content-wrapper {
+    padding-top: 4px;
+    padding-bottom: calc(10px + max(var(--tg-content-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+  }
+
+  .home-shortcuts-section :deep(.home-shortcuts) {
+    margin-bottom: 12px;
+  }
+
+  .assortment-picture {
+    height: 108px;
+  }
+
+  .review-entry {
+    margin-top: 10px;
+  }
 }
 
 .assortment-section {

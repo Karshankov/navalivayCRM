@@ -402,6 +402,16 @@ body,
   min-height: 100%;
 }
 
+html.home-scroll-locked,
+html.home-scroll-locked body,
+html.home-scroll-locked #app,
+html.home-scroll-locked .app-shell {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 .app-shell {
   min-height: 100vh;
   overflow-x: hidden;
