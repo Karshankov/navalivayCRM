@@ -18,6 +18,11 @@ import { releaseStartupAccess } from "@/utils/startupAccess";
 import { topLevelViewKey } from "@/router/view-key";
 import { useTelegramFullscreen } from "@/composables/useTelegramFullscreen";
 import { useEdgeSwipeBack } from "@/composables/useEdgeSwipeBack";
+import {
+  prefetchStorefrontChunks,
+  preloadCriticalStorefrontImages,
+  scheduleIdleProductImagesPreload,
+} from "@/utils/prefetchStorefront";
 
 const KEEP_ALIVE_VIEWS = [
   "HomeView",
@@ -93,9 +98,12 @@ async function prepare(run: number, signal: AbortSignal) {
     userStore.fetchProfile(undefined, { strict: true, signal }),
     settingsStore.fetchSettings().then(result => { if (!result || typeof result.telegram_bot_username !== "string") throw new Error("settings unavailable"); }),
     activeOrderStore.refresh({ force: true, signal }).catch(() => null),
+    prefetchStorefrontChunks(),
   ]);
   await Promise.race([preload, abort]);
   if (signal.aborted || run !== generation) throw new Error("cancelled");
+  // Запускаем предзагрузку критичных картинок первого экрана и первых линеек в фоне (не блокируя вход).
+  void preloadCriticalStorefrontImages(catalogStore.categories);
   releaseStartupAccess();
   await Promise.race([router.isReady(), abort]);
   if (signal.aborted || run !== generation) throw new Error("cancelled");
@@ -220,6 +228,7 @@ function enter() {
   entered.value = true;
   entering.value = !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   releaseStartupAccess();
+  scheduleIdleProductImagesPreload(catalogStore.allProducts);
 }
 function invite() {
   if (!username.value) return;
@@ -247,6 +256,9 @@ onMounted(() => {
   window.Telegram?.WebApp?.onEvent?.("activated", revalidateActiveOrderOnWake);
   if (!isAdminRoute.value) {
     initFullscreen();
+    // Начинаем предзагрузку публичных клиентских view-чанков сразу на 0-й мс,
+    // параллельно с сетевым bootstrap и интро-анимацией RezonanceLaunch.
+    void prefetchStorefrontChunks();
     void refresh();
   }
 });
