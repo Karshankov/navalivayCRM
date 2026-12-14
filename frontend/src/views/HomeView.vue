@@ -222,7 +222,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, onActivated, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 
 import { useCatalogStore } from "@/stores/catalog";
@@ -230,25 +230,25 @@ import { useCartStore } from "@/stores/cart";
 import { useWholesaleStore } from "@/stores/wholesale";
 import { useFavoritesStore } from "@/stores/favorites";
 import { useUserStore } from "@/stores/user";
+import { useActiveOrderStore } from "@/stores/activeOrder";
 import { useReviewsFeed } from "@/composables/useReviewsFeed";
 import { withTelegramAuthHeaders } from "@/utils/telegramAuth";
 import ReviewsFeedPanel from "@/components/reviews/ReviewsFeedPanel.vue";
 import ReviewFormPanel from "@/components/reviews/ReviewFormPanel.vue";
 import HomeShortcuts from "@/components/HomeShortcuts.vue";
 import SmokeParticles from "@/components/SmokeParticles.vue";
-import {
-  fetchMyActiveOrder,
-  getTelegramIdentity,
-  type CustomerActiveOrder,
-} from "@/utils/customerOrders";
+import type { CustomerActiveOrder } from "@/utils/customerOrders";
 
 const catalogStore = useCatalogStore();
 const cartStore = useCartStore();
 const wholesaleStore = useWholesaleStore();
 const favoritesStore = useFavoritesStore();
 const userStore = useUserStore();
+const activeOrderStore = useActiveOrderStore();
 const router = useRouter();
-const activeOrder = ref<CustomerActiveOrder | null>(null);
+const activeOrder = computed<CustomerActiveOrder | null>(() =>
+  cartStore.editingOrderId ? null : activeOrderStore.order,
+);
 
 /** Плитка отзывов и панель со списком: оценка и количество приходят
  *  с сервера, отдельного счётчика на клиенте нет. */
@@ -407,17 +407,14 @@ function resetAssortmentTilt() {
 }
 
 async function refreshHomeState() {
-  await catalogStore.initialize();
+  if (!catalogStore.categories.length && !catalogStore.allProducts.length) {
+    await catalogStore.initialize();
+  }
 
-  if (!cartStore.editingOrderId) {
-    try {
-      activeOrder.value = await fetchMyActiveOrder(getTelegramIdentity());
-    } catch (error) {
-      activeOrder.value = null;
+  if (!cartStore.editingOrderId && activeOrderStore.status === "idle") {
+    void activeOrderStore.refresh().catch((error) => {
       console.warn("[Home] Failed to fetch active order", error);
-    }
-  } else {
-    activeOrder.value = null;
+    });
   }
 }
 
@@ -443,6 +440,12 @@ onMounted(async () => {
 
   if (window.Telegram?.WebApp) {
     window.Telegram.WebApp.ready();
+  }
+});
+
+onActivated(() => {
+  if (!cartStore.editingOrderId) {
+    void activeOrderStore.refresh({ maxAgeMs: 15_000 }).catch(() => {});
   }
 });
 </script>

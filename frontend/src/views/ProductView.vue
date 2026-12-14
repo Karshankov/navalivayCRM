@@ -452,7 +452,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, onActivated, nextTick, watch } from 'vue'
 import { useRouter, onBeforeRouteUpdate } from 'vue-router'
 import { useCatalogStore } from '@/stores/catalog'
 import { useCartStore } from '@/stores/cart'
@@ -499,7 +499,11 @@ const selectedVariantId = ref<string | null>(null)
 const product = computed(() => {
   const cp = catalogStore.currentProduct
   if (cp && cp.id === props.id) return cp
-  return catalogStore.products.find(p => p.id === props.id) || null
+  return (
+    catalogStore.allProducts.find(p => p.id === props.id) ||
+    catalogStore.products.find(p => p.id === props.id) ||
+    null
+  )
 })
 
 const category = computed(() => {
@@ -687,53 +691,74 @@ function updateBottomBarHeight() {
   })
 }
 
+function initSelectedVariant(prod: typeof product.value) {
+  if (prod?.hasVariants && prod.variants && prod.variants.length > 0) {
+    if (selectedVariantId.value && prod.variants.some(v => v.id === selectedVariantId.value)) {
+      return
+    }
+    const firstAvailable = prod.variants.find(v => {
+      if (v.isAvailable === false) return false
+      if (typeof v.stock === 'number') return v.stock > 0
+      return true
+    })
+    selectedVariantId.value = firstAvailable?.id || null
+  } else {
+    selectedVariantId.value = null
+  }
+}
+
 // Data loading
-const loadProduct = async (id: string) => {
-  loading.value = true
+const loadProduct = async (id: string, { silent = false } = {}) => {
+  const cached =
+    (catalogStore.currentProduct?.id === id ? catalogStore.currentProduct : null) ||
+    catalogStore.allProducts.find(p => p.id === id) ||
+    catalogStore.products.find(p => p.id === id) ||
+    null
+
   error.value = ''
-  
+
+  if (cached) {
+    // Мгновенный рендер из памяти без скелетона; сервер дополняет поля в фоне.
+    loading.value = false
+    initSelectedVariant(cached)
+  } else if (!silent) {
+    loading.value = true
+  }
+
   try {
-    // Load categories if needed
     if (!catalogStore.categories.length) {
       await catalogStore.fetchCategories()
     }
-    
-    // Clear old product if ID doesn't match
+
     if (catalogStore.currentProduct && catalogStore.currentProduct.id !== id) {
       catalogStore.clearCurrentProduct()
     }
-    
-    // Load product
+
     await catalogStore.fetchProduct(id)
-    
+
+    if (props.id !== id) return
+
     if (!catalogStore.currentProduct || catalogStore.currentProduct.id !== id) {
-      error.value = 'Товар не найден'
-    } else {
-      // Инициализируем первый доступный вариант (stock > 0), если есть варианты
-      if (catalogStore.currentProduct.hasVariants && catalogStore.currentProduct.variants && catalogStore.currentProduct.variants.length > 0) {
-        const firstAvailable = catalogStore.currentProduct.variants.find(v => {
-          if (v.isAvailable === false) return false
-          if (typeof v.stock === 'number') return v.stock > 0
-          return true
-        })
-        selectedVariantId.value = firstAvailable?.id || null
-      } else {
-        selectedVariantId.value = null
+      if (!cached) {
+        error.value = 'Товар не найден'
       }
+    } else {
+      initSelectedVariant(catalogStore.currentProduct)
     }
-    
-    // Scroll to top smoothly
-    window.scrollTo({ top: 0, behavior: 'smooth' })
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Не удалось загрузить товар'
+    if (!cached) {
+      error.value = err instanceof Error ? err.message : 'Не удалось загрузить товар'
+    }
   } finally {
-    loading.value = false
+    if (props.id === id) {
+      loading.value = false
+    }
   }
 }
 
 // Lifecycle
 onMounted(async () => {
-  await loadProduct(props.id)
+  void loadProduct(props.id)
 
   // Update bottom bar height
   updateBottomBarHeight()
@@ -741,6 +766,11 @@ onMounted(async () => {
   // Add animation after mount
   await nextTick()
   document.querySelector('.product-page')?.classList.add('mounted')
+})
+
+onActivated(() => {
+  void loadProduct(props.id, { silent: true })
+  updateBottomBarHeight()
 })
 
 // Watch for route changes
