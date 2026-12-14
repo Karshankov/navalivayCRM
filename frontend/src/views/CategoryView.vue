@@ -3,9 +3,17 @@
     <!-- Хедер категории удалён: название показывают кнопки быстрой
          навигации снизу, выход — «На главную» в верхней панели. -->
 
-    <!-- Мгновенная смена категории без блокирующего mode="out-in" -->
-    <div :key="screenKey" class="qnav-screen" :class="{ 'qnav-screen--with-notice': showCompatibilityNotice }">
-        <div v-if="showCompatibilityNotice" class="compatibility-notice-sticky">
+    <!-- Мгновенная смена категории с эталонным каскадом .page-enter / .rise -->
+    <div
+      ref="qnavScreenRef"
+      :key="screenKey"
+      class="qnav-screen"
+      :class="{
+        'qnav-screen--with-notice': showCompatibilityNotice,
+        'is-category-entering': isCategoryEntering,
+      }"
+    >
+        <div v-if="showCompatibilityNotice" class="compatibility-notice-sticky page-enter">
           <div class="compatibility-notice-inner">
             <CompatibilityNotice />
           </div>
@@ -21,18 +29,20 @@
             <div><b>Редактирование заказа</b><small>Изменения пока не сохранены</small></div>
             <button type="button" @click="exitOrderEdit">К заказу</button>
           </div>
-          <div v-if="showSearch" ref="searchBar" class="category-content category-filters--last" :class="{ 'search-pinned': isFlavorSearchActive }">
-            <CategoryFilterBar v-model:search-query="searchQuery" :profile="storefrontFiltersProfile" search-only />
-            <div v-if="searchQuery.trim()" class="search-summary" role="status" aria-live="polite">
-              <span v-if="!isFlavorSearchActive">Введите ещё один символ</span>
-              <span v-else-if="catalogStore.isLoading">Ищем вкусы…</span>
-              <span v-else>Найдено <b>{{ resultCount }}</b></span>
-              <button v-if="filterHasActiveFilters" type="button" @click="clearFilters">Сбросить фильтры</button>
-            </div>
+          <div v-if="showSearch" ref="searchBar" class="category-content category-filters--last page-enter" :class="{ 'search-pinned': isFlavorSearchActive }">
+            <CategoryFilterBar
+              v-model:search-query="searchQuery"
+              :profile="storefrontFiltersProfile"
+              :result-count="resultCount"
+              :search-active="isFlavorSearchActive"
+              :is-searching="catalogStore.isLoading"
+              search-only
+            />
             <div v-if="isFlavorSearchActive && !catalogStore.isLoading && !resultCount" class="search-empty">
               <strong>Нет совпадений</strong>
               <p v-if="filterHasActiveFilters">Попробуйте убрать фильтры или изменить запрос.</p>
               <p v-else>Попробуйте другой вкус или введите часть названия.</p>
+              <button v-if="filterHasActiveFilters" type="button" class="search-empty__reset" @click="clearFilters">Сбросить фильтры</button>
             </div>
           </div>
 
@@ -40,7 +50,7 @@
           <div
             v-if="groupCards.length && !showLiquidShowcase && activeGroupCard && !isFlavorSearchActive"
             key="group-focus"
-            class="group-focus-panel"
+            class="group-focus-panel page-enter"
           >
             <div class="group-focus-media" :style="groupFocusStyle"></div>
             <div class="group-focus-overlay"></div>
@@ -82,8 +92,11 @@
             class="group-list-container"
           >
             <GroupLineItem
-              v-for="group in effectiveGroupCards"
+              v-for="(group, idx) in effectiveGroupCards"
               :key="group.id"
+              class="rise"
+              :style="{ '--i': Math.min(idx, 10) }"
+              :defer-cover="idx >= 10"
               :node="group"
               :top-rank="categoryFilters.getTopRank(group.id)"
               :top-rank-by-group-id="filterTopActive ? topRankMap : undefined"
@@ -124,8 +137,11 @@
           </p>
 
           <LiquidLineTree
-            v-for="group in visibleLiquidGroups"
+            v-for="(group, idx) in visibleLiquidGroups"
             :key="group.id"
+            class="rise"
+            :style="{ '--i': Math.min(idx, 10) }"
+            :defer-cover="idx >= 10"
             :group="group"
             :top-rank="categoryFilters.getTopRank(group.id)"
             :top-rank-by-group-id="filterTopActive ? topRankMap : undefined"
@@ -137,11 +153,13 @@
           />
 
           <SingleProductCard
-            v-for="product in visibleLiquidUngrouped"
+            v-for="(product, idx) in visibleLiquidUngrouped"
             :key="product.id"
+            class="rise"
+            :style="{ '--i': Math.min(visibleLiquidGroups.length + idx, 10) }"
             :product="product"
             :quantity="getUngroupedQuantity(product.id)"
-            :reserved-stock="cartStore.editingReservedStock[JSON.stringify([product.id, null])] || 0"
+            :reserved-stock="editingReservedByProductId.get(product.id) ?? 0"
             @add="handleUngroupedAdd(product, $event)"
             @increment="handleUngroupedIncrement(product, $event)"
             @decrement="decrementUngroupedQuantity(product)"
@@ -193,10 +211,11 @@
           </template>
 
           <button
-            v-for="product in visibleProducts"
+            v-for="(product, idx) in visibleProducts"
             :key="product.id"
             type="button"
-            class="category-product-card"
+            class="category-product-card rise"
+            :style="{ '--i': Math.min(idx, 10) }"
             @click="openProduct(product)"
           >
             <span class="category-product-card-media">
@@ -285,7 +304,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onActivated, watch, nextTick } from "vue";
+import { ref, computed, onBeforeUnmount, onMounted, watch, nextTick } from "vue";
+import { goBack as navigateBack, onPageActivated, scrollPageTo, usePageScroller } from "@/composables/usePage";
+import { preloadCategoryProductImages } from "@/utils/prefetchStorefront";
 import { useRouter, useRoute } from "vue-router";
 import { ChevronRightIcon, ExclamationTriangleIcon, PhotoIcon } from "@heroicons/vue/24/outline";
 
@@ -746,11 +767,43 @@ const effectiveLiquidGroups = computed<LiquidGroup[]>(() =>
   isFlavorSearchActive.value ? searchGroups(liquidGroups.value) : filteredLiquidGroups.value,
 );
 
+const qnavScreenRef = ref<HTMLElement | null>(null);
+const isCategoryEntering = ref(false);
+let categoryEnterTimer: number | null = null;
+
+function triggerCategoryEnterCascade() {
+  if (typeof window === "undefined") return;
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  if (categoryEnterTimer !== null) {
+    window.clearTimeout(categoryEnterTimer);
+  }
+  if (isCategoryEntering.value && qnavScreenRef.value) {
+    qnavScreenRef.value.classList.remove("is-category-entering");
+    void qnavScreenRef.value.offsetWidth;
+    qnavScreenRef.value.classList.add("is-category-entering");
+  } else {
+    isCategoryEntering.value = true;
+  }
+  categoryEnterTimer = window.setTimeout(() => {
+    isCategoryEntering.value = false;
+    categoryEnterTimer = null;
+  }, 880);
+}
+
+onBeforeUnmount(() => {
+  if (categoryEnterTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(categoryEnterTimer);
+    categoryEnterTimer = null;
+  }
+});
+
 const visibleLiquidGroups = computed<LiquidGroup[]>(() => effectiveLiquidGroups.value);
 
 const effectiveGroupCards = computed<GroupCardNode[]>(() =>
   isFlavorSearchActive.value ? searchGroups(groupCards.value) : filteredGroupCards.value,
 );
+
+const pageScroller = usePageScroller();
 
 // Результаты изначально открыты. Сворачивание не меняет состояние обычного каталога.
 const searchExpansion = ref<Record<string, boolean>>({});
@@ -758,7 +811,7 @@ watch([searchQuery, filterStrengthTier, filterTopActive, filterDiscountActive], 
   searchExpansion.value = {};
   if (searchBar.value && (isFlavorSearchActive.value || searchBar.value.classList.contains("search-pinned"))) {
     const parent = searchBar.value.offsetParent;
-    if (parent && parent.getBoundingClientRect().top < 0) window.scrollTo(0, 0);
+    if (parent && parent.getBoundingClientRect().top < 0) scrollPageTo(pageScroller, 0);
   }
 });
 function toggleSearchGroup(id: string) {
@@ -1013,7 +1066,7 @@ function getProductImage(product: Product): string | null {
 }
 
 function goBack() {
-  router.push({ name: "home" });
+  navigateBack(router, { name: "home" });
 }
 
 async function backToGroups() {
@@ -1151,19 +1204,49 @@ onMounted(async () => {
   // Устанавливаем активную категорию (синхронно, если allProducts уже в памяти)
   void catalogStore.setActiveCategory(props.slug);
   void syncCategoryFilters();
+  preloadCategoryProductImages(catalogStore.products, props.slug);
 });
 
-onActivated(() => {
+onPageActivated(() => {
   if (props.slug && catalogStore.activeCategory !== props.slug) {
     void catalogStore.setActiveCategory(props.slug);
     void syncCategoryFilters();
   }
+  preloadCategoryProductImages(catalogStore.products, props.slug);
 });
+
+const editingReservedByProductId = computed(() => {
+  const map = new Map<string, number>();
+  const source = cartStore.editingReservedStock;
+  if (!source) return map;
+  for (const [key, qty] of Object.entries(source)) {
+    if (!qty) continue;
+    try {
+      const parsed = JSON.parse(key);
+      if (Array.isArray(parsed) && parsed[1] === null && typeof parsed[0] === "string") {
+        map.set(parsed[0], qty);
+      }
+    } catch {
+      // ignore malformed keys
+    }
+  }
+  return map;
+});
+
+// Переход внутрь подгруппы/бренда и возврат назад к подгруппам — тот же каскад .page-enter / .rise
+watch(
+  () => catalogStore.activeGroup,
+  (nextGroup, prevGroup) => {
+    if (nextGroup !== prevGroup) {
+      triggerCategoryEnterCascade();
+    }
+  },
+);
 
 // Следим за изменением slug в роуте
 watch(
   () => props.slug,
-  (newSlug) => {
+  (newSlug, oldSlug) => {
     if (newSlug) {
       searchQuery.value = "";
       groupExpansionState.value = {};
@@ -1171,6 +1254,10 @@ watch(
       categoryFilters.resetFilters();
       void catalogStore.setActiveCategory(newSlug);
       void syncCategoryFilters();
+      preloadCategoryProductImages(catalogStore.products, newSlug);
+      if (oldSlug && newSlug !== oldSlug) {
+        triggerCategoryEnterCascade();
+      }
     }
   },
 );
@@ -1191,20 +1278,20 @@ watch(
   background: var(--customer-bg, #f5f7fa);
 }
 .search-pinned:not(:has(.search-empty)) { margin-bottom: 5px; }
-.search-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 36px;
-  margin: -9px 2px -5px;
-  color: #656970;
-  font: 550 12px/1.35 Montserrat, sans-serif;
-}
-.search-summary b { margin-left: 3px; color: #202126; font-weight: 700; font-variant-numeric: tabular-nums; }
-.search-summary button { padding: 10px 0 10px 8px; color: #cf0a12; font-weight: 650; }
 .search-empty { text-align: center; padding: 36px 20px; font-family: Montserrat, sans-serif; }
 .search-empty strong { font-size: 17px; color: #25262a; }
 .search-empty p { max-width: 270px; margin: 8px auto 0; color: #686b73; font-size: 14px; line-height: 1.5; }
+.search-empty__reset {
+  margin-top: 12px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 10px;
+  background: #f5f5f7;
+  color: #cf0a12;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
 
 .category-filters--last {
   margin-bottom: 13px;

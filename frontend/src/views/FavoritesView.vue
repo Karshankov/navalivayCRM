@@ -1,11 +1,5 @@
 <template>
   <div class="favorites-app" :class="{ editing: isEditing }">
-    <!-- Header: как в макете -->
-    <header class="favorites-header">
-      <button class="back" type="button" aria-label="Вернуться назад" @click="goBack">‹</button>
-      <h1>Избранное</h1>
-    </header>
-
     <!-- Требуется Telegram-контекст -->
     <div v-if="favoritesStore.isAuthError" class="state-block">
       <p class="state-title">Откройте мини-приложение из Telegram</p>
@@ -21,8 +15,8 @@
     <!-- Пустое состояние -->
     <div v-else-if="!favoritesStore.isLoading && !hasGroups" class="state-block">
       <p class="state-title">В избранном пока пусто</p>
-      <p class="state-text">Откройте категорию и нажмите «Избранное» на линейке.</p>
-      <button class="reorder" type="button" @click="goHome">К категориям</button>
+      <p class="state-text">Добавьте то, что любите, или то, что часто покупаете</p>
+      <button class="reorder" type="button" @click="goHome">К товарам</button>
     </div>
 
     <!-- Скелетон -->
@@ -32,7 +26,7 @@
 
     <template v-else>
       <!-- Toolbar: кнопка режима сортировки -->
-      <div class="toolbar">
+      <div class="toolbar page-enter">
         <button class="reorder" id="edit" type="button" :aria-pressed="isEditing ? 'true' : 'false'"
           :disabled="reorderPending" @click="toggleEditing">
           {{ isEditing ? 'Сохранить изменения' : 'Изменить очередность' }}
@@ -46,7 +40,8 @@
         @lostpointercapture="endDrag($event, true)" @keydown="onListKeydown">
         <!-- Обычный режим: карточки каталога 1в1 -->
         <template v-if="!isEditing">
-          <LiquidLineTree v-for="group in liquidGroups" :key="`${cardsEpoch}-${group.id}`" :group="group"
+          <LiquidLineTree v-for="(group, idx) in liquidGroups" :key="`${cardsEpoch}-${group.id}`" :group="group"
+            class="rise" :style="{ '--i': Math.min(idx, 10) }" :defer-cover="idx >= 10"
             :fallback-image="PLACEHOLDER_IMAGE" :expanded-groups="liquidExpansionState"
             :show-promo-badges="false"
             @toggle="toggleLiquidExpansion" @showToast="showToast" />
@@ -100,7 +95,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import {
+  getPageScrollTop,
+  onPageActivated,
+  onPageDeactivated,
+  scrollPageBy,
+  usePageScroller,
+} from '@/composables/usePage'
 import { useRouter } from 'vue-router'
 import ToastNotification from '@/components/ToastNotification.vue'
 import FavoriteGroupHeart from '@/components/product/FavoriteGroupHeart.vue'
@@ -477,21 +479,24 @@ function onPointerMove(event: PointerEvent) {
   const others = [...listEl.value.children].filter(
     (row) => row !== drag!.row,
   ) as HTMLElement[]
+  const scrollTop = getPageScrollTop(pageScroller)
+  const scrollerEl = pageScroller.value
   // offsetTop соседей — без учёта текущей анимации: нет дрожания порогов.
   const next = others.find(
-    (row) => center < row.offsetTop - window.scrollY + row.offsetHeight / 2,
+    (row) => center < row.offsetTop - scrollTop + row.offsetHeight / 2,
   )
   placeRow(drag.row, next ?? null)
 
   // Автоскролл только внутри реально скроллируемой области: если
-  // scrollY уже 0 — вверх тянуть нечего, и WebView не дёргается.
+  // scrollTop уже 0 — вверх тянуть нечего, и WebView не дёргается.
   const edge = 80
-  const canScrollUp = window.scrollY > 0
-  const canScrollDown =
-    document.documentElement.scrollHeight > window.innerHeight + window.scrollY
-  if (event.clientY < edge && canScrollUp) window.scrollBy(0, -12)
+  const canScrollUp = scrollTop > 0
+  const maxScrollHeight = scrollerEl ? scrollerEl.scrollHeight : document.documentElement.scrollHeight
+  const viewportHeight = scrollerEl ? scrollerEl.clientHeight : window.innerHeight
+  const canScrollDown = maxScrollHeight > viewportHeight + scrollTop
+  if (event.clientY < edge && canScrollUp) scrollPageBy(pageScroller, 0, -12)
   else if (event.clientY > window.innerHeight - edge && canScrollDown) {
-    window.scrollBy(0, 12)
+    scrollPageBy(pageScroller, 0, 12)
   }
 }
 
@@ -551,14 +556,6 @@ function onListKeydown(event: KeyboardEvent) {
   announcePosition(row)
 }
 
-function goBack() {
-  if (window.history.length > 1) {
-    router.back()
-  } else {
-    router.push('/')
-  }
-}
-
 function goHome() {
   router.push('/')
 }
@@ -577,8 +574,8 @@ function hapticFeedback() {
   window.Telegram?.WebApp?.HapticFeedback?.impactOccurred?.('light')
 }
 
+const pageScroller = usePageScroller()
 let interactionsBound = false
-let firstActivation = true
 
 function bindFavoritesInteractions() {
   if (interactionsBound) return
@@ -619,17 +616,13 @@ onMounted(async () => {
   bindFavoritesInteractions()
 })
 
-onActivated(() => {
+onPageActivated(() => {
   bindFavoritesInteractions()
-  if (firstActivation) {
-    firstActivation = false
-    return
-  }
-  // Фоновая ревалидация избранного при возврате на экран из KeepAlive.
+  // Фоновая ревалидация избранного при возврате на экран из стека.
   void favoritesStore.fetchFavorites()
 })
 
-onDeactivated(() => {
+onPageDeactivated(() => {
   unbindFavoritesInteractions()
 })
 
@@ -650,34 +643,6 @@ onBeforeUnmount(() => {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
   position: relative;
   box-sizing: border-box;
-}
-
-.favorites-header {
-  background: var(--customer-surface, #ffffff);
-  border-radius: 0 0 24px 24px;
-  padding: 24px 20px;
-  text-align: center;
-  position: relative;
-}
-
-.favorites-header h1 {
-  font-size: 21px;
-  margin: 0;
-}
-
-.back {
-  position: absolute;
-  left: 22px;
-  top: 24px;
-  font-size: 25px;
-  line-height: 24px;
-  width: 44px;
-  height: 44px;
-  margin: -10px 0 0 -10px;
-  border: 0;
-  background: transparent;
-  color: #1c1c1c;
-  cursor: pointer;
 }
 
 .toolbar {

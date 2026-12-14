@@ -1,6 +1,6 @@
 <template>
   <div class="profile-page profile-safe-area">
-    <div class="profile-container">
+    <div class="profile-container rise" style="--i: 0">
       <ProfileOverview
         :name="!userStore.profile?.id && userStore.isLoading ? 'Загрузка...' : userStore.displayName"
         :photo-url="userStore.photoUrl"
@@ -35,7 +35,8 @@
 </template>
 
 <script setup lang="ts">
-import { onActivated, onMounted, ref } from "vue";
+import { onMounted, ref } from "vue";
+import { onPageActivated } from "@/composables/usePage";
 import CashbackSpotlight from "@/components/profile/CashbackSpotlight.vue";
 import ProfileOverview from "@/components/profile/ProfileOverview.vue";
 import { useUserStore } from "@/stores/user";
@@ -45,7 +46,6 @@ const userStore = useUserStore();
 const wholesaleStore = useWholesaleStore();
 const profileDialogOpen = ref(false);
 const profileReady = ref(Boolean(userStore.profile));
-let firstActivation = true;
 
 onMounted(() => {
   if (userStore.profile && Date.now() - (userStore.lastFetchedAt || 0) < 30_000) {
@@ -55,11 +55,7 @@ onMounted(() => {
   void userStore.fetchProfile().finally(() => { profileReady.value = true; });
 });
 
-onActivated(() => {
-  if (firstActivation) {
-    firstActivation = false;
-    return;
-  }
+onPageActivated(() => {
   if (userStore.profile && Date.now() - (userStore.lastFetchedAt || 0) < 30_000) {
     profileReady.value = true;
     return;

@@ -184,8 +184,10 @@ function scrollToHighlightedLine() {
   target?.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
+import { goBack as navigateBack } from "@/composables/usePage";
+
 function goBack() {
-  router.push({ name: "order-history" });
+  navigateBack(router, { name: "order-history" });
 }
 
 function formatPrice(value: number) {

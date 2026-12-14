@@ -293,7 +293,7 @@ const embers = Array.from({ length: 28 }, (_, index) => ({
   "--size": `${2 + index % 4}px`,
   "--delay": `${-(index % 8)}s`,
   "--duration": `${6 + index % 6}s`,
-  "--color": ["#1164d9", "#67b3f7", "#ad861d", "#8ba6e8"][index % 4],
+  "--color": "#1689e5",
 }));
 const burst = Array.from({ length: 32 }, (_, index) => {
   const angle = index * 2.4;

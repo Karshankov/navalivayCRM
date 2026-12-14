@@ -1,5 +1,6 @@
 <template>
   <div
+    ref="cardRef"
     class="liquid-line-card"
     :class="{
       expanded,
@@ -13,13 +14,13 @@
     <span
       v-if="isNew && showPromoBadges"
       class="nvl-effect"
-      :class="{ 'is-viewed': newArrivalViewed }"
+      :class="{ 'is-viewed': newArrivalViewed, 'is-offscreen': !isCardInView }"
       aria-hidden="true"
     >
       <span class="nvl-word">НОВИНКА</span>
     </span>
     <span v-if="topRank && showPromoBadges" class="liquid-line-top-rank">#{{ topRank }}</span>
-    <div class="liquid-line-header" @click="toggle">
+    <div class="liquid-line-header" @pointerdown="onHeaderPointerDown" @click="toggle">
       <div class="liquid-line-main">
         <!-- Область фото: своя ширина, обрезка по её границам. -->
         <div class="liquid-line-art">
@@ -34,6 +35,7 @@
               :shift-x="coverShift ?? undefined"
               :shift-y="coverOffsetY ?? undefined"
               :manual="coverManual === true"
+              :defer-offscreen="deferCover"
             />
           </div>
           <DiscountBadge v-if="hasDiscount && showPromoBadges" class="liquid-line-discount" />
@@ -91,19 +93,20 @@
       <SignificanceMark :mark="mark" />
     </div>
 
-    <Transition name="catalog-expand">
+    <Transition v-if="hasMountedBody" name="catalog-expand" appear>
       <div
-        v-if="expanded"
+        v-show="expanded"
         class="liquid-line-body-wrapper catalog-expand-panel"
       >
         <div class="liquid-line-body catalog-expand-content">
-        <!-- Подлинейки (товары с вариантами) - новый дизайн -->
-        <div v-if="productsWithVariants.length" class="liquid-sublines">
-          <div
-            v-for="product in productsWithVariants"
-            :key="product.id"
-            class="liquid-subline-card"
-          >
+          <!-- Подлинейки (товары с вариантами) - новый дизайн -->
+          <div v-if="productsWithVariants.length" class="liquid-sublines">
+            <div
+              v-for="(product, subIdx) in productsWithVariants"
+              :key="product.id"
+              class="liquid-subline-card"
+              :style="{ '--i': Math.min(subIdx, 8) }"
+            >
             <!-- Разделитель сверху -->
             <div class="liquid-subline-divider"></div>
 
@@ -219,9 +222,10 @@
         <!-- Обычные товары без вариантов -->
         <ul v-if="productsWithoutVariants.length" class="liquid-flavor-list">
           <li
-            v-for="product in productsWithoutVariants"
+            v-for="(product, flvIdx) in productsWithoutVariants"
             :key="product.id"
             class="liquid-flavor-row"
+            :style="{ '--i': Math.min(flvIdx, 8) }"
           >
             <div class="liquid-flavor-info">
               <span class="liquid-flavor-title">{{ product.title }}</span>
@@ -257,21 +261,22 @@
             </div>
           </li>
         </ul>
-        </div>
       </div>
+    </div>
     </Transition>
 
-    <!-- Модальное окно для просмотра цвета -->
+    <!-- Модальное окно для просмотра цвета (ленивый монтаж только по запросу) -->
     <ColorPreviewModal
+      v-if="hasOpenedColorPreview || colorPreviewOpen"
       :is-open="colorPreviewOpen"
       :image-url="colorPreviewImage"
       :title="colorPreviewTitle"
       @close="closeColorPreview"
     />
 
-    <!-- Та же панель отзывов, что на главной: вид и поведение
-         одинаковые. Здесь она показывает отзывы только этой линейки. -->
+    <!-- Панель отзывов монтируется только если пользователь нажал на отзывы этой линейки -->
     <ReviewsFeedPanel
+      v-if="hasOpenedReviewsModal || showReviewsModal"
       :open="showReviewsModal"
       :group-id="groupId"
       :heading="`О линейке «${title}»`"
@@ -281,7 +286,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, nextTick } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, nextTick, watch } from "vue";
+import { getPreferredProductThumb, warmGroupImages } from "@/utils/prefetchStorefront";
 import ReviewsFeedPanel from "@/components/reviews/ReviewsFeedPanel.vue";
 import ReviewRatingLink from "@/components/reviews/ReviewRatingLink.vue";
 import ImageFade from "@/components/product/ImageFade.vue";
@@ -358,11 +364,14 @@ const props = withDefaults(
     newArrivalViewed?: boolean;
     /** Линейка закончилась: серая карточка с пометкой (избранное). */
     unavailable?: boolean;
+    /** Отложить загрузку обложки до приближения к экрану (для карточек ниже первого экрана). */
+    deferCover?: boolean;
   }>(),
   {
     showPromoBadges: true,
     newArrivalViewed: false,
     unavailable: false,
+    deferCover: false,
   },
 );
 
@@ -375,11 +384,17 @@ const cartStore = useCartStore();
 const { addItemWithFlight, notifyArrivalFrom, eventSource } = useCartFlight();
 
 const catalogStore = useCatalogStore();
-const { fetchGroupReviewSummary } = useCustomerOrders();
-const reviewCount = ref(0);
-const averageRating = ref<number | null>(null);
-const reviewsLoaded = ref(false);
+const { fetchGroupReviewSummary, getCachedGroupReviewSummary } = useCustomerOrders();
+const initialReviewSummary =
+  props.coverPreview && !props.groupId
+    ? { review_count: 0, average_rating: null }
+    : getCachedGroupReviewSummary?.(props.groupId) ?? null;
+const reviewCount = ref(initialReviewSummary?.review_count ?? 0);
+const averageRating = ref<number | null>(initialReviewSummary?.average_rating ?? null);
+const reviewsLoaded = ref(initialReviewSummary !== null);
 const showReviewsModal = ref(false);
+const hasOpenedReviewsModal = ref(false);
+const hasOpenedColorPreview = ref(false);
 const reviewTreeNode = computed(() => ({
   id: props.groupId,
   children: props.subgroups ?? [],
@@ -392,6 +407,25 @@ const reviewDisplayMode = computed(() =>
 );
 const expandedVariantProducts = ref<Record<string, boolean>>({});
 const failedImages = ref<Set<string>>(new Set());
+
+const cardRef = ref<HTMLElement | null>(null);
+const isCardInView = ref(true);
+let ribbonObserver: IntersectionObserver | null = null;
+const hasMountedBody = ref(props.expanded);
+
+watch(
+  () => props.expanded,
+  (val) => {
+    if (val) hasMountedBody.value = true;
+  },
+);
+
+onBeforeUnmount(() => {
+  if (ribbonObserver) {
+    ribbonObserver.disconnect();
+    ribbonObserver = null;
+  }
+});
 
 // Разделение товаров на те, у которых есть варианты, и без них
 const productsWithVariants = computed(() =>
@@ -498,15 +532,39 @@ const metaText = computed(() => {
   return label || value;
 });
 
+function onHeaderPointerDown() {
+  if (!props.expanded) {
+    warmGroupImages(props.products);
+  }
+}
+
 function toggle() {
   emit("toggle", props.groupId);
 }
 
 function openReviewsModal() {
+  hasOpenedReviewsModal.value = true;
   showReviewsModal.value = true;
 }
 
 onMounted(async () => {
+  if (
+    props.isNew &&
+    props.showPromoBadges &&
+    !props.newArrivalViewed &&
+    cardRef.value &&
+    typeof IntersectionObserver !== "undefined"
+  ) {
+    ribbonObserver = new IntersectionObserver(
+      (entries) => {
+        isCardInView.value = entries[0]?.isIntersecting ?? true;
+      },
+      { rootMargin: "100px 0px" },
+    );
+    ribbonObserver.observe(cardRef.value);
+  }
+
+  if (reviewsLoaded.value) return;
   if (props.coverPreview && !props.groupId) {
     reviewsLoaded.value = true;
     return;
@@ -615,14 +673,8 @@ function toggleVariantProductExpansion(productId: string) {
 
 // Функции для работы с изображениями товаров
 function getProductImage(product: Product): string | null {
-  // Для товаров с вариантами берём изображение первого варианта
-  if (
-    product.hasVariants &&
-    product.variants?.length &&
-    product.variants[0].images?.length
-  ) {
-    return product.variants[0].images[0];
-  }
+  const preferred = getPreferredProductThumb(product);
+  if (preferred) return preferred;
   // Сначала проверяем загруженные изображения
   if (product.images?.[0]) {
     return product.images[0];
@@ -801,6 +853,7 @@ function openColorPreview(variant: {
   if (imageUrl && !isImageFailed(imageUrl)) {
     colorPreviewImage.value = imageUrl;
     colorPreviewTitle.value = variant.name;
+    hasOpenedColorPreview.value = true;
     colorPreviewOpen.value = true;
   }
 }
@@ -899,6 +952,11 @@ function closeColorPreview() {
   position: absolute;
   inset: 0;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(0, 0, 0, 0.04));
+}
+
+.nvl-effect.is-offscreen::before,
+.nvl-effect.is-offscreen .nvl-word {
+  animation-play-state: paused;
 }
 
 .nvl-word {
@@ -1201,7 +1259,7 @@ function closeColorPreview() {
   /* Тусклее, чем был: рядом с ценой стрелка — служебная.
      Сдвиг вниз выравнивает её центр по строке валюты. */
   opacity: 0.8;
-  transition: transform 80ms ease-out;
+  transition: transform 180ms cubic-bezier(0.22, 1.3, 0.36, 1);
   transform: translateY(2px) rotate(-90deg);
 }
 
@@ -1320,7 +1378,7 @@ function closeColorPreview() {
   width: 12px;
   height: 12px;
   color: #191919;
-  transition: transform 80ms ease-out;
+  transition: transform 180ms cubic-bezier(0.22, 1.3, 0.36, 1);
   transform: rotate(90deg);
 }
 

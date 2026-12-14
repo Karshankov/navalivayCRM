@@ -7,7 +7,7 @@
     <main class="order-content" :inert="showAcceptance || compositionOpen || cancelOpen">
       <section v-if="cancelled" class="ao-cancelled" aria-labelledby="cancelled-title">
         <h1 id="cancelled-title" ref="cancelledTitle" tabindex="-1">Заказ отменён</h1>
-        <form v-if="!feedbackDone" class="ao-reason-form" @submit.prevent="submitFeedback">
+        <form class="ao-reason-form" @submit.prevent="submitFeedback">
           <fieldset>
             <legend>Почему отменили заказ?</legend>
             <label v-for="reason in cancelReasons" :key="reason.value" class="ao-reason">
@@ -23,9 +23,6 @@
           <button type="submit" class="ao-reason-send" :disabled="!canSendFeedback || feedbackSending">Отправить ответ</button>
           <small v-if="feedbackError" role="alert">{{ feedbackError }}</small>
         </form>
-        <div v-else class="ao-reason-thanks" role="status">
-          <span class="ao-reason-check" aria-hidden="true">✓</span> Спасибо за обратную связь!
-        </div>
         <button class="btn secondary assortment-button" type="button" @click="router.push('/')">В ассортимент</button>
       </section>
       <section v-else-if="!order" class="state-card">
@@ -219,7 +216,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
+import { onPageActivated, onPageDeactivated } from "@/composables/usePage";
 import CustomerModalShell from "@/components/CustomerModalShell.vue";
 import { useRouter } from "vue-router";
 import { useCartStore } from "@/stores/cart";
@@ -268,7 +266,7 @@ const embers = Array.from({ length: 28 }, (_, index) => ({
   "--size": `${2 + index % 4}px`,
   "--delay": `${-(index % 8)}s`,
   "--duration": `${6 + index % 6}s`,
-  "--color": ["#1164d9", "#67b3f7", "#ad861d", "#8ba6e8"][index % 4],
+  "--color": "#1689e5",
 }));
 const cancelReasons = [
   { value: "cheaper", label: "Нашёл в другом месте дешевле" },
@@ -336,6 +334,14 @@ async function submitFeedback() {
     });
     if (!response.ok) throw new Error("Не удалось отправить ответ. Попробуйте ещё раз.");
     feedbackDone.value = true;
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("app-toast", {
+          detail: { message: "Спасибо за обратную связь!", type: "success" },
+        }),
+      );
+    }
+    await router.push("/");
   } catch (error) {
     feedbackError.value = error instanceof Error ? error.message : "Не удалось отправить ответ.";
   } finally {
@@ -478,7 +484,6 @@ function refreshOnWake() {
 }
 
 let isPollingActive = false;
-let firstActivation = true;
 
 function checkAcceptanceHistoryState() {
   if (window.history.state?.rezonanceOrderAccepted) {
@@ -517,11 +522,7 @@ onMounted(() => {
   startPolling();
 });
 
-onActivated(() => {
-  if (firstActivation) {
-    firstActivation = false;
-    return;
-  }
+onPageActivated(() => {
   cancelled.value = false;
   cancelledOrderId.value = null;
   feedbackDone.value = false;
@@ -536,7 +537,7 @@ onActivated(() => {
   startPolling();
 });
 
-onDeactivated(() => {
+onPageDeactivated(() => {
   ++loadSequence;
   isFetching = false;
   window.clearTimeout(acceptanceTimer);

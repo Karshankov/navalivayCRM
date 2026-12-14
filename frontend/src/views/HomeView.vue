@@ -6,7 +6,7 @@
          экрана. В обычном потоке — при прокрутке уходит
          вместе с контентом, ничего не закреплено. Открывает тот же
          /profile, что и прежняя кнопка в верхней панели. -->
-    <div v-if="!wholesaleStore.isWholesale" class="profile-entry-section">
+    <div v-if="!wholesaleStore.isWholesale" class="profile-entry-section page-enter">
       <button
         type="button"
         class="nvl-profile-entry"
@@ -29,7 +29,8 @@
       <!-- Плитки «Избранное» / «Часто покупают» над категориями -->
       <section
         v-if="!wholesaleStore.isWholesale"
-        class="home-shortcuts-section"
+        class="home-shortcuts-section rise"
+        style="--i: 0"
         aria-label="Быстрые разделы"
       >
         <HomeShortcuts />
@@ -69,7 +70,7 @@
         </div>
       </section>
 
-      <section v-if="activeOrder && !cartStore.editingOrderId" class="active-order-section">
+      <section v-if="activeOrder && !cartStore.editingOrderId" class="active-order-section rise" style="--i: 1">
         <button class="active-order-banner" @click="router.push('/my-order')">
           <div class="active-order-copy">
             <span class="active-order-kicker">Активный заказ</span>
@@ -89,7 +90,7 @@
       <!-- «Наш ассортимент» из демо: широкая витрина-картинка с
            3D-наклоном по касанию, дымом и дышащим LED; подпись
            снизу. Ведёт в жидкости (раздел по умолчанию). -->
-      <section class="assortment-section" aria-label="Наш ассортимент">
+      <section class="assortment-section rise" style="--i: 1" aria-label="Наш ассортимент">
         <button
           ref="assortmentRef"
           class="assortment"
@@ -121,7 +122,7 @@
            подписью «Наш ассортимент». Оценка и количество — реальные,
            с сервера (общий поток одобренных отзывов по всем товарам).
            Нажатие открывает панель со списком отзывов. -->
-      <section class="review-entry" aria-label="Нам доверяют">
+      <section class="review-entry rise" style="--i: 2" aria-label="Нам доверяют">
         <button
           type="button"
           class="review-entry__wide"
@@ -220,7 +221,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { onPageActivated, onPageDeactivated, scrollPageTo, usePageScroller } from "@/composables/usePage";
 import { useRouter } from "vue-router";
 
 import { useCatalogStore } from "@/stores/catalog";
@@ -416,11 +418,12 @@ async function refreshHomeState() {
   }
 }
 
+const pageScroller = usePageScroller();
+
 function setHomeScrollLock(locked: boolean) {
   if (typeof document === "undefined") return;
-  document.documentElement.classList.toggle("home-scroll-locked", locked);
-  if (locked && typeof window !== "undefined") {
-    window.scrollTo(0, 0);
+  if (locked) {
+    scrollPageTo(pageScroller, 0);
   }
 }
 
@@ -450,20 +453,14 @@ onMounted(async () => {
   }
 });
 
-let firstActivation = true;
-
-onActivated(() => {
+onPageActivated(() => {
   setHomeScrollLock(true);
-  if (firstActivation) {
-    firstActivation = false;
-    return;
-  }
   if (!cartStore.editingOrderId) {
     void activeOrderStore.refresh({ maxAgeMs: 15_000 }).catch(() => {});
   }
 });
 
-onDeactivated(() => {
+onPageDeactivated(() => {
   setHomeScrollLock(false);
 });
 
@@ -1101,11 +1098,10 @@ onBeforeUnmount(() => {
     90deg,
     transparent,
     rgba(255, 255, 255, 0.05) 20%,
-    rgba(255, 255, 255, 0.72) 50%,
+    rgba(255, 255, 255, 0.58) 50%,
     rgba(255, 255, 255, 0.05) 80%,
     transparent
   );
-  mix-blend-mode: screen;
   transform: translateX(-60px) skewX(-18deg);
   opacity: 0;
   pointer-events: none;

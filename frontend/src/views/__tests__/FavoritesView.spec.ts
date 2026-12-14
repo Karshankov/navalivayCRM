@@ -172,7 +172,7 @@ describe('FavoritesView (карточки каталога LiquidLineTree)', () 
   it('shows empty state when no favorite groups', async () => {
     const wrapper = await mountView([])
     expect(wrapper.text()).toContain('В избранном пока пусто')
-    expect(wrapper.text()).toContain('К категориям')
+    expect(wrapper.text()).toContain('К товарам')
     wrapper.unmount()
   })
 

@@ -377,9 +377,9 @@ export function useCustomerOrders() {
     return null;
   }
 
-  async function fetchGroupReviewSummary(
+  function getCachedGroupReviewSummary(
     groupId: string,
-  ): Promise<Pick<GroupReviewsResponse, "review_count" | "average_rating">> {
+  ): Pick<GroupReviewsResponse, "review_count" | "average_rating"> | null {
     const cachedGroup = findGroupInCatalog(groupId);
     if (cachedGroup && typeof cachedGroup.reviewCount === "number") {
       return {
@@ -387,6 +387,14 @@ export function useCustomerOrders() {
         average_rating: cachedGroup.reviewAverageRating ?? null,
       };
     }
+    return null;
+  }
+
+  async function fetchGroupReviewSummary(
+    groupId: string,
+  ): Promise<Pick<GroupReviewsResponse, "review_count" | "average_rating">> {
+    const cached = getCachedGroupReviewSummary(groupId);
+    if (cached) return cached;
     const data = await fetchGroupReviews(groupId, { limit: 1, offset: 0 });
     return {
       review_count: data.review_count,
@@ -404,6 +412,7 @@ export function useCustomerOrders() {
     submitReview,
     updateReviewPreferences,
     fetchGroupReviews,
+    getCachedGroupReviewSummary,
     fetchGroupReviewSummary,
   };
 }

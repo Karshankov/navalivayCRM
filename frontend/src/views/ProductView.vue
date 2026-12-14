@@ -452,7 +452,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onActivated, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, nextTick, watch } from 'vue'
+import { onPageActivated } from '@/composables/usePage'
 import { useRouter, onBeforeRouteUpdate } from 'vue-router'
 import { useCatalogStore } from '@/stores/catalog'
 import { useCartStore } from '@/stores/cart'
@@ -757,7 +758,6 @@ const loadProduct = async (id: string, { silent = false } = {}) => {
 }
 
 // Lifecycle
-let firstActivation = true
 
 onMounted(async () => {
   void loadProduct(props.id)
@@ -770,11 +770,7 @@ onMounted(async () => {
   document.querySelector('.product-page')?.classList.add('mounted')
 })
 
-onActivated(() => {
-  if (firstActivation) {
-    firstActivation = false
-    return
-  }
+onPageActivated(() => {
   void loadProduct(props.id, { silent: true })
   updateBottomBarHeight()
 })

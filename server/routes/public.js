@@ -88,7 +88,7 @@ import {
 } from "../utils/catalog-discounts.js";
 import { STOREFRONT_FILTER_PROFILES } from "../utils/storefront-filters.js";
 import { resolveCatalogUnitPrice } from "../utils/order-line-pricing.js";
-import { resolveCoverImage, getCachedCoverUrl } from "../services/image-thumbnail-service.js";
+import { resolveCoverImage, getCachedCoverUrl, getCachedProductThumbUrl } from "../services/image-thumbnail-service.js";
 import { getRateForLevel, resolveLevel, getCustomerCashbackSummary, validateRedemption, revertAccrualForOrder, revertRedemptionForOrder, redeemForOrder } from "../utils/cashback-service.js";
 import { roundMoney } from "../utils/money.js";
 import { ensureCustomerClientNumber } from "../utils/client-number.js";
@@ -1992,12 +1992,14 @@ publicRouter.get("/api/products", (req, res) => {
               })
             : null;
           const variantPrice = applyDiscountToPrice(variantBase, variantDiscount);
+          const vImages = variantImagesByProduct.get(p.id)?.get(v.id) ?? [];
           return {
             ...v,
             priceRub: variantPrice,
             oldPriceRub: variantPrice < variantBase ? variantBase : null,
             hasDiscount: variantPrice < variantBase,
-            images: variantImagesByProduct.get(p.id)?.get(v.id) ?? [],
+            images: vImages,
+            thumb: vImages[0] ? getCachedProductThumbUrl(vImages[0]) : null,
           };
         });
         result.images =
@@ -2006,12 +2008,19 @@ publicRouter.get("/api/products", (req, res) => {
           result.variants[0].images.length > 0
             ? result.variants[0].images
             : [];
+        result.thumb =
+          result.variants.length > 0 && result.variants[0].thumb
+            ? result.variants[0].thumb
+            : result.images[0]
+              ? getCachedProductThumbUrl(result.images[0])
+              : null;
         result.isAvailable = result.variants.some(
           (v) => v.stock === null || v.stock > 0,
         );
       } else {
         const productImages = baseImagesByProduct.get(p.id) ?? [];
         result.images = productImages;
+        result.thumb = productImages[0] ? getCachedProductThumbUrl(productImages[0]) : null;
         result.needsCategoryImage =
           p.useCategoryImage && productImages.length === 0;
       }

@@ -3,9 +3,11 @@ import { RouterView, useRoute, useRouter } from "vue-router";
 import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, watch, nextTick } from "vue";
 import BetaBadge from "@/components/BetaBadge.vue";
 import RezonanceLaunch from "@/components/rezonance/RezonanceLaunch.vue";
+import PageStack from "@/components/navigation/PageStack.vue";
 
-const VapeSmoke = defineAsyncComponent(() => import("@/components/VapeSmoke.vue"));
 const BlockedScreen = defineAsyncComponent(() => import("@/components/BlockedScreen.vue"));
+const InviteFriendSheet = defineAsyncComponent(() => import("@/components/profile/InviteFriendSheet.vue"));
+const ToastNotification = defineAsyncComponent(() => import("@/components/ToastNotification.vue"));
 import { useCustomerBlock } from "@/composables/useCustomerBlock";
 import { CustomerProfileHttpError, useUserStore } from "@/stores/user";
 import { useCatalogStore } from "@/stores/catalog";
@@ -18,10 +20,12 @@ import { loadTelegramWebAppSdk } from "@/utils/loadTelegramWebAppSdk";
 import { releaseStartupAccess } from "@/utils/startupAccess";
 import { topLevelViewKey } from "@/router/view-key";
 import { useTelegramFullscreen } from "@/composables/useTelegramFullscreen";
-import { useEdgeSwipeBack } from "@/composables/useEdgeSwipeBack";
+import { applyThemeToDocument, setAdminThemeLock } from "@/composables/useTheme";
 import {
-  prefetchStorefrontChunks,
+  prefetchEssentialStorefrontChunks,
+  prefetchRemainingStorefrontChunksIdle,
   preloadCriticalStorefrontImages,
+  preloadRemainingCoversIdle,
   preloadSecondaryScreenData,
   scheduleIdleProductImagesPreload,
 } from "@/utils/prefetchStorefront";
@@ -37,10 +41,11 @@ const KEEP_ALIVE_VIEWS = [
 
 const route = useRoute();
 const router = useRouter();
-const contentEl = ref<HTMLElement | null>(null);
 const leavingAdmin = ref(false);
 const isAdminRoute = computed(() => !leavingAdmin.value && (route.path.startsWith("/admin") || ((route.matched?.length ?? 0) === 0 && window.location.pathname.startsWith("/admin"))));
 watch(() => route.path, path => { if (!path.startsWith("/admin")) leavingAdmin.value = false; });
+watch(isAdminRoute, (admin) => { setAdminThemeLock(admin); }, { immediate: true });
+applyThemeToDocument();
 const { initFullscreen } = useTelegramFullscreen();
 const { currentBlock, isBlocked, applyBlockFromResponse, clearBlock } = useCustomerBlock();
 const userStore = useUserStore();
@@ -58,6 +63,21 @@ const errorVersion = ref(0);
 const entered = ref(false);
 const entering = ref(false);
 const readyToEnter = ref(false);
+const introSettled = ref(false);
+const inviteSheetOpen = ref(false);
+const appToastMessage = ref("");
+const appToastType = ref<"error" | "success" | "info">("info");
+const appToastKey = ref(0);
+
+function onAppToast(event: Event) {
+  const detail = (event as CustomEvent<{ message?: string; type?: "error" | "success" | "info" }>).detail;
+  if (!detail?.message) return;
+  appToastMessage.value = detail.message;
+  appToastType.value = detail.type ?? "info";
+  appToastKey.value += 1;
+}
+let postEnterWarmupTimer: ReturnType<typeof window.setTimeout> | null = null;
+const shouldMountStorefront = computed(() => isAdminRoute.value || entered.value || (readyToEnter.value && introSettled.value));
 let generation = 0;
 let controller: AbortController | null = null;
 
@@ -114,9 +134,8 @@ async function prepare(run: number, signal: AbortSignal, bootstrap?: BootstrapPa
       knownRevision: bootstrap?.catalogRevision ?? null,
     }),
   ];
-  // Все клиентские view-чанки продолжают догружаться в фоне (запущены на 0-й мс в onMounted)
-  // без блокировки readyToEnter на медленном 3G.
-  void prefetchStorefrontChunks();
+  // Загружаем только Home + Category, чтобы не перегружать главный поток во время SVG-интро.
+  void prefetchEssentialStorefrontChunks();
 
   const profileHydrated =
     bootstrap?.profile && typeof userStore.hydrateFromBootstrap === "function"
@@ -152,11 +171,9 @@ async function prepare(run: number, signal: AbortSignal, bootstrap?: BootstrapPa
 
   await Promise.race([Promise.all(tasks), abort]);
   if (signal.aborted || run !== generation) throw new Error("cancelled");
-  // Запускаем предзагрузку всех обложек категорий/линеек и данных второстепенных экранов на launch screen.
+  // Во время интро греем только картинки главной и обложки первой категории в 2 потока.
+  // Второстепенные данные, остальные чанки и обложки догружаются после входа.
   void preloadCriticalStorefrontImages(catalogStore.categories);
-  if (typeof preloadSecondaryScreenData === "function") {
-    preloadSecondaryScreenData(catalogStore.categories, favoritesStore);
-  }
   releaseStartupAccess();
   await Promise.race([router.isReady(), abort]);
   if (signal.aborted || run !== generation) throw new Error("cancelled");
@@ -279,26 +296,43 @@ async function authorize(inviter: string) {
   } catch (error) { if (run === generation) fail(error); }
   finally { window.clearTimeout(timeout); if (run === generation) busy.value = false; }
 }
+function startPostEnterWarmup() {
+  if (postEnterWarmupTimer !== null) {
+    window.clearTimeout(postEnterWarmupTimer);
+    postEnterWarmupTimer = null;
+  }
+  const primaryCategoryId =
+    catalogStore.categories.find((c) => c.slug === "zhidkosti")?.id ??
+    catalogStore.categories[0]?.id ??
+    null;
+  prefetchRemainingStorefrontChunksIdle();
+  preloadRemainingCoversIdle(catalogStore.categories);
+  if (typeof preloadSecondaryScreenData === "function") {
+    preloadSecondaryScreenData(catalogStore.categories, favoritesStore);
+  }
+  scheduleIdleProductImagesPreload(catalogStore.allProducts, primaryCategoryId);
+}
+
 function enter() {
   if (!readyToEnter.value) return;
+  inviteSheetOpen.value = false;
   entered.value = true;
-  entering.value = !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const shouldAnimateEnter = !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  entering.value = shouldAnimateEnter;
   releaseStartupAccess();
-  scheduleIdleProductImagesPreload(catalogStore.allProducts);
+  // Запускаем фоновую догрузку после окончания 320-мс анимации входа, чтобы не мешать ей.
+  if (shouldAnimateEnter) {
+    postEnterWarmupTimer = window.setTimeout(startPostEnterWarmup, 380);
+  } else {
+    startPostEnterWarmup();
+  }
 }
 function invite() {
-  if (!username.value) return;
-  const text = `Меня пригласил @${username.value}`;
-  const bot = settingsStore.settings.telegram_bot_username;
-  const url = /^[A-Za-z0-9_]{5,32}$/.test(bot) ? `https://t.me/${bot}` : window.location.origin;
-  const share = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
-  if (window.Telegram?.WebApp?.openTelegramLink) window.Telegram.WebApp.openTelegramLink(share);
-  else window.open(share, "_blank", "noopener,noreferrer");
+  inviteSheetOpen.value = true;
 }
 watch(isBlocked, (blocked, previous) => { if (blocked) { entered.value = false; readyToEnter.value = false; screen.value = "blocked"; } else if (previous && screen.value === "blocked" && !busy.value) void refresh(); });
 function onAuthorizationRequired() { if (route.path.startsWith("/admin")) leavingAdmin.value = true; entered.value = false; readyToEnter.value = false; void refresh(); }
 const swipeBackEnabled = computed(() => !isAdminRoute.value && entered.value);
-useEdgeSwipeBack({ router, enabled: swipeBackEnabled, contentEl });
 
 let catalogPollTimer: ReturnType<typeof window.setInterval> | null = null;
 let lastWakeRevalidateAt = 0;
@@ -317,6 +351,7 @@ function revalidateOnWake() {
 
 onMounted(() => {
   window.addEventListener("referral-authorization-required", onAuthorizationRequired);
+  window.addEventListener("app-toast", onAppToast);
   document.addEventListener("visibilitychange", revalidateOnWake);
   window.Telegram?.WebApp?.onEvent?.("activated", revalidateOnWake);
   catalogPollTimer = window.setInterval(() => {
@@ -327,9 +362,9 @@ onMounted(() => {
   }, 60_000);
   if (!isAdminRoute.value) {
     initFullscreen();
-    // Начинаем предзагрузку публичных клиентских view-чанков сразу на 0-й мс,
-    // параллельно с сетевым bootstrap и интро-анимацией RezonanceLaunch.
-    void prefetchStorefrontChunks();
+    // Начинаем предзагрузку только критичных чанков (Home + Category) сразу на 0-й мс,
+    // чтобы не конкурировать с интро-анимацией RezonanceLaunch.
+    void prefetchEssentialStorefrontChunks();
     void refresh();
   }
 });
@@ -340,7 +375,12 @@ onBeforeUnmount(() => {
     window.clearInterval(catalogPollTimer);
     catalogPollTimer = null;
   }
+  if (postEnterWarmupTimer !== null) {
+    window.clearTimeout(postEnterWarmupTimer);
+    postEnterWarmupTimer = null;
+  }
   window.removeEventListener("referral-authorization-required", onAuthorizationRequired);
+  window.removeEventListener("app-toast", onAppToast);
   document.removeEventListener("visibilitychange", revalidateOnWake);
   window.Telegram?.WebApp?.offEvent?.("activated", revalidateOnWake);
 });
@@ -349,16 +389,18 @@ onBeforeUnmount(() => {
 <template>
   <div class="app-shell" :class="{ 'app-shell--admin': isAdminRoute }" style="background: var(--app-page-background, #ffffff)">
     <BetaBadge v-if="!isAdminRoute" variant="floating" />
-    <div v-if="isAdminRoute || readyToEnter" class="app-shell__protected" :class="{ 'rz-entering': entering && !isAdminRoute, 'startup-prepared': !entered && !isAdminRoute }" :inert="!entered && !isAdminRoute" @animationend.self="entering = false">
-      <div ref="contentEl" class="app-shell__content">
-        <RouterView v-slot="{ Component, route: viewRoute }">
-          <KeepAlive v-if="!isAdminRoute" :include="KEEP_ALIVE_VIEWS" :max="10">
-            <component :is="Component" :key="topLevelViewKey(viewRoute)" />
-          </KeepAlive>
-          <component v-else :is="Component" :key="topLevelViewKey(viewRoute)" />
+    <div v-if="shouldMountStorefront" class="app-shell__protected" :class="{ 'rz-entering': entering && !isAdminRoute, 'startup-prepared': !entered && !isAdminRoute }" :inert="!entered && !isAdminRoute" @animationend.self="entering = false">
+      <div class="app-shell__content">
+        <PageStack
+          v-if="!isAdminRoute"
+          :keep-alive-views="KEEP_ALIVE_VIEWS"
+          :max-cached="10"
+          :swipe-back-enabled="swipeBackEnabled"
+        />
+        <RouterView v-else v-slot="{ Component, route: viewRoute }">
+          <component :is="Component" :key="topLevelViewKey(viewRoute)" />
         </RouterView>
       </div>
-      <VapeSmoke />
     </div>
     <BlockedScreen v-if="!isAdminRoute && isBlocked && currentBlock?.block_until" :reason="currentBlock?.reason ?? null" :block-until="currentBlock?.block_until ?? null" />
     <div v-else-if="!isAdminRoute && authError && !entered" class="startup-auth-error" role="alert">
@@ -373,10 +415,19 @@ onBeforeUnmount(() => {
       :busy="busy"
       :error-version="errorVersion"
       @continue="enter"
+      @intro-settled="introSettled = true"
       @invite="invite"
       @check-referral="authorize"
       @check-username="refresh(true)"
       @retry="refresh()"
+    />
+    <InviteFriendSheet v-if="!isAdminRoute" :open="inviteSheetOpen" @close="inviteSheetOpen = false" />
+    <ToastNotification
+      v-if="appToastMessage && !isAdminRoute"
+      :key="appToastKey"
+      :message="appToastMessage"
+      :type="appToastType"
+      @close="appToastMessage = ''"
     />
   </div>
 </template>
@@ -419,7 +470,6 @@ html.home-scroll-locked .app-shell {
 
 .app-shell:not(.app-shell--admin) {
   --app-safe-top: max(var(--tg-content-safe-top, 0px), env(safe-area-inset-top, 0px));
-  padding-top: var(--app-safe-top);
 }
 
 /* Desktop admin content owns its scroll; customer and mobile pages stay in document flow. */
@@ -439,19 +489,5 @@ html.home-scroll-locked .app-shell {
     min-height: 0;
     overflow: hidden;
   }
-}
-
-/* Плавные переходы между страницами - fade */
-.page-fade-enter-active {
-  transition: opacity 0.25s ease-out;
-}
-
-.page-fade-leave-active {
-  transition: opacity 0.2s ease-in;
-}
-
-.page-fade-enter-from,
-.page-fade-leave-to {
-  opacity: 0;
 }
 </style>

@@ -90,6 +90,7 @@ export interface ProductVariant {
   stock?: number
   position?: number
   images: string[]
+  thumb?: string | null
   isAvailable?: boolean
 }
 
@@ -106,6 +107,7 @@ export interface Product {
   hasDiscount?: boolean
   description: string
   images: string[]
+  thumb?: string | null
   links?: ProductLink[]
   createdAt: string
   color?: string

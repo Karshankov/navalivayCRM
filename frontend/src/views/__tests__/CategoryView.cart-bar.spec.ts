@@ -183,24 +183,24 @@ describe("Поиск по вкусам", () => {
       const input = wrapper.get(".filter-search__input");
       const dock = wrapper.getComponent({ name: "CategoryQuickNav" });
       await input.setValue("малина");
-      expect(wrapper.get(".search-summary b").text()).toBe("3");
+      expect(wrapper.get(".filter-search__inline-label").text()).toContain("найдено 3");
       if (displayMode === "liquid") {
         dock.vm.$emit("update:strengthTier", "strong");
         await flushPromises();
-        expect(wrapper.get(".search-summary b").text()).toBe("2");
+        expect(wrapper.get(".filter-search__inline-label").text()).toContain("найдено 2");
       }
       dock.vm.$emit("update:topActive", true);
       await flushPromises();
-      expect(wrapper.get(".search-summary b").text()).toBe("2");
+      expect(wrapper.get(".filter-search__inline-label").text()).toContain("найдено 2");
       dock.vm.$emit("update:discountActive", true);
       await flushPromises();
       expect(wrapper.get(".search-empty").text()).toContain("убрать фильтры");
-      await wrapper.get(".search-summary button").trigger("click");
+      await wrapper.get(".search-empty__reset").trigger("click");
       expect((input.element as HTMLInputElement).value).toBe("малина");
-      expect(wrapper.get(".search-summary b").text()).toBe("3");
+      expect(wrapper.get(".filter-search__inline-label").text()).toContain("найдено 3");
       dock.vm.$emit("update:discountActive", true);
       await flushPromises();
-      expect(wrapper.get(".search-summary b").text()).toBe("1");
+      expect(wrapper.get(".filter-search__inline-label").text()).toContain("найдено 1");
       await wrapper.get(".filter-search__clear").trigger("click");
       expect(dock.props("discountActive")).toBe(true);
     } finally {

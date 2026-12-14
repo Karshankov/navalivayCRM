@@ -1,14 +1,22 @@
 <template>
-  <span ref="areaRef" class="image-fade" :class="{ 'image-fade--loaded': loaded, 'image-fade--instant': instant }">
+  <span
+    ref="areaRef"
+    class="image-fade"
+    :class="{
+      'image-fade--loaded': loaded,
+      'image-fade--instant': instant,
+      'image-fade--loading': Boolean(src) && !failed && !loaded,
+    }"
+  >
     <img
-      v-if="src && !failed"
+      v-if="effectiveSrc && !failed"
       ref="imgRef"
       class="image-fade__img"
-      :src="src"
+      :src="effectiveSrc"
       :alt="alt"
       :style="imageStyle"
-      :loading="slotWidth ? 'eager' : 'lazy'"
-      decoding="async"
+      loading="eager"
+      :decoding="instant ? 'sync' : 'async'"
       @load="onLoad"
       @error="onError"
     />
@@ -27,9 +35,43 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useImageFadeGeometry } from "@/composables/useImageFadeGeometry";
 import { getDecodedImageDimensions } from "@/utils/prefetchStorefront";
+
+type RevealCallback = () => void;
+let sharedObserver: IntersectionObserver | null = null;
+const observedCallbacks = new WeakMap<Element, RevealCallback>();
+
+function observeNearViewport(el: Element, onVisible: RevealCallback): () => void {
+  if (typeof window === "undefined" || typeof IntersectionObserver === "undefined") {
+    onVisible();
+    return () => {};
+  }
+  if (!sharedObserver) {
+    sharedObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const cb = observedCallbacks.get(entry.target);
+            if (cb) {
+              observedCallbacks.delete(entry.target);
+              sharedObserver?.unobserve(entry.target);
+              cb();
+            }
+          }
+        }
+      },
+      { rootMargin: "280px 0px" },
+    );
+  }
+  observedCallbacks.set(el, onVisible);
+  sharedObserver.observe(el);
+  return () => {
+    observedCallbacks.delete(el);
+    sharedObserver?.unobserve(el);
+  };
+}
 
 const props = withDefaults(
   defineProps<{
@@ -45,8 +87,10 @@ const props = withDefaults(
     shiftY?: number;
     /** Кадр настроен руками: автоподбор не применяется. */
     manual?: boolean;
+    /** Отложить подстановку src до приближения к экрану (для карточек ниже первого экрана). */
+    deferOffscreen?: boolean;
   }>(),
-  { alt: "", slotWidth: undefined, slotHeight: undefined, zoom: undefined, shiftX: undefined, shiftY: undefined, manual: false },
+  { alt: "", slotWidth: undefined, slotHeight: undefined, zoom: undefined, shiftX: undefined, shiftY: undefined, manual: false, deferOffscreen: false },
 );
 
 const areaRef = ref<HTMLElement | null>(null);
@@ -82,6 +126,24 @@ if (preloadedDimensions) {
   hydrateFromPreloaded(preloadedDimensions.width, preloadedDimensions.height);
 }
 
+const isNearViewport = ref(
+  !props.deferOffscreen || Boolean(preloadedDimensions) || import.meta.env.MODE === "test",
+);
+let stopViewportWatch: (() => void) | null = null;
+
+const effectiveSrc = computed(() => (isNearViewport.value ? props.src : null));
+
+watch(
+  () => props.src,
+  (nextSrc) => {
+    const dims = getDecodedImageDimensions(nextSrc);
+    if (dims) {
+      hydrateFromPreloaded(dims.width, dims.height);
+      isNearViewport.value = true;
+    }
+  },
+);
+
 function onLoad(event: Event) {
   handleLoad(event);
 }
@@ -96,8 +158,18 @@ onMounted(() => {
   } else {
     observe(areaRef.value);
   }
+  if (!isNearViewport.value && areaRef.value) {
+    stopViewportWatch = observeNearViewport(areaRef.value, () => {
+      isNearViewport.value = true;
+    });
+  }
   // Картинка могла успеть загрузиться из кэша до подписки.
   syncFromImage(imgRef.value);
+});
+
+onBeforeUnmount(() => {
+  stopViewportWatch?.();
+  stopViewportWatch = null;
 });
 
 defineExpose({ loaded, failed });
@@ -117,6 +189,10 @@ defineExpose({ loaded, failed });
   pointer-events: none;
 }
 
+.image-fade--loading {
+  background: #f1f3f6;
+}
+
 /* Геометрия фото считается по исходной области, до обрезки. */
 .image-fade__img {
   position: absolute;
@@ -127,7 +203,7 @@ defineExpose({ loaded, failed });
   transform-origin: center center;
   /* Пока не загрузилось — не мигаем: размер области уже задан. */
   opacity: 0;
-  transition: opacity 60ms ease;
+  transition: opacity 100ms ease;
 }
 
 .image-fade--loaded .image-fade__img {

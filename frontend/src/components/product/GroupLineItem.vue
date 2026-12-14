@@ -3,7 +3,7 @@
     <div class="group-line-card" :class="{ 'has-new-ribbon': node.isNew }">
       <span v-if="node.isNew" class="new-ribbon">НОВИНКА</span>
       <span v-if="topRank" class="group-line-top-rank">#{{ topRank }}</span>
-      <div class="group-line-header" @click="toggle">
+      <div class="group-line-header" @pointerdown="onHeaderPointerDown" @click="toggle">
         <div class="group-line-main">
           <div class="group-line-art">
             <div class="group-line-crop">
@@ -11,6 +11,9 @@
                 :key="coverImage ?? undefined"
                 :src="coverImage"
                 :alt="node.name"
+                :slot-width="88"
+                :slot-height="104"
+                :defer-offscreen="deferCover"
                 :zoom="node.coverZoom != null ? node.coverZoom / 100 : undefined"
                 :shift-x="node.coverShift ?? undefined"
                 :shift-y="node.coverOffsetY ?? undefined"
@@ -66,9 +69,9 @@
     </div>
 
     <!-- Как в LiquidLineTree: дочерние карточки раскрываются под карточкой родителя. -->
-    <Transition name="catalog-expand">
+    <Transition v-if="hasMountedBody" name="catalog-expand" appear>
       <div
-        v-if="isExpanded"
+        v-show="isExpanded"
         :id="panelId"
         class="group-line-body-wrapper catalog-expand-panel"
         role="region"
@@ -85,9 +88,10 @@
 
           <div v-if="node.children.length" class="group-line-children">
             <GroupLineItem
-              v-for="child in node.children"
+              v-for="(child, childIdx) in node.children"
               :key="child.id"
               :node="child"
+              :style="{ '--i': Math.min(childIdx, 8) }"
               :top-rank="resolveChildTopRank(child.id)"
               :top-rank-by-group-id="topRankByGroupId"
               :category-image="categoryImage"
@@ -101,9 +105,9 @@
       </div>
     </Transition>
 
-    <!-- Та же панель отзывов, что на главной: вид и поведение
-         одинаковые. Здесь она показывает отзывы только этой линейки. -->
+    <!-- Панель отзывов монтируется только по первому открытию -->
     <ReviewsFeedPanel
+      v-if="hasOpenedReviewsModal || showReviewsModal"
       :open="showReviewsModal"
       :group-id="node.id"
       :heading="`О линейке «${node.name}»`"
@@ -118,6 +122,7 @@ import {
   defineAsyncComponent,
   onMounted,
   ref,
+  watch,
 } from "vue";
 import ReviewsFeedPanel from "@/components/reviews/ReviewsFeedPanel.vue";
 import ReviewRatingLink from "@/components/reviews/ReviewRatingLink.vue";
@@ -128,6 +133,7 @@ import {
   shouldShowGroupReviewSummary,
 } from "@/utils/groupReviewDisplay";
 import { useCustomerOrders } from "@/composables/useCustomerOrders";
+import { warmGroupImages } from "@/utils/prefetchStorefront";
 import { ChevronDownIcon } from "@heroicons/vue/24/outline";
 import { useCatalogStore, type Product } from "@/stores/catalog";
 import GroupLineItemContent from "@/components/product/GroupLineItemContent.vue";
@@ -169,6 +175,7 @@ const props = defineProps<{
   expandedGroups: Record<string, boolean>;
   topRank?: number | null;
   topRankByGroupId?: Record<string, number>;
+  deferCover?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -179,12 +186,14 @@ const emit = defineEmits<{
 
 const catalogStore = useCatalogStore();
 
-const { fetchGroupReviewSummary } = useCustomerOrders();
+const { fetchGroupReviewSummary, getCachedGroupReviewSummary } = useCustomerOrders();
 
-const reviewCount = ref(0);
-const averageRating = ref<number | null>(null);
-const reviewsLoaded = ref(false);
+const initialReviewSummary = getCachedGroupReviewSummary?.(props.node.id) ?? null;
+const reviewCount = ref(initialReviewSummary?.review_count ?? 0);
+const averageRating = ref<number | null>(initialReviewSummary?.average_rating ?? null);
+const reviewsLoaded = ref(initialReviewSummary !== null);
 const showReviewsModal = ref(false);
+const hasOpenedReviewsModal = ref(false);
 const showReviewSummary = computed(() => shouldShowGroupReviewSummary(props.node));
 const reviewDisplayMode = computed(() =>
   isParentGroupLine(props.node) ? "parent" : "leaf",
@@ -192,6 +201,10 @@ const reviewDisplayMode = computed(() =>
 const headerId = computed(() => `group-line-header-${props.node.id}`);
 const panelId = computed(() => `group-line-panel-${props.node.id}`);
 const isExpanded = computed(() => props.expandedGroups[props.node.id] ?? false);
+const hasMountedBody = ref(isExpanded.value);
+watch(isExpanded, (val) => {
+  if (val) hasMountedBody.value = true;
+});
 const coverImage = computed(
   () => props.node.coverImage || catalogStore.getGroupImage(props.node.id) || null,
 );
@@ -253,15 +266,23 @@ const metaText = computed(() => {
   return label || value;
 });
 
+function onHeaderPointerDown() {
+  if (!isExpanded.value) {
+    warmGroupImages(props.node.products);
+  }
+}
+
 function toggle() {
   emit("toggle", props.node.id);
 }
 
 function openReviewsModal() {
+  hasOpenedReviewsModal.value = true;
   showReviewsModal.value = true;
 }
 
 onMounted(async () => {
+  if (reviewsLoaded.value) return;
   try {
     const summary = await fetchGroupReviewSummary(props.node.id);
     reviewCount.value = summary.review_count;
@@ -535,7 +556,7 @@ function formatPrice(value?: number | null) {
   /* Тусклее, чем был: рядом с ценой стрелка — служебная.
      Сдвиг вниз выравнивает её центр по строке валюты. */
   opacity: 0.8;
-  transition: transform 0.3s ease;
+  transition: transform 180ms cubic-bezier(0.22, 1.3, 0.36, 1);
   transform: translateY(2px) rotate(-90deg);
 }
 

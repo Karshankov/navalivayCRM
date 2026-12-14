@@ -144,9 +144,9 @@
   color: #656570;
 }
 .order-facts div { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
-.order-facts dd { margin: 0; color: #19191e; font-weight: 650; text-align: right; }
+.order-facts dd { margin: 0; color: #303234; font-family: inherit; font-weight: 650; text-align: right; }
 .order-facts .order-due { margin-top: 4px; }
-.order-due dd { font-size: 22px; font-weight: 750; letter-spacing: -.03em; }
+.order-due dd { font-size: 17px; font-weight: 700; color: #303234; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .order-facts .order-reward, .order-reward dd { color: #0956d8; font-weight: 650; }
 .order-reward dd { white-space: nowrap; font-size: 15px; }
 @media (max-width: 360px), (max-height: 680px) {

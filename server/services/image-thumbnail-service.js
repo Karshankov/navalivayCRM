@@ -59,7 +59,29 @@ async function sourceToBuffer(source) {
 const VARIANTS = {
   search: { dir: 'search', size: 96, fit: 'cover', quality: 70, alphaQuality: 80, legacyHash: true },
   cover: { dir: 'covers', size: 240, fit: 'inside', quality: 78, alphaQuality: 90 },
+  product: { dir: 'products', size: 160, fit: 'inside', quality: 78, alphaQuality: 90 },
 };
+
+/** In-memory индекс готовых миниатюр product (source_hash -> thumbnailUrl) для O(1) чтения в /api/products. */
+let productThumbCacheMap = null;
+
+function ensureProductThumbCacheLoaded() {
+  if (productThumbCacheMap !== null) return productThumbCacheMap;
+  productThumbCacheMap = new Map();
+  try {
+    const rows = db
+      .prepare("SELECT source_hash AS hash, thumbnail_url AS url FROM image_thumbnail_cache WHERE thumbnail_url LIKE '/uploads/thumbnails/products/%'")
+      .all();
+    for (const row of rows) {
+      if (row?.hash && row?.url && fs.existsSync(uploadsPathFromUrl(row.url) || '')) {
+        productThumbCacheMap.set(row.hash, row.url);
+      }
+    }
+  } catch {
+    // ignore if table not ready
+  }
+  return productThumbCacheMap;
+}
 
 function variantHash(variant, value) {
   return VARIANTS[variant].legacyHash ? sourceHash(value) : sourceHash(`${variant}|${value}`);
@@ -123,6 +145,10 @@ async function resolveVariant(variant, source, meta = {}) {
       info.size || 0,
     );
 
+    if (variant === 'product' && productThumbCacheMap !== null) {
+      productThumbCacheMap.set(hash, thumbnailUrl);
+    }
+
     return thumbnailUrl;
   } catch (error) {
     failedThumbnailSources.add(hash);
@@ -144,6 +170,29 @@ export async function resolveImageThumbnail(source, meta = {}) {
 /** Обложка линейки или категории для витрины. */
 export async function resolveCoverImage(source, meta = {}) {
   return resolveVariant('cover', source, meta);
+}
+
+/** Превью 160px для фото вкуса/товара внутри раскрытой линейки. */
+export async function resolveProductThumbImage(source, meta = {}) {
+  return resolveVariant('product', source, meta);
+}
+
+/**
+ * O(1) проверка готового 160px превью товара в памяти (без запросов в БД и fs на каждый товар).
+ */
+export function getCachedProductThumbUrl(source) {
+  if (!source) return null;
+  const value = String(source);
+  if (!value.startsWith('data:image/') && !value.startsWith('/uploads/')) {
+    return value;
+  }
+  const cache = ensureProductThumbCacheLoaded();
+  const hash = variantHash('product', value);
+  return cache.get(hash) ?? null;
+}
+
+export function resetProductThumbMemoryCache() {
+  productThumbCacheMap = null;
 }
 
 /**
@@ -200,6 +249,22 @@ export async function warmupAllCoverThumbnails() {
         sourceId: grp.id,
         sourceField: 'cover_image',
       });
+    }
+    // Фоновый прогрев 160px превью первых фото товаров/вариантов для мгновенного раскрытия линеек.
+    const productUrls = db
+      .prepare(`
+        SELECT DISTINCT url
+        FROM product_images
+        WHERE url IS NOT NULL AND url != '' AND position = 0
+      `)
+      .all();
+    for (const row of productUrls) {
+      if (!row?.url) continue;
+      await resolveProductThumbImage(row.url, {
+        sourceType: 'product_image',
+        sourceField: 'url',
+      });
+      await new Promise((r) => setImmediate(r));
     }
   } catch (error) {
     console.warn('[thumbnail] warmupAllCoverThumbnails failed:', error?.message || error);

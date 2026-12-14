@@ -21,6 +21,7 @@ const emit = defineEmits<{
   'check-referral': [username: string]
   'check-username': []
   retry: []
+  'intro-settled': []
 }>()
 
 const introDuration = 2500
@@ -113,6 +114,9 @@ function syncScreen() {
     if (previous === 'offline') dockStart.value = -1000
   }
   activeScreen.value = target
+  if (target === 'returning') {
+    emit('intro-settled')
+  }
   void nextTick(syncViewport)
 }
 

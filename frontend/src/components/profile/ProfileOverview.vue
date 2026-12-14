@@ -5,6 +5,11 @@ import { RouterLink } from "vue-router";
 import inviteArt from "@/assets/profile/invite.png";
 import cashbackArt from "@/assets/profile/cashback.png";
 import { useUserStore, type CashbackSummary, type ReferralFriendItem, type ReferralOverview } from "@/stores/user";
+import { useTelegramFullscreen } from "@/composables/useTelegramFullscreen";
+import { useTheme } from "@/composables/useTheme";
+
+const { canAddToHomeScreen, requestAddToHomeScreen } = useTelegramFullscreen();
+const { isDark, toggleTheme } = useTheme();
 
 const props = defineProps<{
   name: string;
@@ -36,12 +41,14 @@ const cashbackBalanceValue = computed(() => {
 const cashbackExplanation = computed(() => {
   if (!props.cashback) return "Данные пока недоступны";
   if (props.cashback.frozen) return "Заморожен менеджером";
-  return `${props.cashback.rate}% с каждой выдачи · уровень ${props.cashback.level}`;
+  return "Возвращается с каждой покупки";
 });
 
-const cashbackNextLabel = computed(() => {
-  if (!props.cashback) return "До следующего уровня";
-  return props.cashback.level >= 3 ? "Ваш уровень" : "До следующего уровня";
+const nextCashbackRate = computed(() => {
+  if (!props.cashback || props.cashback.level >= 3) return null;
+  if (props.cashback.level === 1) return 5;
+  if (props.cashback.level === 2) return 7;
+  return null;
 });
 
 /** Сколько BYN осталось до следующего порога; null на максимальном уровне. */
@@ -52,12 +59,6 @@ const nextLevelRemainingByn = computed(() => {
   const spent = Number(cashback.yearSpentMinor || 0);
   const left = Math.max(0, next - spent);
   return (left / 100).toLocaleString("ru-RU", { maximumFractionDigits: 0 });
-});
-
-const cashbackLevelBadge = computed(() => {
-  const cashback = props.cashback;
-  if (!cashback) return "—";
-  return `Максимальный · ${cashback.rate}%`;
 });
 
 /** Полоса прогресса: путь от порога текущего уровня к следующему. */
@@ -404,7 +405,9 @@ useEventListener("pointercancel", (event) => {
       <div class="cashback-layout">
         <img class="cashback-art" :src="cashbackArt" alt="" />
         <div class="cashback-intro">
-          <span class="cashback-heading">Кэшбэк</span>
+          <span class="cashback-heading">
+            Кэшбэк <span v-if="cashback" class="cashback-rate">{{ cashback.rate }}%</span>
+          </span>
           <span class="cashback-explain">{{ cashbackExplanation }}</span>
         </div>
         <div class="cashback-balance cashback-money">
@@ -415,11 +418,15 @@ useEventListener("pointercancel", (event) => {
         </div>
       </div>
       <div class="cashback-next cashback-money">
-        <span>{{ cashbackNextLabel }}</span>
+        <span v-if="cashback && nextLevelRemainingByn !== null && nextCashbackRate">
+          До кэшбэка <b class="cashback-next-rate">{{ nextCashbackRate }}%</b> осталось потратить
+        </span>
+        <span v-else-if="cashback">Максимальный кэшбэк</span>
+        <span v-else>Условия начисления</span>
         <strong v-if="cashback && nextLevelRemainingByn !== null">
           {{ nextLevelRemainingByn }} <small>BYN</small>
         </strong>
-        <strong v-else>{{ cashback ? cashbackLevelBadge : "—" }}</strong>
+        <strong v-else>{{ cashback ? `${cashback.rate}%` : "—" }}</strong>
       </div>
       <div
         class="cashback-track"
@@ -430,6 +437,46 @@ useEventListener("pointercancel", (event) => {
       </div>
       <p v-if="cashback?.frozen" class="cashback-frozen">Кэшбэк заморожен менеджером — начисление и списание приостановлены.</p>
     </section>
+
+    <button
+      v-if="canAddToHomeScreen"
+      type="button"
+      class="invite-action homescreen-action"
+      style="margin-top: 12px"
+      @click="requestAddToHomeScreen"
+    >
+      <svg aria-hidden="true" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" style="color: #dc0d0d; flex: none; margin-left: 4px">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v11.25m0-11.25 3.75 3.75M12 4.5 8.25 8.25M4.5 14.25v3a2.25 2.25 0 0 0 2.25 2.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-3" />
+      </svg>
+      <span>
+        <strong>Добавить на главный экран</strong>
+        <small>Быстрый доступ к магазину как к приложению</small>
+      </span>
+      <svg class="invite-arrow" aria-hidden="true" fill="none" viewBox="0 0 12 12">
+        <path d="m4 2.5 3.5 3.5L4 9.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" />
+      </svg>
+    </button>
+
+    <button
+      v-if="false"
+      type="button"
+      class="invite-action theme-toggle-row"
+      :aria-pressed="isDark"
+      style="margin-top: 12px"
+      @click="toggleTheme"
+    >
+      <svg aria-hidden="true" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" style="color: #dc0d0d; flex: none; margin-left: 4px">
+        <path v-if="isDark" stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.718 9.718 0 0 1 18 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 0 0 3 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 0 0 9.002-5.998Z" />
+        <path v-else stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386-1.591 1.591M21 12h-2.25m-.386 6.364-1.591-1.591M12 18.75V21m-4.773-4.227-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0Z" />
+      </svg>
+      <span>
+        <strong>Тёмная тема</strong>
+        <small>{{ isDark ? "Включена" : "Выключена · светлая" }}</small>
+      </span>
+      <span class="theme-switch" :class="{ 'theme-switch--on': isDark }" aria-hidden="true">
+        <span class="theme-switch__thumb" />
+      </span>
+    </button>
   </div>
 
   <Teleport to="body">
@@ -603,7 +650,7 @@ useEventListener("pointercancel", (event) => {
               </template>
               <template v-else-if="inviteLinkError && !inviteLinkUrl">
                 <p class="invite-desc">{{ inviteLinkError }}</p>
-                <button type="button" class="invite-share" :disabled="inviteLinkLoading" @click="generateFreshInviteLink">
+                <button type="button" class="invite-share" :disabled="inviteLinkLoading" @click="generateFreshInviteLink()">
                   Попробовать снова
                 </button>
               </template>

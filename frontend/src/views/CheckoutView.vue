@@ -845,6 +845,10 @@ function syncPageMinHeight() {
   pageMinHeight.value = Math.max(available, 0);
 }
 
+import { usePageScroller } from "@/composables/usePage";
+
+const pageScroller = usePageScroller();
+
 onMounted(() => {
   syncPageMinHeight();
   window.addEventListener("resize", syncPageMinHeight);
@@ -852,12 +856,14 @@ onMounted(() => {
   // при скролле и изменении окна.
   window.addEventListener("resize", handlePopoverReposition);
   window.addEventListener("scroll", handlePopoverReposition, { passive: true });
+  pageScroller.value?.addEventListener("scroll", handlePopoverReposition, { passive: true });
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("resize", syncPageMinHeight);
   window.removeEventListener("resize", handlePopoverReposition);
   window.removeEventListener("scroll", handlePopoverReposition);
+  pageScroller.value?.removeEventListener("scroll", handlePopoverReposition);
 });
 const telegramUser = ref<TelegramMiniAppUser | null>(null);
 /** Окно «Нужен Telegram username» открывается только явными обработчиками

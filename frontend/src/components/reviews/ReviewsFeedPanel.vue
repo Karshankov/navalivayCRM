@@ -482,12 +482,14 @@ onBeforeUnmount(() => {
 }
 
 .rs-panel {
+  --rs-safe-top: max(var(--tg-content-safe-top, 0px), var(--tg-safe-top, 0px), env(safe-area-inset-top, 0px), 16px);
   position: fixed;
   z-index: 101;
   bottom: 0;
   left: 50%;
   width: min(100%, 480px);
   height: 64dvh;
+  max-height: calc(100dvh - var(--rs-safe-top) - 8px);
   transform: translate(-50%, 0);
   display: flex;
   flex-direction: column;
@@ -508,7 +510,7 @@ onBeforeUnmount(() => {
 }
 
 .rs-shell--full .rs-panel {
-  height: 94dvh;
+  height: calc(100dvh - var(--rs-safe-top) - 8px);
 }
 
 .rs-panel.rs-dragging {

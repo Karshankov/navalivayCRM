@@ -1,7 +1,7 @@
 <template>
   <div class="order-history-page">
     <main class="order-history-container" aria-label="История заказов">
-      <div class="archive-note">
+      <div class="archive-note page-enter">
         <span class="archive-icon" aria-hidden="true">
           <svg fill="none" viewBox="0 0 24 24">
             <rect height="5" rx="1.7" stroke="currentColor" stroke-width="1.65" width="18" x="3" y="4" />
@@ -21,7 +21,13 @@
       </div>
       <p v-else-if="!orders.length" class="order-state">Здесь появятся завершённые заказы.</p>
 
-      <details v-for="order in orders" :key="order.id" class="order" @toggle="onToggle($event, order)">
+      <details
+        v-for="(order, idx) in orders"
+        :key="order.id"
+        class="order rise press"
+        :style="{ '--i': Math.min(idx, 10) }"
+        @toggle="onToggle($event, order)"
+      >
         <summary @click="toggleOrder($event)">
           <span class="top">
             <span class="id">{{ formatOrderHistoryTitle(order.order_number) }}</span>

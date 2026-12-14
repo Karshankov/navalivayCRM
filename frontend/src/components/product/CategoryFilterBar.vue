@@ -5,22 +5,33 @@
         <circle cx="10.5" cy="10.5" r="6.5" />
         <path d="m16 16 4.5 4.5" />
       </svg>
-      <input
-        ref="queryInputRef"
-        v-model="query"
-        class="filter-search__input"
-        type="search"
-        inputmode="search"
-        autocomplete="off"
-        autocapitalize="off"
-        spellcheck="false"
-        aria-label="Поиск по вкусам"
-        data-test="filter-search"
-        enterkeyhint="search"
-        placeholder="Например, малина"
-        @keydown.enter.prevent="queryInputRef?.blur()"
-        @keydown.esc.prevent="clearQuery"
-      />
+      <div class="filter-search__field">
+        <input
+          ref="queryInputRef"
+          v-model="query"
+          class="filter-search__input"
+          type="search"
+          inputmode="search"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          aria-label="Поиск по вкусам"
+          data-test="filter-search"
+          enterkeyhint="search"
+          placeholder="Например, малина"
+          @keydown.enter.prevent="queryInputRef?.blur()"
+          @keydown.esc.prevent="clearQuery"
+        />
+        <span
+          v-if="inlineStatusText"
+          class="filter-search__inline-status"
+          role="status"
+          aria-live="polite"
+        >
+          <span class="filter-search__inline-ghost" aria-hidden="true">{{ query }}</span>
+          <span class="filter-search__inline-label">{{ inlineStatusText }}</span>
+        </span>
+      </div>
       <button
         type="button"
         v-if="query"
@@ -102,13 +113,18 @@ const props = withDefaults(
     topActive?: boolean;
     strengthTier?: StrengthTier | null;
     topLoading?: boolean;
+    resultCount?: number | null;
+    searchActive?: boolean;
+    isSearching?: boolean;
   }>(),
   {
     profile: "none",
     topActive: false,
     strengthTier: null,
     topLoading: false,
-
+    resultCount: null,
+    searchActive: false,
+    isSearching: false,
   },
 );
 
@@ -119,6 +135,14 @@ const emit = defineEmits<{
 
 const query = defineModel<string>("searchQuery", { default: "" });
 const queryInputRef = ref<HTMLInputElement | null>(null);
+
+const inlineStatusText = computed(() => {
+  if (!query.value.trim()) return "";
+  if (!props.searchActive) return " — ещё символ";
+  if (props.isSearching) return " — ищем…";
+  if (typeof props.resultCount === "number") return ` — найдено ${props.resultCount}`;
+  return "";
+});
 
 function clearQuery() {
   query.value = "";
@@ -399,8 +423,17 @@ function prefersReducedMotion(): boolean {
   stroke-width: 1.7;
 }
 
-.filter-search__input {
+.filter-search__field {
+  position: relative;
   flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+}
+
+.filter-search__input {
+  width: 100%;
   min-width: 0;
   border: 0;
   padding: 0;
@@ -410,6 +443,36 @@ function prefersReducedMotion(): boolean {
   font-size: 16px;
   font-weight: 600;
   outline: none;
+}
+
+.filter-search__inline-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+  overflow: hidden;
+  white-space: pre;
+}
+
+.filter-search__inline-ghost {
+  flex: 0 0 auto;
+  color: transparent;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  user-select: none;
+}
+
+.filter-search__inline-label {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #979fac;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .filter-search__input::-webkit-search-cancel-button {

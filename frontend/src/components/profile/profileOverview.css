@@ -21,6 +21,36 @@
   cursor: pointer;
 }
 
+.theme-switch {
+  position: relative;
+  width: 44px;
+  height: 26px;
+  flex: none;
+  border-radius: 999px;
+  background: #d5d9e2;
+  transition: background-color 0.2s ease;
+}
+
+.theme-switch--on {
+  background: linear-gradient(106.76deg, #f50302 -2.64%, #a90f0e 85.78%);
+}
+
+.theme-switch__thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.theme-switch--on .theme-switch__thumb {
+  transform: translateX(18px);
+}
+
 .profile-overview :where(button, a):focus-visible,
 .sheet-panel button:focus-visible {
   outline: 2px solid #d52c24;
@@ -232,6 +262,15 @@
   font-weight: 730;
   line-height: 1.2;
   letter-spacing: -.3px;
+}
+
+.cashback-rate {
+  color: #dc0d0d;
+}
+
+.cashback-next-rate {
+  color: #dc0d0d;
+  font-weight: 700;
 }
 
 .cashback-explain {

@@ -1,0 +1,568 @@
+/* ==========================================================================
+   Тёмная тема клиентской витрины (активируется через html[data-theme="dark"])
+   ========================================================================== */
+
+html[data-theme="dark"],
+html[data-theme="dark"] body,
+html[data-theme="dark"] #app,
+html[data-theme="dark"] .app-shell:not(.app-shell--admin) {
+  background: var(--customer-bg, #0b0c0f) !important;
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .customer-page-surface,
+html[data-theme="dark"] .page-stack__page,
+html[data-theme="dark"] .page-stack__scroller {
+  background: var(--customer-bg, #0b0c0f);
+  color: var(--customer-ink, #f3f4f6);
+}
+
+/* Tailwind-утилиты в клиентских экранах */
+html[data-theme="dark"] .app-shell:not(.app-shell--admin) .bg-white {
+  background-color: var(--customer-surface, #16181d) !important;
+}
+
+html[data-theme="dark"] .app-shell:not(.app-shell--admin) .bg-gray-50,
+html[data-theme="dark"] .app-shell:not(.app-shell--admin) .bg-gray-100,
+html[data-theme="dark"] .app-shell:not(.app-shell--admin) .bg-slate-50,
+html[data-theme="dark"] .app-shell:not(.app-shell--admin) .bg-slate-100 {
+  background-color: var(--customer-surface-elevated, #1e2128) !important;
+}
+
+html[data-theme="dark"] .app-shell:not(.app-shell--admin) .text-gray-900,
+html[data-theme="dark"] .app-shell:not(.app-shell--admin) .text-gray-800,
+html[data-theme="dark"] .app-shell:not(.app-shell--admin) .text-slate-900,
+html[data-theme="dark"] .app-shell:not(.app-shell--admin) .text-slate-800 {
+  color: var(--customer-ink, #f3f4f6) !important;
+}
+
+html[data-theme="dark"] .app-shell:not(.app-shell--admin) .text-gray-700,
+html[data-theme="dark"] .app-shell:not(.app-shell--admin) .text-gray-600,
+html[data-theme="dark"] .app-shell:not(.app-shell--admin) .text-gray-500,
+html[data-theme="dark"] .app-shell:not(.app-shell--admin) .text-slate-600,
+html[data-theme="dark"] .app-shell:not(.app-shell--admin) .text-slate-500 {
+  color: var(--customer-muted, #9ca3af) !important;
+}
+
+html[data-theme="dark"] .app-shell:not(.app-shell--admin) .border-gray-100,
+html[data-theme="dark"] .app-shell:not(.app-shell--admin) .border-gray-200,
+html[data-theme="dark"] .app-shell:not(.app-shell--admin) .border-gray-300 {
+  border-color: var(--customer-border, rgba(255, 255, 255, 0.08)) !important;
+}
+
+/* ---------- Главная (HomeView + HomeShortcuts) ---------- */
+html[data-theme="dark"] .nvl-profile-entry__avatar {
+  background: var(--customer-surface, #16181d);
+  color: var(--customer-ink, #f3f4f6);
+  border-color: var(--customer-border);
+}
+
+html[data-theme="dark"] .nvl-profile-entry__name {
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .nvl-profile-entry__subtitle {
+  color: var(--customer-muted, #9ca3af);
+}
+
+html[data-theme="dark"] .nvl-profile-entry__action {
+  background: var(--customer-surface, #16181d);
+  color: var(--customer-ink, #f3f4f6);
+  border: 1px solid var(--customer-border);
+}
+
+html[data-theme="dark"] .home-shortcuts__item,
+html[data-theme="dark"] .home-shortcuts__label {
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .home-shortcuts__tile {
+  background: var(--customer-surface, #16181d);
+  border: 1px solid var(--customer-border);
+}
+
+html[data-theme="dark"] .home-shortcuts__cashback-panel {
+  background: radial-gradient(ellipse at 85% 95%, rgba(255, 255, 255, 0.06), transparent 62%), var(--customer-surface, #16181d);
+  border: 1px solid var(--customer-border);
+}
+
+html[data-theme="dark"] .home-shortcuts__cashback-amount {
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .home-shortcuts__cashback-amount small {
+  color: var(--customer-muted, #9ca3af);
+}
+
+html[data-theme="dark"] .assortment {
+  background: var(--customer-surface, #16181d);
+  border: 1px solid var(--customer-border);
+}
+
+html[data-theme="dark"] .assortment__label {
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .review-entry {
+  background: var(--customer-surface, #16181d);
+  border: 1px solid var(--customer-border);
+}
+
+html[data-theme="dark"] .review-entry__title,
+html[data-theme="dark"] .review-entry__score,
+html[data-theme="dark"] .quick-trigger__line {
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .review-entry__sub,
+html[data-theme="dark"] .reward-line,
+html[data-theme="dark"] .reward-line b,
+html[data-theme="dark"] .review-entry__arrow {
+  color: var(--customer-muted, #9ca3af);
+}
+
+html[data-theme="dark"] .quick-trigger:active {
+  background: var(--customer-surface-elevated, #1e2128);
+}
+
+html[data-theme="dark"] .quick-trigger__photo {
+  background: var(--customer-control-bg, #22262f);
+}
+
+html[data-theme="dark"] .animated-stars i {
+  color: #363b47;
+}
+
+/* ---------- Верхняя панель корзины и нижняя навигация ---------- */
+html[data-theme="dark"] .top-cart-bar {
+  background: var(--customer-surface, #16181d);
+  border-color: var(--customer-border);
+  box-shadow: var(--customer-shadow-card);
+}
+
+html[data-theme="dark"] .top-cart-bar__btn {
+  background: var(--customer-control-bg, #22262f);
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .qnav {
+  background: var(--customer-surface, #16181d);
+  border: 1px solid var(--customer-border);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+}
+
+html[data-theme="dark"] .qnav-pill,
+html[data-theme="dark"] .filter-control {
+  background: var(--customer-control-bg, #22262f);
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .qnav-chip {
+  color: var(--customer-muted, #9ca3af);
+}
+
+html[data-theme="dark"] .qnav-chip.is-active {
+  color: #ffffff;
+}
+
+html[data-theme="dark"] .qnav-divider {
+  background: var(--customer-divider-strong);
+}
+
+html[data-theme="dark"] .back-chip {
+  background: var(--customer-surface, #16181d);
+  color: var(--customer-ink, #f3f4f6);
+  border: 1px solid var(--customer-border);
+}
+
+/* ---------- Поиск и фильтры каталога ---------- */
+html[data-theme="dark"] .category-filter-bar,
+html[data-theme="dark"] .category-filter-bar input,
+html[data-theme="dark"] .search-box {
+  background: var(--customer-surface, #16181d) !important;
+  color: var(--customer-ink, #f3f4f6) !important;
+  border-color: var(--customer-border) !important;
+}
+
+html[data-theme="dark"] .category-filter-bar input::placeholder {
+  color: var(--customer-subtle, #6b7280);
+}
+
+html[data-theme="dark"] .search-summary,
+html[data-theme="dark"] .search-empty {
+  color: var(--customer-muted, #9ca3af);
+}
+
+html[data-theme="dark"] .search-empty strong {
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .edit-order-banner {
+  background: var(--customer-surface, #16181d);
+  border-color: var(--customer-border);
+}
+
+html[data-theme="dark"] .edit-order-banner b {
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .edit-order-banner small {
+  color: var(--customer-muted, #9ca3af);
+}
+
+html[data-theme="dark"] .edit-order-banner button {
+  background: var(--customer-control-bg, #22262f);
+  color: var(--customer-ink, #f3f4f6);
+}
+
+/* ---------- Карточки каталога (LiquidLineCard, GroupLineItem, SingleProductCard) ---------- */
+html[data-theme="dark"] .liquid-line-card,
+html[data-theme="dark"] .group-line-card,
+html[data-theme="dark"] .single-product-card,
+html[data-theme="dark"] .category-product-card {
+  background: var(--customer-surface, #16181d);
+  border: 1px solid var(--customer-border);
+  box-shadow: none;
+}
+
+html[data-theme="dark"] .liquid-line-title,
+html[data-theme="dark"] .liquid-line-title-button,
+html[data-theme="dark"] .liquid-line-price,
+html[data-theme="dark"] .liquid-line-chevron,
+html[data-theme="dark"] .liquid-subline-title,
+html[data-theme="dark"] .liquid-subline-price,
+html[data-theme="dark"] .liquid-flavor-title,
+html[data-theme="dark"] .liquid-flavor-price,
+html[data-theme="dark"] .liquid-variant-title,
+html[data-theme="dark"] .liquid-variant-price,
+html[data-theme="dark"] .liquid-qty-field,
+html[data-theme="dark"] .liquid-qty-btn,
+html[data-theme="dark"] .group-line-title,
+html[data-theme="dark"] .group-line-price,
+html[data-theme="dark"] .group-line-chevron,
+html[data-theme="dark"] .single-product-card__title,
+html[data-theme="dark"] .single-product-card__price,
+html[data-theme="dark"] .category-product-card-title {
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .liquid-line-meta,
+html[data-theme="dark"] .liquid-line-count,
+html[data-theme="dark"] .liquid-subline-description,
+html[data-theme="dark"] .liquid-price-old,
+html[data-theme="dark"] .group-line-meta,
+html[data-theme="dark"] .group-line-count,
+html[data-theme="dark"] .single-product-card__meta,
+html[data-theme="dark"] .review-rating-row__empty {
+  color: var(--customer-muted, #9ca3af);
+}
+
+html[data-theme="dark"] .liquid-line-discount,
+html[data-theme="dark"] .group-line-discount {
+  border-color: var(--customer-surface, #16181d);
+}
+
+html[data-theme="dark"] .liquid-subline-divider {
+  background: var(--customer-divider-strong);
+}
+
+html[data-theme="dark"] .liquid-flavor-row,
+html[data-theme="dark"] .liquid-variant-row {
+  border-bottom-color: var(--customer-divider);
+}
+
+html[data-theme="dark"] .liquid-flavor-list {
+  border-top-color: var(--customer-divider-strong);
+}
+
+html[data-theme="dark"] .liquid-variant-preview {
+  border-color: var(--customer-border);
+}
+
+html[data-theme="dark"] .liquid-variant-actions,
+html[data-theme="dark"] .liquid-flavor-actions,
+html[data-theme="dark"] .liquid-subline-toggle,
+html[data-theme="dark"] .single-product-card__actions,
+html[data-theme="dark"] .single-product-card__qty-btn {
+  background: var(--customer-control-bg, #22262f);
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .liquid-subline-toggle-icon {
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .category-product-card-media,
+html[data-theme="dark"] .image-fade--loading {
+  background: var(--customer-control-bg, #22262f);
+}
+
+html[data-theme="dark"] .image-fade__placeholder {
+  color: #3a404d;
+}
+
+html[data-theme="dark"] .liquid-line-card--unavailable {
+  background: #121318;
+  opacity: 0.72;
+}
+
+/* ---------- Страница товара (ProductView) ---------- */
+html[data-theme="dark"] .product-page {
+  background: var(--customer-bg, #0b0c0f);
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .product-page .bg-white\/90,
+html[data-theme="dark"] .product-page .bg-white\/95 {
+  background-color: rgba(22, 24, 29, 0.92) !important;
+}
+
+/* ---------- Избранное (FavoritesView) ---------- */
+html[data-theme="dark"] .favorites-app {
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .favorites-header h1,
+html[data-theme="dark"] .favorites-app .name,
+html[data-theme="dark"] .favorites-app .state-title {
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .favorites-app .back,
+html[data-theme="dark"] .favorites-app .reorder,
+html[data-theme="dark"] .favorites-app .card {
+  background: var(--customer-surface, #16181d);
+  color: var(--customer-ink, #f3f4f6);
+  border-color: var(--customer-border);
+}
+
+html[data-theme="dark"] .favorites-app .picture,
+html[data-theme="dark"] .favorites-app .card--skeleton {
+  background: var(--customer-control-bg, #22262f);
+}
+
+html[data-theme="dark"] .favorites-app .state-text,
+html[data-theme="dark"] .favorites-app .arrow,
+html[data-theme="dark"] .favorites-app .handle {
+  color: var(--customer-muted, #9ca3af);
+}
+
+/* ---------- Профиль и История заказов (ProfileOverview, OrderHistory, OrderDetail, CardRules) ---------- */
+html[data-theme="dark"] .profile-overview,
+html[data-theme="dark"] .profile-overview .profile-name,
+html[data-theme="dark"] .profile-overview .profile-stat strong,
+html[data-theme="dark"] .profile-overview .cashback-heading,
+html[data-theme="dark"] .profile-overview .cashback-money strong,
+html[data-theme="dark"] .profile-overview .invite-action strong,
+html[data-theme="dark"] .sheet-panel,
+html[data-theme="dark"] .sheet-panel h2 {
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .profile-overview .summary-card,
+html[data-theme="dark"] .profile-overview .cashback-card,
+html[data-theme="dark"] .profile-overview .invite-action,
+html[data-theme="dark"] .wholesale-profile-card,
+html[data-theme="dark"] .sheet-panel {
+  background: var(--customer-surface, #16181d);
+  border: 1px solid var(--customer-border);
+}
+
+html[data-theme="dark"] .profile-overview .profile-stat span,
+html[data-theme="dark"] .profile-overview .cashback-explain,
+html[data-theme="dark"] .profile-overview .cashback-money span,
+html[data-theme="dark"] .profile-overview .invite-action small,
+html[data-theme="dark"] .profile-overview .invite-arrow,
+html[data-theme="dark"] .wholesale-profile-card__text,
+html[data-theme="dark"] .sheet-head p {
+  color: var(--customer-muted, #9ca3af);
+}
+
+html[data-theme="dark"] .profile-overview .avatar {
+  border-color: var(--customer-border);
+}
+
+html[data-theme="dark"] .profile-overview .cashback-track {
+  background: var(--customer-control-bg, #22262f);
+}
+
+html[data-theme="dark"] .theme-switch {
+  background: var(--customer-control-bg, #22262f);
+}
+
+html[data-theme="dark"] .sheet-close,
+html[data-theme="dark"] .sheet-grip i {
+  background: var(--customer-control-bg, #22262f);
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .rf-state-card,
+html[data-theme="dark"] .rf-card,
+html[data-theme="dark"] .rf-row {
+  background: var(--customer-surface-elevated, #1e2128);
+  border-color: var(--customer-border);
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .order-history-page,
+html[data-theme="dark"] .order-detail-page,
+html[data-theme="dark"] .card-rules-page {
+  background: var(--customer-bg, #0b0c0f);
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .order-history-page .archive-note,
+html[data-theme="dark"] .order-history-page .order,
+html[data-theme="dark"] .order-detail-page .order-card,
+html[data-theme="dark"] .order-detail-page .detail-card,
+html[data-theme="dark"] .card-rules-page .rules-card {
+  background: var(--customer-surface, #16181d);
+  border-color: var(--customer-border);
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .order-history-page .archive-icon,
+html[data-theme="dark"] .order-history-page .thumb {
+  background: var(--customer-control-bg, #22262f);
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .order-history-page .meta-label,
+html[data-theme="dark"] .order-history-page .archive-note span,
+html[data-theme="dark"] .order-history-page .qty {
+  color: var(--customer-muted, #9ca3af);
+}
+
+/* ---------- Чекаут и Мои заказы (Rezonance Checkout & MyOrderView) ---------- */
+html[data-theme="dark"] .rz-checkout,
+html[data-theme="dark"] .my-order-page {
+  background: var(--customer-bg, #0b0c0f);
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .rz-card,
+html[data-theme="dark"] .rz-surface,
+html[data-theme="dark"] .rz-coach,
+html[data-theme="dark"] .rz-coach::before,
+html[data-theme="dark"] .my-order-page .rz-order-card,
+html[data-theme="dark"] .my-order-page .rz-card {
+  background: var(--customer-surface, #16181d);
+  border-color: var(--customer-border);
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .rz-gallery-heading strong,
+html[data-theme="dark"] .rz-total strong,
+html[data-theme="dark"] .rz-item-copy b,
+html[data-theme="dark"] .rz-item-copy strong,
+html[data-theme="dark"] .rz-counter button,
+html[data-theme="dark"] .rz-fields legend {
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .rz-gallery-heading small,
+html[data-theme="dark"] .rz-back,
+html[data-theme="dark"] .rz-item-copy small,
+html[data-theme="dark"] .rz-no-items,
+html[data-theme="dark"] .rz-sheet-copy,
+html[data-theme="dark"] .rz-terms-rows > small {
+  color: var(--customer-muted, #9ca3af);
+}
+
+html[data-theme="dark"] .rz-thumb,
+html[data-theme="dark"] .rz-payment,
+html[data-theme="dark"] .rz-terms-intro,
+html[data-theme="dark"] .rz-terms-rows,
+html[data-theme="dark"] .rz-terms-math,
+html[data-theme="dark"] .rz-item-photo,
+html[data-theme="dark"] .rz-counter,
+html[data-theme="dark"] .rz-tier {
+  background: var(--customer-control-bg, #22262f);
+}
+
+html[data-theme="dark"] .rz-thumb small {
+  background: var(--customer-surface, #16181d);
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .rz-item {
+  border-bottom-color: var(--customer-divider);
+}
+
+html[data-theme="dark"] .rz-checkout input,
+html[data-theme="dark"] .rz-checkout textarea,
+html[data-theme="dark"] .rz-checkout select,
+html[data-theme="dark"] .rz-choice {
+  background: var(--customer-surface-elevated, #1e2128);
+  color: var(--customer-ink, #f3f4f6);
+  border-color: var(--customer-border);
+}
+
+html[data-theme="dark"] .rz-delivery .rz-choice[aria-pressed="true"] {
+  background: rgba(7, 91, 203, 0.22);
+  border-color: #3b82f6;
+  color: #93c5fd;
+}
+
+/* ---------- Модальные окна и Отзывы ---------- */
+html[data-theme="dark"] .customer-modal-card,
+html[data-theme="dark"] .rs-panel,
+html[data-theme="dark"] .sig-mark-sheet {
+  background: var(--customer-surface, #16181d);
+  color: var(--customer-ink, #f3f4f6);
+  border: 1px solid var(--customer-border);
+}
+
+html[data-theme="dark"] .customer-modal-title,
+html[data-theme="dark"] .rs-head h2,
+html[data-theme="dark"] .rs-tools strong,
+html[data-theme="dark"] .rs-about-copy h3 {
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .customer-modal-close,
+html[data-theme="dark"] .rs-close,
+html[data-theme="dark"] .rs-about,
+html[data-theme="dark"] .rs-card {
+  background: var(--customer-surface-elevated, #1e2128);
+  color: var(--customer-ink, #f3f4f6);
+  border-color: var(--customer-border);
+}
+
+html[data-theme="dark"] .customer-modal-handle,
+html[data-theme="dark"] .rs-grip i {
+  background: var(--customer-divider-strong);
+}
+
+html[data-theme="dark"] .rs-head p,
+html[data-theme="dark"] .rs-about-copy p {
+  color: var(--customer-muted, #9ca3af);
+}
+
+/* ---------- Загрузочный экран (RezonanceLaunch) ---------- */
+html[data-theme="dark"] .rz-launch,
+html[data-theme="dark"] .rz-launch .stage,
+html[data-theme="dark"] .startup-auth-error {
+  background: var(--customer-bg, #0b0c0f);
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .rz-launch .welcome-copy h1,
+html[data-theme="dark"] .rz-launch .ref-heading h1,
+html[data-theme="dark"] .rz-launch .username-heading h1,
+html[data-theme="dark"] .rz-launch .rz-offline h1,
+html[data-theme="dark"] .rz-launch .blocked-copy h1 {
+  color: var(--customer-ink, #f3f4f6);
+}
+
+html[data-theme="dark"] .rz-launch .invite-friend {
+  background: var(--customer-surface, #16181d);
+  color: var(--customer-ink, #f3f4f6);
+  border-color: var(--customer-border);
+}
+
+html[data-theme="dark"] .rz-launch .ref-input {
+  background: var(--customer-surface, #16181d);
+  color: var(--customer-ink, #f3f4f6);
+  border-color: var(--customer-border);
+}

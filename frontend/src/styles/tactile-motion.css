@@ -1,0 +1,146 @@
+/* ===== Эталонная система анимаций 1-в-1 (pure CSS compositor motion) ===== */
+
+@keyframes page-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes rise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes sheet-up {
+  0% {
+    transform: translate3d(0, 100%, 0);
+  }
+  100% {
+    transform: translateZ(0);
+  }
+}
+
+/* Появление заголовков/шапок и каскадное всплытие карточек при входе на экран или смене категории */
+.is-page-entering .page-enter,
+.is-category-entering .page-enter {
+  animation: page-in 0.35s cubic-bezier(0.22, 0.8, 0.3, 1) backwards;
+}
+
+.is-page-entering .rise,
+.is-category-entering .rise {
+  animation: rise 0.45s cubic-bezier(0.22, 0.8, 0.3, 1) calc(var(--i, 0) * 40ms) backwards;
+}
+
+/* Всплытие вкусов и вложенных линеек при раскрытии карточки в каталоге */
+.liquid-line-card.expanded .liquid-flavor-row,
+.liquid-line-card.expanded .liquid-subline-card,
+.liquid-tree-children > .liquid-tree-item,
+.group-line-children > .group-line-item {
+  animation: rise 0.34s cubic-bezier(0.22, 0.8, 0.3, 1) calc(var(--i, 0) * 28ms) backwards;
+}
+
+/* Тактильный отклик .press: мгновенное нажатие 80ms -> scale(0.97), мягкий возврат 200ms */
+.press,
+.home-shortcuts__item,
+.nvl-profile-entry,
+.assortment,
+.nvl-reviews-tile,
+.active-order-banner,
+.favorites-banner,
+.liquid-line-card,
+.liquid-line-header,
+.group-line-card,
+.single-product-card,
+.category-product-card,
+.qnav-pill,
+.qnav-chip,
+.filter-control,
+.back-chip {
+  transition:
+    transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 0.2s,
+    border-color 0.2s;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.press:active,
+.home-shortcuts__item:active,
+.nvl-profile-entry:active,
+.assortment:active,
+.nvl-reviews-tile:active,
+.active-order-banner:active,
+.favorites-banner:active,
+.liquid-line-card:not(.expanded):active,
+.liquid-line-card.expanded .liquid-line-header:active,
+.group-line-card:active,
+.single-product-card:active,
+.category-product-card:active,
+.qnav-pill:active,
+.qnav-chip:active,
+.filter-control:active,
+.back-chip:active {
+  transform: scale(0.97);
+  transition-duration: 0.08s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-page-entering .page-enter,
+  .is-category-entering .page-enter,
+  .is-page-entering .rise,
+  .is-category-entering .rise,
+  .liquid-line-card.expanded .liquid-flavor-row,
+  .liquid-line-card.expanded .liquid-subline-card,
+  .liquid-tree-children > .liquid-tree-item,
+  .group-line-children > .group-line-item {
+    animation: none !important;
+  }
+
+  .press,
+  .home-shortcuts__item,
+  .nvl-profile-entry,
+  .assortment,
+  .nvl-reviews-tile,
+  .active-order-banner,
+  .favorites-banner,
+  .liquid-line-card,
+  .liquid-line-header,
+  .group-line-card,
+  .single-product-card,
+  .category-product-card,
+  .qnav-pill,
+  .qnav-chip,
+  .filter-control,
+  .back-chip {
+    transition: none;
+  }
+
+  .press:active,
+  .home-shortcuts__item:active,
+  .nvl-profile-entry:active,
+  .assortment:active,
+  .nvl-reviews-tile:active,
+  .active-order-banner:active,
+  .favorites-banner:active,
+  .liquid-line-card:not(.expanded):active,
+  .liquid-line-card.expanded .liquid-line-header:active,
+  .group-line-card:active,
+  .single-product-card:active,
+  .category-product-card:active,
+  .qnav-pill:active,
+  .qnav-chip:active,
+  .filter-control:active,
+  .back-chip:active {
+    transform: none;
+  }
+}

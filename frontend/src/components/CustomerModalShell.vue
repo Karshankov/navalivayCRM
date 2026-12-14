@@ -346,9 +346,7 @@ onBeforeUnmount(() => {
   align-items: flex-end;
   justify-content: center;
   padding: max(18px, env(safe-area-inset-top)) 0 0;
-  background: #17171b55;
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  background: rgba(15, 23, 42, 0.48);
   overflow: hidden;
 }
 
@@ -376,14 +374,20 @@ onBeforeUnmount(() => {
   margin-top: 12px;
 }
 
-.customer-modal-overlay--bottom.customer-modal-enter-active,
-.customer-modal-overlay--bottom.customer-modal-leave-active {
-  transition-duration: .38s;
+.customer-modal-overlay--bottom.customer-modal-enter-active {
+  transition-duration: 0.34s;
 }
 
-.customer-modal-overlay--bottom.customer-modal-enter-active .customer-modal-card,
+.customer-modal-overlay--bottom.customer-modal-leave-active {
+  transition-duration: 0.24s;
+}
+
+.customer-modal-overlay--bottom.customer-modal-enter-active .customer-modal-card {
+  transition: transform 0.34s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
 .customer-modal-overlay--bottom.customer-modal-leave-active .customer-modal-card {
-  transition: transform .38s cubic-bezier(.22, .78, .18, 1);
+  transition: transform 0.24s cubic-bezier(0.22, 0.8, 0.3, 1);
 }
 
 .customer-modal-overlay--bottom.customer-modal-enter-from .customer-modal-card,

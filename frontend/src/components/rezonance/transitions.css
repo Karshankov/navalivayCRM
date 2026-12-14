@@ -2,4 +2,9 @@
 @keyframes rzEntered{from{transform:translate3d(0,32px,0);opacity:0}to{transform:translate3d(0,0,0);opacity:1}}
 .rz-entering{animation:rzEntered .32s cubic-bezier(.22,1,.36,1) both;will-change:transform,opacity;}
 @media(prefers-reduced-motion:reduce){.rz-entering{animation:none;opacity:1;transform:none;}}
+/* Hint compositor promotion for HTML particle/glow layers during launch intro without altering design. */
+.rz-launch .motion01-bg .light,
+.rz-launch .motion01-bg .ember {
+  will-change: transform, opacity;
+}
 /* For 03 -> 02, mount 02 with .is-direct on #stage-full-2 from the first render. */

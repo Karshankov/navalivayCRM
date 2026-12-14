@@ -23,6 +23,7 @@
       :show-promo-badges="showPromoBadges"
       :new-arrival-viewed="viewedNewArrivals?.[group.id] ?? false"
       :unavailable="group.unavailable ?? false"
+      :defer-cover="deferCover"
       @toggle="toggleExpand"
       @show-toast="
         (msg: string, type: 'error' | 'success' | 'info') =>
@@ -31,16 +32,17 @@
     />
 
     <!-- Подлинейки (рекурсивно) -->
-    <Transition name="catalog-expand">
+    <Transition v-if="group.children.length && hasMountedChildren" name="catalog-expand" appear>
       <div
-        v-if="group.children.length && isExpanded"
+        v-show="isExpanded"
         class="liquid-tree-children-wrapper catalog-expand-panel"
       >
         <div class="liquid-tree-children catalog-expand-content">
           <LiquidLineTree
-            v-for="child in group.children"
+            v-for="(child, childIdx) in group.children"
             :key="child.id"
             :group="child"
+            :style="{ '--i': Math.min(childIdx, 8) }"
             :top-rank="resolveChildTopRank(child.id)"
             :fallback-image="fallbackImage"
             :expanded-groups="expandedGroups"
@@ -58,7 +60,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import LiquidLineCard from "./LiquidLineCard.vue";
 import type { Product, ProductMark } from "@/stores/catalog";
 
@@ -102,9 +104,12 @@ const props = withDefaults(
     viewedNewArrivals?: Record<string, boolean>;
     /** Плашки «акционный/новинка/топ/социальный»: в избранном скрыты. */
     showPromoBadges?: boolean;
+    /** Отложить загрузку обложки до приближения к экрану. */
+    deferCover?: boolean;
   }>(),
   {
     showPromoBadges: true,
+    deferCover: false,
   },
 );
 
@@ -122,6 +127,11 @@ const emit = defineEmits<{
 const isExpanded = computed(
   () => props.expandedGroups[props.group.id] ?? false,
 );
+
+const hasMountedChildren = ref(isExpanded.value);
+watch(isExpanded, (val) => {
+  if (val) hasMountedChildren.value = true;
+});
 
 function toggleExpand(groupId: string) {
   emit("toggle", groupId);

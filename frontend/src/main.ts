@@ -2,6 +2,8 @@ import 'virtual:uno.css'
 import '@/styles/navalivay-theme.css'
 import '@/assets/main.css'
 import '@/styles/catalog-expand.css'
+import '@/styles/tactile-motion.css'
+import '@/styles/dark-theme.css'
 import '@/assets/fly-to-cart.css'
 
 import { createApp } from 'vue'

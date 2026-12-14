@@ -262,12 +262,19 @@ describe("MyOrderView", () => {
     expect(send.attributes("disabled")).toBeDefined();
     await wrapper.get("textarea").setValue("Изменились планы");
     expect(send.attributes("disabled")).toBeUndefined();
+    const toastSpy = vi.fn();
+    window.addEventListener("app-toast", toastSpy);
     await wrapper.get("form").trigger("submit");
     await flushPromises();
-    expect(wrapper.get(".ao-reason-thanks").text()).toContain("Спасибо");
+    window.removeEventListener("app-toast", toastSpy);
+    expect(wrapper.find(".ao-reason-thanks").exists()).toBe(false);
     expect(request).toHaveBeenCalledTimes(3);
     expect(request.mock.calls[2][0]).toContain('/cancellation-feedback');
-    await wrapper.get(".assortment-button").trigger("click");
+    expect(toastSpy).toHaveBeenCalledTimes(1);
+    expect((toastSpy.mock.calls[0][0] as CustomEvent).detail).toEqual({
+      message: "Спасибо за обратную связь!",
+      type: "success",
+    });
     expect(routerPush).toHaveBeenCalledWith("/");
     wrapper.unmount();
   });
