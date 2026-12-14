@@ -523,9 +523,9 @@ onActivated(() => {
     return;
   }
   cancelled.value = false;
-  cancelledOrderId.value = "";
+  cancelledOrderId.value = null;
   feedbackDone.value = false;
-  feedbackReason.value = "";
+  feedbackReason.value = null;
   feedbackText.value = "";
   feedbackError.value = "";
   checkAcceptanceHistoryState();
