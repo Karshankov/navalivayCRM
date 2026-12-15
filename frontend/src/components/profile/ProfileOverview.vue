@@ -185,9 +185,9 @@ function friendInitials(name: string): string {
 function friendProgressPct(friend: ReferralFriendItem): number {
   if (friend.reward_status === "rewarded") return 100;
   if (friend.reward_status === "legacy") return 100;
-  const req = Number(friend.required_orders || 0);
+  const req = Number(friend.required_amount_minor || 0);
   if (req <= 0) return 0;
-  return Math.min(100, Math.max(0, Math.round((friend.completed_orders / req) * 100)));
+  return Math.min(100, Math.max(0, Math.round((Number(friend.completed_amount_minor || 0) / req) * 100)));
 }
 
 const displayReferralCount = computed(() => {
@@ -524,10 +524,9 @@ useEventListener("pointercancel", (event) => {
                   Получайте {{ formatByn(referralData.terms.reward_minor) }} BYN за каждого друга
                 </h3>
                 <p>
-                  Когда приглашённый друг получит
-                  <b>{{ referralData.terms.required_orders }}</b>
-                  {{ referralData.terms.required_orders === 1 ? "заказ" : referralData.terms.required_orders < 5 ? "заказа" : "заказов" }},
-                  на ваш баланс кэшбэка автоматически начислится
+                  Когда приглашённый друг сделает покупок на общую сумму
+                  <b>{{ formatByn(referralData.terms.required_amount_minor) }} BYN</b>
+                  (по выданным заказам), на ваш баланс кэшбэка автоматически начислится
                   <b>{{ formatByn(referralData.terms.reward_minor) }} BYN</b>.
                 </p>
                 <div class="rf-earned-pill">
@@ -588,7 +587,7 @@ useEventListener("pointercancel", (event) => {
                     <template v-else>
                       <div class="rf-meta">
                         <span>
-                          Заказов: <b>{{ friend.completed_orders }} из {{ friend.required_orders }}</b>
+                          Выдано: <b>{{ formatByn(friend.completed_amount_minor) }} из {{ formatByn(friend.required_amount_minor) }} BYN</b>
                         </span>
                         <b v-if="friend.reward_status === 'rewarded'" class="rf-paid">Начислено</b>
                         <span v-else class="rf-pending">Бонус {{ formatByn(friend.reward_minor) }} BYN</span>
@@ -661,8 +660,9 @@ useEventListener("pointercancel", (event) => {
                 <p v-if="referralData?.terms" class="invite-desc">
                   Друг сразу попадёт в приложение, а вы получите
                   <strong>{{ formatByn(referralData.terms.reward_minor) }} BYN</strong>
-                  на баланс кэшбэка, как только он заберёт
-                  <strong>{{ formatOrdersCount(referralData.terms.required_orders) }}</strong>.
+                  на баланс кэшбэка, как только он сделает покупок на сумму
+                  <strong>{{ formatByn(referralData.terms.required_amount_minor) }} BYN</strong>
+                  (по выданным заказам).
                 </p>
                 <p v-else class="invite-desc">
                   Друг сразу попадёт в приложение, а вы получите бонус на баланс кэшбэка после выполнения условий программы.

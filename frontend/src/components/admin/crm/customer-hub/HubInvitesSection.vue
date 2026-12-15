@@ -79,7 +79,7 @@
                 Историческая связь
               </template>
               <template v-else>
-                {{ refItem.completed_orders }} / {{ refItem.required_orders }} заказов ·
+                {{ formatByn(refItem.completed_amount_minor) }} / {{ formatByn(refItem.required_amount_minor) }} BYN ·
                 {{ formatByn(refItem.reward_minor) }} BYN
               </template>
             </span>
@@ -112,7 +112,7 @@
         <span>
           Условия для будущих рефералов:
           <strong>
-            {{ hub.referral_program.effective_terms.required_orders }} зак. /
+            {{ formatByn(hub.referral_program.effective_terms.required_amount_minor) }} BYN /
             {{ formatByn(hub.referral_program.effective_terms.reward_minor) }} BYN
           </strong>
           ({{ hub.referral_program.effective_terms.conditions_source === 'custom' ? 'индивидуальные' : 'общие' }})
@@ -124,8 +124,8 @@
       <form v-if="termsExpanded" class="crm-hub-terms-form" @submit.prevent="saveCustomTerms">
         <div class="crm-hub-terms-grid">
           <label>
-            Заказов
-            <input v-model="customOrdersInput" type="number" min="1" max="1000" step="1" placeholder="Общие" :disabled="savingTerms" />
+            Сумма покупок, BYN
+            <input v-model="customOrdersInput" type="number" min="0.01" step="0.01" placeholder="Общие" :disabled="savingTerms" />
           </label>
           <label>
             Кэшбэк, BYN
@@ -188,7 +188,7 @@ watch(
   () => props.hub.referral_program,
   (rp) => {
     customOrdersInput.value =
-      rp?.custom_terms?.required_orders != null ? String(rp.custom_terms.required_orders) : ''
+      rp?.custom_terms?.required_amount_minor != null ? String(rp.custom_terms.required_amount_minor / 100) : ''
     customRewardBynInput.value =
       rp?.custom_terms?.reward_minor != null ? String(rp.custom_terms.reward_minor / 100) : ''
     termsError.value = ''
@@ -204,10 +204,10 @@ function formatByn(minor?: number | null): string {
 async function saveCustomTerms() {
   if (!props.hub.customer?.id || savingTerms.value) return
   termsError.value = ''
-  const reqOrders = customOrdersInput.value.trim() ? Number(customOrdersInput.value) : null
+  const reqAmountMinor = customOrdersInput.value.trim() ? Math.round(Number(customOrdersInput.value) * 100) : null
   const rewardMinor = customRewardBynInput.value.trim() ? Math.round(Number(customRewardBynInput.value) * 100) : null
-  if (reqOrders !== null && (!Number.isInteger(reqOrders) || reqOrders < 1 || reqOrders > 1000)) {
-    termsError.value = 'Количество заказов: целое число от 1 до 1000'
+  if (reqAmountMinor !== null && (!Number.isInteger(reqAmountMinor) || reqAmountMinor <= 0)) {
+    termsError.value = 'Сумма покупок должна быть больше 0'
     return
   }
   if (rewardMinor !== null && (!Number.isInteger(rewardMinor) || rewardMinor <= 0)) {
@@ -217,7 +217,7 @@ async function saveCustomTerms() {
   savingTerms.value = true
   try {
     await updateCustomerReferralTerms(props.hub.customer.id, {
-      required_orders: reqOrders,
+      required_amount_minor: reqAmountMinor,
       reward_minor: rewardMinor,
     })
     termsExpanded.value = false
@@ -235,7 +235,7 @@ async function resetCustomTerms() {
   termsError.value = ''
   try {
     await updateCustomerReferralTerms(props.hub.customer.id, {
-      required_orders: null,
+      required_amount_minor: null,
       reward_minor: null,
     })
     termsExpanded.value = false

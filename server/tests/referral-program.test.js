@@ -136,8 +136,8 @@ try {
 check(failedRollbackOk && db.prepare("SELECT status FROM referral_invite_links WHERE id = ?").get(link2.id).status === "active", "error during registration preserves link");
 check(redeemReferralInviteLink({ startParam: "ref_invalidtoken123456", identity: { telegramId: "3004" }, upsertCustomer: upsertMockCustomer }).outcome === "invalid_link", "forged link rejected");
 
-// 12-18. Order counting, idempotency, cashback payout, revert, no double payout
-updateReferralProgramSettings({ status: "active", required_orders: 2, reward_minor: 1500, apply_to_existing: true });
+// 12-18. Order amount counting, idempotency, cashback payout, revert, no double payout
+updateReferralProgramSettings({ status: "active", required_amount_minor: 2000, reward_minor: 1500, apply_to_existing: true });
 const inviteeId = resNew.customer.id;
 db.prepare("INSERT INTO orders (id, order_number, customer_id, status, total_amount, final_amount) VALUES ('o_r1', 9001, ?, 'delivered', 10, 10)").run(inviteeId);
 db.prepare("INSERT INTO orders (id, order_number, customer_id, status, total_amount, final_amount) VALUES ('o_r2', 9002, ?, 'delivered', 10, 10)").run(inviteeId);
@@ -145,7 +145,7 @@ db.prepare("INSERT INTO orders (id, order_number, customer_id, status, total_amo
 
 handleOrderDeliveredForReferral({ orderId: "o_r1", customerId: inviteeId });
 handleOrderDeliveredForReferral({ orderId: "o_r1", customerId: inviteeId }); // duplicate!
-check(getCustomerReferralOverview("c_inviter").referrals[0].completed_orders === 1, "repeated order processing does not double count");
+check(getCustomerReferralOverview("c_inviter").referrals[0].completed_orders === 1 && getCustomerReferralOverview("c_inviter").referrals[0].completed_amount_minor === 1000, "repeated order processing does not double count");
 check(getBalanceMinor("c_inviter") === 0, "no cashback before threshold");
 
 handleOrderDeliveredForReferral({ orderId: "o_r2", customerId: inviteeId });
@@ -165,14 +165,14 @@ const secondTick = await processDueReferralNotifications(async (msg) => { sentMe
 check(secondTick.processed === 0 && sentMessages.length === 2, "notifications are never duplicated");
 
 // 22-23. Custom customer terms apply only to future referrals
-setCustomerCustomReferralTerms("c_inviter", { required_orders: 3, reward_minor: 5000 });
+setCustomerCustomReferralTerms("c_inviter", { required_amount_minor: 3000, reward_minor: 5000 });
 const link3 = createReferralInviteLink("c_inviter");
 const resFriend3 = redeemReferralInviteLink({
   startParam: link3.start_param,
   identity: { telegramId: "3005", telegramUsername: "friend5", firstName: "Friend5" },
   upsertCustomer: upsertMockCustomer,
 });
-check(resFriend3.terms.required_orders === 3 && resFriend3.terms.reward_minor === 5000, "custom terms applied to new referral");
+check(resFriend3.terms.required_amount_minor === 3000 && resFriend3.terms.reward_minor === 5000, "custom terms applied to new referral");
 const crmDetails = getCrmCustomerReferralDetails("c_inviter");
 check(crmDetails.referrals.length === 2, "CRM details show both referrals");
 

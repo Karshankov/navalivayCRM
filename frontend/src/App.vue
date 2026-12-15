@@ -12,6 +12,8 @@ import { CustomerProfileHttpError, useUserStore } from "@/stores/user";
 import { useCatalogStore } from "@/stores/catalog";
 import { useSettingsStore } from "@/stores/settings";
 import { useActiveOrderStore } from "@/stores/activeOrder";
+import { useCartStore } from "@/stores/cart";
+import { useWholesaleStore } from "@/stores/wholesale";
 import { useFavoritesStore } from "@/stores/favorites";
 import { getTelegramInitData, withTelegramAuthHeaders } from "@/utils/telegramAuth";
 import { isDevTelegramMockActive } from "@/utils/devTelegramMock";
@@ -51,6 +53,8 @@ const userStore = useUserStore();
 const catalogStore = useCatalogStore();
 const settingsStore = useSettingsStore();
 const activeOrderStore = useActiveOrderStore();
+const cartStore = useCartStore();
+const wholesaleStore = useWholesaleStore();
 const favoritesStore = useFavoritesStore();
 type Screen = "pending" | "returning" | "referral" | "no-username" | "offline" | "blocked" | "link-exhausted" | "link-invalid";
 const screen = ref<Screen>("pending");
@@ -183,6 +187,58 @@ async function prepare(run: number, signal: AbortSignal, bootstrap?: BootstrapPa
 function validAccess(s: any) {
   return typeof s?.enabled === "boolean" && typeof s.required === "boolean" && typeof s.blocked === "boolean" && typeof s.authorized === "boolean" && !(s.required && (!s.enabled || s.authorized || s.blocked)) && (!s.enabled || s.authorized || s.required || s.blocked);
 }
+function hasEditOrderStartParam(): boolean {
+  if (typeof window === "undefined") return false;
+  const tgParam = String(window.Telegram?.WebApp?.initDataUnsafe?.start_param || "").trim();
+  if (tgParam === "edit_order" || tgParam.startsWith("edit_order_")) return true;
+  try {
+    const qs = new URLSearchParams(window.location.search);
+    const urlParam = String(qs.get("startapp") || qs.get("tgWebAppStartParam") || "").trim();
+    if (urlParam === "edit_order" || urlParam.startsWith("edit_order_")) return true;
+  } catch {
+    /* noop */
+  }
+  return false;
+}
+
+let pendingEditOrderDeepLink = hasEditOrderStartParam();
+
+async function openActiveOrderInCheckoutEdit() {
+  try {
+    const order = activeOrderStore.order || (await activeOrderStore.refresh({ force: true }));
+    if (order && order.can_edit) {
+      if (order.is_wholesale) {
+        wholesaleStore.applyOrderWholesaleContext({
+          code: order.wholesale_code,
+          secret: order.wholesale_secret,
+          label: order.wholesale_tier_label,
+          minOrderAmount: order.wholesale_min_amount,
+          minQuantity: order.wholesale_min_quantity,
+        });
+      } else if (wholesaleStore.isWholesale) {
+        wholesaleStore.clearContext();
+      }
+      cartStore.replaceItemsFromOrder(order.items);
+      cartStore.startOrderEdit(order.id, {
+        revision: order.audit_revision,
+        originalItems: order.items,
+        options: {
+          deliveryType: order.delivery_type,
+          paymentMethod: order.payment_type === "card" ? "card" : "cash",
+          redeem: Number(order.cashback_redeemed_minor || 0) > 0,
+        },
+        reservedItems: order.stock_deducted ? order.items : [],
+      });
+      cartStore.syncItemPricesFromCatalog();
+      await router.replace("/checkout");
+      return;
+    }
+    await router.replace("/my-order");
+  } catch (err) {
+    console.warn("[App] Failed to open edit_order deep link:", err);
+  }
+}
+
 function readReferralStartParam(): string {
   if (typeof window === "undefined") return "";
   const tgParam = String(window.Telegram?.WebApp?.initDataUnsafe?.start_param || "").trim();
@@ -263,6 +319,11 @@ async function refresh(recheckUsername = false) {
     await prepare(run, currentController.signal, data);
     if (run !== generation) return;
     screen.value = "returning";
+    if (pendingEditOrderDeepLink || hasEditOrderStartParam()) {
+      pendingEditOrderDeepLink = false;
+      enter();
+      void openActiveOrderInCheckoutEdit();
+    }
   } catch (error) {
     if (run === generation) fail(error);
   } finally {

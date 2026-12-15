@@ -1749,12 +1749,11 @@ crmRouter.get('/api/admin/crm/referral-program/settings', authMiddleware, (_req,
 crmRouter.put(
   '/api/admin/crm/referral-program/settings',
   authMiddleware,
-  requireReferralManageAccess,
   (req, res) => {
     try {
       const result = updateReferralProgramSettings({
         status: req.body?.status,
-        required_orders: req.body?.required_orders,
+        required_amount_minor: req.body?.required_amount_minor,
         reward_minor: req.body?.reward_minor,
         apply_to_existing: Boolean(req.body?.apply_to_existing),
       });
@@ -1776,7 +1775,7 @@ crmRouter.put(
   (req, res) => {
     try {
       const terms = setCustomerCustomReferralTerms(req.params.id, {
-        required_orders: req.body?.required_orders,
+        required_amount_minor: req.body?.required_amount_minor,
         reward_minor: req.body?.reward_minor,
       });
       return res.json({ ok: true, ...terms });

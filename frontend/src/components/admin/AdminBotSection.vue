@@ -165,7 +165,8 @@
           <code class="rounded bg-gray-100 px-1 py-0.5">{customer_name}</code> имя клиента,
           <code class="rounded bg-gray-100 px-1 py-0.5">{customer_username}</code> имя клиента в Telegram,
           <code class="rounded bg-gray-100 px-1 py-0.5">{verification_code}</code> код доступа,
-          <code class="rounded bg-gray-100 px-1 py-0.5">{store_name}</code> название магазина.
+          <code class="rounded bg-gray-100 px-1 py-0.5">{store_name}</code> название магазина,
+          <code class="rounded bg-gray-100 px-1 py-0.5">{edit_order_link}</code> ссылка «Изменить этот заказ» (откроет приложение сразу в корзине).
           <span class="mt-1 block">
             Полный номер заказа клиенту не отправляется.
           </span>
@@ -190,16 +191,26 @@
                   {{ statusEventLabel(event, getTemplateForEvent(event)?.title) }}
                 </p>
               </div>
-              <label class="inline-flex items-center gap-2 text-xs text-gray-600">
-                <input
-                  type="checkbox"
-                  :checked="getTemplateForEvent(event)?.is_active === 1"
-                  :disabled="busyEvent === event"
-                  class="h-4 w-4 rounded"
-                  @change="onToggleStatusActive(event, ($event.target as HTMLInputElement).checked)"
-                />
-                Активен
-              </label>
+              <div class="flex flex-wrap items-center gap-3">
+                <button
+                  v-if="event === 'order_assembled' || event === 'order_accepted'"
+                  type="button"
+                  class="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100"
+                  @click="insertEditOrderLink(event)"
+                >
+                  + Вставить «Изменить этот заказ»
+                </button>
+                <label class="inline-flex items-center gap-2 text-xs text-gray-600">
+                  <input
+                    type="checkbox"
+                    :checked="getTemplateForEvent(event)?.is_active === 1"
+                    :disabled="busyEvent === event"
+                    class="h-4 w-4 rounded"
+                    @change="onToggleStatusActive(event, ($event.target as HTMLInputElement).checked)"
+                  />
+                  Активен
+                </label>
+              </div>
             </div>
             <textarea
               :value="statusBodyDraft[event] ?? getTemplateForEvent(event)?.body ?? ''"
@@ -641,6 +652,15 @@ async function onToggleStatusActive(event: string, next: boolean) {
   } finally {
     busyEvent.value = null;
   }
+}
+
+async function insertEditOrderLink(event: string) {
+  const current = statusBodyDraft[event] ?? getTemplateForEvent(event)?.body ?? "";
+  if (/\{edit_order_link\}/i.test(current)) return;
+  const trimmed = current.trimEnd();
+  const next = trimmed ? `${trimmed}\n\n{edit_order_link}` : "{edit_order_link}";
+  onInputStatusBody(event, next);
+  await onBlurStatusBody(event, next);
 }
 
 function onInputStatusBody(event: string, value: string) {

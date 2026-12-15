@@ -71,16 +71,15 @@
 
       <div class="grid gap-4 sm:grid-cols-2">
         <div>
-          <label for="ref-required-orders" class="mb-1.5 block text-xs font-semibold text-gray-700">
-            Необходимо выданных заказов
+          <label for="ref-required-amount" class="mb-1.5 block text-xs font-semibold text-gray-700">
+            Необходимая сумма выданных заказов, BYN
           </label>
           <input
-            id="ref-required-orders"
-            v-model.number="form.required_orders"
+            id="ref-required-amount"
+            v-model.number="form.required_amount_byn"
             type="number"
-            min="1"
-            max="1000"
-            step="1"
+            min="0.01"
+            step="0.01"
             required
             class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200"
           />
@@ -140,6 +139,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useAdminStore } from '@/stores/admin'
+import { getCrmRequestHeaders } from '@/stores/crm'
 
 type ProgramStatus = 'active' | 'paused_new' | 'paused_all'
 
@@ -149,34 +149,34 @@ const saving = ref(false)
 const errorMsg = ref('')
 const successMsg = ref('')
 
-const saved = reactive<{ status: ProgramStatus; required_orders: number; reward_byn: number }>({
+const saved = reactive<{ status: ProgramStatus; required_amount_byn: number; reward_byn: number }>({
   status: 'active',
-  required_orders: 10,
-  reward_byn: 25,
+  required_amount_byn: 150,
+  reward_byn: 10,
 })
 
-const form = reactive<{ status: ProgramStatus; required_orders: number; reward_byn: number }>({
+const form = reactive<{ status: ProgramStatus; required_amount_byn: number; reward_byn: number }>({
   status: 'active',
-  required_orders: 10,
-  reward_byn: 25,
+  required_amount_byn: 150,
+  reward_byn: 10,
 })
 
 const applyToExisting = ref(false)
 
 const termsChanged = computed(
   () =>
-    Number(form.required_orders) !== Number(saved.required_orders) ||
+    Math.round(Number(form.required_amount_byn) * 100) !== Math.round(Number(saved.required_amount_byn) * 100) ||
     Math.round(Number(form.reward_byn) * 100) !== Math.round(Number(saved.reward_byn) * 100),
 )
 
 function buildHeaders(): Record<string, string> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (adminStore.token) headers.Authorization = `Bearer ${adminStore.token}`
-  const staffToken =
-    typeof localStorage !== 'undefined'
-      ? localStorage.getItem('staff_session_token') || localStorage.getItem('navalivay_staff_token') || ''
-      : ''
-  if (staffToken) headers['X-Staff-Token'] = staffToken
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...getCrmRequestHeaders(),
+  }
+  if (adminStore.token && !headers.Authorization) {
+    headers.Authorization = `Bearer ${adminStore.token}`
+  }
   return headers
 }
 
@@ -190,12 +190,13 @@ async function load() {
     })
     if (!res.ok) throw new Error('Не удалось загрузить настройки реферальной программы')
     const data = await res.json()
-    const rewardByn = Math.round(Number(data.reward_minor || 2500)) / 100
+    const reqAmountByn = Math.round(Number(data.required_amount_minor || 15000)) / 100
+    const rewardByn = Math.round(Number(data.reward_minor || 1000)) / 100
     saved.status = data.status || 'active'
-    saved.required_orders = Number(data.required_orders || 10)
+    saved.required_amount_byn = reqAmountByn
     saved.reward_byn = rewardByn
     form.status = saved.status
-    form.required_orders = saved.required_orders
+    form.required_amount_byn = saved.required_amount_byn
     form.reward_byn = saved.reward_byn
     applyToExisting.value = false
   } catch (err: any) {
@@ -208,10 +209,10 @@ async function load() {
 async function save() {
   errorMsg.value = ''
   successMsg.value = ''
-  const reqOrders = Number(form.required_orders)
+  const reqAmountMinor = Math.round(Number(form.required_amount_byn) * 100)
   const rewardMinor = Math.round(Number(form.reward_byn) * 100)
-  if (!Number.isInteger(reqOrders) || reqOrders < 1 || reqOrders > 1000) {
-    errorMsg.value = 'Количество заказов должно быть целым числом от 1 до 1000'
+  if (!Number.isInteger(reqAmountMinor) || reqAmountMinor <= 0) {
+    errorMsg.value = 'Необходимая сумма покупок должна быть больше 0'
     return
   }
   if (!Number.isInteger(rewardMinor) || rewardMinor <= 0) {
@@ -227,7 +228,7 @@ async function save() {
       headers: buildHeaders(),
       body: JSON.stringify({
         status: form.status,
-        required_orders: reqOrders,
+        required_amount_minor: reqAmountMinor,
         reward_minor: rewardMinor,
         apply_to_existing: termsChanged.value ? applyToExisting.value : false,
       }),
@@ -237,10 +238,10 @@ async function save() {
       throw new Error(data?.message || (res.status === 403 ? 'Нет прав на изменение настроек реферальной программы' : 'Не удалось сохранить настройки'))
     }
     saved.status = data.settings.status
-    saved.required_orders = data.settings.required_orders
+    saved.required_amount_byn = data.settings.required_amount_minor / 100
     saved.reward_byn = data.settings.reward_minor / 100
     form.status = saved.status
-    form.required_orders = saved.required_orders
+    form.required_amount_byn = saved.required_amount_byn
     form.reward_byn = saved.reward_byn
     applyToExisting.value = false
     successMsg.value = data.rewardedCount

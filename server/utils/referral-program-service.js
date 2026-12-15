@@ -11,8 +11,8 @@ export const REFERRAL_PROGRAM_STATUS = Object.freeze({
 
 export const DEFAULT_REFERRAL_PROGRAM_SETTINGS = Object.freeze({
   status: REFERRAL_PROGRAM_STATUS.ACTIVE,
-  required_orders: 10,
-  reward_minor: 2500,
+  required_amount_minor: 15000,
+  reward_minor: 1000,
 });
 
 const REFERRAL_SETTINGS_KEY = "referral_program_settings";
@@ -25,15 +25,16 @@ function normalizeSettings(raw) {
   ].includes(raw?.status)
     ? raw.status
     : DEFAULT_REFERRAL_PROGRAM_SETTINGS.status;
-  const requiredOrders = Number.isInteger(Number(raw?.required_orders)) && Number(raw.required_orders) >= 1
-    ? Number(raw.required_orders)
-    : DEFAULT_REFERRAL_PROGRAM_SETTINGS.required_orders;
+  const requiredAmountMinor =
+    Number.isInteger(Number(raw?.required_amount_minor)) && Number(raw.required_amount_minor) > 0
+      ? Number(raw.required_amount_minor)
+      : DEFAULT_REFERRAL_PROGRAM_SETTINGS.required_amount_minor;
   const rewardMinor = Number.isInteger(Number(raw?.reward_minor)) && Number(raw.reward_minor) > 0
     ? Number(raw.reward_minor)
     : DEFAULT_REFERRAL_PROGRAM_SETTINGS.reward_minor;
   return {
     status,
-    required_orders: requiredOrders,
+    required_amount_minor: requiredAmountMinor,
     reward_minor: rewardMinor,
   };
 }
@@ -76,10 +77,10 @@ function awardReferralIfEligible({ inviteeCustomerId, orderId = null, actor = "s
     .get(inviteeCustomerId);
   if (!ref || ref.reward_status !== "pending") return null;
 
-  const requiredOrders = Number(ref.required_orders || 0);
+  const requiredAmountMinor = Number(ref.required_amount_minor || 0);
   const rewardMinor = Number(ref.reward_minor || 0);
-  const completedCount = Number(ref.completed_orders_count || 0);
-  if (requiredOrders <= 0 || rewardMinor <= 0 || completedCount < requiredOrders) {
+  const completedAmountMinor = Number(ref.completed_amount_minor || 0);
+  if (requiredAmountMinor <= 0 || rewardMinor <= 0 || completedAmountMinor < requiredAmountMinor) {
     return null;
   }
 
@@ -103,7 +104,7 @@ function awardReferralIfEligible({ inviteeCustomerId, orderId = null, actor = "s
     reason: "referral_reward",
     orderId,
     actor,
-    note: `Реферальный бонус за ${inviteeName} (${completedCount}/${requiredOrders} заказов)`,
+    note: `Реферальный бонус за ${inviteeName} (${toByn(completedAmountMinor)}/${toByn(requiredAmountMinor)} BYN)`,
   });
 
   const ledgerRow = db
@@ -126,7 +127,7 @@ function awardReferralIfEligible({ inviteeCustomerId, orderId = null, actor = "s
       reward_minor: rewardMinor,
       reward_byn: toByn(rewardMinor),
       invitee_name: inviteeName,
-      required_orders: requiredOrders,
+      required_amount_minor: requiredAmountMinor,
     },
   });
 
@@ -138,7 +139,7 @@ function awardReferralIfEligible({ inviteeCustomerId, orderId = null, actor = "s
   };
 }
 
-export function updateReferralProgramSettings({ status, required_orders, reward_minor, apply_to_existing = false }) {
+export function updateReferralProgramSettings({ status, required_amount_minor, reward_minor, apply_to_existing = false }) {
   const current = getReferralProgramSettings();
   const nextStatus = status !== undefined ? String(status) : current.status;
   if (
@@ -154,12 +155,12 @@ export function updateReferralProgramSettings({ status, required_orders, reward_
     throw err;
   }
 
-  const nextRequired =
-    required_orders !== undefined ? Number(required_orders) : current.required_orders;
-  if (!Number.isInteger(nextRequired) || nextRequired < 1 || nextRequired > 1000) {
-    const err = new Error("Количество заказов должно быть целым числом от 1 до 1000");
+  const nextRequiredAmountMinor =
+    required_amount_minor !== undefined ? Number(required_amount_minor) : current.required_amount_minor;
+  if (!Number.isInteger(nextRequiredAmountMinor) || nextRequiredAmountMinor <= 0 || nextRequiredAmountMinor > 100000000) {
+    const err = new Error("Необходимая сумма покупок должна быть положительным целым числом (в копейках)");
     err.status = 400;
-    err.code = "invalid_required_orders";
+    err.code = "invalid_required_amount_minor";
     throw err;
   }
 
@@ -174,7 +175,7 @@ export function updateReferralProgramSettings({ status, required_orders, reward_
 
   const next = {
     status: nextStatus,
-    required_orders: nextRequired,
+    required_amount_minor: nextRequiredAmountMinor,
     reward_minor: nextRewardMinor,
   };
 
@@ -191,12 +192,12 @@ export function updateReferralProgramSettings({ status, required_orders, reward_
       const res = db
         .prepare(`
           UPDATE customer_referrals
-          SET required_orders = ?,
+          SET required_amount_minor = ?,
               reward_minor = ?
           WHERE reward_status = 'pending'
             AND conditions_source = 'global'
         `)
-        .run(nextRequired, nextRewardMinor);
+        .run(nextRequiredAmountMinor, nextRewardMinor);
       updatedExistingCount = res.changes;
 
       if (nextStatus !== REFERRAL_PROGRAM_STATUS.PAUSED_ALL) {
@@ -206,8 +207,8 @@ export function updateReferralProgramSettings({ status, required_orders, reward_
             FROM customer_referrals
             WHERE reward_status = 'pending'
               AND conditions_source = 'global'
-              AND required_orders IS NOT NULL
-              AND completed_orders_count >= required_orders
+              AND required_amount_minor IS NOT NULL
+              AND completed_amount_minor >= required_amount_minor
           `)
           .all();
         for (const row of eligibleRows) {
@@ -230,32 +231,32 @@ export function getEffectiveReferralTermsForInviter(inviterCustomerId) {
   const global = getReferralProgramSettings();
   const customer = db
     .prepare(
-      "SELECT referral_custom_required_orders, referral_custom_reward_minor FROM customers WHERE id = ?",
+      "SELECT referral_custom_required_amount_minor, referral_custom_reward_minor FROM customers WHERE id = ?",
     )
     .get(inviterCustomerId);
 
-  const hasCustomOrders =
-    customer?.referral_custom_required_orders != null &&
-    Number(customer.referral_custom_required_orders) >= 1;
+  const hasCustomAmount =
+    customer?.referral_custom_required_amount_minor != null &&
+    Number(customer.referral_custom_required_amount_minor) > 0;
   const hasCustomReward =
     customer?.referral_custom_reward_minor != null &&
     Number(customer.referral_custom_reward_minor) > 0;
 
-  const isCustom = hasCustomOrders || hasCustomReward;
+  const isCustom = hasCustomAmount || hasCustomReward;
   return {
-    required_orders: hasCustomOrders
-      ? Number(customer.referral_custom_required_orders)
-      : global.required_orders,
+    required_amount_minor: hasCustomAmount
+      ? Number(customer.referral_custom_required_amount_minor)
+      : global.required_amount_minor,
     reward_minor: hasCustomReward
       ? Number(customer.referral_custom_reward_minor)
       : global.reward_minor,
     conditions_source: isCustom ? "custom" : "global",
-    custom_required_orders: hasCustomOrders ? Number(customer.referral_custom_required_orders) : null,
+    custom_required_amount_minor: hasCustomAmount ? Number(customer.referral_custom_required_amount_minor) : null,
     custom_reward_minor: hasCustomReward ? Number(customer.referral_custom_reward_minor) : null,
   };
 }
 
-export function setCustomerCustomReferralTerms(customerId, { required_orders, reward_minor }) {
+export function setCustomerCustomReferralTerms(customerId, { required_amount_minor, reward_minor }) {
   const customer = db.prepare("SELECT id FROM customers WHERE id = ?").get(customerId);
   if (!customer) {
     const err = new Error("Клиент не найден");
@@ -264,16 +265,16 @@ export function setCustomerCustomReferralTerms(customerId, { required_orders, re
     throw err;
   }
 
-  let customOrders = null;
-  if (required_orders !== null && required_orders !== undefined && required_orders !== "") {
-    const num = Number(required_orders);
-    if (!Number.isInteger(num) || num < 1 || num > 1000) {
-      const err = new Error("Количество заказов должно быть целым числом от 1 до 1000");
+  let customAmountMinor = null;
+  if (required_amount_minor !== null && required_amount_minor !== undefined && required_amount_minor !== "") {
+    const num = Number(required_amount_minor);
+    if (!Number.isInteger(num) || num <= 0 || num > 100000000) {
+      const err = new Error("Необходимая сумма покупок должна быть положительной");
       err.status = 400;
-      err.code = "invalid_required_orders";
+      err.code = "invalid_required_amount_minor";
       throw err;
     }
-    customOrders = num;
+    customAmountMinor = num;
   }
 
   let customRewardMinor = null;
@@ -290,11 +291,11 @@ export function setCustomerCustomReferralTerms(customerId, { required_orders, re
 
   db.prepare(`
     UPDATE customers
-    SET referral_custom_required_orders = ?,
+    SET referral_custom_required_amount_minor = ?,
         referral_custom_reward_minor = ?,
         updated_at = DATETIME('now')
     WHERE id = ?
-  `).run(customOrders, customRewardMinor, customerId);
+  `).run(customAmountMinor, customRewardMinor, customerId);
 
   return getEffectiveReferralTermsForInviter(customerId);
 }
@@ -376,12 +377,12 @@ export function attachReferralProgramTerms({ inviteeCustomerId, inviterCustomerI
   db.prepare(`
     UPDATE customer_referrals
     SET invite_link_id = COALESCE(invite_link_id, ?),
-        required_orders = COALESCE(required_orders, ?),
+        required_amount_minor = COALESCE(required_amount_minor, ?),
         reward_minor = COALESCE(reward_minor, ?),
         conditions_source = CASE WHEN reward_status = 'legacy' THEN 'legacy' ELSE ? END,
         reward_status = CASE WHEN reward_status = 'legacy' THEN 'pending' ELSE reward_status END
     WHERE invitee_customer_id = ?
-  `).run(inviteLinkId, terms.required_orders, terms.reward_minor, terms.conditions_source, inviteeCustomerId);
+  `).run(inviteLinkId, terms.required_amount_minor, terms.reward_minor, terms.conditions_source, inviteeCustomerId);
 
   const invitee = db.prepare("SELECT * FROM customers WHERE id = ?").get(inviteeCustomerId);
   enqueueReferralNotification({
@@ -390,7 +391,7 @@ export function attachReferralProgramTerms({ inviteeCustomerId, inviterCustomerI
     inviteeCustomerId,
     payload: {
       invitee_name: buildCustomerDisplayName(invitee),
-      required_orders: terms.required_orders,
+      required_amount_minor: terms.required_amount_minor,
       reward_minor: terms.reward_minor,
       reward_byn: toByn(terms.reward_minor),
     },
@@ -532,27 +533,32 @@ export function handleOrderDeliveredForReferral({ orderId, customerId, actor = "
     .get(customerId);
   if (!ref || ref.reward_status === "legacy") return null;
 
+  const orderRow = db.prepare("SELECT final_amount FROM orders WHERE id = ?").get(orderId);
+  const orderAmountMinor = Math.max(0, Math.round(Number(orderRow?.final_amount || 0) * 100));
+
   const credit = db
     .prepare(`
       INSERT OR IGNORE INTO referral_order_credits (
-        order_id, invitee_customer_id, inviter_customer_id, status
-      ) VALUES (?, ?, ?, 'counted')
+        order_id, invitee_customer_id, inviter_customer_id, status, order_amount_minor
+      ) VALUES (?, ?, ?, 'counted', ?)
     `)
-    .run(orderId, customerId, ref.inviter_customer_id);
+    .run(orderId, customerId, ref.inviter_customer_id, orderAmountMinor);
   if (credit.changes !== 1) return null;
 
   const counted = db
     .prepare(
-      "SELECT COUNT(*) AS c FROM referral_order_credits WHERE invitee_customer_id = ? AND status = 'counted'",
+      "SELECT COUNT(*) AS c, COALESCE(SUM(order_amount_minor), 0) AS total_minor FROM referral_order_credits WHERE invitee_customer_id = ? AND status = 'counted'",
     )
     .get(customerId);
   const completedOrdersCount = Number(counted?.c || 0);
+  const completedAmountMinor = Number(counted?.total_minor || 0);
 
   db.prepare(`
     UPDATE customer_referrals
-    SET completed_orders_count = ?
+    SET completed_orders_count = ?,
+        completed_amount_minor = ?
     WHERE invitee_customer_id = ?
-  `).run(completedOrdersCount, customerId);
+  `).run(completedOrdersCount, completedAmountMinor, customerId);
 
   return awardReferralIfEligible({ inviteeCustomerId: customerId, orderId, actor });
 }
@@ -578,20 +584,23 @@ export function handleOrderRevertedForReferral({ orderId }) {
 
   const counted = db
     .prepare(
-      "SELECT COUNT(*) AS c FROM referral_order_credits WHERE invitee_customer_id = ? AND status = 'counted'",
+      "SELECT COUNT(*) AS c, COALESCE(SUM(order_amount_minor), 0) AS total_minor FROM referral_order_credits WHERE invitee_customer_id = ? AND status = 'counted'",
     )
     .get(row.invitee_customer_id);
   const completedOrdersCount = Number(counted?.c || 0);
+  const completedAmountMinor = Number(counted?.total_minor || 0);
 
   db.prepare(`
     UPDATE customer_referrals
-    SET completed_orders_count = ?
+    SET completed_orders_count = ?,
+        completed_amount_minor = ?
     WHERE invitee_customer_id = ?
-  `).run(completedOrdersCount, row.invitee_customer_id);
+  `).run(completedOrdersCount, completedAmountMinor, row.invitee_customer_id);
 
   return {
     invitee_customer_id: row.invitee_customer_id,
     completed_orders_count: completedOrdersCount,
+    completed_amount_minor: completedAmountMinor,
   };
 }
 
@@ -618,9 +627,10 @@ export function getCustomerReferralOverview(customerId) {
     .prepare(`
       SELECT
         cr.invitee_customer_id,
-        cr.required_orders,
+        cr.required_amount_minor,
         cr.reward_minor,
         cr.completed_orders_count,
+        cr.completed_amount_minor,
         cr.reward_status,
         cr.rewarded_at,
         cr.authorized_at,
@@ -639,7 +649,8 @@ export function getCustomerReferralOverview(customerId) {
     name: buildCustomerDisplayName(row),
     username: row.telegram_username ? String(row.telegram_username).replace(/^@+/, "") : null,
     completed_orders: Number(row.completed_orders_count || 0),
-    required_orders: row.required_orders != null ? Number(row.required_orders) : null,
+    completed_amount_minor: Number(row.completed_amount_minor || 0),
+    required_amount_minor: row.required_amount_minor != null ? Number(row.required_amount_minor) : null,
     reward_minor: row.reward_minor != null ? Number(row.reward_minor) : null,
     reward_status: row.reward_status || "legacy",
     rewarded_at: row.rewarded_at || null,
@@ -667,7 +678,7 @@ export function getCustomerReferralOverview(customerId) {
     can_invite: inviteCheck.ok,
     cannot_invite_reason: inviteCheck.ok ? null : inviteCheck.reason,
     terms: {
-      required_orders: effectiveTerms.required_orders,
+      required_amount_minor: effectiveTerms.required_amount_minor,
       reward_minor: effectiveTerms.reward_minor,
       conditions_source: effectiveTerms.conditions_source,
     },
@@ -702,9 +713,10 @@ export function getCrmCustomerReferralDetails(customerId) {
     .prepare(`
       SELECT
         cr.invitee_customer_id,
-        cr.required_orders,
+        cr.required_amount_minor,
         cr.reward_minor,
         cr.completed_orders_count,
+        cr.completed_amount_minor,
         cr.reward_status,
         cr.rewarded_at,
         cr.authorized_at,
@@ -722,11 +734,11 @@ export function getCrmCustomerReferralDetails(customerId) {
 
   return {
     custom_terms: {
-      required_orders: effectiveTerms.custom_required_orders,
+      required_amount_minor: effectiveTerms.custom_required_amount_minor,
       reward_minor: effectiveTerms.custom_reward_minor,
     },
     effective_terms: {
-      required_orders: effectiveTerms.required_orders,
+      required_amount_minor: effectiveTerms.required_amount_minor,
       reward_minor: effectiveTerms.reward_minor,
       conditions_source: effectiveTerms.conditions_source,
     },
@@ -736,7 +748,8 @@ export function getCrmCustomerReferralDetails(customerId) {
       telegram_username: row.telegram_username ? String(row.telegram_username).replace(/^@+/, "") : null,
       name: buildCustomerDisplayName(row),
       completed_orders: Number(row.completed_orders_count || 0),
-      required_orders: row.required_orders != null ? Number(row.required_orders) : null,
+      completed_amount_minor: Number(row.completed_amount_minor || 0),
+      required_amount_minor: row.required_amount_minor != null ? Number(row.required_amount_minor) : null,
       reward_minor: row.reward_minor != null ? Number(row.reward_minor) : null,
       reward_status: row.reward_status || "legacy",
       conditions_source: row.conditions_source || "legacy",

@@ -26,6 +26,7 @@ import 'dotenv/config';
 import crypto from 'crypto';
 import express from 'express';
 import { Api } from 'telegram';
+import { CustomFile } from 'telegram/client/uploads.js';
 import { NewMessage } from 'telegram/events/index.js';
 import { createClient, loadSavedSession, redactSecrets } from './client.js';
 import { createRateLimiter } from './rate-limiter.js';
@@ -1006,9 +1007,15 @@ app.post('/send-photo', checkSecret, async (req, res) => {
       return res.status(200).json({ ok: false, error: 'entity_not_found_no_dialog' });
     }
 
+    const isJpeg = buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xd8;
+    const filename = isJpeg ? 'barcode.jpg' : 'barcode.png';
+    const uploadFile = new CustomFile(filename, buf.length, '', buf);
+    const parseMode = typeof req.body?.parse_mode === 'string' ? req.body.parse_mode.toLowerCase() : '';
+
     const result = await client.sendFile(peer, {
-      file: buf,
+      file: uploadFile,
       caption: caption || undefined,
+      parseMode: parseMode === 'html' || parseMode === 'md' ? parseMode : undefined,
       forceDocument: false,
     });
 

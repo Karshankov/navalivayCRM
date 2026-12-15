@@ -176,8 +176,9 @@ watch(
                 <p v-if="referralData?.terms" class="invite-desc">
                   Друг сразу попадёт в приложение, а вы получите
                   <strong>{{ formatByn(referralData.terms.reward_minor) }} BYN</strong>
-                  на баланс кэшбэка, как только он заберёт
-                  <strong>{{ formatOrdersCount(referralData.terms.required_orders) }}</strong>.
+                  на баланс кэшбэка, как только он сделает покупок на сумму
+                  <strong>{{ formatByn(referralData.terms.required_amount_minor) }} BYN</strong>
+                  (по выданным заказам).
                 </p>
                 <p v-else class="invite-desc">
                   Друг сразу попадёт в приложение, а вы получите бонус на баланс кэшбэка после выполнения условий программы.

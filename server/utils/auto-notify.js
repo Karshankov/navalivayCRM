@@ -36,7 +36,7 @@ import {
   getActivePickupCellAssignment,
   getLatestPickupCellAssignment,
 } from './pickup-cells.js';
-import { renderBarcodePng } from './barcode-image.js';
+import { renderBarcodePhoto } from './barcode-image.js';
 
 export const ORDER_ACCEPTED_EVENT = 'order_accepted';
 
@@ -326,15 +326,50 @@ export async function executeAutoNotify({ orderId, event, fromRetry = false } = 
     return { sent: false, skipped: true, reason: 'pickup_cell_inactive', event };
   }
 
-  const ubResult = await sendViaUserbot({
-    chatId: prepared.chatId,
-    text: prepared.text,
-    parseMode: prepared.parseMode,
-    orderId,
-    username: prepared.customerUsername || null,
-    verified: true,
-    auto: true,
-  });
+  let ubResult = null;
+  let sentAsSingleBarcodePhoto = false;
+
+  if (event === 'order_assembled' && prepared.text.length <= 1024) {
+    let barcodePhoto = null;
+    try {
+      const orderRow = db.prepare("SELECT customer_id, delivery_type FROM orders WHERE id = ?").get(orderId);
+      if (orderRow?.customer_id && orderRow.delivery_type !== 'delivery' && orderRow.customer_id === prepared.customerId) {
+        barcodePhoto = await renderBarcodePhoto(pickupBarcode(db, orderRow.customer_id), {
+          label: 'Штрих-код для получения',
+        });
+      }
+    } catch (err) {
+      console.warn('[auto-notify] barcode photo render failed, falling back to text:', err?.message || err);
+    }
+    if (barcodePhoto) {
+      ubResult = await sendPhotoViaUserbot({
+        chatId: prepared.chatId,
+        photo: barcodePhoto,
+        caption: prepared.text,
+        parseMode: prepared.parseMode,
+        orderId,
+        auto: true,
+      });
+      if (ubResult.ok) {
+        sentAsSingleBarcodePhoto = true;
+      } else if (ubResult.outcome !== 'ambiguous' && ubResult.outcome !== 'unreachable') {
+        console.warn('[auto-notify] barcode photo send failed, falling back to text:', ubResult.error);
+        ubResult = null;
+      }
+    }
+  }
+
+  if (!ubResult) {
+    ubResult = await sendViaUserbot({
+      chatId: prepared.chatId,
+      text: prepared.text,
+      parseMode: prepared.parseMode,
+      orderId,
+      username: prepared.customerUsername || null,
+      verified: true,
+      auto: true,
+    });
+  }
 
   if (ubResult.ok) {
     // Журнал API хранит template_event и цикл ячейки; журнал userbot этого
@@ -344,10 +379,7 @@ export async function executeAutoNotify({ orderId, event, fromRetry = false } = 
       via: 'userbot',
       telegram_message_id: ubResult.telegram_message_id ?? null,
     });
-    // Для события «заказ собран» дополнительно отправляем PNG со штрихкодом
-    // постоянного номера клиента (фото + текст). Это best-effort: если фото
-    // не ушло, основной текст уже доставлен — не роняем уведомление.
-    if (event === 'order_assembled') {
+    if (event === 'order_assembled' && !sentAsSingleBarcodePhoto) {
       await sendAssembledBarcodePhoto({
         prepared,
         chatId: prepared.chatId,
@@ -431,7 +463,7 @@ async function sendAssembledBarcodePhoto({ prepared, chatId, orderId }) {
   try {
     const order = db.prepare("SELECT customer_id, delivery_type FROM orders WHERE id = ?").get(orderId);
     if (!order?.customer_id || order.delivery_type === "delivery" || order.customer_id !== prepared.customerId) return;
-    png = await renderBarcodePng(pickupBarcode(db, order.customer_id), { includeText: false });
+    png = await renderBarcodePhoto(pickupBarcode(db, order.customer_id), { label: 'Штрих-код для получения' });
   } catch (err) {
     console.warn('[auto-notify] barcode render failed:', err?.message || err);
     return;

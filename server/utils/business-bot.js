@@ -25,6 +25,7 @@ import {
   getLatestPickupCellAssignment,
 } from './pickup-cells.js';
 import { db } from '../db.js';
+import { resolveTelegramBotUsername, resolveTelegramMiniAppShortName } from './env-config.js';
 import { isCustomerAccessAuthorized } from './referral-authorization.js';
 import { getActiveBlockForCustomerId } from './customer-blocks.js';
 import {
@@ -908,6 +909,17 @@ export function getRecentLogCount({ sinceHours = 24 } = {}) {
  * у клиента нет telegram_id и т.п.). bot.js принимает решение, отправлять
  * или нет.
  */
+function buildEditOrderMiniAppUrl() {
+  const botRow = db.prepare("SELECT value FROM settings WHERE key = 'telegram_bot_username'").get();
+  const shortRow = db.prepare("SELECT value FROM settings WHERE key = 'telegram_mini_app_short_name'").get();
+  const botUsername = resolveTelegramBotUsername(process.env, botRow?.value || '');
+  const shortName = resolveTelegramMiniAppShortName(process.env, shortRow?.value || '').replace(/^\/+|\/+$/g, '');
+  if (!/^[A-Za-z0-9_]{5,32}$/.test(botUsername)) return '';
+  return shortName
+    ? `https://t.me/${botUsername}/${shortName}?startapp=edit_order&mode=compact`
+    : `https://t.me/${botUsername}?startapp=edit_order`;
+}
+
 export function prepareStatusNotification({ orderId, event, storeName, pickupCell = null } = {}) {
   if (!BOT_STATUS_EVENTS.includes(event)) {
     return { ok: false, reason: 'invalid_event' };
@@ -960,6 +972,13 @@ export function prepareStatusNotification({ orderId, event, storeName, pickupCel
   const templateBody = convertLegacyTelegramMarkup(template.body).replace(/\{payment_details\}/gi, '{payment_details}');
   if (deliveryDetails !== null) variables.payment_details = deliveryDetails;
   let text = renderTemplate(templateBody, variables, { escapeValues: true });
+  if (/\{edit_order_link\}/i.test(text)) {
+    const editOrderUrl = buildEditOrderMiniAppUrl();
+    const editOrderLinkHtml = editOrderUrl
+      ? `<a href="${escapeTelegramHtml(editOrderUrl)}">Изменить этот заказ</a>`
+      : '';
+    text = text.replace(/\{edit_order_link\}/gi, editOrderLinkHtml);
+  }
   if (deliveryDetails !== null && !/\{payment_details\}/i.test(template.body)) text += `\n\n${escapeTelegramHtml(deliveryDetails)}`;
   // Telegram rejects long messages; never attempt an oversized delivery notification.
   if (order.delivery_type === 'delivery' && text.length > 4096) return { ok: false, reason: 'template_too_long' };
@@ -986,7 +1005,9 @@ export function prepareStatusNotification({ orderId, event, storeName, pickupCel
     if (!cellNumber) {
       return { ok: false, reason: 'pickup_cell_inactive' };
     }
-    text = `${text.trim()}\n\nДля получения покажите штрихкод продавцу.`;
+    if (!/штрих/i.test(text)) {
+      text = `${text.trim()}\n\nДля получения покажите штрихкод продавцу.`;
+    }
   }
   // Старые редактируемые шаблоны могли содержать прежний внутренний термин.
   // Клиенту он не показывается: во внешнем общении это всегда «заказ».

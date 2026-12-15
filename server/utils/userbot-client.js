@@ -289,6 +289,7 @@ export async function sendPhotoViaUserbot({
   chatId,
   photo,
   caption = '',
+  parseMode = null,
   orderId = null,
   auto = false,
 } = {}) {
@@ -320,6 +321,7 @@ export async function sendPhotoViaUserbot({
         chat_id: String(chatId),
         photo: photoBase64,
         caption: caption ? String(caption).slice(0, 1024) : '',
+        parse_mode: parseMode || undefined,
         order_id: orderId,
         auto: auto === true,
       }),

@@ -26,11 +26,11 @@ function buildMessageText(row) {
   }
 
   if (row.event_type === "new_referral") {
-    const reqOrders = Number(payload.required_orders || 0);
+    const reqAmountMinor = Number(payload.required_amount_minor || 0);
     const rewardText = payload.reward_minor ? `${formatByns(payload.reward_minor)} BYN` : "кэшбэк";
     const friendName = payload.invitee_name ? ` (${payload.invitee_name})` : "";
-    if (reqOrders > 0) {
-      return `У вас новый реферал${friendName}! Ваш друг успешно зарегистрировался. После ${reqOrders} выданных заказов вы получите ${rewardText} кэшбэка.`;
+    if (reqAmountMinor > 0) {
+      return `У вас новый реферал${friendName}! Ваш друг успешно зарегистрировался. После покупок на сумму ${formatByns(reqAmountMinor)} BYN (по выданным заказам) вы получите ${rewardText} кэшбэка.`;
     }
     return `У вас новый реферал${friendName}! Ваш друг успешно зарегистрировался. После выполнения условий реферальной программы вы получите кешбэк.`;
   }

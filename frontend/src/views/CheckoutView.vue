@@ -845,7 +845,7 @@ function syncPageMinHeight() {
   pageMinHeight.value = Math.max(available, 0);
 }
 
-import { usePageScroller } from "@/composables/usePage";
+import { onPageActivated, usePageScroller } from "@/composables/usePage";
 
 const pageScroller = usePageScroller();
 
@@ -1667,6 +1667,16 @@ onMounted(async () => {
   await cardStatusPromise;
 });
 
+onPageActivated(() => {
+  rezonanceStage.value = "review";
+  submitError.value = "";
+  isSubmitting.value = false;
+  isConfirmingOrder.value = false;
+  void hydrateEditingOrder();
+  void fetchCashbackSummary();
+  void loadCardPaymentStatus({ silent: true });
+});
+
 async function hydrateEditingOrder() {
   if (!isEditingOrder.value) {
     editingOrderDetails.value = null;
@@ -2358,8 +2368,24 @@ async function submitOrder(paymentMethod: "cash" | "card" = "cash") {
     // лимита, либо целиком наличными. Отдельное уведомление о «наличной
     // части» не требуется.
     if (checkoutMounted) {
-      await router.push(playAcceptance ? { path: "/my-order", state: { rezonanceOrderAccepted: true, rezonanceAcceptanceMessage: rezonanceAcceptanceMessage.value, ...(rezonanceAcceptanceOrigin ? { rezonanceAcceptanceOrigin } : {}) } } : "/my-order");
-      if (router.currentRoute.value.path !== "/my-order") throw new Error("Заказ создан. Откройте раздел «Мой заказ», чтобы проверить его статус.");
+      const target = playAcceptance
+        ? {
+            path: "/my-order",
+            state: {
+              rezonanceOrderAccepted: true,
+              rezonanceAcceptanceMessage: rezonanceAcceptanceMessage.value,
+              ...(rezonanceAcceptanceOrigin ? { rezonanceAcceptanceOrigin } : {}),
+            },
+          }
+        : "/my-order";
+      const navResult = await Promise.race([
+        router.push(target),
+        new Promise<"timeout">((resolve) => window.setTimeout(() => resolve("timeout"), 3500)),
+      ]);
+      if (navResult === "timeout" || (router.currentRoute?.value && router.currentRoute.value.path !== "/my-order")) {
+        window.location.assign("/my-order");
+        return;
+      }
     }
   } catch (error: any) {
     console.error("[Checkout] Submit error", error);

@@ -28,7 +28,8 @@ export interface ReferralFriendItem {
   name: string
   username: string | null
   completed_orders: number
-  required_orders: number | null
+  completed_amount_minor: number
+  required_amount_minor: number | null
   reward_minor: number | null
   reward_status: 'pending' | 'rewarded' | 'legacy'
   rewarded_at: string | null
@@ -47,7 +48,7 @@ export interface ReferralOverview {
   can_invite: boolean
   cannot_invite_reason: string | null
   terms: {
-    required_orders: number
+    required_amount_minor: number
     reward_minor: number
     conditions_source: 'global' | 'custom'
   }

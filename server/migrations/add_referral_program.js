@@ -46,6 +46,8 @@ export function migrateReferralProgram() {
   addColumnIfMissing("customer_referrals", "rewarded_at", "TEXT");
   addColumnIfMissing("customer_referrals", "reward_ledger_id", "TEXT");
   addColumnIfMissing("customer_referrals", "conditions_source", "TEXT NOT NULL DEFAULT 'global'");
+  addColumnIfMissing("customer_referrals", "required_amount_minor", "INTEGER");
+  addColumnIfMissing("customer_referrals", "completed_amount_minor", "INTEGER NOT NULL DEFAULT 0");
 
   // Помечаем все исторические связи, созданные до запуска новой реферальной программы, как legacy.
   const backfillDone = db
@@ -69,6 +71,7 @@ export function migrateReferralProgram() {
   // 3. Индивидуальные условия реферальной программы на клиенте.
   addColumnIfMissing("customers", "referral_custom_required_orders", "INTEGER");
   addColumnIfMissing("customers", "referral_custom_reward_minor", "INTEGER");
+  addColumnIfMissing("customers", "referral_custom_required_amount_minor", "INTEGER");
 
   // 4. Гранулярные права сотрудников (для manage_referrals).
   addColumnIfMissing("employees", "permissions", "TEXT NOT NULL DEFAULT '[]'");
@@ -88,6 +91,7 @@ export function migrateReferralProgram() {
     CREATE INDEX IF NOT EXISTS idx_referral_order_credits_invitee
       ON referral_order_credits(invitee_customer_id, status)
   `);
+  addColumnIfMissing("referral_order_credits", "order_amount_minor", "INTEGER NOT NULL DEFAULT 0");
 
   // 6. Очередь однократных Telegram-уведомлений (через userbot).
   db.exec(`
@@ -120,9 +124,34 @@ export function migrateReferralProgram() {
     ).run(
       JSON.stringify({
         status: "active",
-        required_orders: 10,
-        reward_minor: 2500,
+        required_amount_minor: 15000,
+        reward_minor: 1000,
       }),
     );
+  } else {
+    try {
+      const parsed = JSON.parse(existingSettings.value || "{}");
+      if (!parsed.required_amount_minor) {
+        db.prepare(
+          "UPDATE settings SET value = ? WHERE key = 'referral_program_settings'",
+        ).run(
+          JSON.stringify({
+            status: parsed.status || "active",
+            required_amount_minor: 15000,
+            reward_minor: 1000,
+          }),
+        );
+        db.prepare(`
+          UPDATE customer_referrals
+          SET required_amount_minor = 15000,
+              reward_minor = 1000
+          WHERE reward_status = 'pending'
+            AND conditions_source = 'global'
+            AND required_amount_minor IS NULL
+        `).run();
+      }
+    } catch {
+      /* ignore malformed json */
+    }
   }
 }
