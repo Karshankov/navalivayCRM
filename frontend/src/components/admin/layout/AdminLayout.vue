@@ -34,7 +34,7 @@
       <div class="relative w-full px-3 pb-0">
         <div class="mx-auto w-full max-w-lg rounded-t-3xl border border-gray-100 bg-white shadow-2xl">
           <div class="flex items-center justify-between px-5 py-4 border-b border-gray-100">
-            <span class="text-base font-semibold text-gray-900">Навигация</span>
+            <span class="text-base font-semibold text-gray-900">Навигация <BetaBadge /></span>
             <button
               class="inline-flex h-10 w-10 items-center justify-center rounded-full text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700"
               @click="closeMenu"
@@ -151,6 +151,7 @@ import { RouterLink, useRoute } from 'vue-router'
 import { Bars3Icon, XMarkIcon, LockClosedIcon } from '@heroicons/vue/24/outline'
 import { storeToRefs } from 'pinia'
 import AdminSidebar from './AdminSidebar.vue'
+import BetaBadge from '@/components/BetaBadge.vue'
 import '@/styles/crm-orders-reference.css'
 import { useCrmStore } from '@/stores/crm'
 import { useAdminStore } from '@/stores/admin'

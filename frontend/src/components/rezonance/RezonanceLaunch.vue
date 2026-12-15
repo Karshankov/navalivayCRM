@@ -305,7 +305,7 @@ onBeforeUnmount(() => {
                 {{
                   activeScreen === 'link-exhausted'
                     ? 'Лимит этой ссылки исчерпан. Попросите друга создать новую ссылку.'
-                    : 'Реферальная ссылка недействительна или программа временно приостановлена.'
+                    : 'Ссылка не действительна или этот пользователь не может приглашать людей'
                 }}
               </p>
             </div>
@@ -323,6 +323,34 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .blocked-reason { max-height: min(36vh, 260px); overflow-y: auto; overscroll-behavior: contain; }
+.blocked-welcome { grid-template-rows: auto; }
+.blocked-welcome .welcome-action {
+  --step-delay: 720ms;
+  width: 100%;
+  max-width: 290px;
+}
+.blocked-welcome .enter-app {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 49px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 13px;
+  color: #fff;
+  background: #e10b0b;
+  font: 600 13px RezMontserrat, RezCaption, Arial, sans-serif;
+  box-shadow: 0 7px 18px #e10b0b26;
+  cursor: pointer;
+  pointer-events: auto;
+  user-select: none;
+  touch-action: manipulation;
+  transition: box-shadow .2s, transform .2s;
+}
+.blocked-welcome .enter-app:active { transform: scale(.97); box-shadow: 0 3px 8px #e10b0b1a; }
+.blocked-welcome .enter-app:disabled { opacity: .6; cursor: default; }
 
 /* Аватар из Telegram поверх заглушки: <img> наследует у .welcome-avatar
    размер, круглую рамку и тень. Свои правила только для заливки кадра и

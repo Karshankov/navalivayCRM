@@ -74,10 +74,23 @@ import {
 // pos-модуле: там же её читает каталог кассы. Цена и наценка считаются по
 // одному правилу — не двумя копиями.
 import { attachPosPublications, savePosPublication } from './pos.js';
+import { resolveUploadsDir } from '../utils/uploads-dir.js';
+import {
+  isBetaEnv,
+  readBuildInfo,
+  resolveAppEnv,
+  resolveCookieNames,
+} from '../utils/env-config.js';
+import {
+  addBetaTester,
+  getEnvAllowedTesterIds,
+  isBetaOutgoingEnabled,
+  listBetaTesters,
+  listRecentBlockedBetaSends,
+  removeBetaTester,
+} from '../utils/beta-guard.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const baseUploads = path.resolve(__dirname, '../../uploads');
+const baseUploads = resolveUploadsDir();
 
 function ensureDir(p) {
   if (!fs.existsSync(p)) fs.mkdirSync(p, { recursive: true });
@@ -372,7 +385,7 @@ adminRouter.post('/api/admin/login', async (req, res) => {
     }
     const token = issueToken(username);
     console.log('[login] Token issued');
-    res.cookie('navalivay', token, adminCookieOptions());
+    res.cookie(resolveCookieNames().admin, token, adminCookieOptions());
     res.json({ ok: true, token });
   } catch (error) {
     console.error('[login] Login error:', error);
@@ -4377,5 +4390,58 @@ adminRouter.delete('/api/admin/significance-marks/:id', authMiddleware, (req, re
   } catch (error) {
     console.error('[admin] Significance mark delete error:', error);
     res.status(500).json({ error: 'failed', message: error.message });
+  }
+});
+
+// =========================
+// BETA / System Info & Testers
+// =========================
+
+adminRouter.get('/api/admin/system/build-info', authMiddleware, (req, res) => {
+  res.json({
+    appEnv: resolveAppEnv(),
+    isBeta: isBetaEnv(),
+    outgoingEnabled: isBetaOutgoingEnabled(),
+    build: readBuildInfo(),
+  });
+});
+
+adminRouter.get('/api/admin/beta/testers', authMiddleware, (req, res) => {
+  const envIds = Array.from(getEnvAllowedTesterIds());
+  res.json({
+    isBeta: isBetaEnv(),
+    outgoingEnabled: isBetaOutgoingEnabled(),
+    envAllowedIds: envIds,
+    testers: listBetaTesters(db),
+    blockedSends: listRecentBlockedBetaSends(db, 30),
+  });
+});
+
+adminRouter.post('/api/admin/beta/testers', authMiddleware, (req, res) => {
+  try {
+    const { telegram_id, label, role, allow_outgoing } = req.body || {};
+    const tester = addBetaTester(db, {
+      telegramId: telegram_id,
+      label,
+      role,
+      allowOutgoing: allow_outgoing !== false,
+      addedBy: req.user?.u || 'admin',
+    });
+    res.status(201).json({ ok: true, tester });
+  } catch (error) {
+    res.status(Number(error.status || 400)).json({
+      error: error.message || 'failed',
+    });
+  }
+});
+
+adminRouter.delete('/api/admin/beta/testers/:telegramId', authMiddleware, (req, res) => {
+  try {
+    const result = removeBetaTester(db, req.params.telegramId);
+    res.json({ ok: true, ...result });
+  } catch (error) {
+    res.status(Number(error.status || 400)).json({
+      error: error.message || 'failed',
+    });
   }
 });

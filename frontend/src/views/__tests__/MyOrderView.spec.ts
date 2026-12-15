@@ -210,6 +210,8 @@ describe("MyOrderView", () => {
     vi.stubGlobal("fetch", request);
     const wrapper = mountOrder();
     await flushPromises();
+    const cartStore = useCartStore();
+    cartStore.items = [{ productId: "p1", quantity: 1, title: "T", priceRub: 10 }] as any;
     await wrapper.get(".actions .secondary").trigger("click");
     await wrapper.get(".sheet-danger").trigger("click");
     await flushPromises();
@@ -217,6 +219,7 @@ describe("MyOrderView", () => {
       method: "POST",
       body: JSON.stringify({ telegram_id: "1", telegram_username: "customer_one" }),
     }));
+    expect(cartStore.items).toHaveLength(0);
     expect(wrapper.text()).toContain("Заказ отменён");
     wrapper.unmount();
   });

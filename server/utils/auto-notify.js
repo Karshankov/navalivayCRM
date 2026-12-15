@@ -31,6 +31,7 @@ import {
 } from './auto-notify-retry.js';
 import { db } from '../db.js';
 import { isCustomerAccessAuthorized } from './referral-authorization.js';
+import { assertOutgoingRecipientAllowed } from './beta-guard.js';
 import {
   getActivePickupCellAssignment,
   getLatestPickupCellAssignment,
@@ -259,6 +260,16 @@ export async function executeAutoNotify({ orderId, event, fromRetry = false } = 
     } catch (logErr) {
       console.error('[auto-notify] logBotMessage failed:', logErr);
     }
+  }
+
+  const outgoingGuard = assertOutgoingRecipientAllowed(prepared.chatId, {
+    db,
+    channel: 'auto_notify',
+    context: `${event}:${orderId}`,
+  });
+  if (!outgoingGuard.allowed) {
+    safeLog({ outcome: 'skipped', reason: outgoingGuard.reason });
+    return { sent: false, skipped: true, reason: outgoingGuard.reason, event };
   }
 
   const activeBlock = getActiveBlockForCustomerId(prepared.customerId);

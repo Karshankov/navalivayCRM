@@ -31,17 +31,20 @@
           </div>
           <div v-if="showSearch" ref="searchBar" class="category-content category-filters--last page-enter" :class="{ 'search-pinned': isFlavorSearchActive }">
             <CategoryFilterBar
+              ref="filterBarRef"
               v-model:search-query="searchQuery"
               :profile="storefrontFiltersProfile"
               :result-count="resultCount"
               :search-active="isFlavorSearchActive"
               :is-searching="catalogStore.isLoading"
               search-only
+              @search-focus="onSearchFocus"
+              @search-clear="onSearchClear"
             />
             <div v-if="isFlavorSearchActive && !catalogStore.isLoading && !resultCount" class="search-empty">
-              <strong>Нет совпадений</strong>
+              <strong>Не нашли этот вкус</strong>
               <p v-if="filterHasActiveFilters">Попробуйте убрать фильтры или изменить запрос.</p>
-              <p v-else>Попробуйте другой вкус или введите часть названия.</p>
+              <p v-else>Попробуйте ввести другой вкус</p>
               <button v-if="filterHasActiveFilters" type="button" class="search-empty__reset" @click="clearFilters">Сбросить фильтры</button>
             </div>
           </div>
@@ -300,6 +303,12 @@
       :bottom-offset="toastBottomOffset"
       @close="toastMessage = ''"
     />
+    <CatalogOverlay
+      v-model="searchQuery"
+      :open="searchOverlayOpen"
+      @close="onOverlayClose"
+      @search-started="onOverlaySearchStarted"
+    />
   </div>
 </template>
 
@@ -329,6 +338,7 @@ import GroupLineItem from "@/components/product/GroupLineItem.vue";
 import CompatibilityNotice from "@/components/product/CompatibilityNotice.vue";
 import type { ProductMark } from "@/stores/catalog";
 import CategoryFilterBar from "@/components/product/CategoryFilterBar.vue";
+import CatalogOverlay from "@/components/product/CatalogOverlay.vue";
 import { searchFlavorGroups, MIN_QUERY_LENGTH, buildSearchStems, isProductInStock, productMatchesQuery } from "@/utils/flavorSearch";
 import { hasDiscountForProduct } from "@/components/product/groupPrice";
 import { useProductCardLayout } from "@/composables/useProductCardLayout";
@@ -387,10 +397,39 @@ function setStrengthFilter(value: string) {
 }
 
 const searchBar = ref<HTMLElement | null>(null);
+const filterBarRef = ref<InstanceType<typeof CategoryFilterBar> | null>(null);
 const searchQuery = ref("");
+const searchOverlayOpen = ref(false);
 const isFlavorSearchActive = computed(
   () => showSearch.value && searchQuery.value.trim().length >= MIN_QUERY_LENGTH,
 );
+
+let suppressOverlayFocus = false;
+let suppressOverlayOnClear = false;
+function onSearchFocus() {
+  if (suppressOverlayFocus || isFlavorSearchActive.value) {
+    suppressOverlayFocus = false;
+    return;
+  }
+  searchOverlayOpen.value = true;
+}
+function onSearchClear() {
+  suppressOverlayFocus = true;
+  suppressOverlayOnClear = true;
+}
+function onOverlaySearchStarted() {
+  suppressOverlayFocus = true;
+  searchOverlayOpen.value = false;
+  void nextTick(() => {
+    filterBarRef.value?.focusSearch();
+  });
+}
+function onOverlayClose() {
+  searchOverlayOpen.value = false;
+  if (!isFlavorSearchActive.value) {
+    searchQuery.value = "";
+  }
+}
 
 function clearFilters() {
   filterStrengthTier.value = null;
@@ -794,6 +833,18 @@ onBeforeUnmount(() => {
   if (categoryEnterTimer !== null && typeof window !== "undefined") {
     window.clearTimeout(categoryEnterTimer);
     categoryEnterTimer = null;
+  }
+});
+
+watch(isFlavorSearchActive, (active, prevActive) => {
+  if (prevActive && !active) {
+    if (suppressOverlayOnClear) {
+      suppressOverlayOnClear = false;
+      return;
+    }
+    if (filterBarRef.value?.isFocused?.()) {
+      searchOverlayOpen.value = true;
+    }
   }
 });
 

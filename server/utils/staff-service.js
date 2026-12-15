@@ -9,6 +9,7 @@ import {
 import {
   resolveStaffPinPepper,
 } from './staff-security-config.js';
+import { isBetaEnv } from './env-config.js';
 
 export { assertStaffSecurityConfig } from './staff-security-config.js';
 
@@ -812,7 +813,7 @@ export function createStaffService(database, {
       .prepare('SELECT position FROM employees WHERE id = ? AND active = 1')
       .get(String(employeeId || ''));
     const position = String(requestedEmployee?.position || '').trim().toLowerCase();
-    const anyTimeAllowed = SHIFT_ANY_TIME_POSITIONS.has(position);
+    const anyTimeAllowed = isBetaEnv() || SHIFT_ANY_TIME_POSITIONS.has(position);
     // Для тестировочных должностей окно = любые 12 часов с момента открытия.
     const dayWindow = getShiftWindow(openedAt);
     // После 21:15 смена открывается как ночная: те же 12 часов с момента

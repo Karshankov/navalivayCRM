@@ -5,7 +5,6 @@ import BetaBadge from "@/components/BetaBadge.vue";
 import RezonanceLaunch from "@/components/rezonance/RezonanceLaunch.vue";
 import PageStack from "@/components/navigation/PageStack.vue";
 
-const BlockedScreen = defineAsyncComponent(() => import("@/components/BlockedScreen.vue"));
 const InviteFriendSheet = defineAsyncComponent(() => import("@/components/profile/InviteFriendSheet.vue"));
 const ToastNotification = defineAsyncComponent(() => import("@/components/ToastNotification.vue"));
 import { useCustomerBlock } from "@/composables/useCustomerBlock";
@@ -402,8 +401,7 @@ onBeforeUnmount(() => {
         </RouterView>
       </div>
     </div>
-    <BlockedScreen v-if="!isAdminRoute && isBlocked && currentBlock?.block_until" :reason="currentBlock?.reason ?? null" :block-until="currentBlock?.block_until ?? null" />
-    <div v-else-if="!isAdminRoute && authError && !entered" class="startup-auth-error" role="alert">
+    <div v-if="!isAdminRoute && authError && !entered" class="startup-auth-error" role="alert">
       <p>{{ authError }}</p><button type="button" @click="refresh()">Повторить</button>
     </div>
     <RezonanceLaunch

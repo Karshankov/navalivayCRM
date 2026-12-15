@@ -37,14 +37,12 @@ import {
  * без правок. Позиции в `pos_sale_items` нужны для расшифровки чека и возврата
  * остатков при удалении.
  */
+import { resolveUploadsSubdir } from '../utils/uploads-dir.js';
+import { resolveCookieNames } from '../utils/env-config.js';
+
 export const posRouter = express.Router();
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-// Кассовое фото кладём в uploads/pos. Другие каталоги загрузок
-// (см. server/upload.js) читаются сервисом миниатюр по UPLOADS_DIR, а здесь
-// картинка отдаётся как есть через /uploads — путь одинаковый.
-const POS_UPLOAD_DIR = path.resolve(__dirname, '../../uploads/pos');
+const POS_UPLOAD_DIR = resolveUploadsSubdir('pos');
 const MAX_POS_PRODUCT_IMAGE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
 
@@ -702,7 +700,7 @@ posRouter.post('/api/admin/pos/session', async (req, res) => {
     if (process.env.NODE_ENV === 'production') {
       cookieOptions.secure = true;
     }
-    res.cookie('navalivay_pos', token, cookieOptions);
+    res.cookie(resolveCookieNames().pos, token, cookieOptions);
     // Токен в теле нужен одностраничнику: он шлёт Authorization-заголовок.
     res.json({ ok: true, token, key_id: keyId, role: 'pos' });
   } catch (error) {

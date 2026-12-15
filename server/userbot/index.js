@@ -36,6 +36,10 @@ import {
 } from './quick-replies.js';
 import { db } from '../db.js';
 import { buildUserbotSendOptions } from './message-format.js';
+import { assertEnvironmentIsolation, isBetaEnv } from '../utils/env-config.js';
+import { assertOutgoingRecipientAllowed, isBetaTesterAllowed } from '../utils/beta-guard.js';
+
+assertEnvironmentIsolation();
 
 const PORT = Number(process.env.USERBOT_HTTP_PORT || 8083);
 const SHARED_SECRET = (process.env.USERBOT_SECRET || '').trim();
@@ -591,6 +595,10 @@ client.addEventHandler((event) => {
     if (!peerUserId) return;
     const chatId = String(peerUserId);
 
+    if (isBetaEnv() && !isBetaTesterAllowed(chatId, { db })) {
+      return;
+    }
+
     // out = сообщение от менеджера клиенту, in = от клиента менеджеру.
     const direction = message.out ? 'out' : 'in';
     // Сравнение через String(): myUserId уже строка (см. инициализацию выше),
@@ -838,6 +846,14 @@ app.post('/send-quick-reply', checkSecret, async (req, res) => {
   if (!chatId || !shortcutName || !idempotencyKey || idempotencyKey.length > 200) {
     return res.status(400).json({ ok: false, error: 'invalid_payload' });
   }
+  const outgoingGuard = assertOutgoingRecipientAllowed(chatId, {
+    db,
+    channel: 'userbot_http',
+    context: `send_quick_reply:${shortcutName}`,
+  });
+  if (!outgoingGuard.allowed) {
+    return res.status(403).json({ ok: false, error: outgoingGuard.reason, blocked: true });
+  }
   if (floodWaitUntil > Date.now()) {
     return res.status(429).json({
       ok: false,
@@ -946,6 +962,14 @@ app.post('/send-photo', checkSecret, async (req, res) => {
     if (!chatId || !raw) {
       return res.status(400).json({ ok: false, error: 'chat_id_and_photo_required' });
     }
+    const outgoingGuard = assertOutgoingRecipientAllowed(chatId, {
+      db,
+      channel: 'userbot_http',
+      context: 'send_photo',
+    });
+    if (!outgoingGuard.allowed) {
+      return res.status(403).json({ ok: false, error: outgoingGuard.reason, blocked: true });
+    }
     const buf = Buffer.from(String(raw), 'base64');
     if (!buf.length) {
       return res.status(400).json({ ok: false, error: 'empty_photo' });
@@ -1032,6 +1056,14 @@ app.post('/send-message', checkSecret, async (req, res) => {
     const text = String(req.body?.text || '').trim();
     if (!chatId || !text) {
       return res.status(400).json({ ok: false, error: 'chat_id_and_text_required' });
+    }
+    const outgoingGuard = assertOutgoingRecipientAllowed(chatId, {
+      db,
+      channel: 'userbot_http',
+      context: 'send_message',
+    });
+    if (!outgoingGuard.allowed) {
+      return res.status(403).json({ ok: false, error: outgoingGuard.reason, blocked: true });
     }
     if (text.length > MAX_TEXT_LEN) {
       return res.status(400).json({ ok: false, error: 'text_too_long' });

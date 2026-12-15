@@ -122,7 +122,7 @@
         <span class="rz-redeem-icon" aria-hidden="true"><svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15 8.5c-.7-.8-1.8-1.2-3-1.2-1.7 0-3 .9-3 2.3 0 3.3 6 1.5 6 4.8 0 1.4-1.3 2.3-3 2.3-1.2 0-2.3-.4-3-1.2M12 5.8v12.4"/></svg></span>
         <span class="rz-redeem-copy">
           <b>Списать кэшбэк</b>
-          <small v-if="cashbackRedeemableByn">Можно списать <b>{{ amount(cashbackRedeemableByn) }} BYN</b></small>
+          <small v-if="cashbackRedeemableByn">Сейчас на балансе <b>{{ amount(cashbackBalanceByn) }} BYN</b></small>
           <small v-else-if="cashbackFrozen">Кэшбэк заморожен</small>
           <small v-else>Списание пока недоступно</small>
         </span>
@@ -254,6 +254,9 @@ const entryActive = ref(true);
 const cashbackAvailable = computed(() => Boolean(props.cashback || props.redeem || props.cashbackRedeemableByn));
 const cashbackFrozen = computed(() => Boolean(props.cashback?.frozen));
 const cashbackRate = computed(() => (cashbackFrozen.value ? 0 : Number(props.cashback?.rate || 0)));
+const cashbackBalanceByn = computed(() =>
+  props.cashback ? props.cashback.balanceMinor / 100 : props.cashbackRedeemableByn,
+);
 
 /**
  * Начисление за заказ: ставка от суммы К ОПЛАТЕ (после списания кэшбэка) —

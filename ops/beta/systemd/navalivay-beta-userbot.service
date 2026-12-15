@@ -1,0 +1,22 @@
+[Unit]
+Description=NAVALIVAY CRM BETA Telegram Userbot (MTProto)
+After=network.target navalivay-beta-server.service
+
+[Service]
+Type=simple
+User=navalivay-beta
+Group=navalivay-beta
+WorkingDirectory=/var/www/NAVALIVAY-BETA/current/server
+EnvironmentFile=/var/www/NAVALIVAY-BETA/shared/secrets/.env.beta
+Environment=NODE_OPTIONS=--max-old-space-size=384
+Environment=PROXYCHAINS_CONF_FILE=/var/www/NAVALIVAY-BETA/shared/secrets/proxychains-beta.conf
+ExecStart=/usr/bin/proxychains4 -q -f /var/www/NAVALIVAY-BETA/shared/secrets/proxychains-beta.conf /usr/bin/node /var/www/NAVALIVAY-BETA/current/server/userbot/index.js
+Restart=always
+RestartSec=5
+MemoryMax=450M
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=navalivay-beta-userbot
+
+[Install]
+WantedBy=multi-user.target

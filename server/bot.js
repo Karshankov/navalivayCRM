@@ -19,6 +19,10 @@ import { assignLowestAvailablePickupCell } from './utils/pickup-cells.js';
 import { applyDiscountToPrice, resolveDiscountPrice } from './utils/catalog-discounts.js';
 import { roundMoney } from './utils/money.js';
 import { ensureCustomerClientNumber } from './utils/client-number.js';
+import { assertEnvironmentIsolation, isBetaEnv, resolveBaseUrl } from './utils/env-config.js';
+import { assertOutgoingRecipientAllowed, isBetaTesterAllowed } from './utils/beta-guard.js';
+
+assertEnvironmentIsolation({ requireBotToken: true });
 
 /**
  * Бета-доступ к новой мини-аппе (ops/deploy-beta.sh, /beta/).
@@ -111,7 +115,7 @@ function extractProductId(link) {
  * без процесса.
  */
 function getStoreWebAppUrl() {
-  return (process.env.BASE_URL || "https://navalivay.store").replace(/\/$/, "");
+  return resolveBaseUrl();
 }
 
 function ensureCustomer(telegramUser) {
@@ -317,6 +321,24 @@ if (!BOT_TOKEN) {
     console.log('[navalivay:bot] TELEGRAM_HTTP_PROXY не задан, long-polling напрямую');
   }
   const bot = new Telegraf(BOT_TOKEN, { telegram: telegramOptions });
+
+  if (isBetaEnv()) {
+    bot.use(async (ctx, next) => {
+      const fromId = ctx.from?.id ? String(ctx.from.id) : '';
+      if (!fromId || !isBetaTesterAllowed(fromId, { db })) {
+        console.warn(`[BETA-GUARD] Blocked bot update from unauthorized user: ${fromId || 'unknown'}`);
+        if (ctx.chat?.type === 'private' && ctx.message) {
+          try {
+            await ctx.reply('Доступ к BETA-боту ограничен списком тестировщиков.');
+          } catch {
+            // ignore reply errors
+          }
+        }
+        return;
+      }
+      return next();
+    });
+  }
 
   // Бета-команда регистрируется до остальных обработчиков.
   registerBetaCommand(bot);
@@ -593,6 +615,15 @@ if (!BOT_TOKEN) {
         text,
       });
       if (!reply) return;
+
+      const outgoingGuard = assertOutgoingRecipientAllowed(fromUserId, {
+        db,
+        channel: 'bot_business_reply',
+        context: 'business_message',
+      });
+      if (!outgoingGuard.allowed) {
+        return;
+      }
 
       try {
         await bot.telegram.sendMessage(chatId, reply.text, {

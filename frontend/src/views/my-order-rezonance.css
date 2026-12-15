@@ -290,6 +290,11 @@
   font-size: 13px;
 }
 
+.item:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
 .thumb {
   width: 53px;
 }

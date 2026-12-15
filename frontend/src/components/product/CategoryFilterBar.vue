@@ -21,6 +21,7 @@
           placeholder="Например, малина"
           @keydown.enter.prevent="queryInputRef?.blur()"
           @keydown.esc.prevent="clearQuery"
+          @focus="emit('search-focus')"
         />
         <span
           v-if="inlineStatusText"
@@ -131,7 +132,14 @@ const props = withDefaults(
 const emit = defineEmits<{
   (e: "toggle-top"): void;
   (e: "toggle-strength", tier: StrengthTier): void;
+  (e: "search-focus"): void;
+  (e: "search-clear"): void;
 }>();
+
+defineExpose({
+  focusSearch: () => queryInputRef.value?.focus(),
+  isFocused: () => document.activeElement === queryInputRef.value,
+});
 
 const query = defineModel<string>("searchQuery", { default: "" });
 const queryInputRef = ref<HTMLInputElement | null>(null);
@@ -145,6 +153,7 @@ const inlineStatusText = computed(() => {
 });
 
 function clearQuery() {
+  emit("search-clear");
   query.value = "";
   queryInputRef.value?.focus();
 }

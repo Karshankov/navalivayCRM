@@ -726,6 +726,7 @@
               <AdminSignificanceMarksSection />
               <AdminReferralSettingsSection />
               <AdminBotSection />
+              <AdminBetaSection />
             </div>
           </div>
           </template>
@@ -1172,6 +1173,7 @@ import ProductDiscountModal from '@/components/admin/ProductDiscountModal.vue'
 import AdminWholesaleLinksPanel from '@/components/admin/AdminWholesaleLinksPanel.vue'
 import IncompleteGroupsPanel from '@/components/admin/IncompleteGroupsPanel.vue'
 import AdminBotSection from '@/components/admin/AdminBotSection.vue'
+import AdminBetaSection from '@/components/admin/AdminBetaSection.vue'
 import AdminSignificanceMarksSection from '@/components/admin/AdminSignificanceMarksSection.vue'
 import AdminReferralSettingsSection from '@/components/admin/AdminReferralSettingsSection.vue'
 import CashierLockScreen from '@/components/admin/CashierLockScreen.vue'

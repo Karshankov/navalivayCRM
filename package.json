@@ -14,7 +14,13 @@
     "start:bot": "npm --prefix server run start:bot",
     "test": "npm --prefix frontend run test:unit && npm --prefix server run test",
     "lint": "npm --prefix frontend run lint && npm --prefix server run lint",
-    "format": "prettier --write \"**/*.{js,ts,vue,json,md}\""
+    "format": "prettier --write \"**/*.{js,ts,vue,json,md}\"",
+    "deploy:beta": "bash scripts/beta/deploy-beta.sh",
+    "rollback:beta": "bash scripts/beta/rollback-beta.sh",
+    "sync:beta-db": "bash scripts/beta/sync-beta-db.sh",
+    "status:beta": "bash scripts/beta/ops-beta.sh status",
+    "logs:beta": "bash scripts/beta/ops-beta.sh logs",
+    "restart:beta": "bash scripts/beta/ops-beta.sh restart"
   },
   "devDependencies": {
     "prettier": "^3.1.1"

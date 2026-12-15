@@ -1,0 +1,21 @@
+[Unit]
+Description=NAVALIVAY CRM BETA API Server
+After=network.target
+
+[Service]
+Type=simple
+User=navalivay-beta
+Group=navalivay-beta
+WorkingDirectory=/var/www/NAVALIVAY-BETA/current/server
+EnvironmentFile=/var/www/NAVALIVAY-BETA/shared/secrets/.env.beta
+Environment=NODE_OPTIONS=--max-old-space-size=768
+ExecStart=/usr/bin/node /var/www/NAVALIVAY-BETA/current/server/index.js
+Restart=always
+RestartSec=3
+MemoryMax=900M
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=navalivay-beta-server
+
+[Install]
+WantedBy=multi-user.target

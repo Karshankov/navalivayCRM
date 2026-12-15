@@ -23,6 +23,8 @@
  */
 
 import { normalizeTelegramParseMode } from './telegram-message-format.js';
+import { db } from '../db.js';
+import { assertOutgoingRecipientAllowed } from './beta-guard.js';
 
 const USERBOT_BASE = `http://127.0.0.1:${process.env.USERBOT_HTTP_PORT || 8083}`;
 const SHARED_SECRET = (process.env.USERBOT_SECRET || '').trim();
@@ -151,6 +153,14 @@ export async function sendViaUserbot({
 } = {}) {
   if (!chatId || !text) {
     return { ok: false, outcome: 'rejected', error: 'invalid_payload' };
+  }
+  const outgoingGuard = assertOutgoingRecipientAllowed(chatId, {
+    db,
+    channel: 'userbot_client',
+    context: orderId ? `order:${orderId}` : 'sendViaUserbot',
+  });
+  if (!outgoingGuard.allowed) {
+    return { ok: false, outcome: 'rejected', error: outgoingGuard.reason, blocked: true };
   }
   let normalizedParseMode;
   try {
@@ -285,6 +295,14 @@ export async function sendPhotoViaUserbot({
   if (!chatId || !photo) {
     return { ok: false, outcome: 'rejected', error: 'invalid_payload' };
   }
+  const outgoingGuard = assertOutgoingRecipientAllowed(chatId, {
+    db,
+    channel: 'userbot_client',
+    context: orderId ? `photo_order:${orderId}` : 'sendPhotoViaUserbot',
+  });
+  if (!outgoingGuard.allowed) {
+    return { ok: false, outcome: 'rejected', error: outgoingGuard.reason, blocked: true };
+  }
   const photoBase64 = Buffer.isBuffer(photo)
     ? photo.toString('base64')
     : String(photo).replace(/^data:[^;]+;base64,/, '');
@@ -370,6 +388,14 @@ export async function sendQuickReplyViaUserbot({
 } = {}) {
   if (!chatId || !shortcut || !idempotencyKey) {
     return { ok: false, outcome: 'rejected', error: 'invalid_payload' };
+  }
+  const outgoingGuard = assertOutgoingRecipientAllowed(chatId, {
+    db,
+    channel: 'userbot_client',
+    context: `quick_reply:${shortcut}`,
+  });
+  if (!outgoingGuard.allowed) {
+    return { ok: false, outcome: 'rejected', error: outgoingGuard.reason, blocked: true };
   }
   try {
     const headers = { 'Content-Type': 'application/json' };

@@ -6,9 +6,10 @@ node_modules/
 # Testing
 coverage/
 
-# Production
+# Production & Beta builds
 build/
 dist/
+dist-beta/
 
 # Misc
 .DS_Store
@@ -17,9 +18,12 @@ dist/
 .env.development.local
 .env.test.local
 .env.production.local
+.env.beta
+.env.beta.*
 server/.env
 server/.env.*
 !server/.env.example
+!ops/beta/.env.beta.example
 
 # Logs
 npm-debug.log*

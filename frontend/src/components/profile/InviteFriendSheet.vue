@@ -163,6 +163,9 @@ watch(
               <template v-if="inviteCannotInviteReason">
                 <p class="invite-desc">{{ cannotInviteText }}</p>
               </template>
+              <template v-else-if="inviteLinkLoading && !inviteLinkUrl">
+                <p class="invite-desc">Проверяем доступ и создаём ссылку…</p>
+              </template>
               <template v-else-if="inviteLinkError && !inviteLinkUrl">
                 <p class="invite-desc">{{ inviteLinkError }}</p>
                 <button type="button" class="invite-share" :disabled="inviteLinkLoading" @click="generateFreshInviteLink()">

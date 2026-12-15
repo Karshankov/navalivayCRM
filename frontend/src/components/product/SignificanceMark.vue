@@ -99,6 +99,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import type { ProductMark } from '@/stores/catalog'
+import { withTelegramAuthHeaders } from '@/utils/telegramAuth'
 
 const props = defineProps<{
   mark: ProductMark | null | undefined
@@ -160,7 +161,10 @@ async function openDetail() {
   detailOpen.value = true
   detailLoading.value = true
   try {
-    const response = await fetch(`/api/significance-marks/${encodeURIComponent(props.mark.code)}/detail`)
+    const response = await fetch(`/api/significance-marks/${encodeURIComponent(props.mark.code)}/detail`, {
+      credentials: 'include',
+      headers: withTelegramAuthHeaders(),
+    })
     if (!response.ok) throw new Error('failed')
     const data = await response.json()
     const body = data.detailBody || ''

@@ -450,6 +450,7 @@ async function handleCancelOrder() {
 
     cancelledOrderId.value = orderId;
     cartStore.clearOrderEdit();
+    cartStore.clearCart();
     activeOrderStore.clearOrder();
     order.value = null;
     cancelOpen.value = false;
