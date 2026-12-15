@@ -1010,12 +1010,20 @@ app.post('/send-photo', checkSecret, async (req, res) => {
     const isJpeg = buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xd8;
     const filename = isJpeg ? 'barcode.jpg' : 'barcode.png';
     const uploadFile = new CustomFile(filename, buf.length, '', buf);
-    const parseMode = typeof req.body?.parse_mode === 'string' ? req.body.parse_mode.toLowerCase() : '';
+    let captionOptions = { message: '', formattingEntities: [] };
+    if (caption) {
+      try {
+        captionOptions = buildUserbotSendOptions(caption, req.body?.parse_mode);
+      } catch (error) {
+        const errorCode = error?.code === 'invalid_parse_mode' ? 'invalid_parse_mode' : 'invalid_html';
+        return res.status(400).json({ ok: false, error: errorCode });
+      }
+    }
 
     const result = await client.sendFile(peer, {
       file: uploadFile,
-      caption: caption || undefined,
-      parseMode: parseMode === 'html' || parseMode === 'md' ? parseMode : undefined,
+      caption: captionOptions.message || undefined,
+      formattingEntities: captionOptions.formattingEntities,
       forceDocument: false,
     });
 
