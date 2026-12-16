@@ -315,12 +315,6 @@ function formatPrice(value?: number | null) {
   --group-card-padding-left: 12px;
   --group-card-padding: 16px 16px 16px var(--group-card-padding-left);
   --group-card-radius: 20px;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 108px;
-}
-
-.group-line-item.is-expanded {
-  content-visibility: visible;
 }
 
 .group-line-item--leaf,

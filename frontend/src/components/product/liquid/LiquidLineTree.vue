@@ -143,12 +143,6 @@ function toggleExpand(groupId: string) {
 <style scoped>
 .liquid-tree-item {
   @apply mb-2;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 108px;
-}
-
-.liquid-tree-item.is-expanded {
-  content-visibility: visible;
 }
 
 .liquid-tree-children-wrapper {
