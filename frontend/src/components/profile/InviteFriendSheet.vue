@@ -4,6 +4,7 @@ import { useUserStore, type ReferralOverview } from "@/stores/user";
 
 const props = defineProps<{
   open: boolean;
+  initialCannotInviteReason?: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -88,7 +89,7 @@ const cannotInviteText = computed(() => {
       return "Приглашать друзей можно после первого выданного заказа.";
     case "invite_banned":
     case "customer_blocked":
-      return "Приглашение друзей недоступно для вашего аккаунта.";
+      return "Вы не можете приглашать друзей";
     default:
       return "";
   }
@@ -105,8 +106,14 @@ watch(
   () => props.open,
   async (isOpen) => {
     if (!isOpen) return;
-    void generateFreshInviteLink();
-    void loadReferralTermsIfNeeded();
+    if (props.initialCannotInviteReason) {
+      inviteCannotInviteReason.value = props.initialCannotInviteReason;
+      inviteLinkError.value = "";
+      inviteLinkLoading.value = false;
+    } else {
+      void generateFreshInviteLink();
+      void loadReferralTermsIfNeeded();
+    }
     await nextTick();
     panel.value?.focus({ preventScroll: true });
   },

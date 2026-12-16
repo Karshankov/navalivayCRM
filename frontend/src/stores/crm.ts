@@ -5192,6 +5192,14 @@ export const useCrmStore = defineStore("crm", () => {
     return cardPaymentAdminSnapshot.value;
   }
 
+  async function deleteManualCardPayment(id: string) {
+    cardPaymentAdminSnapshot.value = await fetchAPI<CardPaymentAdminSnapshot>(
+      `${API_BASE}/card-payments/manual/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
+    return cardPaymentAdminSnapshot.value;
+  }
+
   async function saveCardAccount(data: {
     telegram_username?: string;
     telegram_id?: string;
@@ -6487,6 +6495,7 @@ export const useCrmStore = defineStore("crm", () => {
     setCardAccountCooldownDays,
     clearCardAccountCooldown,
     addManualCardPayment,
+    deleteManualCardPayment,
     saveCardAccount,
     updateCardAccount,
     setCardPermissionByTelegramId,

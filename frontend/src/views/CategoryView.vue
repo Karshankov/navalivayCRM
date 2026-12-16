@@ -29,7 +29,15 @@
             <div><b>Редактирование заказа</b><small>Изменения пока не сохранены</small></div>
             <button type="button" @click="exitOrderEdit">К заказу</button>
           </div>
-          <div v-if="showSearch" ref="searchBar" class="category-content category-filters--last page-enter" :class="{ 'search-pinned': isFlavorSearchActive }">
+          <div
+            v-if="showSearch"
+            ref="searchBar"
+            class="category-content category-filters--last page-enter"
+            :class="{
+              'search-pinned': isFlavorSearchActive,
+              'search-overlay-open': searchOverlayMounted,
+            }"
+          >
             <CategoryFilterBar
               ref="filterBarRef"
               v-model:search-query="searchQuery"
@@ -306,7 +314,9 @@
     <CatalogOverlay
       v-model="searchQuery"
       :open="searchOverlayOpen"
+      :anchor-top="searchAnchorTop"
       @close="onOverlayClose"
+      @after-leave="onOverlayAfterLeave"
       @search-started="onOverlaySearchStarted"
     />
   </div>
@@ -400,6 +410,8 @@ const searchBar = ref<HTMLElement | null>(null);
 const filterBarRef = ref<InstanceType<typeof CategoryFilterBar> | null>(null);
 const searchQuery = ref("");
 const searchOverlayOpen = ref(false);
+const searchOverlayMounted = ref(false);
+const searchAnchorTop = ref<number | null>(null);
 const isFlavorSearchActive = computed(
   () => showSearch.value && searchQuery.value.trim().length >= MIN_QUERY_LENGTH,
 );
@@ -411,7 +423,9 @@ function onSearchFocus() {
     suppressOverlayFocus = false;
     return;
   }
+  searchAnchorTop.value = searchBar.value?.getBoundingClientRect().top ?? null;
   searchOverlayOpen.value = true;
+  searchOverlayMounted.value = true;
 }
 function onSearchClear() {
   suppressOverlayFocus = true;
@@ -420,6 +434,7 @@ function onSearchClear() {
 function onOverlaySearchStarted() {
   suppressOverlayFocus = true;
   searchOverlayOpen.value = false;
+  searchOverlayMounted.value = false;
   void nextTick(() => {
     filterBarRef.value?.focusSearch();
   });
@@ -429,6 +444,9 @@ function onOverlayClose() {
   if (!isFlavorSearchActive.value) {
     searchQuery.value = "";
   }
+}
+function onOverlayAfterLeave() {
+  searchOverlayMounted.value = false;
 }
 
 function clearFilters() {
@@ -1320,13 +1338,20 @@ watch(
 
 /* overflow:hidden создаёт отдельную область прокрутки и мешает sticky. */
 :global(.app-shell:has(.search-pinned)) { overflow-x: clip; }
+.category-content.search-overlay-open {
+  opacity: 0;
+  pointer-events: none;
+}
 .category-content.search-pinned {
   position: sticky;
   top: 0;
   z-index: 18;
   padding-block: 8px;
   margin-top: -8px;
-  background: var(--customer-bg, #f5f7fa);
+  background: transparent;
+}
+.category-content.search-pinned :deep(.filter-search) {
+  box-shadow: 0 4px 16px rgba(17, 24, 39, 0.08);
 }
 .search-pinned:not(:has(.search-empty)) { margin-bottom: 5px; }
 .search-empty { text-align: center; padding: 36px 20px; font-family: Montserrat, sans-serif; }

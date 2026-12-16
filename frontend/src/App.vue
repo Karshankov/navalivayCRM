@@ -68,6 +68,8 @@ const entering = ref(false);
 const readyToEnter = ref(false);
 const introSettled = ref(false);
 const inviteSheetOpen = ref(false);
+const inviteBusy = ref(false);
+const inviteCannotReason = ref<string | null>(null);
 const appToastMessage = ref("");
 const appToastType = ref<"error" | "success" | "info">("info");
 const appToastKey = ref(0);
@@ -387,8 +389,43 @@ function enter() {
     startPostEnterWarmup();
   }
 }
-function invite() {
-  inviteSheetOpen.value = true;
+const INVITE_FORBIDDEN_CODES = new Set([
+  "program_disabled",
+  "no_issued_order",
+  "invite_banned",
+  "customer_blocked",
+]);
+
+function openTelegramInviteShare(url: string) {
+  const text = "Переходи по моей одноразовой ссылке в НАВАЛИВАЙ!";
+  const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
+  if (window.Telegram?.WebApp?.openTelegramLink) {
+    window.Telegram.WebApp.openTelegramLink(shareUrl);
+  } else {
+    window.open(shareUrl, "_blank", "noopener,noreferrer");
+  }
+}
+
+async function invite() {
+  if (inviteBusy.value) return;
+  inviteBusy.value = true;
+  inviteCannotReason.value = null;
+  try {
+    const res = await userStore.createReferralInviteLink();
+    if (res?.url) {
+      openTelegramInviteShare(res.url);
+      return;
+    }
+    inviteSheetOpen.value = true;
+  } catch (err: any) {
+    const code = err?.code;
+    if (typeof code === "string" && INVITE_FORBIDDEN_CODES.has(code)) {
+      inviteCannotReason.value = code;
+    }
+    inviteSheetOpen.value = true;
+  } finally {
+    inviteBusy.value = false;
+  }
 }
 watch(isBlocked, (blocked, previous) => { if (blocked) { entered.value = false; readyToEnter.value = false; screen.value = "blocked"; } else if (previous && screen.value === "blocked" && !busy.value) void refresh(); });
 function onAuthorizationRequired() { if (route.path.startsWith("/admin")) leavingAdmin.value = true; entered.value = false; readyToEnter.value = false; void refresh(); }
@@ -480,7 +517,12 @@ onBeforeUnmount(() => {
       @check-username="refresh(true)"
       @retry="refresh()"
     />
-    <InviteFriendSheet v-if="!isAdminRoute" :open="inviteSheetOpen" @close="inviteSheetOpen = false" />
+    <InviteFriendSheet
+      v-if="!isAdminRoute"
+      :open="inviteSheetOpen"
+      :initial-cannot-invite-reason="inviteCannotReason"
+      @close="inviteSheetOpen = false"
+    />
     <ToastNotification
       v-if="appToastMessage && !isAdminRoute"
       :key="appToastKey"

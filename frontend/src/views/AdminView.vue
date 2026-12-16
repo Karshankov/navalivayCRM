@@ -399,7 +399,7 @@
                   </div>
 
                   <div class="space-y-6">
-                    <div class="card-base relative overflow-hidden rounded-3xl border border-blue-100/60 bg-white p-6 shadow-lg">">
+                    <div class="card-base relative overflow-hidden rounded-3xl border border-blue-100/60 bg-white p-6 shadow-lg">
                       <div class="mb-5 flex flex-col items-start gap-3 sm:flex-row sm:items-center">
                         <span class="rounded-xl bg-brand-primary/20 p-2 text-brand-dark">
                           <ClipboardDocumentCheckIcon class="h-6 w-6" />
@@ -428,7 +428,7 @@
                       </div>
                     </div>
 
-                    <div class="card-base relative overflow-hidden rounded-3xl border border-blue-100/60 bg-white p-6 shadow-lg">">
+                    <div class="card-base relative overflow-hidden rounded-3xl border border-blue-100/60 bg-white p-6 shadow-lg">
                       <div class="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
                         <span class="rounded-xl bg-brand-primary/20 p-2 text-brand-dark">
                           <TruckIcon class="h-6 w-6" />
@@ -461,7 +461,7 @@
 
           </template>
           <!-- Settings -->
-          <template v-else-if="activeTab === 'settings' || activeTab === 'banners'">
+          <template v-else-if="activeTab === 'settings' || activeTab === 'reminders'">
             <div class="rz-settings-wrap">
               <header class="rz-settings-hero">
                 <div class="rz-settings-hero-icon" aria-hidden="true">
@@ -796,29 +796,19 @@
                   <CrmCashback />
                 </div>
 
-                <!-- 5. Баннеры -->
-                <div v-else-if="settingsSubTab === 'banners'" class="space-y-6">
-                  <AdminBannersList
-                    :banners="adminStore.banners"
-                    :isLoading="adminStore.isLoading"
-                    @create="handleCreateBanner"
-                    @edit="handleEditBanner"
-                    @delete="handleDeleteBanner"
-                    @batchDelete="handleBatchDeleteBanners"
-                    @batchToggle="handleBatchToggleBannerStatus"
-                    @reorder="handleReorderBanners"
-                    @toggleStatus="handleToggleBannerStatus"
-                  />
-                </div>
-
-                <!-- 6. Реферальная программа -->
+                <!-- 5. Реферальная программа -->
                 <div v-else-if="settingsSubTab === 'referral'" class="space-y-6">
                   <AdminReferralSettingsSection />
                 </div>
 
-                <!-- 7. Уведомления -->
+                <!-- 6. Уведомления -->
                 <div v-else-if="settingsSubTab === 'notifications'" class="space-y-6">
                   <AdminBotSection />
+                </div>
+
+                <!-- 7. Напоминания -->
+                <div v-else-if="settingsSubTab === 'reminders'" class="rz-settings-embedded">
+                  <AdminReminders />
                 </div>
               </section>
             </div>
@@ -885,27 +875,10 @@
             </div>
           </template>
 
-          <!-- Reminders (Напоминания) -->
-          <template v-else-if="activeTab === 'reminders'">
-            <AdminReminders />
-          </template>
-
-          <!-- Settings handled above together with banners -->
+          <!-- Settings handled above together with reminders -->
           </template>
         </template>
       </AdminLayout>
-
-    <!-- Banner Modal - УЛУЧШЕННОЕ -->
-    <AdminModal 
-      :isOpen="showBannerModal" 
-      :title="modalTitle" 
-      size="lg"
-      :showActions="false"
-      @cancel="showBannerModal = false" 
-      @close="showBannerModal = false"
-    >
-      <AdminBannerForm :banner="editingBanner" @submit="handleBannerFormSubmit" @cancel="showBannerModal = false" />
-    </AdminModal>
 
     <!-- Category Modal - УЛУЧШЕННОЕ -->
     <AdminModal 
@@ -1309,7 +1282,7 @@
 import { ref, onMounted, onUnmounted, computed, watch, reactive, nextTick, defineAsyncComponent } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { storeToRefs } from 'pinia'
-import { ChevronUpIcon, ChevronDownIcon, PencilSquareIcon, TrashIcon, PlusIcon, ArrowTrendingUpIcon, CurrencyDollarIcon, ChartBarIcon, BoltIcon, TruckIcon, ClipboardDocumentCheckIcon, SparklesIcon, LockOpenIcon, Cog6ToothIcon, PhotoIcon, ShieldCheckIcon, KeyIcon, BanknotesIcon, UsersIcon, ChatBubbleLeftRightIcon, EyeIcon, EyeSlashIcon, AdjustmentsHorizontalIcon } from '@heroicons/vue/24/outline'
+import { ChevronUpIcon, ChevronDownIcon, PencilSquareIcon, TrashIcon, PlusIcon, ArrowTrendingUpIcon, CurrencyDollarIcon, ChartBarIcon, BoltIcon, TruckIcon, ClipboardDocumentCheckIcon, SparklesIcon, LockOpenIcon, Cog6ToothIcon, PhotoIcon, ShieldCheckIcon, KeyIcon, BanknotesIcon, BellIcon, UsersIcon, ChatBubbleLeftRightIcon, EyeIcon, EyeSlashIcon, AdjustmentsHorizontalIcon } from '@heroicons/vue/24/outline'
 import './admin-settings-tabs.css'
 import { useAdminStore, type Category, type CategoryGroup, type Product } from '@/stores/admin'
 import { useCrmStore, type Order } from '@/stores/crm'
@@ -1838,17 +1811,17 @@ const getInitialTab = (): AdminTabId => {
 }
 
 const activeTab = ref<AdminTabId>(getInitialTab())
-type SettingsSubTabId = 'general' | 'security' | 'delivery' | 'cashback' | 'banners' | 'referral' | 'notifications'
+type SettingsSubTabId = 'general' | 'security' | 'delivery' | 'cashback' | 'referral' | 'notifications' | 'reminders'
 const settingsTabs: Array<{ id: SettingsSubTabId; label: string; icon: any; title: string; description: string }> = [
   { id: 'general', label: 'Общие', icon: AdjustmentsHorizontalIcon, title: 'Общие настройки', description: 'Менеджер, соглашение перед заказом, пометки и сборка' },
   { id: 'security', label: 'Пароли и ключи', icon: ShieldCheckIcon, title: 'Пароли и ключи', description: 'Пароль администратора и лицензионный ключ' },
   { id: 'delivery', label: 'Доставка', icon: TruckIcon, title: 'Настройки доставки', description: 'Сообщения и реквизиты для Яндекс Доставки' },
   { id: 'cashback', label: 'Кешбек', icon: BanknotesIcon, title: 'Настройки кешбека', description: 'Уровни начисления, лимиты и миграция' },
-  { id: 'banners', label: 'Баннеры', icon: PhotoIcon, title: 'Баннеры', description: 'Промо-баннеры на витрине' },
   { id: 'referral', label: 'Реферальная программа', icon: UsersIcon, title: 'Реферальная программа', description: 'Условия приглашения друзей и вознаграждения' },
   { id: 'notifications', label: 'Уведомления', icon: ChatBubbleLeftRightIcon, title: 'Уведомления и бот', description: 'Telegram-уведомления клиентам и быстрые ответы' },
+  { id: 'reminders', label: 'Напоминания', icon: BellIcon, title: 'Напоминания', description: 'Автосообщения по расписанию' },
 ]
-const settingsSubTab = ref<SettingsSubTabId>(activeTab.value === 'banners' ? 'banners' : 'general')
+const settingsSubTab = ref<SettingsSubTabId>(activeTab.value === 'reminders' ? 'reminders' : 'general')
 const currentSettingsTab = computed(() => settingsTabs.find((t) => t.id === settingsSubTab.value) || settingsTabs[0])
 const passwordVisibility = reactive({
   adminCurrent: false,
@@ -1860,12 +1833,9 @@ const passwordVisibility = reactive({
 })
 function selectSettingsTab(id: SettingsSubTabId) {
   settingsSubTab.value = id
-  if (id === 'banners' && !dataLoaded.banners) {
-    void adminStore.fetchBanners().then(() => { dataLoaded.banners = true })
-  }
 }
 const layoutTab = computed<AdminTabId>({
-  get: () => (activeTab.value === 'banners' ? 'settings' : activeTab.value),
+  get: () => (activeTab.value === 'reminders' ? 'settings' : activeTab.value),
   set: (value: AdminTabId) => {
     activeTab.value = value
     const query = value === 'dashboard' ? {} : { tab: value }

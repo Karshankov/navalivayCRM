@@ -9,556 +9,525 @@
     @cancel="requestClose"
   >
     <div class="crm-card-payments">
-    <div v-if="loadingCardPaymentAdmin" class="py-12 text-center text-sm text-gray-500">
-      Загружаем лимиты…
-    </div>
-
-    <template v-else-if="snapshot">
-      <!-- Общая ошибка всегда видна сверху -->
-      <div
-        v-if="errorText"
-        role="alert"
-        class="mb-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-800"
-      >
-        <ExclamationCircleIcon class="mt-0.5 h-4 w-4 shrink-0" />
-        <span class="min-w-0 flex-1">{{ errorText }}</span>
-        <button
-          type="button"
-          class="shrink-0 rounded-md px-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
-          @click="errorText = ''"
-        >
-          Скрыть
-        </button>
+      <div v-if="loadingCardPaymentAdmin" class="cp-loading">
+        Загружаем данные по оплате картой…
       </div>
 
-      <!-- Вкладки -->
-      <nav
-        class="crm-card-tabs mb-4 grid grid-cols-4 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 sm:flex sm:gap-1.5"
-        aria-label="Разделы окна"
-      >
-        <button
-          v-for="tab in tabs"
-          :key="tab.id"
-          type="button"
-          class="inline-flex min-w-0 items-center justify-center gap-1 rounded-lg px-1.5 py-2 text-xs font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 sm:shrink-0 sm:gap-1.5 sm:px-3.5 sm:text-sm"
-          :class="activeTab === tab.id
-            ? 'bg-white text-slate-800 shadow-sm'
-            : 'text-slate-500 hover:bg-white/60 hover:text-slate-700'"
-          :aria-current="activeTab === tab.id ? 'page' : undefined"
-          @click="activeTab = tab.id; tab.id === 'requests' && crm.markCardRequestsAsSeen()"
-        >
-          <component :is="tab.icon" class="h-4 w-4" aria-hidden="true" />
-          {{ tab.label }}
-          <span
-            v-if="tab.id === 'requests' && (newRequestCount || unseenCardRequests)"
-            class="inline-flex min-w-[18px] items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-bold leading-[16px] text-white"
-          >
-            {{ newRequestCount || unseenCardRequests }}
-          </span>
-        </button>
-      </nav>
-
-      <!-- Фиксированная высота рабочей области: вкладки не меняют размер модального окна -->
-      <div class="crm-card-workspace h-[min(600px,calc(100dvh-14rem))] overflow-y-auto">
-        <!-- ======================= ВКЛАДКА: ЛИМИТЫ ======================= -->
-        <div v-if="activeTab === 'limits'" class="space-y-4">
-        <!-- Прогресс-карточки -->
-        <div class="grid gap-3 sm:grid-cols-2">
-          <!-- Сегодня -->
-          <div class="crm-card-stat crm-card-stat--day rounded-xl border border-blue-100 bg-blue-50/60 p-4">
-            <div class="flex items-baseline justify-between gap-2">
-              <div class="text-xs font-semibold uppercase tracking-wide text-blue-700/80">Сегодня</div>
-              <div class="text-xs font-bold text-blue-700">{{ money(limits.remaining_today_minor) }} свободно</div>
-            </div>
-            <div class="mt-2 text-2xl font-bold text-blue-950">
-              {{ money(limits.committed_today_minor) }} <span class="text-sm font-medium text-blue-700/80">из {{ money(limits.daily_limit_minor) }}</span>
-            </div>
-            <div class="mt-2.5 h-1.5 overflow-hidden rounded-full bg-blue-100" role="progressbar"
-              :aria-valuenow="percent(limits.committed_today_minor, limits.daily_limit_minor)" aria-valuemin="0" aria-valuemax="100" aria-label="Заполнение дневного лимита">
-              <div class="h-full rounded-full bg-gradient-to-r from-blue-500 to-indigo-500 transition-all duration-300"
-                :style="{ width: `${percent(limits.committed_today_minor, limits.daily_limit_minor)}%` }" />
-            </div>
-            <div class="mt-2.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-medium text-blue-800/70">
-              <span>Выдано: <strong class="font-bold">{{ money(limits.spent_today_minor) }}</strong></span>
-              <span>Резервы: <strong class="font-bold">{{ money(limits.reserved_minor) }}</strong></span>
-              <span v-if="limits.daily_increase_minor > 0">Корректировка: <strong class="font-bold">+{{ money(limits.daily_increase_minor) }}</strong></span>
-              <span v-else-if="limits.daily_increase_minor < 0">Корректировка: <strong class="font-bold">{{ money(limits.daily_increase_minor) }}</strong></span>
-            </div>
-          </div>
-
-          <!-- Месяц -->
-          <div class="crm-card-stat crm-card-stat--month rounded-xl border border-violet-100 bg-violet-50/60 p-4">
-            <div class="flex items-baseline justify-between gap-2">
-              <div class="text-xs font-semibold uppercase tracking-wide text-violet-700/80">Месяц {{ limits.month_key }}</div>
-              <div class="text-xs font-bold text-violet-700">{{ money(limits.remaining_month_minor) }} остаток</div>
-            </div>
-            <div class="mt-2 text-2xl font-bold text-violet-950">
-              {{ money(limits.spent_month_minor) }} <span class="text-sm font-medium text-violet-700/80">из {{ money(limits.monthly_limit_minor) }}</span>
-            </div>
-            <div class="mt-2.5 h-1.5 overflow-hidden rounded-full bg-violet-100" role="progressbar"
-              :aria-valuenow="percent(limits.spent_month_minor, limits.monthly_limit_minor)" aria-valuemin="0" aria-valuemax="100" aria-label="Заполнение месячного лимита">
-              <div class="h-full rounded-full bg-gradient-to-r from-violet-500 to-purple-500 transition-all duration-300"
-                :style="{ width: `${percent(limits.spent_month_minor, limits.monthly_limit_minor)}%` }" />
-            </div>
-            <div class="mt-2.5 text-[11px] font-medium text-violet-800/70">
-              План на день: <strong class="font-bold">{{ money(limits.base_daily_limit_minor) }}</strong>
-            </div>
-          </div>
+      <template v-else-if="snapshot">
+        <!-- Общая ошибка -->
+        <div v-if="errorText" role="alert" class="cp-alert cp-alert--error">
+          <ExclamationCircleIcon class="cp-alert-icon" aria-hidden="true" />
+          <span class="cp-alert-text">{{ errorText }}</span>
+          <button type="button" class="cp-alert-close" @click="errorText = ''">Скрыть</button>
         </div>
 
         <!-- Превышение дневного лимита -->
-        <div
-          v-if="limits.exceeded_today_minor > 0"
-          role="alert"
-          class="flex items-center gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3"
-        >
-          <ExclamationTriangleIcon class="h-5 w-5 shrink-0 text-rose-600" aria-hidden="true" />
-          <div class="min-w-0 flex-1 text-sm font-semibold text-rose-800">
-            Дневной лимит превышен на {{ money(limits.exceeded_today_minor) }}
-          </div>
+        <div v-if="limits.exceeded_today_minor > 0" role="alert" class="cp-alert cp-alert--error">
+          <ExclamationTriangleIcon class="cp-alert-icon" aria-hidden="true" />
+          <span class="cp-alert-text">
+            Дневной лимит превышен на <strong>{{ money(limits.exceeded_today_minor) }}</strong>
+          </span>
         </div>
 
-        <!-- Действия с лимитами -->
-        <div class="grid gap-3 lg:grid-cols-3">
-          <!-- Месяцы списком -->
-          <section class="crm-card-section rounded-xl border border-gray-200 bg-white p-4">
-            <label class="block text-sm font-bold text-gray-900">Месячные лимиты</label>
-            <div class="mt-3 space-y-2">
-              <div
-                v-for="month in snapshot.months || []"
-                :key="month.month_key"
-                class="rounded-lg border p-3"
-                :class="month.is_current ? 'border-violet-300 bg-violet-50/60' : 'border-gray-200 bg-white'"
-              >
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <div class="min-w-0">
-                    <div class="text-sm font-semibold text-gray-800">
-                      {{ monthName(month.month_key) }}
-                      <span
-                        v-if="month.is_current"
-                        class="ml-1 rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-violet-700"
-                      >текущий</span>
-                    </div>
-                    <div class="text-xs text-gray-500">Лимит: {{ money(month.limit_minor) }}</div>
-                  </div>
-                  <CrmButton
-                    variant="soft" size="sm" class="crm-card-button crm-card-button--soft w-full sm:!w-auto"
-                    @click="startEditMonth(month)"
-                  >Изменить</CrmButton>
-                </div>
-                <form v-if="editingMonthKey === month.month_key" class="mt-2 flex flex-wrap gap-2" @submit.prevent="saveMonth">
-                  <input v-model.number="editingMonthLimit" type="number" min="0" step="0.01" inputmode="decimal"
-                    class="w-full rounded-lg border border-violet-300 px-3 py-2 text-sm focus:border-violet-500 focus:outline-none focus:ring-2 focus:ring-violet-100 sm:min-w-0 sm:flex-1 sm:py-1.5"
-                    :aria-label="`Лимит месяца ${monthName(month.month_key)} BYN`">
-                  <CrmButton type="submit" variant="muted" size="sm" class="crm-card-button crm-card-button--muted w-full sm:!w-auto" :loading="busyForm === 'monthly'">Сохранить</CrmButton>
-                  <CrmButton variant="ghost" size="sm" class="crm-card-button crm-card-button--ghost w-full sm:!w-auto" @click="editingMonthKey = ''">Отмена</CrmButton>
-                </form>
-              </div>
+        <!-- Сводка лимитов: Сегодня и Месяц -->
+        <div class="cp-stats-grid">
+          <section class="cp-stat-card" aria-label="Дневной лимит">
+            <div class="cp-stat-top">
+              <span class="cp-section-label">Сегодня</span>
+              <span class="cp-pill cp-pill--accent">{{ money(limits.remaining_today_minor) }} свободно</span>
+            </div>
+            <div class="cp-stat-figure">
+              <strong>{{ money(limits.committed_today_minor) }}</strong>
+              <span>из {{ money(limits.daily_limit_minor) }}</span>
+            </div>
+            <div
+              class="cp-progress"
+              role="progressbar"
+              :aria-valuenow="percent(limits.committed_today_minor, limits.daily_limit_minor)"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-label="Заполнение дневного лимита"
+            >
+              <span :style="{ width: `${percent(limits.committed_today_minor, limits.daily_limit_minor)}%` }" />
+            </div>
+            <div class="cp-stat-meta">
+              <span>Выдано: <b>{{ money(limits.spent_today_minor) }}</b></span>
+              <span>Резервы: <b>{{ money(limits.reserved_minor) }}</b></span>
+              <span v-if="limits.daily_increase_minor > 0">
+                Корректировка: <b>+{{ money(limits.daily_increase_minor) }}</b>
+              </span>
+              <span v-else-if="limits.daily_increase_minor < 0">
+                Корректировка: <b>{{ money(limits.daily_increase_minor) }}</b>
+              </span>
             </div>
           </section>
 
-          <!-- День: ± -->
-          <form class="crm-card-section rounded-xl border border-gray-200 bg-white p-4" @submit.prevent="adjustDaily">
-            <label class="block text-sm font-bold text-gray-900" for="card-daily-input">Лимит на сегодня · {{ money(limits.daily_limit_minor) }}</label>
-            <div class="mt-2 flex gap-2">
-              <input id="card-daily-input" v-model.number="dailyDelta" type="number" step="0.01" inputmode="decimal" placeholder="± Сумма"
-                class="min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                aria-label="Изменение дневного лимита BYN, минус для уменьшения">
-              <CrmButton class="crm-card-button crm-card-button--soft" type="submit" variant="soft" size="sm" :loading="busyForm === 'daily'">Применить</CrmButton>
+          <section class="cp-stat-card" aria-label="Месячный лимит">
+            <div class="cp-stat-top">
+              <span class="cp-section-label">Месяц {{ limits.month_key }}</span>
+              <span class="cp-pill cp-pill--soft">{{ money(limits.remaining_month_minor) }} остаток</span>
             </div>
-          </form>
-
-          <form class="crm-card-section rounded-xl border border-gray-200 bg-white p-4" @submit.prevent="addManual">
-            <label class="block text-sm font-bold text-gray-900" for="card-manual-input">Ручное пробитие</label>
-            <div class="mt-2 flex flex-wrap gap-2">
-              <input id="card-manual-input" v-model.number="manualAmount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="Сумма"
-                class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 sm:w-28 sm:min-w-0"
-                aria-label="Сумма ручного пробития BYN">
-              <input v-model="manualNote" type="text" placeholder="Комментарий"
-                class="w-full min-w-0 rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 sm:flex-1"
-                aria-label="Комментарий к пробитию">
-              <CrmButton type="submit" variant="success" size="sm" class="crm-card-button crm-card-button--success w-full sm:!w-auto" :loading="busyForm === 'manual'">Внести</CrmButton>
+            <div class="cp-stat-figure">
+              <strong>{{ money(limits.spent_month_minor) }}</strong>
+              <span>из {{ money(limits.monthly_limit_minor) }}</span>
             </div>
-          </form>
-        </div>
-
-        <!-- Операции за сегодня -->
-        <section class="crm-card-section rounded-xl border border-gray-200 bg-white p-4">
-          <div class="mb-3 flex items-center justify-between">
-            <h3 class="text-sm font-bold text-gray-900">Операции за {{ limits.business_date }}</h3>
-            <span class="text-xs text-gray-500">{{ todayOperationsTotal }}</span>
-          </div>
-          <div class="max-h-56 space-y-1.5 overflow-auto">
             <div
-              v-for="op in todayOperations"
-              :key="op.id"
-              class="flex items-center justify-between gap-3 rounded-lg bg-gray-50 px-3 py-2 text-sm"
+              class="cp-progress"
+              role="progressbar"
+              :aria-valuenow="percent(limits.spent_month_minor, limits.monthly_limit_minor)"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-label="Заполнение месячного лимита"
             >
-              <div class="min-w-0 flex-1">
-                <span class="font-medium text-gray-800">
-                  <span v-if="op.operation_type === 'manual'">Ручное</span>
-                  <template v-else>Заказ<span v-if="op.order_number"> №{{ op.order_number }}</span></template>
-                </span>
-                <span class="ml-2 text-xs text-gray-500">{{ operationTime(op.issued_at || op.created_at) }}</span>
-                <span v-if="op.operation_type === 'manual' && op.note" class="block truncate text-xs text-gray-500">{{ op.note }}</span>
+              <span :style="{ width: `${percent(limits.spent_month_minor, limits.monthly_limit_minor)}%` }" />
+            </div>
+            <div class="cp-stat-meta">
+              <span>План на день: <b>{{ money(limits.base_daily_limit_minor) }}</b></span>
+            </div>
+          </section>
+        </div>
+
+        <!-- Единый рабочий экран: Лимиты и операции | Аккаунты клиентов -->
+        <div class="cp-layout">
+          <!-- Левая колонка: управление лимитами + операции -->
+          <div class="cp-col">
+            <section class="cp-panel">
+              <div class="cp-panel-head">
+                <div class="cp-head">
+                  <span class="cp-head-icon" aria-hidden="true">
+                    <ChartBarIcon />
+                  </span>
+                  <h3 class="cp-section-label">Управление лимитами</h3>
+                </div>
               </div>
-              <span class="shrink-0 font-semibold text-gray-900">{{ compactMoney(op.amount_minor) }}</span>
-            </div>
-            <p v-if="!todayOperations.length" class="py-2 text-xs text-gray-500">Операций за сегодня нет.</p>
-          </div>
-        </section>
-      </div>
 
-      <!-- ======================= ВКЛАДКА: АККАУНТЫ ======================= -->
-      <div v-else-if="activeTab === 'accounts'" class="space-y-4">
-        <form class="crm-card-section rounded-xl border border-gray-200 bg-white p-4" @submit.prevent="searchProfile">
-          <div class="flex gap-2">
-            <input v-model="accountUsername" type="text" placeholder="@username" autocomplete="off"
-              class="min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-              :class="{ 'border-rose-400': accountError }"
-              aria-label="Telegram username без собаки">
-            <CrmButton class="crm-card-button crm-card-button--primary" type="submit" variant="primary" size="sm" :loading="profileSearching">Найти</CrmButton>
-          </div>
-          <p v-if="accountError" class="mt-2 text-xs font-medium text-rose-700">{{ accountError }}</p>
-        </form>
-
-        <!-- Карточка найденного клиента -->
-        <section
-          v-if="foundProfile"
-          class="crm-card-profile rounded-xl border p-4"
-          :class="foundProfile.enabled ? 'border-emerald-200 bg-emerald-50/50' : 'border-gray-200 bg-gray-50'"
-          aria-live="polite"
-        >
-          <div class="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-            <div class="min-w-0">
-              <div class="flex flex-wrap items-center gap-1.5">
-                <span class="truncate text-base font-bold text-gray-900">@{{ foundProfile.telegram_username }}</span>
-                <span
-                  class="rounded-full px-2.5 py-0.5 text-[11px] font-bold"
-                  :class="foundProfile.enabled ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-200 text-gray-600'"
-                >
-                  {{ foundProfile.enabled ? 'карта разрешена' : foundProfile.source === 'new' ? 'новый клиент' : 'карта запрещена' }}
-                </span>
+              <!-- Месячные лимиты -->
+              <div class="cp-subsection">
+                <span class="cp-sublabel">Месячные лимиты</span>
+                <div class="cp-month-list">
+                  <div
+                    v-for="month in snapshot.months || []"
+                    :key="month.month_key"
+                    class="cp-month-item"
+                    :class="{ 'cp-month-item--current': month.is_current }"
+                  >
+                    <div class="cp-month-row">
+                      <div class="cp-month-info">
+                        <div class="cp-month-name">
+                          {{ monthName(month.month_key) }}
+                          <span v-if="month.is_current" class="cp-pill cp-pill--accent">текущий</span>
+                        </div>
+                        <div class="cp-month-value">Лимит: <b>{{ money(month.limit_minor) }}</b></div>
+                      </div>
+                      <button
+                        type="button"
+                        class="cp-btn cp-btn--secondary cp-btn--sm"
+                        @click="startEditMonth(month)"
+                      >
+                        Изменить
+                      </button>
+                    </div>
+                    <form
+                      v-if="editingMonthKey === month.month_key"
+                      class="cp-inline-form"
+                      @submit.prevent="saveMonth"
+                    >
+                      <input
+                        v-model.number="editingMonthLimit"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        inputmode="decimal"
+                        class="cp-input"
+                        :aria-label="`Лимит месяца ${monthName(month.month_key)} BYN`"
+                      />
+                      <button
+                        type="submit"
+                        class="cp-btn cp-btn--primary cp-btn--sm"
+                        :disabled="busyForm === 'monthly'"
+                      >
+                        {{ busyForm === 'monthly' ? 'Сохраняем…' : 'Сохранить' }}
+                      </button>
+                      <button
+                        type="button"
+                        class="cp-btn cp-btn--secondary cp-btn--sm"
+                        @click="editingMonthKey = ''"
+                      >
+                        Отмена
+                      </button>
+                    </form>
+                  </div>
+                </div>
               </div>
-              <div class="mt-0.5 text-[11px] text-gray-500">
-                <template v-if="foundProfile.source === 'pending'">
-                  Ждёт первого входа: привяжется к Telegram ID при визите
-                </template>
-                <template v-else>
-                  TG ID {{ foundProfile.telegram_id }}<span v-if="foundProfile.last_issued_at"> · выдача {{ dateShort(foundProfile.last_issued_at) }}</span>
-                </template>
+
+              <!-- Корректировка на сегодня -->
+              <form class="cp-subsection" @submit.prevent="adjustDaily">
+                <label class="cp-sublabel" for="card-daily-input">
+                  Лимит на сегодня · <b>{{ money(limits.daily_limit_minor) }}</b>
+                </label>
+                <div class="cp-inline-form">
+                  <input
+                    id="card-daily-input"
+                    v-model.number="dailyDelta"
+                    type="number"
+                    step="0.01"
+                    inputmode="decimal"
+                    placeholder="± Сумма, BYN"
+                    class="cp-input"
+                    aria-label="Изменение дневного лимита BYN, минус для уменьшения"
+                  />
+                  <button
+                    type="submit"
+                    class="cp-btn cp-btn--secondary cp-btn--sm"
+                    :disabled="busyForm === 'daily'"
+                  >
+                    {{ busyForm === 'daily' ? 'Сохраняем…' : 'Применить' }}
+                  </button>
+                </div>
+              </form>
+
+              <!-- Ручное пробитие -->
+              <form class="cp-subsection" @submit.prevent="addManual">
+                <label class="cp-sublabel" for="card-manual-input">Ручное пробитие</label>
+                <div class="cp-manual-grid">
+                  <input
+                    id="card-manual-input"
+                    v-model.number="manualAmount"
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    inputmode="decimal"
+                    placeholder="Сумма"
+                    class="cp-input cp-input--amount"
+                    aria-label="Сумма ручного пробития BYN"
+                  />
+                  <input
+                    v-model="manualNote"
+                    type="text"
+                    placeholder="Комментарий"
+                    class="cp-input"
+                    aria-label="Комментарий к пробитию"
+                  />
+                  <button
+                    type="submit"
+                    class="cp-btn cp-btn--primary cp-btn--sm"
+                    :disabled="busyForm === 'manual'"
+                  >
+                    {{ busyForm === 'manual' ? 'Вносим…' : 'Внести' }}
+                  </button>
+                </div>
+              </form>
+            </section>
+
+            <!-- Операции за сегодня -->
+            <section class="cp-panel">
+              <div class="cp-panel-head">
+                <div class="cp-head">
+                  <span class="cp-head-icon" aria-hidden="true">
+                    <CreditCardIcon />
+                  </span>
+                  <h3 class="cp-section-label">Операции за {{ limits.business_date }}</h3>
+                </div>
+                <span class="cp-pill cp-pill--soft">{{ todayOperationsTotal }}</span>
               </div>
-            </div>
-            <!-- Разрешение/запрет в одно нажатие: на телефоне на всю ширину -->
-            <CrmButton :class="foundProfile.enabled ? 'crm-card-button crm-card-button--danger' : 'crm-card-button crm-card-button--success'"
-              :variant="foundProfile.enabled ? 'danger' : 'success'"
-              size="sm"
-              block
-              class="sm:!w-auto sm:!block"
-              :loading="profileToggling"
-              @click="toggleProfileEnabled"
-            >
-              {{ foundProfile.enabled ? 'Запретить оплату картой' : 'Разрешить оплату картой' }}
-            </CrmButton>
+
+              <div v-if="todayOperations.length" class="cp-ops-list">
+                <div v-for="op in todayOperations" :key="op.id" class="cp-op-row">
+                  <div class="cp-op-info">
+                    <div class="cp-op-title">
+                      <span v-if="op.operation_type === 'manual'">Ручное пробитие</span>
+                      <template v-else>
+                        Заказ<span v-if="op.order_number"> №{{ op.order_number }}</span>
+                      </template>
+                      <span class="cp-op-time">{{ operationTime(op.issued_at || op.created_at) }}</span>
+                    </div>
+                    <div v-if="op.operation_type === 'manual' && op.note" class="cp-op-note">
+                      {{ op.note }}
+                    </div>
+                  </div>
+                  <strong class="cp-op-amount">{{ compactMoney(op.amount_minor) }}</strong>
+                  <button
+                    v-if="op.operation_type === 'manual' && !(op as any).pos_sale_id"
+                    type="button"
+                    class="cp-op-delete"
+                    :disabled="deletingOpId === op.id"
+                    title="Удалить ручное пробитие"
+                    :aria-label="`Удалить ручное пробитие ${compactMoney(op.amount_minor)}`"
+                    @click="confirmDeleteManualOp = op"
+                  >
+                    <TrashIcon aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+              <p v-else class="cp-empty">Операций за сегодня нет.</p>
+            </section>
           </div>
 
-          <!-- Показатели клиента -->
-          <div class="mt-3 grid gap-2 sm:grid-cols-2">
-            <div class="flex items-baseline justify-between gap-2 rounded-lg bg-white px-3 py-2 sm:flex-col sm:items-center sm:justify-start sm:p-2.5 sm:text-center">
-              <span class="text-[11px] font-medium text-gray-500">Лимит / заказ</span>
-              <span class="text-sm font-bold text-gray-900">{{ money(foundProfile.max_order_minor) }}</span>
-            </div>
-            <div class="flex items-baseline justify-between gap-2 rounded-lg bg-white px-3 py-2 sm:flex-col sm:items-center sm:justify-start sm:p-2.5 sm:text-center">
-              <span class="text-[11px] font-medium text-gray-500">Тариф</span>
-              <span class="text-sm font-bold text-gray-900">{{ foundProfile.tariff_title || 'Стандарт' }}</span>
-            </div>
-          </div>
+          <!-- Правая колонка: Аккаунты клиентов -->
+          <div class="cp-col">
+            <section class="cp-panel">
+              <div class="cp-panel-head">
+                <div class="cp-head">
+                  <span class="cp-head-icon" aria-hidden="true">
+                    <UserCircleIcon />
+                  </span>
+                  <h3 class="cp-section-label">Аккаунты и доступ</h3>
+                </div>
+                <span class="cp-pill cp-pill--soft">{{ snapshot.accounts.length }}</span>
+              </div>
 
-          <!-- Пауза: активная с принудительным снятием -->
-          <div
-            v-if="foundProfile.cooldown_until"
-            class="mt-3 flex flex-col gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 sm:flex-row sm:items-center"
-          >
-            <div class="flex min-w-0 flex-1 items-center gap-2 text-sm">
-              <ClockIcon class="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
-              <span class="text-amber-900">
-                Пауза после выдачи — <strong>{{ pluralDays(foundProfile.cooldown_days_left) }}</strong> до {{ dateShort(foundProfile.cooldown_until) }}
-              </span>
-            </div>
-            <CrmButton
-              variant="soft" size="sm"
-              class="crm-card-button crm-card-button--soft w-full sm:!w-auto"
-              :loading="profileToggling"
-              title="Снять паузу, как будто срок уже прошёл. После следующей выдачи пауза вернётся."
-              @click="confirmCooldownClear = true"
-            >Снять паузу принудительно</CrmButton>
-          </div>
-
-          <!-- Длительность паузы для будущих выдач -->
-          <div class="mt-3 rounded-lg border border-gray-200 bg-white px-3 py-2.5">
-            <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <label class="crm-card-cooldown-input flex min-w-0 flex-1 items-center gap-2">
-                <span class="shrink-0 text-xs font-medium text-gray-600">Пауза после выдачи</span>
+              <!-- Поиск клиента -->
+              <form class="cp-inline-form" @submit.prevent="searchProfile">
                 <input
-                  v-model.number="profileCooldownDays"
-                  type="number" min="0" max="365" step="1" inputmode="numeric"
-                  class="w-16 min-w-0 rounded-lg border border-gray-300 px-2 py-1.5 text-center text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                  :class="{ 'border-blue-400 ring-1 ring-blue-100': cooldownDaysChanged }"
-                  :aria-label="`Длительность паузы в днях для ${foundProfile.telegram_username}, 0 — без паузы`">
-                <span class="shrink-0 text-xs text-gray-500">дней · 0 = без паузы</span>
-              </label>
-              <div v-if="cooldownDaysChanged" class="flex gap-2 sm:shrink-0">
-                <CrmButton variant="success" size="sm" class="crm-card-button crm-card-button--success flex-1 sm:!w-auto" :loading="profileToggling" @click="saveCooldownDays">
-                  Сохранить
-                </CrmButton>
-                <CrmButton variant="ghost" size="sm" class="crm-card-button crm-card-button--ghost flex-1 sm:!w-auto" @click="resetCooldownDays">Отмена</CrmButton>
-              </div>
-              <div v-else class="text-[11px] text-gray-400">
-                {{ foundProfile.cooldown_days === 0 ? 'Пауза отключена' : `Сейчас ${pluralDays(foundProfile.cooldown_days)} после каждой выдачи` }}
-              </div>
-            </div>
-          </div>
+                  v-model="accountUsername"
+                  type="text"
+                  placeholder="@username или Telegram ID"
+                  autocomplete="off"
+                  class="cp-input"
+                  :class="{ 'cp-input--error': Boolean(accountError) }"
+                  aria-label="Telegram username без собаки"
+                />
+                <button
+                  type="submit"
+                  class="cp-btn cp-btn--primary cp-btn--sm"
+                  :disabled="profileSearching"
+                >
+                  {{ profileSearching ? 'Ищем…' : 'Найти' }}
+                </button>
+              </form>
+              <p v-if="accountError" class="cp-field-error">{{ accountError }}</p>
 
-          <!-- Быстрое редактирование -->
-          <div class="mt-3 grid gap-2 sm:grid-cols-2">
-            <label class="block">
-              <span class="text-[11px] font-medium text-gray-500">Лимит заказа, BYN</span>
-              <input v-model.number="profileOrderLimit" type="number" min="0.01" step="0.01" inputmode="decimal"
-                class="mt-0.5 w-full rounded-lg border border-gray-300 bg-white px-2.5 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                :aria-label="`Лимит заказа для ${foundProfile.telegram_username}`">
-            </label>
-            <label class="block">
-              <span class="text-[11px] font-medium text-gray-500">Тариф</span>
-              <select
-                v-model="profileTariffId"
-                class="mt-0.5 w-full rounded-lg border border-gray-300 bg-white px-2.5 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                :aria-label="`Тариф для ${foundProfile.telegram_username}`"
-                @change="applyProfileTariff"
-              >
-                <option value="">Стандарт (45 BYN на заказ)</option>
-                <option v-for="tariff in activeTariffs" :key="tariff.id" :value="tariff.id">
-                  {{ tariff.title }} · {{ minorToMoney(tariff.per_order_limit_minor ?? tariff.limit_minor) }} BYN на заказ
-                </option>
-              </select>
-            </label>
-          </div>
-          <div class="mt-2 flex sm:justify-end">
-            <CrmButton variant="muted" size="sm" class="crm-card-button crm-card-button--muted w-full sm:!w-auto" :loading="profileToggling" @click="saveProfileOrderLimit">Сохранить лимит заказа</CrmButton>
-          </div>
-        </section>
+              <!-- Карточка найденного клиента -->
+              <div v-if="foundProfile" class="cp-profile" aria-live="polite">
+                <div class="cp-profile-head">
+                  <div class="cp-profile-who">
+                    <div class="cp-profile-name-row">
+                      <strong class="cp-profile-username">@{{ foundProfile.telegram_username }}</strong>
+                      <span
+                        class="cp-pill"
+                        :class="foundProfile.enabled ? 'cp-pill--accent' : 'cp-pill--muted'"
+                      >
+                        {{ foundProfile.enabled ? 'карта разрешена' : foundProfile.source === 'new' ? 'новый клиент' : 'карта запрещена' }}
+                      </span>
+                    </div>
+                    <div class="cp-profile-meta">
+                      <template v-if="foundProfile.source === 'pending'">
+                        Ждёт первого входа: привяжется к Telegram ID при визите
+                      </template>
+                      <template v-else-if="foundProfile.source === 'new'">
+                        Разрешите оплату картой — лимиты применятся сразу
+                      </template>
+                      <template v-else>
+                        TG ID {{ foundProfile.telegram_id }}<span v-if="foundProfile.last_issued_at"> · выдача {{ dateShort(foundProfile.last_issued_at) }}</span>
+                      </template>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    class="cp-btn cp-btn--sm"
+                    :class="foundProfile.enabled ? 'cp-btn--danger-soft' : 'cp-btn--primary'"
+                    :disabled="profileToggling"
+                    @click="toggleProfileEnabled"
+                  >
+                    {{ foundProfile.enabled ? 'Запретить карту' : 'Разрешить карту' }}
+                  </button>
+                </div>
 
-        <!-- Последние разрешения: клик открывает карточку в поиске выше.
-             Список отдаёт сервер: 3 последних по updated_at (включая отключённых). -->
-        <section class="crm-card-section rounded-xl border border-gray-200 bg-white p-4">
-          <div class="mb-2.5 flex items-center justify-between">
-            <h3 class="text-sm font-bold text-gray-900">Последние разрешения</h3>
-            <span class="text-[11px] text-gray-400">{{ snapshot.accounts.length }}</span>
+                <!-- Активная пауза -->
+                <div v-if="foundProfile.cooldown_until" class="cp-cooldown-banner">
+                  <div class="cp-cooldown-text">
+                    <ClockIcon class="cp-cooldown-icon" aria-hidden="true" />
+                    <span>
+                      Пауза — <b>{{ pluralDays(foundProfile.cooldown_days_left) }}</b> до {{ dateShort(foundProfile.cooldown_until) }}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    class="cp-btn cp-btn--secondary cp-btn--xs"
+                    :disabled="profileToggling"
+                    title="Снять паузу, как будто срок уже прошёл. После следующей выдачи пауза вернётся."
+                    @click="confirmCooldownClear = true"
+                  >
+                    Снять паузу
+                  </button>
+                </div>
+
+                <!-- Ручные настройки клиента: лимит на заказ и пауза -->
+                <div class="cp-profile-controls">
+                  <form class="cp-control-group" @submit.prevent="saveProfileOrderLimit">
+                    <label class="cp-sublabel" :for="`cp-order-limit-${foundProfile.telegram_username}`">
+                      Лимит на заказ, BYN · сейчас <b>{{ money(foundProfile.max_order_minor) }}</b>
+                    </label>
+                    <div class="cp-inline-form">
+                      <input
+                        :id="`cp-order-limit-${foundProfile.telegram_username}`"
+                        v-model.number="profileOrderLimit"
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        inputmode="decimal"
+                        class="cp-input"
+                        :aria-label="`Лимит заказа для ${foundProfile.telegram_username}`"
+                      />
+                      <button
+                        type="submit"
+                        class="cp-btn cp-btn--secondary cp-btn--sm"
+                        :disabled="profileToggling"
+                      >
+                        Сохранить
+                      </button>
+                    </div>
+                  </form>
+
+                  <div class="cp-control-group">
+                    <label class="cp-sublabel" :for="`cp-cooldown-${foundProfile.telegram_username}`">
+                      Пауза после выдачи (дней · 0 = без паузы)
+                    </label>
+                    <div class="cp-inline-form">
+                      <input
+                        :id="`cp-cooldown-${foundProfile.telegram_username}`"
+                        v-model.number="profileCooldownDays"
+                        type="number"
+                        min="0"
+                        max="365"
+                        step="1"
+                        inputmode="numeric"
+                        class="cp-input cp-input--days"
+                        :aria-label="`Длительность паузы в днях для ${foundProfile.telegram_username}, 0 — без паузы`"
+                      />
+                      <template v-if="cooldownDaysChanged">
+                        <button
+                          type="button"
+                          class="cp-btn cp-btn--primary cp-btn--sm"
+                          :disabled="profileToggling"
+                          @click="saveCooldownDays"
+                        >
+                          Сохранить
+                        </button>
+                        <button
+                          type="button"
+                          class="cp-btn cp-btn--secondary cp-btn--sm"
+                          @click="resetCooldownDays"
+                        >
+                          Отмена
+                        </button>
+                      </template>
+                      <span v-else class="cp-hint-inline">
+                        {{ foundProfile.cooldown_days === 0 ? 'Пауза отключена' : `Сейчас ${pluralDays(foundProfile.cooldown_days)}` }}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Последние разрешения -->
+              <div class="cp-subsection">
+                <span class="cp-sublabel">Последние разрешения</span>
+                <div v-if="snapshot.accounts.length" class="cp-accounts-list">
+                  <button
+                    v-for="account in snapshot.accounts"
+                    :key="account.telegram_id"
+                    type="button"
+                    class="cp-account-row"
+                    :aria-label="`Открыть карточку @${account.telegram_username || account.telegram_id}`"
+                    @click="openRecentAccount(account)"
+                  >
+                    <span
+                      class="cp-dot"
+                      :class="account.enabled ? 'cp-dot--active' : 'cp-dot--off'"
+                      aria-hidden="true"
+                    />
+                    <span class="cp-account-name">
+                      @{{ account.telegram_username || account.telegram_id }}
+                    </span>
+                    <span v-if="cooldownUntil(account)" class="cp-pill cp-pill--warn">пауза</span>
+                    <span
+                      class="cp-pill"
+                      :class="account.enabled ? 'cp-pill--accent' : 'cp-pill--muted'"
+                    >
+                      {{ account.enabled ? 'разрешено' : 'откл.' }}
+                    </span>
+                  </button>
+                </div>
+                <p v-else class="cp-empty">
+                  Пока никого. Найдите клиента выше, чтобы разрешить оплату картой.
+                </p>
+              </div>
+            </section>
           </div>
-          <div class="space-y-1.5">
-            <button
-              v-for="account in snapshot.accounts"
-              :key="account.telegram_id"
-              type="button"
-              class="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-gray-50 focus-visible:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
-              :aria-label="`Открыть карточку @${account.telegram_username || account.telegram_id}`"
-              @click="openRecentAccount(account)"
-            >
-              <span
-                class="h-2 w-2 shrink-0 rounded-full"
-                :class="account.enabled ? 'bg-emerald-500' : 'bg-gray-300'"
-                aria-hidden="true"
-              />
-              <span class="min-w-0 flex-1 truncate text-sm font-medium text-gray-800">
-                @{{ account.telegram_username || account.telegram_id }}
-              </span>
-              <span
-                v-if="cooldownUntil(account)"
-                class="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800"
-              >пауза</span>
-              <span
-                class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold"
-                :class="account.enabled ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-200 text-gray-600'"
-              >
-                {{ account.enabled ? 'разрешено' : 'откл.' }}
-              </span>
+        </div>
+      </template>
+
+      <div v-else class="cp-error-state">
+        <span>Не удалось загрузить данные.</span>
+        <button type="button" class="cp-btn cp-btn--secondary cp-btn--sm" @click="load">
+          Повторить
+        </button>
+      </div>
+
+      <!-- Подтверждение удаления ручного пробития -->
+      <div
+        v-if="confirmDeleteManualOp"
+        class="cp-confirm-overlay"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Подтверждение удаления ручного пробития"
+        @click.self="confirmDeleteManualOp = null"
+      >
+        <div class="cp-confirm-panel">
+          <h4>Удалить ручное пробитие?</h4>
+          <p>
+            Сумма <strong>{{ compactMoney(confirmDeleteManualOp.amount_minor) }}</strong>
+            <template v-if="confirmDeleteManualOp.note"> ({{ confirmDeleteManualOp.note }})</template>
+            вернётся в свободный дневной и месячный лимит.
+          </p>
+          <div class="cp-confirm-actions">
+            <button type="button" class="cp-btn cp-btn--secondary cp-btn--sm" @click="confirmDeleteManualOp = null">
+              Отмена
             </button>
-            <p v-if="!snapshot.accounts.length" class="py-1.5 text-xs text-gray-500">
-              Пока никого. Разрешите оплату картой через поиск выше.
-            </p>
+            <button
+              type="button"
+              class="cp-btn cp-btn--danger-solid cp-btn--sm"
+              :disabled="deletingOpId === confirmDeleteManualOp.id"
+              @click="removeManualOperation(confirmDeleteManualOp)"
+            >
+              {{ deletingOpId === confirmDeleteManualOp.id ? 'Удаляем…' : 'Удалить' }}
+            </button>
           </div>
-        </section>
+        </div>
       </div>
 
-      <!-- ======================= ВКЛАДКА: ЗАЯВКИ ======================= -->
-      <div v-else-if="activeTab === 'requests'" class="crm-card-section rounded-xl border border-gray-200 bg-white p-4">
-        <div class="mb-3 flex items-center justify-between">
-          <h3 class="text-sm font-bold text-gray-900">Заявки на увеличение лимита</h3>
-          <span v-if="newRequestCount" class="rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-semibold text-blue-800">
-            Новых: {{ newRequestCount }}
-          </span>
-        </div>
-        <div class="max-h-[420px] space-y-2 overflow-auto">
-          <div v-for="request in snapshot.requests" :key="request.id" class="rounded-xl border border-gray-100 p-3">
-            <div class="flex flex-col gap-1.5 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
-              <div class="min-w-0">
-                <div class="text-sm font-semibold text-gray-800">@{{ request.telegram_username || request.telegram_id }}</div>
-                <div class="mt-0.5 text-xs text-gray-600">
-                  Тариф «{{ request.tariff_title || '—' }}»<span v-if="request.tariff_transition_cost_text"> · стоимость: {{ request.tariff_transition_cost_text }}</span>
-                </div>
-                <div class="mt-0.5 text-[11px] text-gray-500">
-                  Тариф: до {{ money(request.tariff_per_order_limit_minor ?? request.requested_limit_minor) }} на заказ
-                </div>
-                <div class="mt-0.5 text-[11px] text-gray-400">{{ dateLabel(request.created_at) }}</div>
-              </div>
-              <span
-                class="self-start rounded-full px-2.5 py-1 text-[11px] font-semibold sm:shrink-0"
-                :class="request.status === 'new' ? 'bg-blue-100 text-blue-800' : request.status === 'processed' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'"
-              >
-                {{ requestStatusLabel(request.status) }}
-              </span>
-            </div>
-            <div v-if="request.status === 'new'" class="mt-2.5 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-              <CrmButton variant="primary" size="sm" class="crm-card-button crm-card-button--primary w-full sm:!w-auto" :loading="busyRequest === request.id" title="Применить лимиты тарифа к аккаунту автоматически" @click="approveRequest(request)">
-                Одобрить
-              </CrmButton>
-              <CrmButton variant="danger" size="sm" class="crm-card-button crm-card-button--danger w-full sm:!w-auto" :loading="busyRequest === request.id" @click="confirmRejectRequest = request">
-                Отклонить
-              </CrmButton>
-              <a
-                v-if="request.telegram_username"
-                class="col-span-2 inline-flex min-h-[40px] items-center justify-center rounded-lg border border-gray-200 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50 sm:ml-auto sm:w-auto"
-                :href="`https://t.me/${request.telegram_username}`" target="_blank" rel="noopener noreferrer"
-              >Написать в Telegram</a>
-            </div>
-            <div v-if="request.status === 'processed' && request.resolution_note" class="mt-2 text-[11px] text-gray-400">
-              {{ request.resolution_note }}
-            </div>
+      <!-- Подтверждение принудительного снятия паузы -->
+      <div
+        v-if="confirmCooldownClear && foundProfile"
+        class="cp-confirm-overlay"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Подтверждение снятия паузы"
+        @click.self="confirmCooldownClear = false"
+      >
+        <div class="cp-confirm-panel">
+          <h4>Снять паузу принудительно?</h4>
+          <p>
+            @{{ foundProfile.telegram_username }} сможет платить картой сразу, как будто
+            {{ pluralDays(foundProfile.cooldown_days_left || 0) }} уже прошли.
+            После следующей выдачи пауза вернётся на установленное время.
+          </p>
+          <div class="cp-confirm-actions">
+            <button type="button" class="cp-btn cp-btn--secondary cp-btn--sm" @click="confirmCooldownClear = false">
+              Отмена
+            </button>
+            <button
+              type="button"
+              class="cp-btn cp-btn--primary cp-btn--sm"
+              :disabled="profileToggling"
+              @click="clearCooldown"
+            >
+              {{ profileToggling ? 'Снимаем…' : 'Снять паузу' }}
+            </button>
           </div>
-          <p v-if="!snapshot.requests.length" class="py-2 text-xs text-gray-500">Заявок пока нет.</p>
         </div>
       </div>
-
-      <!-- ======================= ВКЛАДКА: ТАРИФЫ ======================= -->
-      <div v-else class="crm-card-section rounded-xl border border-gray-200 bg-white p-4">
-        <div class="mb-3 flex items-center justify-between">
-          <h3 class="text-sm font-bold text-gray-900">Тарифы</h3>
-          <CrmButton class="crm-card-button crm-card-button--soft" variant="soft" size="sm" @click="newTariff">+ Добавить</CrmButton>
-        </div>
-
-        <form v-if="editingTariff" class="mb-3 grid grid-cols-1 gap-2 rounded-xl bg-gray-50 p-3 sm:grid-cols-2" @submit.prevent="saveTariff">
-          <input v-model="editingTariff.title" required placeholder="Название тарифа" aria-label="Название тарифа"
-            class="rounded-lg border border-gray-300 px-2.5 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100">
-          <input v-model="editingTariff.transition_cost_text" placeholder="Стоимость перехода, например «50 BYN единоразово»"
-            aria-label="Стоимость перехода, текст"
-            class="rounded-lg border border-gray-300 px-2.5 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100">
-          <label class="block">
-            <span class="text-[11px] font-medium text-gray-500">Лимит на заказ, BYN</span>
-            <input v-model.number="editingTariff.per_order_limit" required type="number" min="0.01" step="0.01"
-              aria-label="Лимит заказа тарифа BYN"
-              class="mt-0.5 w-full rounded-lg border border-gray-300 px-2.5 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100">
-          </label>
-          <label class="block">
-            <span class="text-[11px] font-medium text-gray-500">Пауза после выдачи, дней (пусто — не менять)</span>
-            <input v-model.number="editingTariff.cooldown_days" type="number" min="0" max="365" step="1" inputmode="numeric"
-              aria-label="Длительность паузы тарифа в днях, пусто — не менять"
-              class="mt-0.5 w-full rounded-lg border border-gray-300 px-2.5 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100">
-          </label>
-          <div class="flex gap-2 sm:col-span-2">
-            <CrmButton class="crm-card-button crm-card-button--primary" type="submit" variant="primary" size="sm" :loading="busyForm === 'tariff'">Сохранить</CrmButton>
-            <CrmButton class="crm-card-button crm-card-button--ghost" variant="ghost" size="sm" @click="editingTariff = null">Отмена</CrmButton>
-          </div>
-        </form>
-
-        <div class="space-y-2">
-          <div v-for="tariff in snapshot.tariffs" :key="tariff.id" class="flex flex-wrap items-center gap-2 rounded-xl bg-gray-50 p-3">
-            <div class="min-w-0 flex-1">
-              <div class="text-sm font-semibold text-gray-800">
-                {{ tariff.title }} · до {{ money(tariff.per_order_limit_minor ?? tariff.limit_minor) }} на заказ<template v-if="tariff.cooldown_days != null"> · пауза {{ tariff.cooldown_days }} дн.</template>
-              </div>
-              <div class="text-xs text-gray-500">{{ tariff.transition_cost_text }}</div>
-            </div>
-            <div class="flex w-full gap-2 sm:w-auto">
-              <CrmButton variant="soft" size="sm" class="crm-card-button crm-card-button--soft flex-1 sm:!w-auto" @click="editTariff(tariff)">Изменить</CrmButton>
-              <CrmButton variant="danger" size="sm" class="crm-card-button crm-card-button--danger flex-1 sm:!w-auto" :loading="busyTariffId === tariff.id" @click="confirmTariffRemoval = tariff">
-                Удалить
-              </CrmButton>
-            </div>
-          </div>
-          <p v-if="!snapshot.tariffs.length" class="py-2 text-xs text-gray-500">Тарифов пока нет.</p>
-        </div>
-      </div>
-      </div>
-    </template>
-
-    <div v-else class="py-8 text-center text-sm text-gray-500">
-      Не удалось загрузить данные.
-      <button type="button" class="ml-2 rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50" @click="load">
-        Повторить
-      </button>
-    </div>
-
-    <!-- Подтверждение отклонения заявки -->
-    <div
-      v-if="confirmRejectRequest"
-      class="crm-card-confirm-overlay fixed inset-0 z-[60] flex items-center justify-center bg-black/30 p-4"
-      role="dialog" aria-modal="true" aria-label="Подтверждение отклонения заявки"
-      @click.self="confirmRejectRequest = null"
-    >
-      <div class="crm-card-confirm-panel w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
-        <h4 class="text-sm font-bold text-gray-900">Отклонить заявку?</h4>
-        <p class="mt-1.5 text-sm text-gray-600">
-          @{{ confirmRejectRequest.telegram_username || confirmRejectRequest.telegram_id }} —
-          {{ confirmRejectRequest.tariff_title || 'Тариф' }} ·
-          {{ money(confirmRejectRequest.requested_limit_minor) }}
-        </p>
-        <div class="mt-4 flex justify-end gap-2">
-          <CrmButton class="crm-card-button crm-card-button--ghost" variant="ghost" size="sm" @click="confirmRejectRequest = null">Отмена</CrmButton>
-          <CrmButton class="crm-card-button crm-card-button--danger-solid" variant="danger-solid" size="sm" :loading="busyRequest === confirmRejectRequest.id"
-            @click="rejectRequest(confirmRejectRequest)">Отклонить</CrmButton>
-        </div>
-      </div>
-    </div>
-
-    <!-- Подтверждение принудительного снятия паузы -->
-    <div
-      v-if="confirmCooldownClear && foundProfile"
-      class="crm-card-confirm-overlay fixed inset-0 z-[60] flex items-center justify-center bg-black/30 p-4"
-      role="dialog" aria-modal="true" aria-label="Подтверждение снятия паузы"
-      @click.self="confirmCooldownClear = false"
-    >
-      <div class="crm-card-confirm-panel w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
-        <h4 class="text-sm font-bold text-gray-900">Снять паузу принудительно?</h4>
-        <p class="mt-1.5 text-sm text-gray-600">
-          @{{ foundProfile.telegram_username }} сможет платить картой сразу, как будто
-          {{ pluralDays(foundProfile.cooldown_days_left || 0) }} уже прошли.
-          После следующей выдачи пауза вернётся на установленное время.
-        </p>
-        <div class="mt-4 flex justify-end gap-2">
-          <CrmButton class="crm-card-button crm-card-button--ghost" variant="ghost" size="sm" @click="confirmCooldownClear = false">Отмена</CrmButton>
-          <CrmButton class="crm-card-button crm-card-button--primary" variant="primary" size="sm" :loading="profileToggling" @click="clearCooldown">Снять паузу</CrmButton>
-        </div>
-      </div>
-    </div>
-
-    <!-- Подтверждение удаления тарифа -->
-    <div
-      v-if="confirmTariffRemoval"
-      class="crm-card-confirm-overlay fixed inset-0 z-[60] flex items-center justify-center bg-black/30 p-4"
-      role="dialog" aria-modal="true" aria-label="Подтверждение удаления тарифа"
-      @click.self="confirmTariffRemoval = null"
-    >
-      <div class="crm-card-confirm-panel w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
-        <h4 class="text-sm font-bold text-gray-900">Удалить тариф?</h4>
-        <p class="mt-1.5 text-sm text-gray-600">
-          «{{ confirmTariffRemoval.title }}» · {{ money(confirmTariffRemoval.limit_minor) }} — действие нельзя отменить.
-        </p>
-        <div class="mt-4 flex justify-end gap-2">
-          <CrmButton class="crm-card-button crm-card-button--ghost" variant="ghost" size="sm" @click="confirmTariffRemoval = null">Отмена</CrmButton>
-          <CrmButton class="crm-card-button crm-card-button--danger-solid" variant="danger-solid" size="sm" :loading="busyTariffId === confirmTariffRemoval.id"
-            @click="removeTariff(confirmTariffRemoval.id)">Удалить</CrmButton>
-        </div>
-      </div>
-    </div>
     </div>
   </AdminModal>
 </template>
@@ -566,25 +535,22 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import {
+  ChartBarIcon,
+  ClockIcon,
+  CreditCardIcon,
   ExclamationCircleIcon,
   ExclamationTriangleIcon,
-  MagnifyingGlassIcon,
-  ClockIcon,
-  ChartBarIcon,
+  TrashIcon,
   UserCircleIcon,
-  InboxIcon,
-  TagIcon,
 } from "@heroicons/vue/24/outline";
 import AdminModal from "@/components/AdminModal.vue";
-import CrmButton from "@/components/admin/crm/CrmButton.vue";
-import { useCrmStore } from "@/stores/crm";
+import { useCrmStore, type CardAccountProfile } from "@/stores/crm";
 
-type TabId = "limits" | "accounts" | "requests" | "tariffs";
 type Snapshot = NonNullable<ReturnType<typeof useCrmStore>["cardPaymentAdminSnapshot"]>;
 
 const props = defineProps<{
   isOpen: boolean;
-  /** @username или Telegram ID: окно откроется на «Аккаунтах» сразу с этим клиентом. */
+  /** @username или Telegram ID: при открытии сразу ищем этого клиента. */
   focusAccount?: string | null;
 }>();
 const emit = defineEmits<{ close: [] }>();
@@ -594,43 +560,24 @@ const snapshot = computed(() => crm.cardPaymentAdminSnapshot);
 const loadingCardPaymentAdmin = computed(() => crm.loadingCardPaymentAdmin);
 const limits = computed(() => snapshot.value!.limits);
 
-const tabs = [
-  { id: "limits", label: "Лимиты", icon: ChartBarIcon },
-  { id: "accounts", label: "Аккаунты", icon: UserCircleIcon },
-  { id: "requests", label: "Заявки", icon: InboxIcon },
-  { id: "tariffs", label: "Тарифы", icon: TagIcon },
-] as const;
-
-const activeTab = ref<TabId>("limits");
 const errorText = ref("");
 const busyForm = ref("");
-const busyRequest = ref("");
-const busyTariffId = ref("");
 
 const editingMonthKey = ref("");
 const editingMonthLimit = ref(0);
 const dailyDelta = ref<number | null>(null);
-const foundProfile = ref<import("@/stores/crm").CardAccountProfile | null>(null);
+const foundProfile = ref<CardAccountProfile | null>(null);
 const profileSearching = ref(false);
 const profileToggling = ref(false);
 const profileOrderLimit = ref(0);
-const profileTariffId = ref("");
 const profileCooldownDays = ref(10);
 const confirmCooldownClear = ref(false);
 const manualAmount = ref<number | null>(null);
 const manualNote = ref("");
+const deletingOpId = ref("");
+const confirmDeleteManualOp = ref<Snapshot["operations"][number] | null>(null);
 const accountUsername = ref("");
 const accountError = ref("");
-const editingTariff = ref<{ id?: string; title: string; per_order_limit: number; cooldown_days: number | null; transition_cost_text: string } | null>(null);
-const confirmRejectRequest = ref<Snapshot["requests"][number] | null>(null);
-const confirmTariffRemoval = ref<Snapshot["tariffs"][number] | null>(null);
-
-const newRequestCount = computed(
-  () => snapshot.value?.requests.filter((request) => request.status === "new").length || 0,
-);
-// Непросмотренные заявки от глобального поллинга: подсветим вкладку, пока
-// менеджер не откроет окно заявок.
-const unseenCardRequests = computed(() => crm.unseenCardRequestCount || 0);
 
 const todayOperations = computed(() => snapshot.value?.operations || []);
 
@@ -639,21 +586,12 @@ const todayOperationsTotal = computed(() => {
   return `${compactMoney(total)} за день`;
 });
 
-const activeTariffs = computed(
-  () => (snapshot.value?.tariffs || []).filter((tariff) => Number(tariff.active) === 1),
-);
-
-
-
-
-
 watch(
   () => props.isOpen,
   (open) => {
     if (open) {
       accountError.value = "";
       const focus = String(props.focusAccount || "").trim().replace(/^@+/, "");
-      activeTab.value = focus ? "accounts" : "limits";
       void load();
       if (focus) {
         accountUsername.value = focus;
@@ -664,10 +602,8 @@ watch(
       profileSearching.value = false;
       profileToggling.value = false;
       confirmCooldownClear.value = false;
+      confirmDeleteManualOp.value = null;
       editingMonthKey.value = "";
-      confirmRejectRequest.value = null;
-      confirmTariffRemoval.value = null;
-      editingTariff.value = null;
       errorText.value = "";
     }
   },
@@ -697,12 +633,6 @@ function operationTime(value: string) {
     timeZone: "Europe/Minsk",
   }).format(new Date(value));
 }
-function minorToMoney(minor: number) {
-  return Number(minor || 0) / 100;
-}
-function dateLabel(value: string) {
-  return new Intl.DateTimeFormat("ru-BY", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Minsk" }).format(new Date(value));
-}
 function dateShort(value: string | number | Date) {
   return new Intl.DateTimeFormat("ru-BY", { day: "numeric", month: "short", timeZone: "Europe/Minsk" }).format(new Date(value));
 }
@@ -711,14 +641,8 @@ function cooldownUntil(account: Snapshot["accounts"][number]): number | null {
   const until = new Date(account.cooldown_started_at).getTime() + COOLDOWN_DAYS * DAY_MS;
   return until > Date.now() ? until : null;
 }
-function requestStatusLabel(status: string) {
-  if (status === "new") return "Новая";
-  if (status === "processed") return "Обработана";
-  return "Отклонена";
-}
 
 function requestClose() {
-  // Модалка закрывается напрямую в try-паттерне проекта: никаких блокирующих loading-флагов.
   emit("close");
 }
 
@@ -789,12 +713,9 @@ async function searchProfile() {
     const profile = await crm.searchCardProfile(username);
     foundProfile.value = profile;
     profileOrderLimit.value = Number(profile.max_order_minor) / 100;
-    profileTariffId.value = profile.tariff_id || "";
     profileCooldownDays.value = Number(profile.cooldown_days ?? 10);
   } catch (error: any) {
     if (error?.status === 404 || String(error?.message || "").includes("не найден")) {
-      // Новый клиент: сразу показываем карточку создания разрешения —
-      // выдаём стандарт (250/45/10) в одно нажатие.
       foundProfile.value = {
         source: "new",
         telegram_id: null,
@@ -811,7 +732,6 @@ async function searchProfile() {
         last_issued_at: null,
       };
       profileOrderLimit.value = 45;
-      profileTariffId.value = "";
       profileCooldownDays.value = 10;
     } else {
       accountError.value = error?.message || "Не удалось загрузить профиль";
@@ -836,33 +756,15 @@ async function toggleProfileEnabled() {
         enabled: !foundProfile.value.enabled,
       });
     } else {
-      // Новый или pending-клиент: разрешение выдаётся по @username.
       await crm.saveCardAccount({
         telegram_username: foundProfile.value.telegram_username || "",
         enabled: !foundProfile.value.enabled,
       });
     }
     await refreshProfile();
-    // Появится в «Последних разрешениях» сразу.
     void load();
   } catch (error: any) {
     errorText.value = error?.message || "Не удалось изменить разрешение";
-  } finally {
-    profileToggling.value = false;
-  }
-}
-
-async function applyProfileTariff() {
-  if (!foundProfile.value || !foundProfile.value.telegram_id) {
-    errorText.value = "Тариф применяется после первого входа клиента в приложение";
-    return;
-  }
-  profileToggling.value = true;
-  try {
-    await crm.applyCardTariff(foundProfile.value.telegram_id, profileTariffId.value || null);
-    await refreshProfile();
-  } catch (error: any) {
-    errorText.value = error?.message || "Не удалось применить тариф";
   } finally {
     profileToggling.value = false;
   }
@@ -878,6 +780,7 @@ async function saveProfileOrderLimit() {
     return;
   }
   profileToggling.value = true;
+  errorText.value = "";
   try {
     await crm.updateCardAccount(foundProfile.value.telegram_id, {
       max_order: profileOrderLimit.value,
@@ -891,9 +794,10 @@ async function saveProfileOrderLimit() {
 }
 
 const cooldownDaysChanged = computed(
-  () => foundProfile.value != null
-    && Number.isFinite(Number(profileCooldownDays.value))
-    && Number(profileCooldownDays.value) !== Number(foundProfile.value.cooldown_days ?? 10),
+  () =>
+    foundProfile.value != null &&
+    Number.isFinite(Number(profileCooldownDays.value)) &&
+    Number(profileCooldownDays.value) !== Number(foundProfile.value.cooldown_days ?? 10),
 );
 
 function resetCooldownDays() {
@@ -911,6 +815,7 @@ async function saveCooldownDays() {
     return;
   }
   profileToggling.value = true;
+  errorText.value = "";
   try {
     await crm.setCardAccountCooldownDays(foundProfile.value.telegram_id, days);
     await refreshProfile();
@@ -924,6 +829,7 @@ async function saveCooldownDays() {
 async function clearCooldown() {
   if (!foundProfile.value?.telegram_id) return;
   profileToggling.value = true;
+  errorText.value = "";
   try {
     await crm.clearCardAccountCooldown(foundProfile.value.telegram_id);
     confirmCooldownClear.value = false;
@@ -943,7 +849,6 @@ async function refreshProfile() {
     const profile = await crm.searchCardProfile(username);
     foundProfile.value = profile;
     profileOrderLimit.value = Number(profile.max_order_minor) / 100;
-    profileTariffId.value = profile.tariff_id || "";
     profileCooldownDays.value = Number(profile.cooldown_days ?? 10);
   } catch {
     // профиль мог стать недоступным — оставляем как есть
@@ -959,127 +864,537 @@ async function addManual() {
   }
 }
 
-async function addAccount() {
-  accountError.value = "";
-  const username = accountUsername.value.trim().replace(/^@+/, "");
-  if (!username) {
-    accountError.value = "Укажите @username клиента.";
-    return;
-  }
-  // Лимиты не передаём: сервер выдаёт стандартные 250 BYN/мес и 45 BYN на заказ
-  // (setCardAccount в card-payment-service.js). Поднимаются клиентом через тариф.
-  const ok = await run(
-    () =>
-      crm.saveCardAccount({
-        telegram_username: username,
-        enabled: true,
-      }),
-    "account",
-  );
-  if (ok) accountUsername.value = "";
-}
-
-async function changeRequest(id: string, status: "processed" | "rejected") {
-  await (async () => {
-    busyRequest.value = id;
-    try {
-      await crm.updateCardRequest(id, status);
-    } catch (error: any) {
-      errorText.value = error?.message || "Не удалось сохранить изменения";
-    } finally {
-      busyRequest.value = "";
-    }
-  })();
-}
-
-// Одобрить: лимиты тарифа заявки применяются к аккаунту автоматически.
-async function approveRequest(request: Snapshot["requests"][number]) {
-  busyRequest.value = request.id;
+async function removeManualOperation(op: Snapshot["operations"][number]) {
+  deletingOpId.value = op.id;
+  errorText.value = "";
   try {
-    await crm.approveCardRequest(request.id);
+    await crm.deleteManualCardPayment(op.id);
+    confirmDeleteManualOp.value = null;
   } catch (error: any) {
-    errorText.value = error?.message || "Не удалось одобрить заявку";
+    errorText.value = error?.message || "Не удалось удалить ручное пробитие";
+    confirmDeleteManualOp.value = null;
   } finally {
-    busyRequest.value = "";
-  }
-}
-
-async function rejectRequest(request: Snapshot["requests"][number]) {
-  await changeRequest(request.id, "rejected");
-  confirmRejectRequest.value = null;
-}
-
-function newTariff() {
-  editingTariff.value = { title: "", per_order_limit: 45, cooldown_days: null, transition_cost_text: "" };
-}
-function editTariff(tariff: Snapshot["tariffs"][number]) {
-  editingTariff.value = {
-    id: tariff.id,
-    title: tariff.title,
-    per_order_limit: Number(tariff.per_order_limit_minor ?? tariff.limit_minor) / 100,
-    cooldown_days: tariff.cooldown_days == null ? null : Number(tariff.cooldown_days),
-    transition_cost_text: tariff.transition_cost_text || "",
-  };
-}
-async function saveTariff() {
-  if (!editingTariff.value) return;
-  const ok = await run(() => crm.saveCardTariff(editingTariff.value!), "tariff");
-  if (ok) editingTariff.value = null;
-}
-async function removeTariff(id: string) {
-  busyTariffId.value = id;
-  try {
-    await crm.deleteCardTariff(id);
-    confirmTariffRemoval.value = null;
-  } catch (error: any) {
-    errorText.value = error?.message || "Не удалось удалить тариф";
-  } finally {
-    busyTariffId.value = "";
+    deletingOpId.value = "";
   }
 }
 </script>
 
-
 <style scoped>
-.crm-card-payments { min-width: 0; color: #081b4b; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; font-size: 13px; line-height: 1.5; }
-.crm-card-payments *, .crm-card-payments :deep(*) { box-sizing: border-box; }
-.crm-card-payments h3, .crm-card-payments h4 { color: #081b4b; font-weight: 750; letter-spacing: -.01em; }
-.crm-card-payments .text-gray-900, .crm-card-payments .text-gray-800 { color: #081b4b; }
-.crm-card-payments .text-gray-600, .crm-card-payments .text-slate-600 { color: #425778; }
-.crm-card-payments .text-gray-500, .crm-card-payments .text-gray-400 { color: #66799e; }
-.crm-card-payments .bg-gray-50 { background: #f7fbff; }
-.crm-card-payments .border-gray-200, .crm-card-payments .border-gray-100 { border-color: #e3ecf9; }
-.crm-card-section { min-width: 0; padding: 20px; border-color: #eaf0f9; border-radius: 16px; background: #fff; box-shadow: 0 10px 30px #20386905; }
-.crm-card-tabs { padding: 5px; gap: 5px; border-color: #dce8fa; border-radius: 14px; background: #edf3fb; }
-.crm-card-tabs > button { min-height: 44px; border-radius: 10px; color: #425778; font-family: inherit; font-size: 12px; font-weight: 700; }
-.crm-card-tabs > button[aria-current="page"] { background: linear-gradient(100deg, #05b8ff, #185dff); color: #fff; box-shadow: 0 6px 14px #148cff24; }
-.crm-card-tabs > button:not([aria-current="page"]):hover { background: #f7fbff; color: #081b4b; }
-.crm-card-workspace { padding: 2px 5px 5px 2px; scrollbar-color: #8999b7 #f0f4fa; scrollbar-width: thin; }
-.crm-card-stat { min-width: 0; padding: 20px; border-color: #dce8fa; border-radius: 16px; background: linear-gradient(140deg, #fff, #edf6ff); }
-.crm-card-stat--month { background: linear-gradient(140deg, #fff, #eaf0ff); }
-.crm-card-stat :is(.text-blue-700, .text-violet-700, .text-violet-800\/80, .text-blue-800\/80) { color: #425778; }
-.crm-card-stat :is(.text-blue-950, .text-violet-950) { color: #081b4b; font-size: 30px; font-weight: 850; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
-.crm-card-stat :is(.text-blue-950, .text-violet-950) > span { font-size: 13px; letter-spacing: 0; }
-.crm-card-stat [role="progressbar"] { height: 5px; background: #dce8fa; }
-.crm-card-stat [role="progressbar"] > div { background: linear-gradient(100deg, #05b8ff, #185dff); }
-.crm-card-profile { min-width: 0; border-radius: 16px; }
-.crm-card-payments input, .crm-card-payments select { max-width: 100%; min-width: 0; border: 1px solid #dce8fa; border-radius: 10px; background: #f7fbff; color: #081b4b; padding: 10px 12px; font: inherit; font-size: 13px; line-height: 1.5; box-shadow: none; }
-.crm-card-payments input::placeholder { color: #8999b7; opacity: 1; }
-.crm-card-payments input:focus, .crm-card-payments select:focus { border-color: #b8cef5; box-shadow: none; }
-.crm-card-payments :is(input, select, button, a):focus-visible, .crm-card-payments :deep(button:focus-visible) { outline: 2px solid #0958ff; outline-offset: 3px; }
-.crm-card-payments :deep(.crm-card-button) { min-height: 40px; border-radius: 11px; font-family: inherit; font-size: 12px; font-weight: 750; box-shadow: none; transition: filter .15s, background .15s; }
-.crm-card-payments :deep(.crm-card-button--primary), .crm-card-payments :deep(.crm-card-button--muted) { border: 1px solid transparent; background: linear-gradient(100deg, #05b8ff, #185dff); color: #fff; box-shadow: 0 6px 14px #148cff24; }
-.crm-card-payments :deep(.crm-card-button--soft), .crm-card-payments :deep(.crm-card-button--ghost) { border: 1px solid #dce8fa; background: linear-gradient(#f7faff, #e9f0fa); color: #233e70; }
-.crm-card-payments :deep(.crm-card-button--success) { border: 1px solid transparent; background: linear-gradient(110deg, #20bd9a, #12866a); color: #fff; }
-.crm-card-payments :deep(.crm-card-button--danger) { border: 1px solid #ffd4dc; background: #fff4f6; color: #c92b4f; }
-.crm-card-payments :deep(.crm-card-button--danger-solid) { border: 1px solid transparent; background: linear-gradient(115deg, #ff685a, #fa104f); color: #fff; }
-.crm-card-payments :deep(.crm-card-button:not(:disabled):hover) { filter: brightness(1.04); }
-.crm-card-payments :deep(button:disabled) { cursor: not-allowed; }
-.crm-card-confirm-overlay { background: rgb(8 27 75 / 38%); backdrop-filter: blur(6px); }
-.crm-card-confirm-panel { border: 1px solid #eaf0f9; border-radius: 18px; background: radial-gradient(ellipse at 75% 0%, #e7f1ff, transparent 65%), #f6f9fc; color: #081b4b; box-shadow: 0 24px 70px #03071140; }
-.crm-card-confirm-panel h4 { font-size: 18px; font-weight: 800; letter-spacing: -.025em; }
-@media (max-width: 640px) { .crm-card-section, .crm-card-stat { padding: 14px; } .crm-card-stat :is(.text-blue-950, .text-violet-950) { font-size: 26px; } }
-@media (max-width: 480px) { .crm-card-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); } .crm-card-payments input, .crm-card-payments select { font-size: 16px; } .crm-card-confirm-panel > div:last-child { flex-wrap: wrap; } .crm-card-confirm-panel :deep(.crm-card-button) { flex: 1 1 100px; } }
-@media (max-width: 640px) { .crm-card-cooldown-input { flex-wrap: wrap; } .crm-card-cooldown-input > span:first-child { flex: 1 1 100%; white-space: normal; overflow-wrap: anywhere; } .crm-card-cooldown-input > input { width: 80px; flex: 0 0 80px; } .crm-card-cooldown-input > span:last-child { min-width: 0; flex: 1 1 70px; white-space: normal; overflow-wrap: anywhere; } }
-@media (prefers-reduced-motion: reduce) { .crm-card-payments *, .crm-card-payments :deep(*) { transition: none !important; animation: none !important; } }
+/* Единый стиль с CustomerHubModal и страницей «Заказы» */
+.crm-card-payments {
+  --cp-ink: #081b4b;
+  --cp-text: #233e70;
+  --cp-muted: #66799e;
+  --cp-faint: #8999b7;
+  --cp-line: #eaf0f9;
+  --cp-field: #dce8fa;
+  --cp-soft: #f7fbff;
+  --cp-tint: #f2f6fd;
+  --cp-accent: #1759ed;
+  --cp-accent-soft: #edf5ff;
+  --cp-danger-ink: #d92342;
+  --cp-danger-soft: #fff1f3;
+  --cp-primary: linear-gradient(100deg, #05b8ff, #185dff);
+  --cp-secondary: linear-gradient(#f7faff, #e9f0fa);
+  --cp-card: linear-gradient(140deg, #fff, #edf6ff);
+
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  color: var(--cp-ink);
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.crm-card-payments *, .crm-card-payments *::before { box-sizing: border-box; }
+.crm-card-payments p, .crm-card-payments h3, .crm-card-payments h4 { margin: 0; }
+.crm-card-payments button { font-family: inherit; }
+.crm-card-payments :is(input, button):focus-visible { outline: 2px solid #0958ff; outline-offset: 2px; }
+
+.cp-loading {
+  padding: 40px 16px;
+  text-align: center;
+  color: var(--cp-muted);
+  font-size: 13px;
+}
+
+.cp-error-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 32px 16px;
+  color: var(--cp-muted);
+}
+
+/* Алерты */
+.cp-alert {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 12.5px;
+}
+.cp-alert--error {
+  border: 1px solid #ffd4dc;
+  background: var(--cp-danger-soft);
+  color: #b82648;
+}
+.cp-alert-icon { width: 17px; height: 17px; flex-shrink: 0; }
+.cp-alert-text { flex: 1; min-width: 0; }
+.cp-alert-close {
+  border: 0;
+  background: transparent;
+  color: #b82648;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* Сводные карточки */
+.cp-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.cp-stat-card {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--cp-field);
+  border-radius: 16px;
+  background: var(--cp-card);
+}
+.cp-stat-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cp-stat-figure {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cp-stat-figure strong {
+  font-size: 24px;
+  font-weight: 850;
+  letter-spacing: -.035em;
+  font-variant-numeric: tabular-nums;
+  color: var(--cp-ink);
+}
+.cp-stat-figure span {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--cp-muted);
+}
+.cp-progress {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--cp-field);
+  overflow: hidden;
+}
+.cp-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--cp-primary);
+  transition: width .25s ease;
+}
+.cp-stat-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 11.5px;
+  color: var(--cp-muted);
+}
+.cp-stat-meta b { color: var(--cp-text); font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* Основная 2-колоночная сетка */
+.cp-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.cp-col {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* Карточки-панели в стиле CustomerHub */
+.cp-panel {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--cp-line);
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 2px 8px #20386908;
+}
+.cp-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 26px;
+}
+.cp-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.cp-head-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--cp-primary);
+  color: #fff;
+}
+.cp-head-icon svg { width: 15px; height: 15px; stroke-width: 2; }
+.cp-section-label {
+  color: #5b6d93;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .08em;
+  line-height: 1.3;
+  text-transform: uppercase;
+}
+
+.cp-subsection {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.cp-subsection + .cp-subsection {
+  padding-top: 12px;
+  border-top: 1px solid var(--cp-line);
+}
+.cp-sublabel {
+  display: block;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--cp-text);
+}
+.cp-sublabel b { color: var(--cp-ink); font-weight: 750; font-variant-numeric: tabular-nums; }
+
+/* Пилсы */
+.cp-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.cp-pill--accent { background: var(--cp-accent-soft); color: var(--cp-accent); }
+.cp-pill--soft { background: var(--cp-tint); color: var(--cp-text); }
+.cp-pill--muted { background: #eef2f7; color: var(--cp-muted); }
+.cp-pill--warn { background: #fff1f3; color: #c92b4f; }
+
+/* Инпуты и кнопки */
+.cp-input {
+  width: 100%;
+  min-width: 0;
+  flex: 1;
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--cp-field);
+  border-radius: 10px;
+  background: var(--cp-soft);
+  color: var(--cp-ink);
+  font: inherit;
+  font-size: 13px;
+  transition: border-color .15s, background .15s;
+}
+.cp-input::placeholder { color: var(--cp-faint); opacity: 1; }
+.cp-input:focus { border-color: #93b7f4; background: #fff; outline: none; }
+.cp-input--error { border-color: #f43f5e; }
+.cp-input--amount { flex: 0 0 96px; }
+.cp-input--days { flex: 0 0 76px; text-align: center; font-variant-numeric: tabular-nums; }
+
+.cp-inline-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.cp-manual-grid {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: filter .15s, background .15s;
+}
+.cp-btn:disabled { opacity: .6; cursor: not-allowed; }
+.cp-btn:not(:disabled):hover { filter: brightness(1.03); }
+.cp-btn--sm { height: 36px; padding: 0 13px; }
+.cp-btn--xs { height: 30px; padding: 0 10px; font-size: 11.5px; }
+.cp-btn--primary {
+  border: 1px solid transparent;
+  background: var(--cp-primary);
+  color: #fff;
+  box-shadow: 0 4px 12px #148cff24;
+}
+.cp-btn--secondary {
+  border: 1px solid var(--cp-field);
+  background: var(--cp-secondary);
+  color: var(--cp-text);
+}
+.cp-btn--danger-soft {
+  border: 1px solid #ffd4dc;
+  background: var(--cp-danger-soft);
+  color: var(--cp-danger-ink);
+}
+.cp-btn--danger-solid {
+  border: 1px solid transparent;
+  background: linear-gradient(115deg, #ff685a, #fa104f);
+  color: #fff;
+}
+
+/* Месячные лимиты */
+.cp-month-list { display: grid; gap: 8px; }
+.cp-month-item {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--cp-line);
+  border-radius: 12px;
+  background: #fff;
+}
+.cp-month-item--current {
+  border-color: var(--cp-field);
+  background: var(--cp-soft);
+}
+.cp-month-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cp-month-info { min-width: 0; }
+.cp-month-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--cp-ink);
+}
+.cp-month-value { font-size: 11.5px; color: var(--cp-muted); margin-top: 2px; }
+.cp-month-value b { color: var(--cp-text); font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* Операции */
+.cp-ops-list {
+  display: grid;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.cp-op-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--cp-soft);
+}
+.cp-op-info { min-width: 0; flex: 1; }
+.cp-op-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--cp-ink);
+}
+.cp-op-time { font-size: 11px; font-weight: 500; color: var(--cp-faint); font-variant-numeric: tabular-nums; }
+.cp-op-note {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--cp-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cp-op-amount { flex-shrink: 0; font-size: 12.5px; font-weight: 750; font-variant-numeric: tabular-nums; color: var(--cp-ink); }
+.cp-op-delete {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cp-faint);
+  cursor: pointer;
+  transition: color .15s, background .15s, border-color .15s;
+}
+.cp-op-delete svg { width: 14px; height: 14px; }
+.cp-op-delete:hover { color: var(--cp-danger-ink); background: var(--cp-danger-soft); border-color: #ffd4dc; }
+.cp-op-delete:disabled { opacity: .5; cursor: not-allowed; }
+
+/* Профиль найденного клиента */
+.cp-profile {
+  display: grid;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--cp-field);
+  border-radius: 14px;
+  background: var(--cp-card);
+}
+.cp-profile-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.cp-profile-who { min-width: 0; flex: 1; }
+.cp-profile-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cp-profile-username { font-size: 14px; font-weight: 750; color: var(--cp-ink); }
+.cp-profile-meta { margin-top: 3px; font-size: 11.5px; color: var(--cp-muted); }
+
+.cp-cooldown-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid #ffd4dc;
+  border-radius: 10px;
+  background: var(--cp-danger-soft);
+}
+.cp-cooldown-text {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #b82648;
+}
+.cp-cooldown-icon { width: 15px; height: 15px; flex-shrink: 0; }
+
+.cp-profile-controls {
+  display: grid;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--cp-field);
+}
+.cp-control-group { display: grid; gap: 6px; }
+.cp-hint-inline { font-size: 11.5px; color: var(--cp-muted); }
+
+/* Список последних аккаунтов */
+.cp-accounts-list {
+  display: grid;
+  gap: 4px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.cp-account-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background .15s, border-color .15s;
+}
+.cp-account-row:hover { background: var(--cp-soft); border-color: var(--cp-line); }
+.cp-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.cp-dot--active { background: var(--cp-accent); }
+.cp-dot--off { background: #cbd5e1; }
+.cp-account-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cp-ink);
+}
+
+.cp-field-error { font-size: 12px; font-weight: 600; color: var(--cp-danger-ink); }
+.cp-empty { font-size: 12px; color: var(--cp-muted); padding: 4px 0; }
+
+/* Модалка подтверждения */
+.cp-confirm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgb(8 27 75 / 38%);
+  backdrop-filter: blur(6px);
+}
+.cp-confirm-panel {
+  width: 100%;
+  max-width: 380px;
+  padding: 20px;
+  border: 1px solid var(--cp-line);
+  border-radius: 18px;
+  background: radial-gradient(ellipse at 75% 0%, #e7f1ff, transparent 65%), #f6f9fc;
+  color: var(--cp-ink);
+  box-shadow: 0 24px 70px #03071140;
+}
+.cp-confirm-panel h4 { font-size: 16px; font-weight: 800; letter-spacing: -.02em; }
+.cp-confirm-panel p { margin-top: 8px; font-size: 13px; color: var(--cp-text); line-height: 1.45; }
+.cp-confirm-actions {
+  margin-top: 16px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 820px) {
+  .cp-stats-grid,
+  .cp-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 520px) {
+  .cp-manual-grid { flex-wrap: wrap; }
+  .cp-input--amount { flex: 1 1 100px; }
+  .cp-input { font-size: 16px; }
+}
 </style>

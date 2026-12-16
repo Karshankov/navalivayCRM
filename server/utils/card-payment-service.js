@@ -147,15 +147,15 @@ export function getCardAdminSnapshot(referenceDate = new Date()) {
     LIMIT 100
   `).all();
   const operations = db.prepare(`
-    SELECT o.id, o.operation_type, o.operation_status, o.order_id,
+    SELECT o.id, o.operation_type, o.operation_status, o.order_id, o.pos_sale_id,
       orders.order_number, o.customer_telegram_id, o.amount_minor,
       o.business_date, o.note, o.actor_username, o.created_at, o.issued_at, o.reversed_at
     FROM card_payment_operations o
     LEFT JOIN orders ON orders.id = o.order_id
     WHERE o.business_date = ?
-      AND o.operation_type = 'order'
+      AND o.operation_type IN ('order', 'manual')
       AND o.operation_status = 'spent'
-    ORDER BY o.issued_at DESC, o.id DESC
+    ORDER BY COALESCE(o.issued_at, o.created_at) DESC, o.id DESC
   `).all(limits.business_date);
   return {
     limits,
@@ -570,10 +570,24 @@ export function addManualCardOperation({ amountMinor, note = null, actorUsername
   const id = `card_manual_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
   db.prepare(`
     INSERT INTO card_payment_operations (
-      id, operation_type, operation_status, amount_minor, business_date, note, actor_username
-    ) VALUES (?, 'manual', 'spent', ?, ?, ?, ?)
-  `).run(id, amountMinor, businessDate, note, actorUsername);
+      id, operation_type, operation_status, amount_minor, business_date, note, actor_username, issued_at
+    ) VALUES (?, 'manual', 'spent', ?, ?, ?, ?, ?)
+  `).run(id, amountMinor, businessDate, note, actorUsername, referenceDate.toISOString());
   return id;
+}
+
+export function deleteManualCardOperation(operationId, referenceDate = new Date()) {
+  const id = String(operationId || '').trim();
+  if (!id) return false;
+  const result = db.prepare(`
+    UPDATE card_payment_operations
+    SET operation_status = 'reversed', reversed_at = ?
+    WHERE id = ?
+      AND operation_type = 'manual'
+      AND operation_status = 'spent'
+      AND pos_sale_id IS NULL
+  `).run(referenceDate.toISOString(), id);
+  return result.changes > 0;
 }
 
 /**

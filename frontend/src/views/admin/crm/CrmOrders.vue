@@ -20,29 +20,6 @@
       <div class="crm-orders-heading">
         <div class="crm-orders-title-row">
           <h1 class="crm-orders-title">Заказы</h1>
-          <!--
-            Значок «заканчивается в рознице, есть на складе»: маленькая кнопка с
-            «!» и счётчиком. Показывает только то, что ещё не взято в заявку —
-            иначе после создания заявки число не менялось бы и выглядело бы,
-            будто действие не сработало.
-          -->
-          <button
-            v-if="restockHasAny"
-            type="button"
-            class="crm-restock-flag"
-            data-test="orders-restock-flag"
-            aria-haspopup="dialog"
-            :aria-expanded="restockModalOpen"
-            :aria-label="restockFlagTitle"
-            :title="restockFlagTitle"
-            @click="openRestockModal"
-          >
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-              <path stroke-linecap="round" d="M12 6.5v7.5" />
-              <circle cx="12" cy="17.6" r="1.1" fill="currentColor" stroke="none" />
-            </svg>
-            <span class="crm-restock-flag-count" aria-hidden="true">{{ restockFlagCount }}</span>
-          </button>
         </div>
         <!-- Поле сканера штрихкода клиента: USB-сканер «печатает» номер и
              жмёт Enter — открываем модалку выдачи. Работает и ручной ввод. -->
@@ -63,9 +40,36 @@
             aria-label="Штрихкод клиента"
             :disabled="isLookingUpClientCode"
           />
+          <button
+            type="button"
+            class="crm-scanner-camera-btn"
+            data-test="orders-camera-scan"
+            title="Сканировать штрихкод камерой"
+            aria-label="Сканировать штрихкод камерой"
+            :disabled="isLookingUpClientCode"
+            @click="cameraScannerOpen = true"
+          >
+            <CameraIcon aria-hidden="true" />
+          </button>
           <span v-if="isLookingUpClientCode" class="crm-scanner-status" aria-live="polite">Ищем заказ…</span>
           <span v-else-if="lastClientCodeMessage" class="crm-scanner-status" role="status">{{ lastClientCodeMessage }}</span>
         </form>
+
+        <button
+          type="button"
+          class="crm-orders-cells-chip"
+          data-test="orders-cells-chip"
+          :aria-label="pickupCellsLoaded
+            ? `Ячейки: занято ${pickupCells.occupied} из ${pickupCells.capacity}`
+            : loadingPickupCells ? 'Ячейки: загружаются' : 'Ячейки: данные недоступны'"
+          title="Показать занятые ячейки самовывоза"
+          @click="openPickupCellsModal()"
+        >
+          <span>Ячейки</span>
+          <strong v-if="pickupCellsLoaded">{{ pickupCells.occupied }}/{{ pickupCells.capacity }}</strong>
+          <strong v-else-if="loadingPickupCells">…/…</strong>
+          <strong v-else>—/—</strong>
+        </button>
 
       </div>
 
@@ -82,16 +86,6 @@
             <span>Создать заказ</span>
           </button>
 
-          <!-- Заблокировать клиента -->
-          <button
-            @click="openBlockModal()"
-            class="crm-reference-button crm-reference-button--danger"
-            data-test="orders-block"
-            title="Заблокировать клиента по @username"
-          >
-            <NoSymbolIcon class="h-4 w-4" />
-            <span>Заблокировать клиента</span>
-          </button>
           <!-- Клиент: единый хаб действий -->
           <button
             @click="openCustomerHub()"
@@ -106,14 +100,10 @@
           <div class="crm-orders-disclosure" ref="moreDropdownRef" @keydown.esc.stop="moreDropdownOpen = false; moreDropdownRef?.querySelector('button')?.focus()">
             <button type="button" class="crm-reference-button crm-reference-button--gray" data-test="orders-actions-toggle" aria-controls="crm-orders-actions" :aria-expanded="moreDropdownOpen" @click.stop="moreDropdownOpen = !moreDropdownOpen">
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" d="M4 7h16M4 12h16M4 17h16" /></svg>
-              <span>Действия с заказами</span>
+              <span>Действия</span>
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="m6 9 6 6 6-6" /></svg>
             </button>
             <div v-if="moreDropdownOpen" id="crm-orders-actions" class="crm-orders-menu crm-orders-actions-menu" @click.stop>
-              <button type="button" class="inline-flex items-center gap-2" data-test="orders-find-inviter" @click="openFindInviter">
-                <svg class="h-4 w-4 shrink-0" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3" /><path stroke-linecap="round" d="M3 20v-2a6 6 0 0 1 10-4M17 4v6M14 7h6" /><circle cx="17" cy="17" r="3" /><path stroke-linecap="round" d="m19 19 3 3" /></svg>
-                <span>Найти пригласившего</span>
-              </button>
           <CrmButton
             variant="secondary"
             size="sm"
@@ -121,31 +111,6 @@
           >
             <span>Оплата картой и лимиты</span>
           </CrmButton>
-
-        <button
-          type="button"
-          class="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-100"
-          :aria-label="pickupCellsLoaded
-            ? `Ячейки: занято ${pickupCells.occupied} из ${pickupCells.capacity}`
-            : loadingPickupCells ? 'Ячейки: загружаются' : 'Ячейки: данные недоступны'"
-          @click="openPickupCellsModal(); moreDropdownOpen = false"
-        >
-          <span>Ячейки</span>
-          <span v-if="pickupCellsLoaded">{{ pickupCells.occupied }}/{{ pickupCells.capacity }}</span>
-          <span v-else-if="loadingPickupCells">…/…</span>
-          <span v-else>—/—</span>
-        </button>
-          <!-- Заметка на клиента -->
-          <button
-            @click="openNoteModal(); moreDropdownOpen = false"
-            class="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-700 shadow-sm transition-all duration-200 hover:bg-sky-100"
-            title="Заметка на клиента по @username"
-          >
-            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 8h10M7 12h6m-6 8l-2 4 4-2h8a2 2 0 002-2V6a2 2 0 00-2-2H7a2 2 0 00-2 2v12z" />
-            </svg>
-            <span>Заметка на клиента</span>
-          </button>
 
           <!-- Отмененные -->
           <button
@@ -637,8 +602,22 @@
               <div class="flex items-center justify-between">
                 <div>
                   <div class="flex items-center gap-2">
-                    <h2 class="crm-orders-column-title">
-                      <span aria-hidden="true">{{ column.key === 'action_required' ? '◷' : column.key === 'new' ? '⬡' : '◎' }}</span>
+                    <h2 class="crm-orders-column-title inline-flex items-center gap-1.5">
+                      <SparklesIcon
+                        v-if="column.key === 'new'"
+                        class="h-4 w-4 shrink-0 text-amber-500"
+                        aria-hidden="true"
+                      />
+                      <BuildingStorefrontIcon
+                        v-else-if="column.key === 'in_progress'"
+                        class="h-4 w-4 shrink-0 text-blue-600"
+                        aria-hidden="true"
+                      />
+                      <TruckIcon
+                        v-else
+                        class="h-4 w-4 shrink-0 text-rose-500"
+                        aria-hidden="true"
+                      />
                       {{ column.label }}
                     </h2>
                   </div>
@@ -660,8 +639,9 @@
                     +{{ unseenOrdersCount }}
                   </span>
                   <span
-                    v-if="column.key === 'action_required' && crmStore.actionRequiredCount > 0"
+                    v-if="column.key === 'new' && crmStore.actionRequiredCount > 0"
                     class="inline-flex items-center rounded-full bg-orange-100 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-orange-700"
+                    title="Изменённые или отменённые заказы"
                   >
                     +{{ crmStore.actionRequiredCount }}
                   </span>
@@ -681,9 +661,9 @@
               @drop.prevent="onDrop(column.key)"
             >
               <div v-if="column.orders.length === 0" class="crm-orders-empty">
-                <span class="crm-orders-empty-symbol" aria-hidden="true">{{ column.key === 'in_progress' ? '⬡' : '▤' }}</span>
+                <span class="crm-orders-empty-symbol" aria-hidden="true">{{ column.key === 'delivery' ? '⇢' : column.key === 'in_progress' ? '⬡' : '▤' }}</span>
                 <b>Нет заказов в этом статусе</b>
-                <span>{{ column.key === 'action_required' ? 'Здесь появятся заказы, требующие вашего внимания' : column.key === 'in_progress' ? 'Здесь появятся собранные заказы, готовые к выдаче клиенту' : 'Здесь появятся новые заказы, которые необходимо собрать' }}</span>
+                <span>{{ column.key === 'delivery' ? 'Здесь появятся собранные заказы, готовые к доставке' : column.key === 'in_progress' ? 'Здесь появятся собранные заказы, готовые к выдаче клиенту' : 'Здесь появятся новые заказы, которые необходимо собрать' }}</span>
               </div>
 
               <article
@@ -966,11 +946,11 @@
                     </button>
                     <button
                       v-if="order.manager_action_type === 'modified'"
-                      @click.stop="deferClick(() => { void handleResolveAction(order) })"
-                      :disabled="resolvingOrderId === order.id"
-                      type="button" class="order-card-button bg-orange-600 text-white hover:bg-orange-700 disabled:opacity-60"
+                      @click.stop="deferClick(() => { void handleResolveAndAssemble(order) })"
+                      :disabled="resolvingOrderId === order.id || updatingOrderId === order.id"
+                      type="button" class="order-card-button admin-link-button admin-link-button--compact admin-link-button--primary disabled:opacity-60"
                     >
-                      {{ resolvingOrderId === order.id ? 'Обработка...' : 'Принять изменения' }}
+                      {{ resolvingOrderId === order.id || updatingOrderId === order.id ? 'Назначаем ячейку...' : nextStatusLabel('new') }}
                     </button>
                     <button
                       v-else-if="order.manager_action_type === 'cancelled_by_customer'"
@@ -1556,35 +1536,10 @@
       </div>
     </AdminModal>
 
-    <!-- «Заканчивается в рознице, есть на складе»: список и быстрый переход
-         к перемещению. Окна не открываются одновременно — фокус-ловушки
-         HeadlessUI конфликтуют. -->
-    <RestockSuggestionsModal
-      :isOpen="restockModalOpen"
-      :groups="restockGroups"
-      :totals="restockTotals"
-      :threshold="restockThreshold"
-      :minVariants="restockMinVariants"
-      :settingsSaving="restockSettingsSaving"
-      :settingsError="restockSettingsError"
-      :loading="restockCandidatesLoading"
-      :errorText="restockError"
-      @close="closeRestockModal"
-      @retry="loadRestockCandidates"
-      @transfer="handleRestockTransfer"
-      @open-transfers="openTransfersList"
-      @update-min-variants="handleRestockMinVariantsUpdate"
-    />
-
-    <AdminStockTransferModal
-      :isOpen="transferModalOpen"
-      :initialSource="transferInitialSource"
-      :initialItems="transferSeeds"
-      :openInCreate="transferOpenInCreate"
-      @close="handleTransferClose"
-      @saved="handleTransferSaved"
-      @completed="handleTransferCompleted"
-      @cancelled="handleTransferCancelled"
+    <BarcodeCameraScannerModal
+      :isOpen="cameraScannerOpen"
+      @close="cameraScannerOpen = false"
+      @detected="handleCameraBarcodeDetected"
     />
 
     <p class="crm-orders-icon-credit">Uicons by <a href="https://www.flaticon.com/uicons" target="_blank" rel="noopener noreferrer">Flaticon</a></p>
@@ -1660,16 +1615,13 @@ import CustomerHubModal, { type CustomerHubAction, type CustomerHubActionContext
 import FindInviterModal, { type InviterAction } from "@/components/admin/crm/FindInviterModal.vue";
 import FinancialDayCloseModal from "@/components/admin/crm/FinancialDayCloseModal.vue";
 import { lookupCrmInviter, type InviterLookupResult } from "@/utils/crmInviterLookup";
-import { LockClosedIcon, NoSymbolIcon, UserCircleIcon } from "@heroicons/vue/24/outline";
+import { BuildingStorefrontIcon, CameraIcon, LockClosedIcon, NoSymbolIcon, SparklesIcon, TruckIcon, UserCircleIcon } from "@heroicons/vue/24/outline";
 import OrderIssueModal from "@/components/admin/crm/OrderIssueModal.vue";
 import { buildAutoNotifyToast } from "@/utils/auto-notify-message";
 import CrmProfitPasswordField from "@/components/crm/CrmProfitPasswordField.vue";
 import StaffShiftBar from "@/components/admin/staff/StaffShiftBar.vue";
 import CardPaymentsModal from "@/components/admin/crm/CardPaymentsModal.vue";
-import RestockSuggestionsModal, {
-  type RestockTransferRequestItem,
-} from "@/components/admin/crm/RestockSuggestionsModal.vue";
-import AdminStockTransferModal from "@/components/admin/AdminStockTransferModal.vue";
+import BarcodeCameraScannerModal from "@/components/admin/crm/BarcodeCameraScannerModal.vue";
 import { getBusinessDateParts } from "@/utils/businessTime";
 
 /** Отдаёт клик браузеру сразу — меньше [Violation] 'click' handler took Nms */
@@ -1691,18 +1643,6 @@ const {
   deliveredPagination,
   pickupCells,
   loadingPickupCells,
-  restockGroups,
-  restockTotals,
-  restockThreshold,
-  restockCandidatesLoading,
-  restockItemCount,
-  restockGroupCount,
-  restockDraftItemCount,
-  restockFreeItemCount,
-  restockHasAny,
-  restockMinVariants,
-  restockSettingsSaving,
-  restockSettingsError,
 } = storeToRefs(crmStore);
 
 const router = useRouter();
@@ -1747,157 +1687,6 @@ function openReviews() {
   crmStore.markDrawAsSeen();
   moreDropdownOpen.value = false;
   router.push("/admin/crm/reviews");
-}
-
-/**
- * «Заканчивается в рознице, есть на складе»: значок в заголовке, список позиций
- * и быстрый переход к заявке на перемещение.
- */
-type TransferSeed = {
-  productId: string;
-  variantId: string | null;
-  title: string;
-  categoryName?: string | null;
-  groupName?: string | null;
-  available: number;
-  quantity: number;
-};
-
-const restockModalOpen = ref(false);
-const restockError = ref<string | null>(null);
-const transferModalOpen = ref(false);
-const transferOpenInCreate = ref(false);
-const transferInitialSource = ref<"warehouse" | "retail">("warehouse");
-const transferSeeds = ref<TransferSeed[]>([]);
-// Пришли в перемещение из окна «заканчивается в рознице»: если менеджер
-// передумал и закрыл форму, возвращаем его к списку, а не на доску заказов.
-const restockFlowActive = ref(false);
-
-const restockFlagCount = computed(() =>
-  restockFreeItemCount.value > 99 ? "99+" : String(restockFreeItemCount.value),
-);
-
-/**
- * Подпись для значка. «в 1 линейках» — не опечатка в коде, а причина, по
- * которой склонения считаются, а не склеиваются строкой.
- */
-const restockFlagTitle = computed(() => {
-  const items = restockFreeItemCount.value;
-  const groups = restockGroupCount.value;
-  const groupWord = groups % 10 === 1 && groups % 100 !== 11 ? "линейке" : "линейках";
-  const drafts = restockDraftItemCount.value;
-  const draftNote = drafts > 0
-    ? ` Ещё ${drafts} поз. уже в ${drafts % 10 === 1 && drafts % 100 !== 11 ? "заявке" : "заявках"}.`
-    : "";
-  // Порог > 0 стоит показать: иначе непонятно, почему значок пропал при
-  // непустом списке.
-  const limit = restockMinVariants.value;
-  const thresholdNote = limit > 0
-    ? ` Порог показа: ${limit} поз.`
-    : "";
-  return `Заканчивается в рознице: ${items} поз. в ${groups} ${groupWord}. Есть запас на складе — можно переместить.${draftNote}${thresholdNote}`;
-});
-
-
-/**
- * Смена порога показа значка. Ошибку показываем в самом окне: она относится
- * к конкретному полю, а не ко всему экрану заказов.
- */
-async function handleRestockMinVariantsUpdate(value: number) {
-  await crmStore.saveRestockMinVariants(value);
-}
-
-async function loadRestockCandidates() {
-  restockError.value = null;
-  try {
-    await crmStore.fetchRestockCandidates();
-  } catch (error) {
-    console.error("[orders] Failed to load restock candidates", error);
-    restockError.value = "Не удалось загрузить список. Попробуйте ещё раз.";
-  }
-}
-
-function openRestockModal() {
-  moreDropdownOpen.value = false;
-  settingsDropdownOpen.value = false;
-  restockError.value = null;
-  restockFlowActive.value = true;
-  restockModalOpen.value = true;
-  // Остатки могли измениться с прошлого раза — список всегда свежий.
-  void loadRestockCandidates();
-}
-
-function closeRestockModal() {
-  restockModalOpen.value = false;
-  restockFlowActive.value = false;
-}
-
-/** Позиции выбраны в окне списка → открываем форму перемещения уже с составом. */
-function handleRestockTransfer(payload: { items: RestockTransferRequestItem[] }) {
-  const seeds = payload.items
-    .filter((item) => item.quantity > 0)
-    .map((item) => ({
-      productId: item.productId,
-      variantId: item.variantId,
-      title: item.displayName,
-      categoryName: item.categoryName,
-      groupName: item.groupName,
-      available: item.warehouseStock,
-      quantity: item.quantity,
-    }));
-  if (!seeds.length) return;
-  // Две модалки HeadlessUI одновременно конфликтуют ловушками фокуса.
-  restockModalOpen.value = false;
-  transferSeeds.value = seeds;
-  transferInitialSource.value = "warehouse";
-  transferOpenInCreate.value = true;
-  transferModalOpen.value = true;
-}
-
-/** Второй вход: посмотреть все перемещения, включая незакрытые черновики. */
-function openTransfersList() {
-  restockModalOpen.value = false;
-  restockFlowActive.value = false;
-  transferSeeds.value = [];
-  transferInitialSource.value = "warehouse";
-  transferOpenInCreate.value = false;
-  transferModalOpen.value = true;
-}
-
-function handleTransferClose() {
-  transferModalOpen.value = false;
-  transferSeeds.value = [];
-  transferOpenInCreate.value = false;
-  // Форму открыли из списка «заканчивается в рознице», но передумали:
-  // возвращаем к списку, чтобы введённые количества не пришлось набирать заново.
-  if (restockFlowActive.value) {
-    restockModalOpen.value = true;
-    void loadRestockCandidates();
-    return;
-  }
-  restockFlowActive.value = false;
-}
-
-function handleTransferSaved(details: { number: number }) {
-  showOrderToast({
-    kind: "success",
-    message: `Заявка №${details.number} сохранена. Остатки пока не изменились.`,
-  });
-  // Позиции из заявки больше не «свободны» — обновляем число на значке.
-  void crmStore.refreshRestockState();
-}
-
-function handleTransferCompleted(details: { quantity: number; destination: "retail" | "warehouse" }) {
-  showOrderToast({
-    kind: "success",
-    message: `Перемещено ${details.quantity} шт ${details.destination === "warehouse" ? "на склад" : "в розницу"}`,
-  });
-  void crmStore.refreshRestockState();
-}
-
-function handleTransferCancelled(details: { number: number }) {
-  showOrderToast({ kind: "success", message: `Заявка №${details.number} отменена` });
-  void crmStore.refreshRestockState();
 }
 
 const showCreateModal = ref(false);
@@ -2899,11 +2688,50 @@ async function handleResolveAction(order: Order) {
   }
 }
 
+async function handleResolveAndAssemble(order: Order) {
+  if (resolvingOrderId.value || updatingOrderId.value) return false;
+  resolvingOrderId.value = order.id;
+  try {
+    const resolved = await crmStore.resolveManagerAction(order.id);
+    resolvingOrderId.value = null;
+    return await advanceOrder({
+      ...order,
+      ...resolved,
+      status: "new",
+      needs_manager_action: 0,
+    });
+  } catch (error: any) {
+    if (error?.code === "shift_required") {
+      void staffShiftBarRef.value?.requestShiftRequired(
+        `Собрать заказ #${order.order_number}`,
+        () => handleResolveAndAssemble(order),
+      );
+      return false;
+    }
+    if (error?.outcomeUnknown) {
+      showOrderToast({
+        kind: "error",
+        message: `Заказ #${order.order_number}: ответ не получен. Обновите доску перед повтором.`,
+      });
+      void refreshOrders({ skipNotify: true });
+      return false;
+    }
+    console.error("[CRM] Resolve and assemble failed:", error);
+    showOrderToast({
+      kind: "error",
+      message: error?.message || "Не удалось собрать изменённый заказ",
+    });
+    return false;
+  } finally {
+    resolvingOrderId.value = null;
+  }
+}
+
 // Cancelled orders modal
 const cancelledModalOpen = ref(false);
 
 type KanbanColumnConfig = {
-  key: "action_required" | "new" | "in_progress";
+  key: "new" | "in_progress" | "delivery";
   label: string;
   description: string;
   filter: (order: Order) => boolean;
@@ -2916,33 +2744,50 @@ const deliveredStatuses: Array<Order["status"]> = ["delivered", "completed"];
 
 const kanbanConfig: KanbanColumnConfig[] = [
   {
-    key: "action_required",
-    label: "Требует действий",
-    description: "Измененные или отмененные покупателем",
-    filter: (order) => order.needs_manager_action === 1,
-    badgeClass: "bg-orange-100 text-orange-700",
-  },
-  {
     key: "new",
     label: "Новые",
     description: "Необходимо собрать заказ",
-    filter: (order) => order.status === "new" && !order.needs_manager_action,
+    filter: (order) =>
+      order.needs_manager_action === 1 || order.status === "new",
     badgeClass: "bg-amber-100 text-amber-700",
   },
   {
     key: "in_progress",
-    label: "Собран",
+    label: "Самовывоз",
     description: "Ожидает выдачи клиенту",
-    filter: (order) => order.status === "in_progress" && !order.needs_manager_action,
+    filter: (order) =>
+      order.status === "in_progress" &&
+      order.delivery_type !== "delivery" &&
+      !order.needs_manager_action,
     badgeClass: "bg-blue-100 text-blue-700",
+  },
+  {
+    key: "delivery",
+    label: "Доставка",
+    description: "Собранные заказы на доставку",
+    filter: (order) =>
+      order.status === "in_progress" &&
+      order.delivery_type === "delivery" &&
+      !order.needs_manager_action,
+    badgeClass: "bg-rose-100 text-rose-700",
   },
 ];
 
 const kanbanColumns = computed(() =>
-  kanbanConfig.map((column) => ({
-    ...column,
-    orders: orders.value.filter(column.filter),
-  })),
+  kanbanConfig.map((column) => {
+    const filtered = orders.value.filter(column.filter);
+    if (column.key === "new") {
+      filtered.sort(
+        (a, b) =>
+          (b.needs_manager_action === 1 ? 1 : 0) -
+          (a.needs_manager_action === 1 ? 1 : 0),
+      );
+    }
+    return {
+      ...column,
+      orders: filtered,
+    };
+  }),
 );
 
 function orderCompletedAt(order: Order): string | null {
@@ -3224,8 +3069,13 @@ function viewOrder(id: string) {
 function canDropTo(columnKey: string, order: Order) {
   // Нельзя перетаскивать заказы, требующие действий менеджера
   if (order.needs_manager_action) return false;
-  // Из "Новые" в "Собран"
-  if (columnKey === "in_progress") return order.status === "new";
+  // Из "Новые" в "Собран" (самовывоз) или "Доставка" (доставка)
+  if (columnKey === "in_progress") {
+    return order.status === "new" && order.delivery_type !== "delivery";
+  }
+  if (columnKey === "delivery") {
+    return order.status === "new" && order.delivery_type === "delivery";
+  }
   return false;
 }
 
@@ -3276,6 +3126,14 @@ function speak(text: string) {
   } catch {
     /* озвучка не критична — при недоступности просто молчим */
   }
+}
+
+const cameraScannerOpen = ref(false);
+
+function handleCameraBarcodeDetected(rawCode: string) {
+  cameraScannerOpen.value = false;
+  clientCodeValue.value = rawCode;
+  void submitClientCode();
 }
 
 // Сканирование штрихкода клиента (или ручной ввод номера).
@@ -3479,9 +3337,6 @@ onMounted(async () => {
   userbotStatusTimer = setInterval(() => {
     void refreshUserbotStatus();
   }, 30_000);
-  // Значок «заканчивается в рознице»: общий опрос уже тикает, но первый ответ
-  // не должен ждать 15 секунд.
-  void crmStore.fetchRestockSummary();
   await refreshOrders({ skipNotify: true, trigger: 'initial', showBoardLoader: true });
   void loadPickupCells();
   if (cashAccounts.value.length === 0) {

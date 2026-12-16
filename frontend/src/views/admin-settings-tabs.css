@@ -1,6 +1,14 @@
 .rz-settings-wrap {
+  width: 100%;
+  min-width: 0;
   max-width: 1450px;
   margin: 0 auto;
+}
+
+.rz-settings-tab-panel,
+.rz-settings-embedded {
+  width: 100%;
+  min-width: 0;
 }
 
 .rz-settings-hero {
@@ -293,10 +301,12 @@
   cursor: not-allowed;
 }
 
-.rz-settings-embedded :deep(.delivery-settings),
-.rz-settings-embedded :deep(.crm-cashback-page) {
-  padding: 0;
+.rz-settings-embedded .delivery-settings,
+.rz-settings-embedded .crm-cashback-page {
+  width: 100%;
   max-width: 100%;
+  padding: 0;
+  margin: 0;
 }
 
 @media (max-width: 1150px) {

@@ -108,79 +108,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('CrmOrders: toolbar inviter lookup', () => {
+describe('CrmOrders: toolbar layout', () => {
   it('renders financial closing once inside the staff header, not the order toolbar', async () => {
     await setup();
     expect(wrapper!.findAll('[data-test="orders-financial-close"]')).toHaveLength(1);
     const financialButton = wrapper!.get('[data-test="orders-financial-close"]');
     expect(financialButton.classes()).toContain('crm-reference-button--danger');
     expect(financialButton.classes()).not.toContain('crm-reference-button--gray');
-    expect(wrapper!.get('[data-test="orders-block"]').classes()).toContain('crm-reference-button--danger');
     expect(wrapper!.get('[data-test="staff-shift-bar"]').find('[data-test="orders-financial-close"]').exists()).toBe(true);
     expect(wrapper!.get('.crm-orders-toolbar').find('[data-test="orders-financial-close"]').exists()).toBe(false);
-  });
-  it('keeps the lookup icon at the same small size as the customer note icon', async () => {
-    await setup();
-    await wrapper!.get('[data-test="orders-actions-toggle"]').trigger('click');
-    const icon = wrapper!.get('[data-test="orders-find-inviter"] svg');
-    expect(icon.attributes('width')).toBe('16');
-    expect(icon.attributes('height')).toBe('16');
-    expect(icon.classes()).toEqual(expect.arrayContaining(['h-4', 'w-4', 'shrink-0']));
-  });
-  const result = () => ({
-    customer: { id: 'off-board-customer', telegram_username: 'off_board', first_name: 'Клиент', last_name: null },
-    referral: { ...makeOrder().referral!, invitee_customer_id: 'off-board-customer' },
-  });
-  async function openLookup() {
-    const context = await setup();
-    context.store.orders = [];
-    await wrapper!.get('[data-test="orders-actions-toggle"]').trigger('click');
-    await wrapper!.get('[data-test="orders-find-inviter"]').trigger('click');
-    const lookup = wrapper!.findComponent(LookupStub);
-    expect(lookup.props('isOpen')).toBe(true);
-    expect(wrapper!.find('#crm-orders-actions').exists()).toBe(false);
-    return lookup;
-  }
-  it('opens from the actions menu even with no orders on the board', async () => { await openLookup(); });
-  it('waits for the search dialog to leave before opening the existing block dialog for the inviter', async () => {
-    const lookup = await openLookup();
-    vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify(result()), {status:200}));
-    lookup.vm.$emit('action', 'block', result()); await flushPromises();
-    expect(lookup.props('isOpen')).toBe(false);
-    expect(wrapper!.findComponent({name:'CustomerBlockModal'}).props('isOpen')).toBe(false);
-    lookup.vm.$emit('after-leave'); await flushPromises();
-    const block = wrapper!.findComponent({name:'CustomerBlockModal'});
-    expect(block.props('isOpen')).toBe(true);
-    expect(block.props('customerId')).toBe('inviter-9');
-    expect(block.props('prefillUsername')).toBe('different_inviter');
-  });
-  it('rejects a changed inviter before opening an action', async () => {
-    const lookup = await openLookup();
-    const changed = result(); changed.referral.inviter_customer_id = 'replacement';
-    vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify(changed), {status:200}));
-    lookup.vm.$emit('action', 'block', result()); await flushPromises();
-    lookup.vm.$emit('after-leave'); await flushPromises();
-    expect(wrapper!.findComponent({name:'CustomerBlockModal'}).props('isOpen')).toBe(false);
-    expect(wrapper!.text()).toContain('Пригласивший изменился');
-  });
-  it('cancels a queued action on explicit close', async () => {
-    const lookup = await openLookup();
-    lookup.vm.$emit('action', 'block', result()); lookup.vm.$emit('close');
-    await flushPromises(); lookup.vm.$emit('after-leave'); await flushPromises();
-    expect(wrapper!.findComponent({name:'CustomerBlockModal'}).props('isOpen')).toBe(false);
-  });
-  it('reuses the message dialog with the inviter rather than the searched customer', async () => {
-    const lookup = await openLookup();
-    vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify(result()), {status:200}));
-    lookup.vm.$emit('action', 'message', result()); await flushPromises();
-    lookup.vm.$emit('after-leave'); await flushPromises();
-    const message = wrapper!.findAllComponents(ModalStub).find(m=>m.props('title')==='Написать пригласившему')!;
-    expect(message.props('isOpen')).toBe(true);
-    await message.get('textarea').setValue('Тест');
-    vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({ok:true}), {status:200}));
-    await message.get('form').trigger('submit'); await flushPromises();
-    const call = vi.mocked(fetch).mock.calls.find(([url])=>url==='/api/admin/crm/bot/send-custom')!;
-    expect(JSON.parse(String(call[1]?.body))).toEqual({customer_id:'inviter-9',text:'Тест'});
   });
 });
 
@@ -329,32 +265,29 @@ describe('CrmOrders: redesign preserves order-card behavior', () => {
     const content = wrapper.get('.crm-orders-content').element;
     const children = Array.from(content.children);
     expect(children.indexOf(wrapper.get('.crm-orders-heading').element)).toBeLessThan(children.indexOf(wrapper.get('.crm-orders-toolbar').element));
-    expect(wrapper.findAll('.crm-orders-column').map(column => column.attributes('data-column'))).toEqual(['action_required', 'new', 'in_progress']);
+    expect(wrapper.findAll('.crm-orders-column').map(column => column.attributes('data-column'))).toEqual(['new', 'in_progress', 'delivery']);
     expect(wrapper.find('#crm-orders-actions').exists()).toBe(false);
+    expect(wrapper.get('[data-test="orders-cells-chip"]').text()).toContain('Ячейки');
     await wrapper.get('[data-test="orders-actions-toggle"]').trigger('click');
-    expect(wrapper.get('#crm-orders-actions').text()).toContain('Ячейки');
-    expect(wrapper.get('#crm-orders-actions').text()).toContain('Выданные');
-    expect(wrapper.get('#crm-orders-actions').text()).toContain('Заметка на клиента');
+    const actionsMenu = wrapper.get('#crm-orders-actions').text();
+    expect(actionsMenu).toContain('Выданные');
+    expect(actionsMenu).toContain('Архив заказов');
+    expect(actionsMenu).not.toContain('Ячейки');
+    expect(actionsMenu).not.toContain('Заметка на клиента');
+    expect(actionsMenu).not.toContain('Заблокировать клиента');
+    expect(actionsMenu).not.toContain('Найти пригласившего');
     await wrapper.get('#crm-orders-actions').trigger('keydown', { key: 'Escape' });
     expect(wrapper.find('#crm-orders-actions').exists()).toBe(false);
   });
 
-  it('retains creation and blocking from the reference toolbar without immediate writes', async () => {
+  it('retains creation and customer hub from the reference toolbar without immediate writes', async () => {
     const { store, wrapper } = await setup();
     const update = vi.spyOn(store, 'updateOrder');
     await wrapper.get('[data-test="orders-create"]').trigger('click');
     expect(wrapper.findComponent({ name: 'OrderCreateModal' }).props('isOpen')).toBe(true);
-    await wrapper.get('[data-test="orders-block"]').trigger('click');
-    expect(wrapper.findComponent({ name: 'CustomerBlockModal' }).props('isOpen')).toBe(true);
+    await wrapper.get('[data-test="orders-customer-hub"]').trigger('click');
+    expect(wrapper.findComponent({ name: 'CustomerHubModal' }).props('isOpen')).toBe(true);
     expect(update).not.toHaveBeenCalled();
-  });
-
-  it('opens the existing customer-note flow from the relocated menu and closes the menu', async () => {
-    const { wrapper } = await setup();
-    await wrapper.get('[data-test="orders-actions-toggle"]').trigger('click');
-    await buttonByText('Заметка на клиента').trigger('click');
-    expect(wrapper.find('#crm-orders-actions').exists()).toBe(false);
-    expect(wrapper.findComponent({ name: 'CustomerNoteModal' }).props('isOpen')).toBe(true);
   });
 
   it.each([
@@ -816,10 +749,38 @@ describe('CrmOrders: redesign preserves order-card behavior', () => {
   });
 
   it('retains manager-action restrictions and notification warnings', async () => {
-    const { wrapper } = await setup(makeOrder({ needs_manager_action: 1, manager_action_type: 'modified', manager_action_note: 'Изменён состав', auto_notification: { status: 'failed' } }));
+    const { store, wrapper } = await setup(makeOrder({ needs_manager_action: 1, manager_action_type: 'modified', manager_action_note: 'Изменён состав', auto_notification: { status: 'failed' } }));
     expect(wrapper.find('[data-test="order-cancel"]').exists()).toBe(false);
     expect(wrapper.find('article').attributes('draggable')).toBe('false');
     expect(wrapper.find('article').text()).toContain('Не удалось отправить сообщение клиенту');
-    expect(buttonByText('Принять изменения').exists()).toBe(true);
+    expect(wrapper.get('[data-column="new"]').text()).toContain('Изменен покупателем');
+    expect(wrapper.get('[data-column="new"]').findComponent({ name: 'ManagerActionSummary' }).props('note')).toBe('Изменён состав');
+    const assembleBtn = buttonByText('Собрано');
+    expect(assembleBtn.exists()).toBe(true);
+
+    const resolveSpy = vi.spyOn(store, 'resolveManagerAction').mockResolvedValue(makeOrder({ status: 'new', needs_manager_action: 0 }));
+    const updateSpy = vi.spyOn(store, 'updateOrder').mockResolvedValue(makeOrder({ status: 'in_progress', needs_manager_action: 0 }));
+    await assembleBtn.trigger('click');
+    await flushPromises();
+    expect(resolveSpy).toHaveBeenCalledWith('order-1');
+    expect(updateSpy).toHaveBeenCalledWith('order-1', { status: 'in_progress' });
+  });
+
+  it('routes assembled delivery orders into delivery column and pins modified orders to top of new', async () => {
+    const { store, wrapper } = await setup(makeOrder({ id: 'order-regular', order_number: 1, status: 'new', delivery_type: 'pickup', needs_manager_action: 0 }));
+    store.orders = [
+      makeOrder({ id: 'order-regular', order_number: 1, status: 'new', delivery_type: 'pickup', needs_manager_action: 0 }),
+      makeOrder({ id: 'order-modified', order_number: 2, status: 'in_progress', delivery_type: 'delivery', needs_manager_action: 1, manager_action_type: 'modified', manager_action_note: 'Добавили вкус' }),
+      makeOrder({ id: 'order-pickup-done', order_number: 3, status: 'in_progress', delivery_type: 'pickup', needs_manager_action: 0 }),
+      makeOrder({ id: 'order-delivery-done', order_number: 4, status: 'in_progress', delivery_type: 'delivery', needs_manager_action: 0 }),
+    ];
+    await flushPromises();
+
+    const newCards = wrapper.get('[data-column="new"]').findAll('article');
+    expect(newCards).toHaveLength(2);
+    expect(newCards[0].text()).toContain('Изменен покупателем');
+    expect(newCards[0].text()).toContain('#2');
+    expect(wrapper.get('[data-column="in_progress"]').findAll('article')).toHaveLength(1);
+    expect(wrapper.get('[data-column="delivery"]').findAll('article')).toHaveLength(1);
   });
 });

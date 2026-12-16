@@ -266,6 +266,28 @@
       @cancel="closeCreateModal"
     >
       <div class="grid gap-6">
+        <div
+          v-if="autoDraftRestoredAt || autoDraftSavedAt"
+          class="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs"
+          :class="autoDraftRestoredAt ? 'border-blue-200 bg-blue-50 text-blue-900' : 'border-emerald-200 bg-emerald-50/70 text-emerald-800'"
+        >
+          <span>
+            <template v-if="autoDraftRestoredAt">
+              Восстановлен несохранённый черновик от <strong>{{ autoDraftRestoredAt }}</strong>
+            </template>
+            <template v-else>
+              Черновик сохранён автоматически · <strong>{{ autoDraftSavedAt }}</strong>
+            </template>
+          </span>
+          <button
+            v-if="draftItems.length"
+            type="button"
+            class="font-semibold underline hover:no-underline"
+            @click="discardAutoDraft"
+          >
+            Очистить черновик
+          </button>
+        </div>
         <div class="space-y-6">
           <div class="grid gap-4 rounded-xl border border-gray-200 p-5">
             <label class="text-sm font-medium text-gray-700" for="supplier"
@@ -1222,7 +1244,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch, reactive, nextTick } from "vue";
+import { ref, computed, onMounted, onBeforeUnmount, watch, reactive, nextTick } from "vue";
 import { storeToRefs } from "pinia";
 import {
   useCrmStore,
@@ -1338,6 +1360,111 @@ const actorPromptContext = computed(() => {
 });
 const bulkWarehouseQuantity = ref<number | null>(null);
 const initialDraftSignature = ref("");
+const autoDraftSavedAt = ref("");
+const autoDraftRestoredAt = ref("");
+let autoDraftTimer: ReturnType<typeof setTimeout> | null = null;
+
+function autoDraftStorageKey(procurementId: string | null = editingProcurementId.value) {
+  return `crm_procurement_autodraft:${procurementId || "new"}`;
+}
+
+function formatTimeShort(ts: number) {
+  return new Intl.DateTimeFormat("ru-RU", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).format(new Date(ts));
+}
+
+function persistAutoDraftNow() {
+  if (!showCreateModal.value || draftItems.value.length === 0) return;
+  try {
+    const now = Date.now();
+    const payload = {
+      supplierName: supplierName.value,
+      draftNotes: draftNotes.value,
+      draftItems: draftItems.value,
+      savedAt: now,
+    };
+    localStorage.setItem(autoDraftStorageKey(), JSON.stringify(payload));
+    autoDraftSavedAt.value = formatTimeShort(now);
+    autoDraftRestoredAt.value = "";
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function clearAutoDraftStorage(procurementId: string | null = editingProcurementId.value) {
+  if (autoDraftTimer) {
+    clearTimeout(autoDraftTimer);
+    autoDraftTimer = null;
+  }
+  autoDraftSavedAt.value = "";
+  autoDraftRestoredAt.value = "";
+  try {
+    localStorage.removeItem(autoDraftStorageKey(procurementId));
+  } catch {
+    // ignore
+  }
+}
+
+function tryRestoreAutoDraft(procurementId: string | null = null): boolean {
+  try {
+    const raw = localStorage.getItem(autoDraftStorageKey(procurementId));
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed?.draftItems) || parsed.draftItems.length === 0) return false;
+    supplierName.value = String(parsed.supplierName || "");
+    draftNotes.value = String(parsed.draftNotes || "");
+    draftItems.value = parsed.draftItems;
+    autoDraftRestoredAt.value = parsed.savedAt
+      ? new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" }).format(new Date(parsed.savedAt))
+      : "ранее";
+    autoDraftSavedAt.value = "";
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function discardAutoDraft() {
+  clearAutoDraftStorage();
+  supplierName.value = "";
+  draftNotes.value = "";
+  draftItems.value = [];
+  bulkWarehouseQuantity.value = null;
+  initialDraftSignature.value = procurementDraftSignature();
+}
+
+watch(
+  () => (showCreateModal.value && draftItems.value.length > 0 ? procurementDraftSignature() : ""),
+  (sig) => {
+    if (!sig) {
+      if (autoDraftTimer) {
+        clearTimeout(autoDraftTimer);
+        autoDraftTimer = null;
+      }
+      return;
+    }
+    if (autoDraftTimer) clearTimeout(autoDraftTimer);
+    autoDraftTimer = setTimeout(() => {
+      persistAutoDraftNow();
+    }, 1500);
+  },
+);
+
+function handleAutoDraftBeforeUnload() {
+  persistAutoDraftNow();
+}
+
+onMounted(() => {
+  window.addEventListener("beforeunload", handleAutoDraftBeforeUnload);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("beforeunload", handleAutoDraftBeforeUnload);
+  if (autoDraftTimer) clearTimeout(autoDraftTimer);
+});
 
 const showQuickProductModal = ref(false);
 const quickProductModalRef = ref<{ scrollContainer: HTMLElement | null } | null>(null);
@@ -1756,7 +1883,10 @@ async function openCreateModal() {
   bulkWarehouseQuantity.value = null;
   productSearch.value = "";
   clearProductSearchState();
-  initialDraftSignature.value = procurementDraftSignature();
+  autoDraftSavedAt.value = "";
+  autoDraftRestoredAt.value = "";
+  const restored = tryRestoreAutoDraft(null);
+  initialDraftSignature.value = restored ? "" : procurementDraftSignature();
   showCreateModal.value = true;
   quickProductError.value = "";
   await loadProducts();
@@ -1764,13 +1894,19 @@ async function openCreateModal() {
 }
 
 function closeCreateModal(force = false) {
+  if (!force && draftItems.value.length > 0) {
+    persistAutoDraftNow();
+  }
   if (
     !force
     &&
     procurementDraftSignature() !== initialDraftSignature.value
-    && !confirm("Закрыть закупку? Несохранённые товары и распределение будут потеряны.")
+    && !confirm("Закрыть закупку? Черновик сохранён локально и восстановится при следующем открытии.")
   ) {
     return;
+  }
+  if (force) {
+    clearAutoDraftStorage();
   }
   showCreateModal.value = false;
   editingProcurementId.value = null;

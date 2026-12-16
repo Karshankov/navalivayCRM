@@ -94,6 +94,7 @@ import { createStaffAccessMiddleware } from '../utils/staff-service.js';
 import {
   addCardDailyIncrease,
   addManualCardOperation,
+  deleteManualCardOperation,
   adjustCardDailyLimit,
   applyCardTariffToAccount,
   approveCardLimitRequest,
@@ -668,6 +669,16 @@ crmRouter.post('/api/admin/crm/card-payments/manual', authMiddleware, (req, res)
   }
 });
 
+crmRouter.delete('/api/admin/crm/card-payments/manual/:id', authMiddleware, (req, res) => {
+  try {
+    const deleted = deleteManualCardOperation(req.params.id);
+    if (!deleted) return res.status(404).json({ error: 'manual_card_operation_not_found' });
+    return res.json(getCardAdminSnapshot());
+  } catch (error) {
+    return res.status(400).json({ error: error.message || 'manual_card_operation_delete_failed' });
+  }
+});
+
 crmRouter.post('/api/admin/crm/card-payments/accounts', authMiddleware, (req, res) => {
   try {
     const username = normalizeTelegramUsername(req.body?.telegram_username);
@@ -1015,7 +1026,8 @@ crmRouter.get('/api/admin/crm/dashboard', authMiddleware, requireDashboardAccess
       GROUP BY status
     `).all();
 
-    // Доставки - по дате ОПЛАТЫ
+    // Доставки - по дате выдачи/оплаты
+    const deliveryDateExpr = `COALESCE(paid_at, completed_at, updated_at)`;
     const deliveryStats = db.prepare(`
       SELECT 
         COUNT(*) as deliveries,
@@ -1023,8 +1035,8 @@ crmRouter.get('/api/admin/crm/dashboard', authMiddleware, requireDashboardAccess
       FROM orders
       WHERE delivery_type = 'delivery'
         AND status IN ('completed', 'delivered')
-        AND paid_at IS NOT NULL
-        AND ${paidAtFilter}
+        AND ${deliveryDateExpr} >= '${toSqliteDate(start)}'
+        AND ${deliveryDateExpr} < '${toSqliteDate(end)}'
     `).get();
 
     // Самовывозы - по дате ОПЛАТЫ

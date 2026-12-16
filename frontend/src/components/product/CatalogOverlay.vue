@@ -1,6 +1,10 @@
 <template>
   <Teleport to="body">
-    <Transition name="cs-fade">
+    <Transition
+      name="cs-fade"
+      @enter="onEnter"
+      @after-leave="emit('after-leave')"
+    >
       <div
         v-if="open"
         class="cs-overlay"
@@ -11,11 +15,11 @@
         <!-- Затемнение: фон уводим в тень и слегка размываем. -->
         <div class="cs-backdrop" aria-hidden="true" />
 
-        <div class="cs-sheet">
+        <div ref="sheetRef" class="cs-sheet">
           <!-- Строка поиска: белая капсула поверх затемнения. Результатов
                здесь больше нет: с двух символов оверлей закрывается, и
                выдачу показывает сам каталог. Здесь только приглашение. -->
-          <header class="cs-head">
+          <header ref="headRef" class="cs-head">
             <label class="cs-search">
               <svg class="cs-search__icon" viewBox="0 0 24 24" aria-hidden="true">
                 <circle cx="10.5" cy="10.5" r="6.5" />
@@ -65,10 +69,15 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useCatalogStore, type Category } from "@/stores/catalog";
 import { MIN_QUERY_LENGTH } from "@/utils/flavorSearch";
 
-const props = withDefaults(defineProps<{ open: boolean }>(), { open: false });
+const props = withDefaults(
+  defineProps<{ open: boolean; anchorTop?: number | null }>(),
+  { open: false, anchorTop: null },
+);
 
 const emit = defineEmits<{
   (e: "close"): void;
+  /** Оверлей полностью завершил анимацию закрытия. */
+  (e: "after-leave"): void;
   /** Запрос стал поисковым (2+ символа): оверлей закрывается, каталог показывает выдачу. */
   (e: "search-started"): void;
 }>();
@@ -100,6 +109,20 @@ watch(isSearching, (searching) => {
 
 /* ===== Открытие / закрытие ===== */
 const inputRef = ref<HTMLInputElement | null>(null);
+const sheetRef = ref<HTMLElement | null>(null);
+const headRef = ref<HTMLElement | null>(null);
+
+function onEnter() {
+  if (!headRef.value || props.anchorTop == null) return;
+  const targetTop = headRef.value.getBoundingClientRect().top;
+  const dy = Math.round(props.anchorTop - targetTop);
+  if (Math.abs(dy) <= 1) return;
+  headRef.value.style.transition = "none";
+  headRef.value.style.transform = `translateY(${dy}px)`;
+  void headRef.value.offsetHeight;
+  headRef.value.style.transition = "";
+  headRef.value.style.transform = "";
+}
 
 function requestClose() {
   emit("close");
@@ -160,10 +183,11 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  max-width: 520px;
+  max-width: 1280px;
   width: 100%;
+  box-sizing: border-box;
   margin: 0 auto;
-  padding: calc(env(safe-area-inset-top, 0px) + 12px) 14px 0;
+  padding: calc(var(--app-safe-top, env(safe-area-inset-top, 0px)) + 22px) 16px 0;
 }
 
 /* ===== Строка поиска ===== */
@@ -172,20 +196,32 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 10px;
   flex: none;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
 }
 
 .cs-search {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   flex: 1;
   min-width: 0;
   height: 50px;
-  padding: 0 14px;
+  padding: 0 15px;
+  border: 1px solid #e5e8ef;
   border-radius: 16px;
   background: #ffffff;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+  transition: box-shadow 0.22s ease, border-color 0.22s ease;
+}
+
+.cs-search:focus-within {
+  border-color: #e72a30;
+}
+
+.cs-search:focus-within .cs-search__icon {
+  stroke: #d60b13;
 }
 
 .cs-search__icon {
@@ -214,6 +250,9 @@ onBeforeUnmount(() => {
 
 .cs-cancel {
   flex: none;
+  overflow: hidden;
+  white-space: nowrap;
+  max-width: 90px;
   padding: 0 4px;
   border: 0;
   background: none;
@@ -223,6 +262,11 @@ onBeforeUnmount(() => {
   font-weight: 600;
   cursor: pointer;
   opacity: 0.9;
+  transition:
+    opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    max-width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    margin-left 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    padding 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .cs-cancel:active {
@@ -293,25 +337,52 @@ onBeforeUnmount(() => {
   transition: opacity 0.22s ease;
 }
 
-.cs-fade-enter-active .cs-sheet,
-.cs-fade-leave-active .cs-sheet {
-  transition: transform 0.24s cubic-bezier(0.2, 0.65, 0.3, 1);
+.cs-fade-enter-active .cs-backdrop,
+.cs-fade-leave-active .cs-backdrop {
+  transition: opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.cs-fade-enter-from,
-.cs-fade-leave-to {
+.cs-fade-enter-active .cs-intro,
+.cs-fade-leave-active .cs-intro {
+  transition:
+    opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cs-fade-enter-from .cs-backdrop,
+.cs-fade-leave-to .cs-backdrop {
   opacity: 0;
 }
 
-.cs-fade-enter-from .cs-sheet {
-  transform: translateY(-10px);
+.cs-fade-enter-from .cs-intro,
+.cs-fade-leave-to .cs-intro {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.cs-fade-enter-from .cs-cancel,
+.cs-fade-leave-to .cs-cancel {
+  opacity: 0;
+  max-width: 0;
+  margin-left: -10px;
+  padding: 0;
+}
+
+.cs-fade-enter-from .cs-search,
+.cs-fade-leave-to .cs-search {
+  box-shadow: 0 0 0 rgba(0, 0, 0, 0);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .cs-fade-enter-active,
   .cs-fade-leave-active,
-  .cs-fade-enter-active .cs-sheet,
-  .cs-fade-leave-active .cs-sheet {
+  .cs-fade-enter-active .cs-backdrop,
+  .cs-fade-leave-active .cs-backdrop,
+  .cs-fade-enter-active .cs-intro,
+  .cs-fade-leave-active .cs-intro,
+  .cs-head,
+  .cs-search,
+  .cs-cancel {
     transition: none;
   }
 }

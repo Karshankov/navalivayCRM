@@ -41,7 +41,6 @@ export const adminTabs: AdminTab[] = [
   { id: 'dashboard', name: 'Обзор', icon: HomeIcon, description: 'Сводная статистика' },
   { id: 'products', name: 'Товары', icon: CubeIcon, description: 'Каталог и остатки' },
   { id: 'categories', name: 'Категории', icon: TagIcon, description: 'Структура ассортимента' },
-  { id: 'reminders', name: 'Напоминания', icon: BellIcon, description: 'Автосообщения по расписанию' },
   { id: 'settings', name: 'Настройки', icon: Cog6ToothIcon, description: 'Параметры системы' }
 ]
 

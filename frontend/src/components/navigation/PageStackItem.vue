@@ -148,6 +148,8 @@ defineExpose({
 .page-stack__page {
   position: fixed;
   inset: 0;
+  padding-top: var(--app-safe-top, 0px);
+  box-sizing: border-box;
   background: var(--app-page-background, #f5f7fa);
   z-index: 1;
   contain: layout style;
@@ -160,8 +162,6 @@ defineExpose({
   overflow-x: hidden;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
-  padding-top: var(--app-safe-top, 0px);
-  box-sizing: border-box;
 }
 
 .page-stack__page--locked-scroll > .page-stack__scroller {

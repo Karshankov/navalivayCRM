@@ -24,6 +24,8 @@
     "@unocss/vite": "^66.5.1",
     "@vee-validate/zod": "^4.15.1",
     "@vueuse/core": "^13.9.0",
+    "@zxing/browser": "^0.2.1",
+    "@zxing/library": "^0.23.0",
     "embla-carousel-autoplay": "^8.0.0",
     "embla-carousel-vue": "^8.6.0",
     "fitty": "^2.4.2",

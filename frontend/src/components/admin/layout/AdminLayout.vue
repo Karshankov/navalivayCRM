@@ -13,7 +13,7 @@
     <div class="flex-1 flex flex-col min-w-0 md:h-full md:min-h-0 md:overflow-hidden">
 
       <!-- Main content -->
-      <main class="admin-layout-main flex-1 p-4 sm:p-6 lg:p-8 pb-16 md:pb-0 min-h-0 flex flex-col md:overflow-y-auto">
+      <main class="admin-layout-main flex-1 p-4 sm:p-6 lg:p-8 pb-16 md:pb-0 min-h-0 min-w-0 flex flex-col md:overflow-y-auto" style="scrollbar-gutter: stable">
         <slot />
       </main>
     </div>
