@@ -339,6 +339,7 @@ function next() {
 }
 
 function selectDelivery() {
+  if (props.delivery) return;
   emit("delivery", true);
   coach.value = true;
 }
