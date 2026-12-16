@@ -230,10 +230,26 @@ export function useEdgeSwipeBack({
     return (last.x - refSample.x) / dt;
   }
 
+  let moveListenerAttached = false;
+
+  function attachMoveListener() {
+    if (moveListenerAttached) return;
+    moveListenerAttached = true;
+    // passive: false нужен только на время edge-свайпа, чтобы обычный скролл шёл нативно в 120fps
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+  }
+
+  function detachMoveListener() {
+    if (!moveListenerAttached) return;
+    moveListenerAttached = false;
+    window.removeEventListener('touchmove', onTouchMove);
+  }
+
   function onTouchStart(e: TouchEvent) {
     if (isAnimatingOut.value) return;
     if (e.touches.length !== 1) {
       touchState = null;
+      detachMoveListener();
       return;
     }
     const touch = e.touches[0];
@@ -254,6 +270,7 @@ export function useEdgeSwipeBack({
       samples: [{ x: touch.clientX, t: now }],
       locked: null,
     };
+    attachMoveListener();
   }
 
   function onTouchMove(e: TouchEvent) {
@@ -272,6 +289,7 @@ export function useEdgeSwipeBack({
       } else {
         touchState.locked = 'vertical';
         touchState = null;
+        detachMoveListener();
         return;
       }
     }
@@ -294,6 +312,7 @@ export function useEdgeSwipeBack({
   }
 
   function onTouchEnd() {
+    detachMoveListener();
     if (!touchState) return;
     const state = touchState;
     touchState = null;
@@ -339,8 +358,6 @@ export function useEdgeSwipeBack({
 
   onMounted(() => {
     window.addEventListener('touchstart', onTouchStart, { passive: true });
-    // passive: false нужен, чтобы блокировать вертикальный скролл во время горизонтального свайпа назад
-    window.addEventListener('touchmove', onTouchMove, { passive: false });
     window.addEventListener('touchend', onTouchEnd, { passive: true });
     window.addEventListener('touchcancel', onTouchEnd, { passive: true });
   });
@@ -350,8 +367,8 @@ export function useEdgeSwipeBack({
     if (resetTimer) window.clearTimeout(resetTimer);
     clearLayerStyles(activeLayers);
     activeLayers = null;
+    detachMoveListener();
     window.removeEventListener('touchstart', onTouchStart);
-    window.removeEventListener('touchmove', onTouchMove);
     window.removeEventListener('touchend', onTouchEnd);
     window.removeEventListener('touchcancel', onTouchEnd);
   });

@@ -3953,12 +3953,15 @@ async function submitOrder(paymentMethod: "cash" | "card" = "cash") {
 
 .list-enter-active,
 .list-leave-active {
-  transition: all 0.3s ease;
+  transition:
+    opacity 0.24s ease,
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
 }
 
 .list-enter-from,
 .list-leave-to {
   opacity: 0;
-  transform: translateY(-10px);
+  transform: translate3d(0, -10px, 0);
 }
 </style>

@@ -46,6 +46,8 @@ export const BOT_STATUS_EVENTS = Object.freeze([
   'order_cancelled',
   'price_list',
   'welcome',
+  'referral_joined',
+  'referral_rewarded',
 ]);
 
 /** TTL верификационного кода — 30 дней. После истечения клиент должен снова
@@ -925,15 +927,72 @@ export function getRecentLogCount({ sinceHours = 24 } = {}) {
  * у клиента нет telegram_id и т.п.). bot.js принимает решение, отправлять
  * или нет.
  */
-function buildEditOrderMiniAppUrl() {
+export function buildMiniAppStartUrl(startParam) {
   const botRow = db.prepare("SELECT value FROM settings WHERE key = 'telegram_bot_username'").get();
   const shortRow = db.prepare("SELECT value FROM settings WHERE key = 'telegram_mini_app_short_name'").get();
   const botUsername = resolveTelegramBotUsername(process.env, botRow?.value || '');
   const shortName = resolveTelegramMiniAppShortName(process.env, shortRow?.value || '').replace(/^\/+|\/+$/g, '');
   if (!/^[A-Za-z0-9_]{5,32}$/.test(botUsername)) return '';
+  const encoded = encodeURIComponent(String(startParam || '').trim());
+  if (!encoded) return '';
   return shortName
-    ? `https://t.me/${botUsername}/${shortName}?startapp=edit_order&mode=compact`
-    : `https://t.me/${botUsername}?startapp=edit_order`;
+    ? `https://t.me/${botUsername}/${shortName}?startapp=${encoded}&mode=compact`
+    : `https://t.me/${botUsername}?startapp=${encoded}`;
+}
+
+function buildEditOrderMiniAppUrl() {
+  return buildMiniAppStartUrl('edit_order');
+}
+
+export function buildReferralsMiniAppUrl() {
+  return buildMiniAppStartUrl('referrals');
+}
+
+export function renderReferralNotificationMessage({
+  event,
+  referralUsername = '',
+  referralName = '',
+  requiredAmount = '',
+  rewardAmount = '',
+} = {}) {
+  if (event !== 'referral_joined' && event !== 'referral_rewarded') {
+    return { ok: false, reason: 'invalid_event' };
+  }
+  const template = getStatusTemplate(event);
+  if (!template || !template.is_active) {
+    return { ok: false, reason: 'template_inactive_or_missing' };
+  }
+  const cleanUsername = String(referralUsername || '').trim().replace(/^@+/, '');
+  const formattedUsername = cleanUsername
+    ? `@${cleanUsername}`
+    : (String(referralName || '').trim() || 'друг');
+  const variables = {
+    referral_username: formattedUsername,
+    referral_name: String(referralName || '').trim() || formattedUsername,
+    required_amount: String(requiredAmount || ''),
+    reward_amount: String(rewardAmount || ''),
+    cashback: String(rewardAmount || ''),
+    cashback_amount: String(rewardAmount || ''),
+  };
+  const templateBody = convertLegacyTelegramMarkup(template.body);
+  let text = renderTemplate(templateBody, variables, { escapeValues: true });
+  if (/\{referrals_link\}/i.test(text)) {
+    const referralsUrl = buildReferralsMiniAppUrl();
+    const linkHtml = referralsUrl
+      ? `<a href="${escapeTelegramHtml(referralsUrl)}">Открыть реферальную программу</a>`
+      : '';
+    text = text.replace(/\{referrals_link\}/gi, linkHtml);
+  }
+  if (!text.trim()) {
+    return { ok: false, reason: 'template_empty' };
+  }
+  return {
+    ok: true,
+    text,
+    parseMode: TELEGRAM_HTML_PARSE_MODE,
+    templateId: template.id,
+    templateEvent: event,
+  };
 }
 
 export function prepareStatusNotification({ orderId, event, storeName, pickupCell = null } = {}) {

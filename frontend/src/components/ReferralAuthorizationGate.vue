@@ -56,7 +56,6 @@
       <div id="global-referral-feedback" aria-live="polite">
         <p v-if="errorMessage" class="referral-gate__error" role="alert">{{ errorMessage }}</p>
         <p v-if="clipboardHint" class="referral-gate__clipboard-hint">{{ clipboardHint }}</p>
-        <p class="referral-gate__attempts">Осталось попыток: {{ attemptsRemaining }}</p>
       </div>
     </form>
 
@@ -189,7 +188,6 @@ const modalRevealed = ref(false);
 let revealTimer: number | null = null;
 const inviterUsername = ref("");
 const errorMessage = ref("");
-const attemptsRemaining = ref(3);
 const submitting = ref(false);
 const clipboardBusy = ref(false);
 const clipboardHint = ref("");
@@ -360,7 +358,6 @@ async function refreshStatus(options: { retryUsername?: boolean; immediate?: boo
     }
     const status = await response.json();
     if (runId !== refreshRunId || controller.signal.aborted) return;
-    attemptsRemaining.value = Number(status?.attempts_remaining ?? 3);
     if (status?.blocked) {
       applyBlockFromResponse({
         reason: status?.block?.reason ?? "Авторизация не пройдена",
@@ -603,7 +600,6 @@ async function submit() {
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
-      attemptsRemaining.value = Number(result?.attempts_remaining ?? attemptsRemaining.value);
       if (result?.error === "customer_blocked") {
         applyBlockFromResponse(result?.block ?? { reason: "Авторизация не пройдена", block_until: null });
         phase.value = "hidden";
@@ -647,7 +643,6 @@ onBeforeUnmount(() => {
 
 .referral-gate__copy,
 .referral-gate__status p,
-.referral-gate__attempts,
 .referral-gate__error,
 .referral-gate__clipboard-hint {
   margin: 0;
@@ -728,11 +723,6 @@ onBeforeUnmount(() => {
 .referral-gate__error {
   margin-top: 10px;
   color: #b42318;
-}
-
-.referral-gate__attempts {
-  margin-top: 6px;
-  color: #7a828e;
 }
 
 .referral-gate__clipboard-hint {

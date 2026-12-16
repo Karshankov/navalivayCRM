@@ -41,6 +41,7 @@ const stageId: Record<Screen, string> = {
 
 const root = ref<HTMLElement>()
 const stage = ref<HTMLElement>()
+const referralWelcomeRef = ref<HTMLElement>()
 const field = ref<HTMLInputElement>()
 const inviter = ref('')
 const clipboardMessage = ref('')
@@ -49,11 +50,8 @@ const errorActive = ref(false)
 const direct = ref(false)
 const dockStart = ref(1000000000)
 const captionStart = ref(introDuration + 940)
-const viewportHeight = ref(0)
-const viewportTop = ref(0)
-const compact = computed(() => viewportHeight.value > 0 && viewportHeight.value <= 480)
-const tiny = computed(() => viewportHeight.value > 0 && viewportHeight.value <= 290)
-const visualResize = ref(false)
+const kbShiftPx = ref(0)
+let viewportRaf: number | null = null
 const stageStyle = computed(() => ({
   '--welcome-start': dockStart.value + 'ms',
   '--dock-type-delay': (direct.value ? -60 : captionStart.value) + 'ms',
@@ -62,8 +60,7 @@ const stageStyle = computed(() => ({
   '--dock-scale': '.66',
   '--dock-alpha': '1',
   '--step-y': '18px',
-  '--ref-vv-height': viewportHeight.value + 'px',
-  '--ref-vv-top': viewportTop.value + 'px',
+  '--ref-kb-shift': kbShiftPx.value ? `${kbShiftPx.value}px` : '0px',
 }))
 
 let mounted = false
@@ -120,15 +117,34 @@ function syncScreen() {
   void nextTick(syncViewport)
 }
 
-function syncViewport() {
-  if (activeScreen.value !== 'referral') return
+function syncViewportNow() {
+  viewportRaf = null
+  if (activeScreen.value !== 'referral') {
+    kbShiftPx.value = 0
+    return
+  }
   const viewport = window.visualViewport
-  const layout = stage.value?.parentElement?.getBoundingClientRect()
-  const base = layout?.height || window.innerHeight
-  const visible = viewport?.height ?? window.innerHeight
-  visualResize.value = !!viewport && viewport.scale < 1.05 && visible < base - 30
-  viewportHeight.value = Math.round(visualResize.value ? visible : base)
-  viewportTop.value = Math.max(0, Math.round((viewport?.offsetTop ?? 0) - (layout?.top ?? 0)))
+  const base = window.innerHeight
+  const visible = viewport?.height ?? base
+  const keyboardOpen = !!viewport && viewport.scale < 1.05 && visible < base - 100
+  if (!keyboardOpen) {
+    kbShiftPx.value = 0
+    return
+  }
+  const formEl = referralWelcomeRef.value
+  if (!formEl) return
+  // Измеряем текущее положение формы без учёта нашего сдвига
+  const rect = formEl.getBoundingClientRect()
+  const unshiftedBottom = rect.bottom - kbShiftPx.value
+  const safeBottom = (viewport?.offsetTop ?? 0) + visible - 16
+  const overlap = unshiftedBottom - safeBottom
+  kbShiftPx.value = overlap > 4 ? -Math.min(Math.round(overlap), 120) : 0
+}
+
+function syncViewport() {
+  if (typeof window === 'undefined') return
+  if (viewportRaf !== null) return
+  viewportRaf = window.requestAnimationFrame(syncViewportNow)
 }
 
 function stopPan(event: Event) {
@@ -148,10 +164,11 @@ async function showError() {
   const run = errorRun
   await nextTick()
   if (!mounted || run !== errorRun) return
-  // Flush removal of the prior animation so repeated errors restart its timer.
-  void stage.value?.offsetWidth
-  errorActive.value = true
-  errorTimer = window.setTimeout(clearError, errorDuration)
+  window.requestAnimationFrame(() => {
+    if (!mounted || run !== errorRun) return
+    errorActive.value = true
+    errorTimer = window.setTimeout(clearError, errorDuration)
+  })
 }
 
 function handleInput() {
@@ -169,7 +186,6 @@ function checkReferral() {
     return
   }
   handleInput()
-  field.value?.blur()
   emit('check-referral', username.replace(/^@/, ''))
 }
 
@@ -232,6 +248,10 @@ onBeforeUnmount(() => {
   clipboardRun += 1
   clearError()
   window.clearTimeout(revealTimer)
+  if (viewportRaf !== null) {
+    window.cancelAnimationFrame(viewportRaf)
+    viewportRaf = null
+  }
   motionPreference?.removeEventListener?.('change', syncScreen)
   window.removeEventListener('resize', syncViewport)
   window.visualViewport?.removeEventListener('resize', syncViewport)
@@ -251,9 +271,6 @@ onBeforeUnmount(() => {
         :class="{
           'welcome-up-refined': activeScreen !== 'offline',
           'is-direct': direct && activeScreen === 'referral',
-          'ref-visual-resize': activeScreen === 'referral' && visualResize,
-          'ref-compact': activeScreen === 'referral' && compact,
-          'ref-tiny': activeScreen === 'referral' && tiny,
         }"
         :style="stageStyle"
       >
@@ -272,9 +289,9 @@ onBeforeUnmount(() => {
         <div class="welcome-copy welcome-step"><div class="welcome-kicker">Добро пожаловать,</div><h1>{{ firstName || 'клиент' }}</h1></div>
         <div class="welcome-action welcome-step"><button class="enter-app" data-action="continue" :disabled="busy" @click="$emit('continue')" type="button"><span class="action-label">Продолжить</span><svg aria-hidden="true" class="action-icon" fill="none" focusable="false" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path></svg></button><button aria-label="Пригласить друга" class="invite-friend" data-action="invite" :disabled="busy" @click="$emit('invite')" type="button"><span class="action-label">Пригласить друга</span><svg aria-hidden="true" class="action-icon" fill="none" focusable="false" viewBox="0 0 24 24"><path d="M21 3 10 14m11-11-6 18-5-7-7-5 18-6Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path></svg></button></div>
         </div>
-        <div v-if="activeScreen === 'referral'" class="welcome referral-welcome">
+        <div v-if="activeScreen === 'referral'" ref="referralWelcomeRef" class="welcome referral-welcome">
         <div class="ref-heading welcome-step"><h1>Кто тебя пригласил?</h1><p>Укажи его юзернейм в Telegram.</p></div>
-        <div class="ref-form welcome-step"><input ref="field" v-model="inviter" :aria-invalid="errorActive ? 'true' : undefined" :readonly="busy" @input="handleInput" @focus="syncViewport" @blur="syncViewport" @keydown.enter.prevent="checkReferral" aria-describedby="ref-validation-error ref-paste-status" aria-label="Telegram-юзернейм пригласившего" autocapitalize="none" autocomplete="off" class="ref-input" enterkeyhint="done" id="ref-username" maxlength="33" pattern="@?[A-Za-z0-9_]{5,32}" placeholder="@username" :required="true" spellcheck="false" type="text"/><button aria-label="Вставить юзернейм из буфера обмена" class="ref-paste" data-action="paste" :disabled="busy || clipboardBusy" @click="paste" type="button">Вставить</button><div class="ref-validation-error" id="ref-validation-error" role="alert"><div class="ref-error-clip"><div class="ref-error-content"><svg aria-hidden="true" fill="none" focusable="false" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.5"></circle><path d="M10 5.8v4.7m0 3.2h.01" stroke="currentColor" stroke-linecap="round" stroke-width="1.7"></path></svg><div class="ref-error-copy"><strong>Этого пользователя нельзя указать, так как он не является нашим клиентом либо заблокирован. Попробуй другого.</strong><div aria-hidden="true" class="ref-error-timer"><i></i></div></div></div></div></div><div class="welcome-action ref-actions"><button class="enter-app" data-action="check-referral" :disabled="busy || !inviter.trim()" @click="checkReferral" type="button"><span class="action-label">Продолжить</span><svg aria-hidden="true" class="action-icon" fill="none" focusable="false" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path></svg></button></div><p class="ref-paste-status" :hidden="!clipboardMessage" id="ref-paste-status" role="status">{{ clipboardMessage }}</p></div>
+        <div class="ref-form welcome-step"><input ref="field" v-model="inviter" :aria-invalid="errorActive ? 'true' : undefined" :readonly="busy" @input="handleInput" @keydown.enter.prevent="checkReferral" aria-describedby="ref-validation-error ref-paste-status" aria-label="Telegram-юзернейм пригласившего" autocapitalize="none" autocomplete="off" class="ref-input" enterkeyhint="done" id="ref-username" maxlength="33" pattern="@?[A-Za-z0-9_]{5,32}" placeholder="@username" :required="true" spellcheck="false" type="text"/><button aria-label="Вставить юзернейм из буфера обмена" class="ref-paste" data-action="paste" :disabled="busy || clipboardBusy" @click="paste" type="button">Вставить</button><div class="ref-validation-error" id="ref-validation-error" role="alert"><div class="ref-error-clip"><div class="ref-error-content"><svg aria-hidden="true" fill="none" focusable="false" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.5"></circle><path d="M10 5.8v4.7m0 3.2h.01" stroke="currentColor" stroke-linecap="round" stroke-width="1.7"></path></svg><div class="ref-error-copy"><strong>Этого пользователя нельзя указать, так как он не является нашим клиентом либо заблокирован. Попробуй другого.</strong><div aria-hidden="true" class="ref-error-timer"><i></i></div></div></div></div></div><div class="welcome-action ref-actions"><button class="enter-app" data-action="check-referral" :disabled="busy || !inviter.trim()" @click="checkReferral" type="button"><span class="action-label">Продолжить</span><svg aria-hidden="true" class="action-icon" fill="none" focusable="false" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path></svg></button></div><p class="ref-paste-status" :hidden="!clipboardMessage" id="ref-paste-status" role="status">{{ clipboardMessage }}</p></div>
         </div>
         <div v-if="activeScreen === 'no-username'" class="welcome username-welcome">
         <div class="username-heading welcome-step"><svg aria-hidden="true" class="username-symbol" viewBox="0 0 64 64"><circle cx="32" cy="32" fill="#e10b0b" opacity=".035" r="30"></circle><circle cx="32" cy="32" fill="#e10b0b" opacity=".065" r="24"></circle><circle cx="32" cy="32" fill="none" r="24" stroke="#e10b0b" stroke-opacity=".14"></circle><g class="at-orbit"><circle cx="55" cy="11" fill="#e10b0b" opacity=".65" r="2"></circle><circle cx="9" cy="53" fill="#e10b0b" opacity=".45" r="1.5"></circle></g><g class="at-glyph" fill="none" stroke="#e10b0b" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.9"><path d="M44 44a17 17 0 1 1 5-12c0 7-3 10-7 10-3 0-5-2-5-5v-13m0 4a8 8 0 1 0 0 8"></path></g></svg><h1>Создай юзернейм</h1><p>Для покупок и приглашений.</p></div>

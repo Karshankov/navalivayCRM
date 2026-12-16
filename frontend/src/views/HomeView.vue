@@ -727,11 +727,11 @@ onBeforeUnmount(() => {
 @keyframes star-invite {
   0%, 8%, 82%, 100% {
     color: #dce0e7;
-    transform: scale(1);
+    transform: scale3d(1, 1, 1);
   }
   24%, 60% {
     color: #d72b21;
-    transform: scale(1.06);
+    transform: scale3d(1.06, 1.06, 1);
   }
 }
 
@@ -1102,9 +1102,10 @@ onBeforeUnmount(() => {
     rgba(255, 255, 255, 0.05) 80%,
     transparent
   );
-  transform: translateX(-60px) skewX(-18deg);
+  transform: translate3d(-60px, 0, 0) skewX(-18deg);
   opacity: 0;
   pointer-events: none;
+  will-change: transform, opacity;
   animation: product-sheen 6s cubic-bezier(0.3, 0.2, 0.5, 1) 0.5s infinite;
 }
 
@@ -1112,7 +1113,7 @@ onBeforeUnmount(() => {
   0%,
   55% {
     opacity: 0;
-    transform: translateX(-60px) skewX(-18deg);
+    transform: translate3d(-60px, 0, 0) skewX(-18deg);
   }
   62% {
     opacity: 0.7;
@@ -1123,7 +1124,7 @@ onBeforeUnmount(() => {
   95%,
   100% {
     opacity: 0;
-    transform: translateX(560px) skewX(-18deg);
+    transform: translate3d(560px, 0, 0) skewX(-18deg);
   }
 }
 
@@ -1151,7 +1152,7 @@ onBeforeUnmount(() => {
 }
 
 .assortment:active .assortment-stage {
-  transform: scale(0.975);
+  transform: scale3d(0.975, 0.975, 1);
   transition: transform 0.15s ease;
 }
 
@@ -1182,6 +1183,7 @@ onBeforeUnmount(() => {
   );
   opacity: 0;
   transform-origin: left center;
+  will-change: transform, opacity;
   animation: hose-drift 3s linear infinite;
 }
 
@@ -1193,22 +1195,22 @@ onBeforeUnmount(() => {
 @keyframes hose-drift {
   0% {
     opacity: 0;
-    transform: translate(0, 0) scale(0.3, 0.45) rotate(-4deg);
+    transform: translate3d(0, 0, 0) scale3d(0.3, 0.45, 1) rotate(-4deg);
   }
   15% {
     opacity: 0.8;
   }
   45% {
     opacity: 0.65;
-    transform: translate(18px, -5px) scale(1.1, 1) rotate(-12deg);
+    transform: translate3d(18px, -5px, 0) scale3d(1.1, 1, 1) rotate(-12deg);
   }
   75% {
     opacity: 0.3;
-    transform: translate(34px, -16px) scale(1.7, 1.7) rotate(-20deg);
+    transform: translate3d(34px, -16px, 0) scale3d(1.7, 1.7, 1) rotate(-20deg);
   }
   100% {
     opacity: 0;
-    transform: translate(48px, -29px) scale(2, 2.2) rotate(-28deg);
+    transform: translate3d(48px, -29px, 0) scale3d(2, 2.2, 1) rotate(-28deg);
   }
 }
 
@@ -1230,6 +1232,7 @@ onBeforeUnmount(() => {
     0 0 21px 7px rgba(255, 0, 0, 0.3);
   opacity: 0.65;
   pointer-events: none;
+  will-change: opacity;
   animation: pod-breathe 3s ease-in-out infinite;
 }
 

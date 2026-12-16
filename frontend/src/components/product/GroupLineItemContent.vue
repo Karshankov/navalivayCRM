@@ -646,7 +646,7 @@ function decrementVariantQuantity(
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background-color 120ms ease, opacity 120ms ease;
   flex-shrink: 0;
 }
 

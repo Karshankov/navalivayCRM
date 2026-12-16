@@ -631,7 +631,7 @@ async function testReferralAuthorizationOrderFlow() {
     const reservedEntry = await authorizeReferral(reservedEntryIdentity, '@TRUSTED_REFERRER');
     assert.equal(reservedEntry.response.status, 422);
     assert.equal(reservedEntry.data.error, 'referral_inviter_reserved');
-    assert.equal(reservedEntry.data.attempts_remaining, 3);
+    assert.equal(reservedEntry.data.attempts_remaining, 15);
   }
   assert.equal(db.prepare("SELECT COUNT(*) count FROM customers WHERE telegram_id = '7040'").get().count, 0);
   assert.equal(db.prepare("SELECT COUNT(*) count FROM referral_auth_states WHERE telegram_id = '7040'").get().count, 0);
@@ -642,7 +642,7 @@ async function testReferralAuthorizationOrderFlow() {
     const reservedOrder = await createOrder(reservedOrderIdentity, { inviter_username: 'trusted_referrer' });
     assert.equal(reservedOrder.response.status, 422);
     assert.equal(reservedOrder.data.error, 'referral_inviter_reserved');
-    assert.equal(reservedOrder.data.attempts_remaining, 3);
+    assert.equal(reservedOrder.data.attempts_remaining, 15);
   }
   assert.equal(db.prepare("SELECT COUNT(*) count FROM customers WHERE telegram_id = '7041'").get().count, 0);
   assert.equal(db.prepare("SELECT COUNT(*) count FROM referral_auth_states WHERE telegram_id = '7041'").get().count, 0);
@@ -730,7 +730,7 @@ async function testReferralAuthorizationOrderFlow() {
   const raceCustomer = db.prepare("SELECT * FROM customers WHERE telegram_id = '7042'").get();
   if (raceAuthorization.response.status === 422) {
     assert.equal(raceAuthorization.data.error, 'referral_inviter_reserved');
-    assert.equal(raceAuthorization.data.attempts_remaining, 3);
+    assert.equal(raceAuthorization.data.attempts_remaining, 15);
     assert.equal(raceCustomer, undefined);
     assert.equal(db.prepare("SELECT COUNT(*) count FROM referral_auth_states WHERE telegram_id = '7042'").get().count, 0);
   } else {
@@ -753,7 +753,7 @@ async function testReferralAuthorizationOrderFlow() {
 
   const entryWrong = await authorizeReferral(entryIdentity, 'missing_entry_inviter');
   assert.equal(entryWrong.response.status, 422);
-  assert.equal(entryWrong.data.attempts_remaining, 2);
+  assert.equal(entryWrong.data.attempts_remaining, 14);
 
   const entryAuthorized = await authorizeReferral(entryIdentity, '@trusted_referrer');
   assert.equal(entryAuthorized.response.status, 200);
@@ -774,13 +774,16 @@ async function testReferralAuthorizationOrderFlow() {
 
   const entryFailedIdentity = { telegram_id: '7060', telegram_username: 'entry_failed' };
   const entryFailedResults = [];
-  for (const inviter of ['missing_entry_one', 'missing_entry_two', 'missing_entry_three']) {
-    entryFailedResults.push(await authorizeReferral(entryFailedIdentity, inviter));
+  for (let i = 1; i <= 15; i += 1) {
+    entryFailedResults.push(await authorizeReferral(entryFailedIdentity, `missing_entry_${i}`));
   }
-  assert.deepEqual(entryFailedResults.map((item) => item.response.status), [422, 422, 403]);
+  assert.deepEqual(
+    entryFailedResults.map((item) => item.response.status),
+    [...Array(14).fill(422), 403],
+  );
   const entryFailedState = db.prepare("SELECT * FROM referral_auth_states WHERE telegram_id = '7060'").get();
   assert.equal(entryFailedState.status, 'blocked');
-  assert.equal(entryFailedState.attempts_used, 3);
+  assert.equal(entryFailedState.attempts_used, 15);
 
   const identity = { telegram_id: '7100', telegram_username: 'fresh_referral' };
   const status = await requestJson('/api/referral-authorization/status', {
@@ -810,20 +813,20 @@ async function testReferralAuthorizationOrderFlow() {
 
   const wrong = await createOrder(identity, { inviter_username: 'unknown_person' });
   assert.equal(wrong.response.status, 422);
-  assert.equal(wrong.data.attempts_remaining, 2);
+  assert.equal(wrong.data.attempts_remaining, 14);
 
   const generalBlock = createBlock({ customer_id: 'referrer', reason: 'временно', blocked_by: 'test' });
   const blockedInviter = await createOrder(identity, { inviter_username: 'trusted_referrer' });
   assert.equal(blockedInviter.response.status, 422);
   assert.equal(blockedInviter.data.message, 'Пользователь заблокирован и не может быть пригласившим');
-  assert.equal(blockedInviter.data.attempts_remaining, 2);
+  assert.equal(blockedInviter.data.attempts_remaining, 14);
   unblockCustomerBlock(generalBlock.block.id);
 
   const inviteBan = createInviteBan({ customerId: 'referrer', reason: 'test', bannedBy: 'test' });
   const forbiddenInviter = await createOrder(identity, { inviter_username: 'trusted_referrer' });
   assert.equal(forbiddenInviter.response.status, 422);
   assert.equal(forbiddenInviter.data.message, 'Данный пользователь не может приглашать новых людей');
-  assert.equal(forbiddenInviter.data.attempts_remaining, 1);
+  assert.equal(forbiddenInviter.data.attempts_remaining, 13);
   removeInviteBan(inviteBan.id, { unbannedBy: 'test' });
 
   db.prepare(`
@@ -837,7 +840,7 @@ async function testReferralAuthorizationOrderFlow() {
   const ambiguousInviter = await createOrder(identity, { inviter_username: 'trusted_referrer' });
   assert.equal(ambiguousInviter.response.status, 422);
   assert.equal(ambiguousInviter.data.error, 'referral_username_ambiguous');
-  assert.equal(ambiguousInviter.data.attempts_remaining, 1);
+  assert.equal(ambiguousInviter.data.attempts_remaining, 13);
   db.prepare("UPDATE customers SET telegram_username = 'former_referrer' WHERE id = 'duplicate-referrer'").run();
 
   const created = await createOrder(identity, { inviter_username: '@TRUSTED_referrer' });
@@ -884,16 +887,18 @@ async function testReferralAuthorizationOrderFlow() {
   assert.equal(db.prepare('SELECT COUNT(*) count FROM orders WHERE customer_id = ?').get(mixedCustomer.id).count, 1);
   assert.equal(db.prepare('SELECT COUNT(*) count FROM customer_referrals WHERE invitee_customer_id = ?').get(mixedCustomer.id).count, 1);
 
-  // Три параллельные расходуемые ошибки дают один вечный бан, без потери инкрементов.
+  // 15 параллельных расходуемых ошибок дают один вечный бан, без потери инкрементов.
   const failedIdentity = { telegram_id: '7400', telegram_username: 'failed_referral' };
-  const failedResults = await Promise.all([
-    createOrder(failedIdentity, { inviter_username: 'missing_one' }),
-    createOrder(failedIdentity, { inviter_username: 'missing_two' }),
-    createOrder(failedIdentity, { inviter_username: 'missing_three' }),
-  ]);
-  assert.deepEqual(failedResults.map((result) => result.response.status).sort(), [403, 422, 422]);
+  const failedResults = await Promise.all(
+    Array.from({ length: 15 }, (_, idx) =>
+      createOrder(failedIdentity, { inviter_username: `missing_${idx + 1}` })),
+  );
+  assert.deepEqual(
+    failedResults.map((result) => result.response.status).sort((a, b) => a - b),
+    [403, ...Array(14).fill(422)],
+  );
   const failedState = db.prepare("SELECT * FROM referral_auth_states WHERE telegram_id = '7400'").get();
-  assert.equal(failedState.attempts_used, 3);
+  assert.equal(failedState.attempts_used, 15);
   assert.equal(failedState.status, 'blocked');
   const failedCustomer = db.prepare("SELECT * FROM customers WHERE telegram_id = '7400'").get();
   assert.equal(db.prepare("SELECT COUNT(*) count FROM customer_blocks WHERE customer_id = ? AND block_type = 'authorization_failed' AND unblocked_at IS NULL").get(failedCustomer.id).count, 1);

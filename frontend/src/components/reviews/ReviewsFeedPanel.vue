@@ -490,7 +490,8 @@ onBeforeUnmount(() => {
   width: min(100%, 480px);
   height: 64dvh;
   max-height: calc(100dvh - var(--rs-safe-top) - 8px);
-  transform: translate(-50%, 0);
+  transform: translate3d(-50%, 0, 0);
+  will-change: transform;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -518,7 +519,7 @@ onBeforeUnmount(() => {
 }
 
 .rs-shell--closing .rs-panel {
-  transform: translate(-50%, 100%);
+  transform: translate3d(-50%, 100%, 0);
 }
 
 .rs-shell--closing .rs-mask {

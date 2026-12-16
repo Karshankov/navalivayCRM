@@ -1,5 +1,5 @@
 <template>
-  <div class="group-line-item" :class="{ 'group-line-item--leaf': !node.children.length }">
+  <div class="group-line-item" :class="{ 'group-line-item--leaf': !node.children.length, 'is-expanded': isExpanded }">
     <div class="group-line-card" :class="{ 'has-new-ribbon': node.isNew }">
       <span v-if="node.isNew" class="new-ribbon">НОВИНКА</span>
       <span v-if="topRank" class="group-line-top-rank">#{{ topRank }}</span>
@@ -69,7 +69,7 @@
     </div>
 
     <!-- Как в LiquidLineTree: дочерние карточки раскрываются под карточкой родителя. -->
-    <Transition v-if="hasMountedBody" name="catalog-expand" appear>
+    <Transition v-if="hasMountedBody" v-bind="catalogExpandTransition" appear>
       <div
         v-show="isExpanded"
         :id="panelId"
@@ -138,6 +138,7 @@ import { ChevronDownIcon } from "@heroicons/vue/24/outline";
 import { useCatalogStore, type Product } from "@/stores/catalog";
 import GroupLineItemContent from "@/components/product/GroupLineItemContent.vue";
 import FavoriteGroupHeart from "@/components/product/FavoriteGroupHeart.vue";
+import { catalogExpandTransition } from "@/composables/useCatalogExpandTransition";
 
 import DiscountBadge from "@/components/product/DiscountBadge.vue";
 import { getMinBasePriceForProducts, hasDiscountInTree } from "@/components/product/groupPrice";
@@ -314,6 +315,12 @@ function formatPrice(value?: number | null) {
   --group-card-padding-left: 12px;
   --group-card-padding: 16px 16px 16px var(--group-card-padding-left);
   --group-card-radius: 20px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 108px;
+}
+
+.group-line-item.is-expanded {
+  content-visibility: visible;
 }
 
 .group-line-item--leaf,
@@ -333,6 +340,7 @@ function formatPrice(value?: number | null) {
 .group-line-card {
   position: relative;
   overflow: clip;
+  contain: layout style;
 }
 
 /* Угловая лента «Новинка»: свешивается из правого верхнего угла.

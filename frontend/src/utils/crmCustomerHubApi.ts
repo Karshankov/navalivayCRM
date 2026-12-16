@@ -88,6 +88,7 @@ export interface CustomerHubData {
   /** Сводка по выданным заказам и приглашениям; у «призрака» null. */
   stats?: HubCustomerStats | null
   referral_program?: HubReferralProgram | null
+  loyalty_stamps?: number
 }
 
 export interface HubReferralItem {
@@ -334,6 +335,25 @@ const ERROR_TEXT: Record<string, string> = {
   invalid_query: 'Укажите @username или Telegram ID клиента.',
   usernames_count_invalid: 'Укажите от 1 до 100 username.',
   referral_access_required: 'Нет прав на изменение реферальных условий.',
+  no_stamps: 'У клиента нет штампов для переноса.',
+  invalid_rate: 'Укажите корректный курс за 1 штамп (больше 0).',
+}
+
+export function migrateCustomerStamps(
+  customerId: string,
+  rateByn: number,
+): Promise<{
+  ok: boolean
+  stamps: number
+  amount_minor: number
+  rate_byn: number
+  cashback: CustomerCashbackSummary
+  loyalty_stamps: number
+}> {
+  return request(`/customers/${encodeURIComponent(customerId)}/cashback/migrate-stamps`, {
+    method: 'POST',
+    ...json({ rate_byn: rateByn }),
+  })
 }
 
 export function updateCustomerReferralTerms(

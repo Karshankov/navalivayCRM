@@ -167,7 +167,11 @@
           <code class="rounded bg-gray-100 px-1 py-0.5">{verification_code}</code> код доступа,
           <code class="rounded bg-gray-100 px-1 py-0.5">{store_name}</code> название магазина,
           <code class="rounded bg-gray-100 px-1 py-0.5">{cashback}</code> начисленный кэшбэк за заказ (BYN),
-          <code class="rounded bg-gray-100 px-1 py-0.5">{edit_order_link}</code> ссылка «Изменить этот заказ» (откроет приложение сразу в корзине).
+          <code class="rounded bg-gray-100 px-1 py-0.5">{edit_order_link}</code> ссылка «Изменить этот заказ» (откроет приложение сразу в корзине),
+          <code class="rounded bg-gray-100 px-1 py-0.5">{referral_username}</code> username реферала,
+          <code class="rounded bg-gray-100 px-1 py-0.5">{required_amount}</code> сумма покупок для бонуса (BYN),
+          <code class="rounded bg-gray-100 px-1 py-0.5">{reward_amount}</code> сумма награды за реферала (BYN),
+          <code class="rounded bg-gray-100 px-1 py-0.5">{referrals_link}</code> ссылка «Открыть реферальную программу» (откроет приложение сразу в реферальной системе).
           <span class="mt-1 block">
             Полный номер заказа клиенту не отправляется.
           </span>
@@ -208,6 +212,22 @@
                   @click="insertCashbackPlaceholder(event)"
                 >
                   + Вставить «Кэшбэк»
+                </button>
+                <button
+                  v-if="event === 'referral_joined' || event === 'referral_rewarded'"
+                  type="button"
+                  class="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100"
+                  @click="insertReferralUsername(event)"
+                >
+                  + Вставить «Username реферала»
+                </button>
+                <button
+                  v-if="event === 'referral_joined' || event === 'referral_rewarded'"
+                  type="button"
+                  class="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100"
+                  @click="insertReferralsLink(event)"
+                >
+                  + Вставить «Открыть реферальную систему»
                 </button>
                 <label class="inline-flex items-center gap-2 text-xs text-gray-600">
                   <input
@@ -445,6 +465,8 @@ const STATUS_EVENT_LABELS: Record<string, string> = {
   order_cancelled: "Заказ отменён",
   price_list: "Выдача прайса (с кодом)",
   welcome: "Приветствие новому клиенту",
+  referral_joined: "Реферал пришёл",
+  referral_rewarded: "Реферал выполнил условия",
 };
 
 const MESSAGE_TYPE_LABELS: Record<string, string> = {
@@ -677,6 +699,24 @@ async function insertCashbackPlaceholder(event: string) {
   if (/\{cashback(?:_amount)?\}/i.test(current)) return;
   const trimmed = current.trimEnd();
   const next = trimmed ? `${trimmed}\n\nНачислено кэшбэка: {cashback} BYN` : "Начислено кэшбэка: {cashback} BYN";
+  onInputStatusBody(event, next);
+  await onBlurStatusBody(event, next);
+}
+
+async function insertReferralUsername(event: string) {
+  const current = statusBodyDraft[event] ?? getTemplateForEvent(event)?.body ?? "";
+  if (/\{referral_username\}/i.test(current)) return;
+  const trimmed = current.trimEnd();
+  const next = trimmed ? `${trimmed} {referral_username}` : "{referral_username}";
+  onInputStatusBody(event, next);
+  await onBlurStatusBody(event, next);
+}
+
+async function insertReferralsLink(event: string) {
+  const current = statusBodyDraft[event] ?? getTemplateForEvent(event)?.body ?? "";
+  if (/\{referrals_link\}/i.test(current)) return;
+  const trimmed = current.trimEnd();
+  const next = trimmed ? `${trimmed}\n\n{referrals_link}` : "{referrals_link}";
   onInputStatusBody(event, next);
   await onBlurStatusBody(event, next);
 }

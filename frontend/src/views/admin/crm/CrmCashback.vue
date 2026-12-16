@@ -138,105 +138,12 @@
         </div>
       </section>
 
-      <!-- Перенос штампов: одноразовое действие. -->
-      <section class="crm-cashback-panel crm-cashback-panel--migration" aria-labelledby="cashback-migration-title">
-        <div class="crm-cashback-panel-head">
-          <div>
-            <h2 id="cashback-migration-title">Перевод штампов в кэшбэк</h2>
-            <p class="crm-cashback-hint">
-              Одноразовая операция: каждый штамп старой системы станет кэшбэком на балансе клиента.
-            </p>
-          </div>
-          <span
-            class="crm-cashback-plate"
-            :class="migrationDone ? 'crm-cashback-plate--success' : 'crm-cashback-plate--warning'"
-          >{{ migrationDone ? 'Перенос выполнен' : 'Не выполнялся' }}</span>
-        </div>
-
-        <template v-if="migrationDone">
-          <p class="crm-cashback-hint">
-            Штампы перенесены {{ formatDateTime(migrationStatus?.migrated_at) }}. Повторить перенос нельзя.
-          </p>
-        </template>
-        <template v-else>
-          <div class="crm-cashback-migration-grid">
-            <label class="crm-cashback-field">
-              <span class="crm-cashback-field-label">Один штамп = кэшбэк, BYN</span>
-              <input
-                id="cashback-stamp-conversion"
-                v-model.number="form.stampConversionByn"
-                type="number"
-                min="0.01"
-                step="0.01"
-                inputmode="decimal"
-                :disabled="saving"
-              >
-            </label>
-
-            <div class="crm-cashback-migration-preview">
-              <span class="crm-cashback-field-label">К переносу</span>
-              <strong>{{ previewStampCount }} штампов</strong>
-              <span class="crm-cashback-hint">
-                {{ previewCustomers }} {{ pluralClients(previewCustomers) }} · на сумму
-                {{ formatByn(preview.totalByn) }}
-              </span>
-            </div>
-          </div>
-
-          <p class="crm-cashback-hint">
-            Ставка один раз задаётся здесь и сохраняется вместе с настройками. Переносятся штампы
-            всех активных клиентов; оптовым клиентам без розничных заказов кэшбэк не начисляется.
-            Операция выполняется сразу после подтверждения и отменить её нельзя.
-          </p>
-
-          <p v-if="migrationError" class="crm-cashback-error" role="alert">{{ migrationError }}</p>
-          <p v-if="migrationResult" class="crm-cashback-success" role="status">{{ migrationResult }}</p>
-
-          <div class="crm-cashback-panel-actions">
-            <CrmButton
-              variant="danger-solid"
-              size="md"
-              :loading="migrating"
-              loading-label="Переносим…"
-              :disabled="migrationDone"
-              @click="confirmMigration"
-            >Перевести штампы в кешбек</CrmButton>
-          </div>
-        </template>
-      </section>
     </template>
-
-    <!-- Подтверждение одноразового переноса. -->
-    <AdminModal
-      :is-open="showConfirm"
-      title="Перевести штампы в кешбэк?"
-      size="sm"
-      reference-design
-      :is-loading="migrating"
-      confirm-text="Перевести"
-      cancel-text="Отмена"
-      @close="showConfirm = false"
-      @confirm="runMigration"
-      @cancel="showConfirm = false"
-    >
-      <div class="crm-cashback-confirm">
-        <p>
-          {{ previewStampCount }} штампов у {{ previewCustomers }}
-          {{ pluralClients(previewCustomers) }} станут кэшбэком по {{ form.stampConversionByn }}
-          BYN за штамп — всего {{ formatByn(preview.totalByn) }}.
-        </p>
-        <p class="crm-cashback-hint">
-          Отменить операцию нельзя, повторно запустить тоже. Сначала сохраните настройки,
-          если меняли ставку.
-        </p>
-      </div>
-    </AdminModal>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import AdminModal from '@/components/AdminModal.vue'
 import CrmButton from '@/components/admin/crm/CrmButton.vue'
 import { useCrmStore, type CashbackSettings } from '@/stores/crm'
 
@@ -244,22 +151,15 @@ const crmStore = useCrmStore()
 
 const loading = ref(true)
 const saving = ref(false)
-const migrating = ref(false)
-const showConfirm = ref(false)
 const loadError = ref('')
 const saveError = ref('')
-const migrationError = ref('')
-const migrationResult = ref('')
 const savedAt = ref(false)
-
-const migrationStatus = ref<{ migrated_at: string | null; preview: { stamps: number; customers: number; conversionByn: number; totalByn: number } } | null>(null)
 
 const form = reactive<{
   levels: { level: number; min_byn: number; rate: number }[]
   minRedemptionByn: number
   maxRedemptionPercent: number
   wholesaleRate: number
-  stampConversionByn: number
 }>({
   levels: [
     { level: 1, min_byn: 0, rate: 3 },
@@ -269,59 +169,12 @@ const form = reactive<{
   minRedemptionByn: 1,
   maxRedemptionPercent: 50,
   wholesaleRate: 1,
-  stampConversionByn: 1,
 })
-
-const migrationDone = computed(() => Boolean(migrationStatus.value?.migrated_at))
-
-/** Сумма штампов и клиентов для предпросмотра — с учётом текущей ставки. */
-const preview = computed(() => {
-  const base = migrationStatus.value?.preview
-  const stamps = Number(base?.stamps || 0)
-  const customers = Number(base?.customers || 0)
-  const conversionByn = Number(form.stampConversionByn || 0)
-  return {
-    stamps,
-    customers,
-    conversionByn,
-    totalByn: Math.round(stamps * conversionByn * 100) / 100,
-  }
-})
-
-const previewStampCount = computed(() => preview.value.stamps.toLocaleString('ru-RU'))
-const previewCustomers = computed(() => preview.value.customers)
 
 const rateSummary = computed(() => {
   const rates = form.levels.map((level) => `${level.rate}%`).join(' / ')
   return `Уровни: ${rates}`
 })
-
-function pluralClients(value: number) {
-  const mod10 = value % 10
-  const mod100 = value % 100
-  if (mod10 === 1 && mod100 !== 11) return 'клиент'
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return 'клиента'
-  return 'клиентов'
-}
-
-function formatByn(value: number | null | undefined) {
-  return `${Number(value || 0).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} BYN`
-}
-
-function formatDateTime(value: string | null | undefined) {
-  if (!value) return ''
-  const normalized = value.includes('T') ? value : `${value.replace(' ', 'T')}Z`
-  const parsed = new Date(normalized)
-  if (!Number.isFinite(parsed.getTime())) return value
-  return parsed.toLocaleString('ru-RU', {
-    timeZone: 'Europe/Minsk',
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-}
 
 function applySettings(settings: CashbackSettings) {
   form.levels = (settings.levels || []).map((level) => ({
@@ -332,19 +185,14 @@ function applySettings(settings: CashbackSettings) {
   form.minRedemptionByn = Number(settings.min_redemption_minor || 0) / 100
   form.maxRedemptionPercent = Number(settings.max_redemption_percent ?? 50)
   form.wholesaleRate = Number(settings.wholesale_rate ?? 0)
-  form.stampConversionByn = Number(settings.stamp_conversion_minor || 100) / 100
 }
 
 async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    const [settings, status] = await Promise.all([
-      crmStore.fetchCashbackSettings(),
-      crmStore.fetchStampsMigrationStatus(),
-    ])
+    const settings = await crmStore.fetchCashbackSettings()
     applySettings(settings)
-    migrationStatus.value = status
   } catch (error: any) {
     loadError.value = error?.message || 'Не удалось загрузить настройки кэшбэка.'
   } finally {
@@ -362,7 +210,6 @@ async function save() {
       min_redemption_byn: Number(form.minRedemptionByn),
       max_redemption_percent: Number(form.maxRedemptionPercent),
       wholesale_rate: Number(form.wholesaleRate),
-      stamp_conversion_byn: Number(form.stampConversionByn),
       levels: form.levels.map((level) => ({
         level: level.level,
         min_byn: Number(level.min_byn),
@@ -375,40 +222,6 @@ async function save() {
     saveError.value = error?.message || 'Не удалось сохранить настройки.'
   } finally {
     saving.value = false
-  }
-}
-
-function confirmMigration() {
-  if (migrating.value || migrationDone.value) return
-  migrationError.value = ''
-  migrationResult.value = ''
-  showConfirm.value = true
-}
-
-async function runMigration() {
-  if (migrating.value) return
-  migrating.value = true
-  migrationError.value = ''
-  migrationResult.value = ''
-  try {
-    const result = await crmStore.migrateStampsToCashback()
-    if (!result.ok) {
-      migrationError.value = result.error === 'already_migrated'
-        ? 'Перенос уже выполнялся — повторно запустить нельзя.'
-        : 'Не удалось выполнить перенос.'
-    } else {
-      migrationResult.value =
-        `Перенесено ${result.migrated} ${pluralClients(Number(result.migrated || 0))} на ` +
-        `${formatByn(Number(result.totalMinor || 0) / 100)}` +
-        (result.skippedWholesaleOnly ? `, пропущено оптовых: ${result.skippedWholesaleOnly}` : '') +
-        '.'
-      migrationStatus.value = await crmStore.fetchStampsMigrationStatus()
-    }
-  } catch (error: any) {
-    migrationError.value = error?.message || 'Не удалось выполнить перенос.'
-  } finally {
-    migrating.value = false
-    showConfirm.value = false
   }
 }
 

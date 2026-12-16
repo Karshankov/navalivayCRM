@@ -117,7 +117,7 @@ onMounted(() => {
   gap: 1.5rem;
   position: relative;
   overflow: hidden;
-  transition: all 0.3s ease;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease;
 }
 
 .card-navalivay-dark:hover {

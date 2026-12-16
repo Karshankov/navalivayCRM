@@ -2,7 +2,6 @@
   <Teleport to="body">
     <Transition
       name="cs-fade"
-      @enter="onEnter"
       @after-leave="emit('after-leave')"
     >
       <div
@@ -15,10 +14,9 @@
         <!-- Затемнение: фон уводим в тень и слегка размываем. -->
         <div class="cs-backdrop" aria-hidden="true" />
 
-        <div ref="sheetRef" class="cs-sheet">
-          <!-- Строка поиска: белая капсула поверх затемнения. Результатов
-               здесь больше нет: с двух символов оверлей закрывается, и
-               выдачу показывает сам каталог. Здесь только приглашение. -->
+        <div ref="sheetRef" class="cs-sheet" :style="sheetStyle">
+          <!-- Строка поиска: белая капсула поверх затемнения, точно в координатах
+               поля поиска из каталога (без прыжков при входе и выходе). -->
           <header ref="headRef" class="cs-head">
             <label class="cs-search">
               <svg class="cs-search__icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -34,6 +32,7 @@
                 autocomplete="off"
                 autocapitalize="off"
                 spellcheck="false"
+                placeholder="Например, малина"
                 :aria-label="`Поиск по вкусам в разделе ${categoryName}`"
                 data-test="overlay-search"
               />
@@ -69,9 +68,18 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useCatalogStore, type Category } from "@/stores/catalog";
 import { MIN_QUERY_LENGTH } from "@/utils/flavorSearch";
 
+export interface SearchAnchorRect {
+  top: number;
+  left: number;
+  width: number;
+}
+
 const props = withDefaults(
-  defineProps<{ open: boolean; anchorTop?: number | null }>(),
-  { open: false, anchorTop: null },
+  defineProps<{
+    open: boolean;
+    anchorRect?: SearchAnchorRect | null;
+  }>(),
+  { open: false, anchorRect: null },
 );
 
 const emit = defineEmits<{
@@ -112,17 +120,19 @@ const inputRef = ref<HTMLInputElement | null>(null);
 const sheetRef = ref<HTMLElement | null>(null);
 const headRef = ref<HTMLElement | null>(null);
 
-function onEnter() {
-  if (!headRef.value || props.anchorTop == null) return;
-  const targetTop = headRef.value.getBoundingClientRect().top;
-  const dy = Math.round(props.anchorTop - targetTop);
-  if (Math.abs(dy) <= 1) return;
-  headRef.value.style.transition = "none";
-  headRef.value.style.transform = `translateY(${dy}px)`;
-  void headRef.value.offsetHeight;
-  headRef.value.style.transition = "";
-  headRef.value.style.transform = "";
-}
+/** Позиционируем строку поиска точно в координатах поля из каталога,
+ *  чтобы при входе и выходе оно не смещалось ни на пиксель. */
+const sheetStyle = computed(() => {
+  const rect = props.anchorRect;
+  if (!rect || typeof window === "undefined") return undefined;
+  const rightGap = Math.max(0, Math.round(window.innerWidth - rect.left - rect.width));
+  return {
+    paddingTop: `${rect.top}px`,
+    paddingLeft: `${rect.left}px`,
+    paddingRight: `${rightGap}px`,
+    maxWidth: "none",
+  };
+});
 
 function requestClose() {
   emit("close");
@@ -167,13 +177,14 @@ onBeforeUnmount(() => {
   font-family: "Montserrat", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
-/* Затемнение с размытием — сквозь него проглядывает каталог. */
+/* Затемнение с лёгким размытием — сквозь него проглядывает каталог.
+   Без saturate() и с умеренным радиусом, чтобы оверлей держал 120fps на мобильных. */
 .cs-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(12, 12, 15, 0.62);
-  backdrop-filter: blur(10px) saturate(0.9);
-  -webkit-backdrop-filter: blur(10px) saturate(0.9);
+  background: rgba(12, 12, 15, 0.68);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
 }
 
 .cs-sheet {
@@ -190,14 +201,12 @@ onBeforeUnmount(() => {
   padding: calc(var(--app-safe-top, env(safe-area-inset-top, 0px)) + 22px) 16px 0;
 }
 
-/* ===== Строка поиска ===== */
+/* ===== Строка поиска (1-в-1 геометрия и шрифты с CategoryFilterBar) ===== */
 .cs-head {
   display: flex;
   align-items: center;
   gap: 10px;
   flex: none;
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
 }
 
 .cs-search {
@@ -207,13 +216,14 @@ onBeforeUnmount(() => {
   gap: 10px;
   flex: 1;
   min-width: 0;
+  box-sizing: border-box;
   height: 50px;
   padding: 0 15px;
   border: 1px solid #e5e8ef;
   border-radius: 16px;
   background: #ffffff;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
-  transition: box-shadow 0.22s ease, border-color 0.22s ease;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
 }
 
 .cs-search:focus-within {
@@ -237,11 +247,18 @@ onBeforeUnmount(() => {
   width: 100%;
   min-width: 0;
   border: 0;
+  padding: 0;
   background: none;
   color: #191919;
-  font-family: inherit;
+  font-family: "Montserrat", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-size: 16px;
+  font-weight: 600;
   outline: none;
+}
+
+.cs-search__input::placeholder {
+  color: #858993;
+  font-weight: 500;
 }
 
 .cs-search__input::-webkit-search-cancel-button {
@@ -334,19 +351,25 @@ onBeforeUnmount(() => {
 /* ===== Переход ===== */
 .cs-fade-enter-active,
 .cs-fade-leave-active {
-  transition: opacity 0.22s ease;
+  transition: opacity 0.18s ease;
+}
+
+.cs-fade-leave-active {
+  pointer-events: none;
 }
 
 .cs-fade-enter-active .cs-backdrop,
 .cs-fade-leave-active .cs-backdrop {
-  transition: opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity;
+  transition: opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .cs-fade-enter-active .cs-intro,
 .cs-fade-leave-active .cs-intro {
+  will-change: transform, opacity;
   transition:
-    opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .cs-fade-enter-from .cs-backdrop,
@@ -357,7 +380,7 @@ onBeforeUnmount(() => {
 .cs-fade-enter-from .cs-intro,
 .cs-fade-leave-to .cs-intro {
   opacity: 0;
-  transform: translateY(8px);
+  transform: translate3d(0, 8px, 0);
 }
 
 .cs-fade-enter-from .cs-cancel,

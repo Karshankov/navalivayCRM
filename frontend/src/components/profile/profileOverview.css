@@ -390,7 +390,8 @@
   background: #f5f6fa;
   color: #17191d;
   box-shadow: 0 -12px 70px #171c2520;
-  transform: translate(-50%, 0);
+  transform: translate3d(-50%, 0, 0);
+  will-change: transform;
   transition: transform .4s cubic-bezier(.32, .72, 0, 1), height .38s cubic-bezier(.32, .72, 0, 1);
   overflow: hidden;
 }

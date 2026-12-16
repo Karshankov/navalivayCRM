@@ -129,7 +129,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background-color 140ms ease, opacity 140ms ease;
   z-index: 10;
   color: #191919;
 }

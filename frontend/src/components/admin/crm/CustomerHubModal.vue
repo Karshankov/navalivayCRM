@@ -171,6 +171,41 @@
               <p v-else class="crm-hub-cashback-note">
                 Сумма заказов за год: {{ formatByn(hub.cashback.yearSpentMinor) }} · {{ levelHint }}
               </p>
+              <div
+                v-if="loyaltyStamps > 0"
+                class="crm-hub-stamps-row"
+                data-test="customer-hub-stamps-migrate"
+                @click.stop
+                @keydown.stop
+              >
+                <label class="crm-hub-stamps-rate" title="Курс: сколько BYN начислить за 1 штамп">
+                  <span>1 шт =</span>
+                  <input
+                    v-model.number="stampRateByn"
+                    type="number"
+                    min="0.01"
+                    max="1000"
+                    step="0.5"
+                    inputmode="decimal"
+                    :disabled="busy || stampsMigrating"
+                    data-test="customer-hub-stamps-rate"
+                    @input="stampsConfirm = false"
+                  />
+                  <span>BYN</span>
+                </label>
+                <button
+                  type="button"
+                  class="crm-hub-stamps-btn"
+                  :class="{ 'is-confirm': stampsConfirm }"
+                  :disabled="busy || stampsMigrating || stampsPreviewMinor <= 0"
+                  data-test="customer-hub-stamps-btn"
+                  @click="handleMigrateCustomerStamps"
+                >
+                  <template v-if="stampsMigrating">Переносим…</template>
+                  <template v-else-if="stampsConfirm">Точно +{{ formatBynShort(stampsPreviewMinor) }}?</template>
+                  <template v-else>Перенести {{ loyaltyStamps }} шт. (+{{ formatBynShort(stampsPreviewMinor) }})</template>
+                </button>
+              </div>
               <span
                 class="crm-hub-cashback-open"
                 data-test="customer-hub-cashback-open"
@@ -314,6 +349,7 @@ import {
   fetchCustomerHub,
   grantStaffAccess,
   hubErrorText,
+  migrateCustomerStamps,
   normalizeHubQuery,
   removeBlock,
   removeInviteBan,
@@ -480,6 +516,59 @@ const cooldownText = computed(() => {
 function formatByn(minor: number | null | undefined) {
   const value = Number(minor || 0) / 100
   return `${value.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} BYN`
+}
+
+function formatBynShort(minor: number | null | undefined) {
+  const value = Number(minor || 0) / 100
+  const formatted = Number.isInteger(value)
+    ? value.toLocaleString('ru-RU')
+    : value.toLocaleString('ru-RU', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+  return `${formatted} BYN`
+}
+
+const stampRateByn = ref<number>(1)
+const stampsMigrating = ref(false)
+const stampsConfirm = ref(false)
+
+const loyaltyStamps = computed(() => Math.max(0, Number(hub.value?.loyalty_stamps || 0)))
+const stampsPreviewMinor = computed(() => {
+  const rate = Number(stampRateByn.value)
+  if (!Number.isFinite(rate) || rate <= 0 || loyaltyStamps.value <= 0) return 0
+  return Math.round(loyaltyStamps.value * Math.round(rate * 100))
+})
+
+watch(() => customer.value?.id, () => {
+  stampRateByn.value = 1
+  stampsConfirm.value = false
+})
+
+async function handleMigrateCustomerStamps() {
+  if (!customer.value || stampsMigrating.value || stampsPreviewMinor.value <= 0) return
+  if (!stampsConfirm.value) {
+    stampsConfirm.value = true
+    return
+  }
+  stampsMigrating.value = true
+  try {
+    const res = await migrateCustomerStamps(customer.value.id, Number(stampRateByn.value))
+    if (hub.value) {
+      hub.value = {
+        ...hub.value,
+        cashback: res.cashback,
+        loyalty_stamps: res.loyalty_stamps,
+      }
+    }
+    stampsConfirm.value = false
+    emit('toast', {
+      kind: 'success',
+      message: `Перенесено ${res.stamps} шт. → +${formatBynShort(res.amount_minor)} на кэшбэк`,
+    })
+  } catch (err) {
+    stampsConfirm.value = false
+    emit('toast', { kind: 'error', message: hubErrorText(err, 'Не удалось перенести штампы.') })
+  } finally {
+    stampsMigrating.value = false
+  }
 }
 
 /** Только целые рубли можно списать — показываем реально доступную сумму. */

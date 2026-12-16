@@ -1,4 +1,4 @@
-/* ===== Эталонная система анимаций 1-в-1 (pure CSS compositor motion) ===== */
+/* ===== Эталонная система анимаций 1-в-1 (pure CSS compositor motion, 60-120fps) ===== */
 
 @keyframes page-in {
   0% {
@@ -7,7 +7,7 @@
   }
   100% {
     opacity: 1;
-    transform: none;
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -18,7 +18,7 @@
   }
   100% {
     opacity: 1;
-    transform: none;
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -27,30 +27,25 @@
     transform: translate3d(0, 100%, 0);
   }
   100% {
-    transform: translateZ(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
-/* Появление заголовков/шапок и каскадное всплытие карточек при входе на экран или смене категории */
+/* Появление заголовков/шапок и каскадное всплытие карточек при входе на экран или смене категории.
+   will-change активен только пока висит is-page-entering / is-category-entering, затем слои освобождаются. */
 .is-page-entering .page-enter,
 .is-category-entering .page-enter {
-  animation: page-in 0.35s cubic-bezier(0.22, 0.8, 0.3, 1) backwards;
+  will-change: transform, opacity;
+  animation: page-in 0.3s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .is-page-entering .rise,
 .is-category-entering .rise {
-  animation: rise 0.45s cubic-bezier(0.22, 0.8, 0.3, 1) calc(var(--i, 0) * 40ms) backwards;
+  will-change: transform, opacity;
+  animation: rise 0.36s cubic-bezier(0.22, 1, 0.36, 1) calc(var(--i, 0) * 28ms) backwards;
 }
 
-/* Всплытие вкусов и вложенных линеек при раскрытии карточки в каталоге */
-.liquid-line-card.expanded .liquid-flavor-row,
-.liquid-line-card.expanded .liquid-subline-card,
-.liquid-tree-children > .liquid-tree-item,
-.group-line-children > .group-line-item {
-  animation: rise 0.34s cubic-bezier(0.22, 0.8, 0.3, 1) calc(var(--i, 0) * 28ms) backwards;
-}
-
-/* Тактильный отклик .press: мгновенное нажатие 80ms -> scale(0.97), мягкий возврат 200ms */
+/* Тактильный отклик .press: мгновенное нажатие 80ms -> scale3d(0.97), мягкий возврат 200ms */
 .press,
 .home-shortcuts__item,
 .nvl-profile-entry,
@@ -90,7 +85,7 @@
 .qnav-chip:active,
 .filter-control:active,
 .back-chip:active {
-  transform: scale(0.97);
+  transform: scale3d(0.97, 0.97, 1);
   transition-duration: 0.08s;
 }
 
@@ -98,12 +93,9 @@
   .is-page-entering .page-enter,
   .is-category-entering .page-enter,
   .is-page-entering .rise,
-  .is-category-entering .rise,
-  .liquid-line-card.expanded .liquid-flavor-row,
-  .liquid-line-card.expanded .liquid-subline-card,
-  .liquid-tree-children > .liquid-tree-item,
-  .group-line-children > .group-line-item {
+  .is-category-entering .rise {
     animation: none !important;
+    will-change: auto;
   }
 
   .press,

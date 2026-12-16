@@ -169,7 +169,7 @@ describe("ReferralAuthorizationGate", () => {
     expect(readText).toHaveBeenCalledOnce();
     expect((wrapper.find("input").element as HTMLInputElement).value).toBe("Good_User");
     expect(wrapper.text()).toContain("Username вставлен");
-    expect(wrapper.text()).toContain("Осталось попыток: 3");
+    expect(wrapper.text()).not.toContain("Осталось попыток");
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     await wrapper.find("form").trigger("submit");
@@ -355,7 +355,7 @@ describe("ReferralAuthorizationGate", () => {
 
     expect((wrapper.find("input").element as HTMLInputElement).value).toBe("");
     expect(wrapper.text()).toContain("В буфере нет корректного Telegram username");
-    expect(wrapper.text()).toContain("Осталось попыток: 3");
+    expect(wrapper.text()).not.toContain("Осталось попыток");
     expect(fetchMock).toHaveBeenCalledTimes(1);
     wrapper.unmount();
   });
@@ -384,7 +384,7 @@ describe("ReferralAuthorizationGate", () => {
     expect(event.defaultPrevented).toBe(true);
     expect((wrapper.find("input").element as HTMLInputElement).value).toBe(expectedUsername);
     expect(wrapper.text()).toContain("Username вставлен");
-    expect(wrapper.text()).toContain("Осталось попыток: 3");
+    expect(wrapper.text()).not.toContain("Осталось попыток");
     expect(fetchMock).toHaveBeenCalledTimes(1);
     wrapper.unmount();
   });
@@ -464,7 +464,7 @@ describe("ReferralAuthorizationGate", () => {
 
       expect((wrapper.find("input").element as HTMLInputElement).value).toBe("");
       expect(wrapper.text()).toContain("В буфере нет корректного Telegram username");
-      expect(wrapper.text()).toContain("Осталось попыток: 3");
+      expect(wrapper.text()).not.toContain("Осталось попыток");
       expect(fetchMock).toHaveBeenCalledTimes(1);
       wrapper.unmount();
     },
@@ -932,13 +932,13 @@ describe("ReferralAuthorizationGate", () => {
     wrapper.unmount();
   });
 
-  it("keeps the mandatory window open and shows the remaining attempts", async () => {
+  it("keeps the mandatory window open without showing remaining attempts", async () => {
     vi.stubGlobal("fetch", vi.fn()
-      .mockResolvedValueOnce(response({ enabled: true, required: true, attempts_remaining: 3 }))
+      .mockResolvedValueOnce(response({ enabled: true, required: true, attempts_remaining: 15 }))
       .mockResolvedValueOnce(response({
         error: "referral_inviter_not_eligible",
         message: "Пользователь не найден или ещё не забирал заказ",
-        attempts_remaining: 2,
+        attempts_remaining: 14,
       }, false, 422)));
 
     const wrapper = mount(ReferralAuthorizationGate, {
@@ -950,7 +950,7 @@ describe("ReferralAuthorizationGate", () => {
     await flushPromises();
 
     expect(wrapper.find(".modal-shell").exists()).toBe(true);
-    expect(wrapper.text()).toContain("Осталось попыток: 2");
+    expect(wrapper.text()).not.toContain("Осталось попыток");
     expect(wrapper.text()).toContain("Пользователь не найден");
     wrapper.unmount();
   });

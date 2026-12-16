@@ -1,6 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { getDeliverySettings, saveDeliverySettings } from '../utils/delivery-settings.js';
-import { getCustomerCashbackSummary, adjustCashbackManual, migrateStampsToCashback, previewStampsMigration, getCashbackSettings, setCashbackSettings } from '../utils/cashback-service.js';
+import {
+  getCustomerCashbackSummary,
+  getCustomerLoyaltyStamps,
+  adjustCashbackManual,
+  migrateStampsToCashback,
+  migrateCustomerStampsToCashback,
+  previewStampsMigration,
+  getCashbackSettings,
+  setCashbackSettings,
+} from '../utils/cashback-service.js';
 import express from 'express';
 import { db } from '../db.js';
 import { findCrmInviter } from '../utils/crm-inviter-lookup.js';
@@ -602,6 +611,7 @@ crmRouter.get('/api/admin/crm/customer-hub/:query', authMiddleware, (req, res) =
         notes: customerRow.notes ?? null,
       },
       cashback: getCustomerCashbackSummary(customerRow.id),
+      loyalty_stamps: getCustomerLoyaltyStamps(customerRow.id),
       block: activeBlock
         ? serializeBlock(activeBlock)
         : (pendingBlock ? serializeBlock(pendingBlock, 'pending') : null),
@@ -3523,6 +3533,34 @@ crmRouter.put('/api/admin/crm/customers/:id/cashback/level', authMiddleware, (re
   } catch (error) {
     console.error('[crm] cashback level error:', error);
     res.status(500).json({ error: 'failed', message: error.message });
+  }
+});
+
+crmRouter.post('/api/admin/crm/customers/:id/cashback/migrate-stamps', authMiddleware, (req, res) => {
+  try {
+    const customer = db.prepare('SELECT id FROM customers WHERE id = ? AND deleted_at IS NULL').get(String(req.params.id || ''));
+    if (!customer) return res.status(404).json({ error: 'customer_not_found' });
+    const rateByn = req.body?.rate_byn == null ? 1 : Number(req.body.rate_byn);
+    const result = migrateCustomerStampsToCashback({
+      customerId: customer.id,
+      rateByn,
+      actor: req.adminUser?.username || 'crm.customer-hub',
+    });
+    if (!result.ok) {
+      const status = result.error === 'invalid_rate' ? 400 : 409;
+      return res.status(status).json(result);
+    }
+    return res.json({
+      ok: true,
+      stamps: result.stamps,
+      amount_minor: result.amountMinor,
+      rate_byn: result.rateByn,
+      cashback: result.summary,
+      loyalty_stamps: 0,
+    });
+  } catch (error) {
+    console.error('[crm] customer stamps migration error:', error);
+    return res.status(500).json({ error: 'failed', message: error.message });
   }
 });
 

@@ -361,3 +361,60 @@ export function migrateStampsToCashback({ actor }) {
 
   return { ok: true, migrated, skippedWholesaleOnly, totalMinor, conversionByn: conversionMinor / 100 };
 }
+
+export function getCustomerLoyaltyStamps(customerId) {
+  if (!customerId) return 0;
+  const row = db
+    .prepare(
+      `SELECT SUM(balance) AS stamps
+       FROM customer_loyalty_balances
+       WHERE customer_id = ? AND balance > 0`,
+    )
+    .get(String(customerId));
+  return Math.max(0, Number(row?.stamps || 0));
+}
+
+export function migrateCustomerStampsToCashback({ customerId, rateByn = 1, actor = "crm.customer-hub" }) {
+  const id = String(customerId || "").trim();
+  if (!id) return { ok: false, error: "customer_required" };
+  const parsedRate = Number(rateByn);
+  if (!Number.isFinite(parsedRate) || parsedRate <= 0 || parsedRate > 1000) {
+    return { ok: false, error: "invalid_rate" };
+  }
+  const conversionMinor = Math.round(parsedRate * 100);
+  if (conversionMinor <= 0) {
+    return { ok: false, error: "invalid_rate" };
+  }
+
+  const tx = db.transaction(() => {
+    const stamps = getCustomerLoyaltyStamps(id);
+    if (stamps <= 0) {
+      return { ok: false, error: "no_stamps" };
+    }
+    const amountMinor = Math.round(stamps * conversionMinor);
+    if (amountMinor <= 0) {
+      return { ok: false, error: "invalid_amount" };
+    }
+    db.prepare(
+      `UPDATE customer_loyalty_balances
+       SET balance = 0, updated_at = DATETIME('now')
+       WHERE customer_id = ? AND balance > 0`,
+    ).run(id);
+    addCashbackMinor({
+      customerId: id,
+      deltaMinor: amountMinor,
+      reason: "stamps_migration",
+      note: `Перенос ${stamps} штампов (${parsedRate} BYN/шт.)`,
+      actor,
+    });
+    return {
+      ok: true,
+      stamps,
+      amountMinor,
+      rateByn: conversionMinor / 100,
+      summary: getCustomerCashbackSummary(id),
+    };
+  });
+
+  return tx();
+}

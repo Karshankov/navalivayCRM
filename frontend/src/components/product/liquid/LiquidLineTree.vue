@@ -1,5 +1,5 @@
 <template>
-  <div class="liquid-tree-item">
+  <div class="liquid-tree-item" :class="{ 'is-expanded': isExpanded }">
     <!-- Линейка с товарами -->
     <LiquidLineCard
       :group-id="group.id"
@@ -32,7 +32,7 @@
     />
 
     <!-- Подлинейки (рекурсивно) -->
-    <Transition v-if="group.children.length && hasMountedChildren" name="catalog-expand" appear>
+    <Transition v-if="group.children.length && hasMountedChildren" v-bind="catalogExpandTransition" appear>
       <div
         v-show="isExpanded"
         class="liquid-tree-children-wrapper catalog-expand-panel"
@@ -62,6 +62,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import LiquidLineCard from "./LiquidLineCard.vue";
+import { catalogExpandTransition } from "@/composables/useCatalogExpandTransition";
 import type { Product, ProductMark } from "@/stores/catalog";
 
 interface LiquidGroup {
@@ -142,6 +143,12 @@ function toggleExpand(groupId: string) {
 <style scoped>
 .liquid-tree-item {
   @apply mb-2;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 108px;
+}
+
+.liquid-tree-item.is-expanded {
+  content-visibility: visible;
 }
 
 .liquid-tree-children-wrapper {

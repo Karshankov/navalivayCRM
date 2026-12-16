@@ -69,6 +69,7 @@ import {
   isReferralAuthorizationEnabled,
   markReferralAuthorized,
   recordReferralOutcome,
+  REFERRAL_MAX_ATTEMPTS,
 } from "../utils/referral-authorization.js";
 import {
   attachReferralProgramTerms,
@@ -3048,7 +3049,10 @@ publicRouter.post(
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
       let telegramUsername;
       try {
-        const liveUsername = await resolveTelegramUsernameStatus(telegramId);
+        const liveUsername = await resolveTelegramUsernameStatus(telegramId, {
+          allowCache: true,
+          expectedUsername: req.telegramAuth?.telegramUsername,
+        });
         if (allowInsecureTelegramFallback && !req.telegramAuth?.verified && req.telegramAuth?.telegramUsername && liveUsername.status === "retry") {
           liveUsername.status = "confirmed";
           liveUsername.username = req.telegramAuth.telegramUsername;
@@ -3129,7 +3133,7 @@ publicRouter.post(
             error: "customer_blocked",
             message: "Авторизация не пройдена",
             block: serializeBlock(block, "active"),
-            attempts_used: 3,
+            attempts_used: REFERRAL_MAX_ATTEMPTS,
             attempts_remaining: 0,
           });
         }
@@ -3204,7 +3208,7 @@ publicRouter.post(
           error: "customer_blocked",
           message: "Авторизация не пройдена",
           block: serializeBlock(block, "active"),
-          attempts_used: 3,
+          attempts_used: REFERRAL_MAX_ATTEMPTS,
           attempts_remaining: 0,
         });
       }
@@ -4617,7 +4621,7 @@ publicRouter.post(
             error: "customer_blocked",
             message: "Авторизация не пройдена",
             block: serializeBlock(block, "active"),
-            attempts_used: 3,
+            attempts_used: REFERRAL_MAX_ATTEMPTS,
             attempts_remaining: 0,
           });
         }

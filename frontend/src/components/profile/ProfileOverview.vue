@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import { useEventListener } from "@vueuse/core";
-import { RouterLink } from "vue-router";
+import { RouterLink, useRoute, useRouter } from "vue-router";
 import inviteArt from "@/assets/profile/invite.png";
 import cashbackArt from "@/assets/profile/cashback.png";
 import { useUserStore, type CashbackSummary, type ReferralFriendItem, type ReferralOverview } from "@/stores/user";
@@ -20,6 +20,14 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ dialogChange: [open: boolean] }>();
 const userStore = useUserStore();
+let routeRef: ReturnType<typeof useRoute> | null = null;
+let routerRef: ReturnType<typeof useRouter> | null = null;
+try {
+  routeRef = useRoute();
+  routerRef = useRouter();
+} catch {
+  /* noop: unit test without vue-router */
+}
 
 type Sheet = "referrals" | "invite";
 const sheet = ref<Sheet | null>(null);
@@ -80,8 +88,8 @@ watch(
   () => { avatarError.value = false; },
 );
 
-function openSheet(kind: Sheet, event: MouseEvent) {
-  trigger = event.currentTarget as HTMLElement;
+function openSheet(kind: Sheet, event?: MouseEvent) {
+  trigger = (event?.currentTarget as HTMLElement | null) ?? null;
   expanded.value = false;
   sheet.value = kind;
   if (kind === "referrals") {
@@ -93,6 +101,21 @@ function openSheet(kind: Sheet, event: MouseEvent) {
     }
   }
 }
+
+watch(
+  () => routeRef?.query?.sheet,
+  (sheetQuery) => {
+    if (sheetQuery === "referrals") {
+      openSheet("referrals");
+      if (routerRef && routeRef) {
+        const nextQuery = { ...routeRef.query };
+        delete nextQuery.sheet;
+        void routerRef.replace({ query: nextQuery });
+      }
+    }
+  },
+  { immediate: true },
+);
 
 // --- Реферальные данные и одноразовые ссылки ---
 const referralData = ref<ReferralOverview | null>(null);
@@ -587,7 +610,7 @@ useEventListener("pointercancel", (event) => {
                     <template v-else>
                       <div class="rf-meta">
                         <span>
-                          Выдано: <b>{{ formatByn(friend.completed_amount_minor) }} из {{ formatByn(friend.required_amount_minor) }} BYN</b>
+                          Цель: <b>{{ formatByn(friend.required_amount_minor) }} BYN</b>
                         </span>
                         <b v-if="friend.reward_status === 'rewarded'" class="rf-paid">Начислено</b>
                         <span v-else class="rf-pending">Бонус {{ formatByn(friend.reward_minor) }} BYN</span>

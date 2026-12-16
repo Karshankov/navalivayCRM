@@ -308,14 +308,16 @@ onBeforeUnmount(() => {
 
 .customer-modal-enter-active,
 .customer-modal-leave-active {
-  transition: opacity 0.24s ease;
+  transition: opacity 0.22s ease;
+  will-change: opacity;
 }
 
 .customer-modal-enter-active .customer-modal-card,
 .customer-modal-leave-active .customer-modal-card {
   transition:
-    opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
 }
 
 .customer-modal-enter-from,
@@ -326,7 +328,7 @@ onBeforeUnmount(() => {
 .customer-modal-enter-from .customer-modal-card,
 .customer-modal-leave-to .customer-modal-card {
   opacity: 0;
-  transform: translateY(18px) scale(0.985);
+  transform: translate3d(0, 18px, 0) scale3d(0.985, 0.985, 1);
 }
 
 @media (max-width: 360px) {
@@ -383,11 +385,13 @@ onBeforeUnmount(() => {
 }
 
 .customer-modal-overlay--bottom.customer-modal-enter-active .customer-modal-card {
-  transition: transform 0.34s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
 }
 
 .customer-modal-overlay--bottom.customer-modal-leave-active .customer-modal-card {
-  transition: transform 0.24s cubic-bezier(0.22, 0.8, 0.3, 1);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
 }
 
 .customer-modal-overlay--bottom.customer-modal-enter-from .customer-modal-card,

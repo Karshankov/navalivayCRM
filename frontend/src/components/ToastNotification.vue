@@ -179,20 +179,26 @@ onBeforeUnmount(() => {
 
 /* Анимация появления */
 .toast-slide-enter-active {
-  transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+  will-change: transform, opacity;
+  transition:
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.22s ease;
 }
 
 .toast-slide-leave-active {
-  transition: all 0.2s ease-out;
+  will-change: transform, opacity;
+  transition:
+    transform 0.2s ease-out,
+    opacity 0.18s ease-out;
 }
 
 .toast-slide-enter-from {
-  transform: translate(-50%, 30px);
+  transform: translate3d(-50%, 30px, 0);
   opacity: 0;
 }
 
 .toast-slide-leave-to {
-  transform: translate(-50%, 30px);
+  transform: translate3d(-50%, 30px, 0);
   opacity: 0;
 }
 

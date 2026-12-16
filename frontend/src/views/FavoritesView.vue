@@ -41,7 +41,7 @@
         <!-- Обычный режим: карточки каталога 1в1 -->
         <template v-if="!isEditing">
           <LiquidLineTree v-for="(group, idx) in liquidGroups" :key="`${cardsEpoch}-${group.id}`" :group="group"
-            class="rise" :style="{ '--i': Math.min(idx, 10) }" :defer-cover="idx >= 10"
+            :class="{ rise: idx < 10 }" :style="idx < 10 ? { '--i': idx } : undefined" :defer-cover="idx >= 10"
             :fallback-image="PLACEHOLDER_IMAGE" :expanded-groups="liquidExpansionState"
             :show-promo-badges="false"
             @toggle="toggleLiquidExpansion" @showToast="showToast" />
@@ -294,10 +294,7 @@ function buildGroupTree(
 
 /** Раскрытие/свёртывание линейки — как в каталоге. */
 function toggleLiquidExpansion(groupId: string) {
-  liquidExpansionState.value = {
-    ...liquidExpansionState.value,
-    [groupId]: !(liquidExpansionState.value[groupId] ?? false),
-  }
+  liquidExpansionState.value[groupId] = !(liquidExpansionState.value[groupId] ?? false)
 }
 
 /* ===== Drag-n-drop: точный перенос логики макета ===== */

@@ -58,9 +58,9 @@ async function start() {
       above.value = window.innerHeight - current.bottom < 100 && current.top >= 100;
       active.value = true;
       const cancel = () => cleanup();
-      window.addEventListener("scroll", cancel, true);
-      window.addEventListener("resize", cancel);
-      window.addEventListener("pointerdown", cancel, true);
+      window.addEventListener("scroll", cancel, { capture: true, passive: true });
+      window.addEventListener("resize", cancel, { passive: true });
+      window.addEventListener("pointerdown", cancel, { capture: true, passive: true });
       removeListeners = () => { window.removeEventListener("scroll", cancel, true); window.removeEventListener("resize", cancel); window.removeEventListener("pointerdown", cancel, true); };
       timer = setTimeout(cleanup, 3200);
     } else if (now - start < 5000) frame = requestAnimationFrame(settle);

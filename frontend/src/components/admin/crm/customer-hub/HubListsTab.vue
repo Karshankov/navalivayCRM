@@ -247,7 +247,7 @@ function rowSubtitle(row: HubListRow): string {
       return row.reason && row.block_type !== 'authorization_failed' ? `${type} · ${row.reason}` : type
     }
     case 'auth_errors': {
-      const base = row.status === 'blocked' ? 'Заблокирован' : `Попытки ${row.attempts_used ?? 0}/3`
+      const base = row.status === 'blocked' ? 'Заблокирован' : `Попытки ${row.attempts_used ?? 0}/15`
       return row.last_error_code ? `${base} · ${authErrorText(row.last_error_code)}` : base
     }
     case 'staff_access':

@@ -163,6 +163,22 @@ export function migrateBusinessBot() {
         '• «Когда работаете?» — пришлём часы.\n' +
         'Если хотите оформить заказ — попросите прайс, мы вышлем код доступа к каталогу.',
     },
+    {
+      event: 'referral_joined',
+      title: 'Реферал пришёл',
+      body:
+        'У вас новый реферал {referral_username}!\n' +
+        'После покупок на сумму {required_amount} BYN (по выданным заказам) вы получите {reward_amount} BYN кэшбэка.\n\n' +
+        '{referrals_link}',
+    },
+    {
+      event: 'referral_rewarded',
+      title: 'Реферал выполнил условия',
+      body:
+        'Ваш друг {referral_username} выполнил условия реферальной программы!\n' +
+        'Вам начислено {reward_amount} BYN кэшбэка.\n\n' +
+        '{referrals_link}',
+    },
   ];
   const insertTemplate = db.prepare(
     `INSERT OR IGNORE INTO bot_status_templates (event, title, body, is_active)

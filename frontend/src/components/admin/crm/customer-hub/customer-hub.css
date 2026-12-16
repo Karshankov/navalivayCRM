@@ -360,6 +360,75 @@
 .crm-hub-cashback-open:hover { background: #f5f9ff; border-color: #b8cef5; }
 .crm-hub-cashback-open .crm-hub-action-arrow { width: 16px; height: 16px; margin-left: auto; color: #8999b7; }
 
+.crm-hub-stamps-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  cursor: default;
+}
+.crm-hub-stamps-rate {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid #dbe5f4;
+  border-radius: 9px;
+  background: #f8fbff;
+  color: var(--hub-muted);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.crm-hub-stamps-rate input {
+  width: 46px;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid #cfdced;
+  border-radius: 6px;
+  background: #fff;
+  color: var(--hub-ink);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.crm-hub-stamps-rate input:focus {
+  outline: none;
+  border-color: #1555e8;
+}
+.crm-hub-stamps-btn {
+  flex: 1 1 auto;
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid #c9ddff;
+  border-radius: 9px;
+  background: #eef5ff;
+  color: #1555e8;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.crm-hub-stamps-btn:hover:not(:disabled) {
+  background: #e1eeff;
+  border-color: #9ec0f8;
+}
+.crm-hub-stamps-btn.is-confirm {
+  background: #1555e8;
+  border-color: #1555e8;
+  color: #fff;
+}
+.crm-hub-stamps-btn:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
 .crm-hub-referrals-block,
 .crm-hub-referral-terms {
   margin-top: 10px;

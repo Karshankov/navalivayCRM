@@ -51,18 +51,18 @@ function triggerEnterCascade() {
     window.clearTimeout(enterClearTimer);
     enterClearTimer = null;
   }
-  if (isEntering.value && rootEl.value) {
-    rootEl.value.classList.remove("is-page-entering");
-    // Форсируем синхронный сброс, чтобы CSS @keyframes перезапустились на закэшированном DOM
-    void rootEl.value.offsetWidth;
-    rootEl.value.classList.add("is-page-entering");
+  if (isEntering.value) {
+    isEntering.value = false;
+    window.requestAnimationFrame(() => {
+      isEntering.value = true;
+    });
   } else {
     isEntering.value = true;
   }
   enterClearTimer = window.setTimeout(() => {
     isEntering.value = false;
     enterClearTimer = null;
-  }, 880);
+  }, 660);
 }
 
 onMounted(() => {

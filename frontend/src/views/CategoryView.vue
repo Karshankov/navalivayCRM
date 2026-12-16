@@ -35,7 +35,7 @@
             class="category-content category-filters--last page-enter"
             :class="{
               'search-pinned': isFlavorSearchActive,
-              'search-overlay-open': searchOverlayMounted,
+              'search-overlay-open': searchOverlayOpen,
             }"
           >
             <CategoryFilterBar
@@ -105,8 +105,8 @@
             <GroupLineItem
               v-for="(group, idx) in effectiveGroupCards"
               :key="group.id"
-              class="rise"
-              :style="{ '--i': Math.min(idx, 10) }"
+              :class="{ rise: idx < 10 }"
+              :style="idx < 10 ? { '--i': idx } : undefined"
               :defer-cover="idx >= 10"
               :node="group"
               :top-rank="categoryFilters.getTopRank(group.id)"
@@ -150,8 +150,8 @@
           <LiquidLineTree
             v-for="(group, idx) in visibleLiquidGroups"
             :key="group.id"
-            class="rise"
-            :style="{ '--i': Math.min(idx, 10) }"
+            :class="{ rise: idx < 10 }"
+            :style="idx < 10 ? { '--i': idx } : undefined"
             :defer-cover="idx >= 10"
             :group="group"
             :top-rank="categoryFilters.getTopRank(group.id)"
@@ -166,8 +166,8 @@
           <SingleProductCard
             v-for="(product, idx) in visibleLiquidUngrouped"
             :key="product.id"
-            class="rise"
-            :style="{ '--i': Math.min(visibleLiquidGroups.length + idx, 10) }"
+            :class="{ rise: visibleLiquidGroups.length + idx < 10 }"
+            :style="visibleLiquidGroups.length + idx < 10 ? { '--i': visibleLiquidGroups.length + idx } : undefined"
             :product="product"
             :quantity="getUngroupedQuantity(product.id)"
             :reserved-stock="editingReservedByProductId.get(product.id) ?? 0"
@@ -314,7 +314,7 @@
     <CatalogOverlay
       v-model="searchQuery"
       :open="searchOverlayOpen"
-      :anchor-top="searchAnchorTop"
+      :anchor-rect="searchAnchorRect"
       @close="onOverlayClose"
       @after-leave="onOverlayAfterLeave"
       @search-started="onOverlaySearchStarted"
@@ -348,7 +348,7 @@ import GroupLineItem from "@/components/product/GroupLineItem.vue";
 import CompatibilityNotice from "@/components/product/CompatibilityNotice.vue";
 import type { ProductMark } from "@/stores/catalog";
 import CategoryFilterBar from "@/components/product/CategoryFilterBar.vue";
-import CatalogOverlay from "@/components/product/CatalogOverlay.vue";
+import CatalogOverlay, { type SearchAnchorRect } from "@/components/product/CatalogOverlay.vue";
 import { searchFlavorGroups, MIN_QUERY_LENGTH, buildSearchStems, isProductInStock, productMatchesQuery } from "@/utils/flavorSearch";
 import { hasDiscountForProduct } from "@/components/product/groupPrice";
 import { useProductCardLayout } from "@/composables/useProductCardLayout";
@@ -411,21 +411,39 @@ const filterBarRef = ref<InstanceType<typeof CategoryFilterBar> | null>(null);
 const searchQuery = ref("");
 const searchOverlayOpen = ref(false);
 const searchOverlayMounted = ref(false);
-const searchAnchorTop = ref<number | null>(null);
+const searchAnchorRect = ref<SearchAnchorRect | null>(null);
 const isFlavorSearchActive = computed(
   () => showSearch.value && searchQuery.value.trim().length >= MIN_QUERY_LENGTH,
 );
 
 let suppressOverlayFocus = false;
 let suppressOverlayOnClear = false;
+
+function measureSearchAnchorRect(): SearchAnchorRect | null {
+  const target =
+    searchBar.value?.querySelector<HTMLElement>(".filter-search") ??
+    searchBar.value;
+  if (!target) return null;
+  const rect = target.getBoundingClientRect();
+  return {
+    top: Math.max(0, Math.round(rect.top)),
+    left: Math.max(0, Math.round(rect.left)),
+    width: Math.round(rect.width),
+  };
+}
+
+function openSearchOverlay() {
+  searchAnchorRect.value = measureSearchAnchorRect();
+  searchOverlayOpen.value = true;
+  searchOverlayMounted.value = true;
+}
+
 function onSearchFocus() {
   if (suppressOverlayFocus || isFlavorSearchActive.value) {
     suppressOverlayFocus = false;
     return;
   }
-  searchAnchorTop.value = searchBar.value?.getBoundingClientRect().top ?? null;
-  searchOverlayOpen.value = true;
-  searchOverlayMounted.value = true;
+  openSearchOverlay();
 }
 function onSearchClear() {
   suppressOverlayFocus = true;
@@ -434,7 +452,6 @@ function onSearchClear() {
 function onOverlaySearchStarted() {
   suppressOverlayFocus = true;
   searchOverlayOpen.value = false;
-  searchOverlayMounted.value = false;
   void nextTick(() => {
     filterBarRef.value?.focusSearch();
   });
@@ -641,10 +658,7 @@ function toggleGroupExpansion(groupId: string) {
   if (isFlavorSearchActive.value) return toggleSearchGroup(groupId);
   const nextExpanded = !isGroupExpanded(groupId);
 
-  groupExpansionState.value = {
-    ...groupExpansionState.value,
-    [groupId]: nextExpanded,
-  };
+  groupExpansionState.value[groupId] = nextExpanded;
 
   if (nextExpanded) {
     void prefetchChildGroupImages(groupId);
@@ -834,17 +848,18 @@ function triggerCategoryEnterCascade() {
   if (categoryEnterTimer !== null) {
     window.clearTimeout(categoryEnterTimer);
   }
-  if (isCategoryEntering.value && qnavScreenRef.value) {
-    qnavScreenRef.value.classList.remove("is-category-entering");
-    void qnavScreenRef.value.offsetWidth;
-    qnavScreenRef.value.classList.add("is-category-entering");
+  if (isCategoryEntering.value) {
+    isCategoryEntering.value = false;
+    window.requestAnimationFrame(() => {
+      isCategoryEntering.value = true;
+    });
   } else {
     isCategoryEntering.value = true;
   }
   categoryEnterTimer = window.setTimeout(() => {
     isCategoryEntering.value = false;
     categoryEnterTimer = null;
-  }, 880);
+  }, 620);
 }
 
 onBeforeUnmount(() => {
@@ -861,7 +876,7 @@ watch(isFlavorSearchActive, (active, prevActive) => {
       return;
     }
     if (filterBarRef.value?.isFocused?.()) {
-      searchOverlayOpen.value = true;
+      openSearchOverlay();
     }
   }
 });
@@ -908,10 +923,7 @@ const viewedNewArrivals = ref<Record<string, boolean>>({});
 /** Помечает линейку просмотренной: эффект новинки у неё гаснет. */
 function markNewArrivalViewed(groupId: string) {
   if (viewedNewArrivals.value[groupId]) return;
-  viewedNewArrivals.value = {
-    ...viewedNewArrivals.value,
-    [groupId]: true,
-  };
+  viewedNewArrivals.value[groupId] = true;
 }
 
 function collectLiquidGroupIds(groups: LiquidGroup[]): string[] {
@@ -1152,10 +1164,7 @@ function toggleLiquidExpansion(groupId: string) {
   if (isFlavorSearchActive.value) return toggleSearchGroup(groupId);
   const nextExpanded = !isLiquidGroupExpanded(groupId);
 
-  liquidExpansionState.value = {
-    ...liquidExpansionState.value,
-    [groupId]: nextExpanded,
-  };
+  liquidExpansionState.value[groupId] = nextExpanded;
 
   /* Открытие линейки гасит её эффект новинки — и больше его не вернуть
      до перезахода на экран. Ставим и при закрытии: линейку уже видели. */

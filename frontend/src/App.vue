@@ -205,6 +205,22 @@ function hasEditOrderStartParam(): boolean {
 
 let pendingEditOrderDeepLink = hasEditOrderStartParam();
 
+function hasReferralsStartParam(): boolean {
+  if (typeof window === "undefined") return false;
+  const tgParam = String(window.Telegram?.WebApp?.initDataUnsafe?.start_param || "").trim();
+  if (tgParam === "referrals") return true;
+  try {
+    const qs = new URLSearchParams(window.location.search);
+    const urlParam = String(qs.get("startapp") || qs.get("tgWebAppStartParam") || "").trim();
+    if (urlParam === "referrals") return true;
+  } catch {
+    /* noop */
+  }
+  return false;
+}
+
+let pendingReferralsDeepLink = hasReferralsStartParam();
+
 async function openActiveOrderInCheckoutEdit() {
   try {
     const order = activeOrderStore.order || (await activeOrderStore.refresh({ force: true }));
@@ -325,6 +341,10 @@ async function refresh(recheckUsername = false) {
       pendingEditOrderDeepLink = false;
       enter();
       void openActiveOrderInCheckoutEdit();
+    } else if (pendingReferralsDeepLink || hasReferralsStartParam()) {
+      pendingReferralsDeepLink = false;
+      enter();
+      void router.replace({ path: "/profile", query: { sheet: "referrals" } });
     }
   } catch (error) {
     if (run === generation) fail(error);

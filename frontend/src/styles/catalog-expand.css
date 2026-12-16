@@ -1,25 +1,8 @@
 .catalog-expand-panel {
-  display: grid;
-  grid-template-rows: 1fr;
-  margin-top: var(--catalog-expand-gap, 0px);
+  overflow: clip;
 }
 
 .catalog-expand-content {
-  min-height: 0;
-  overflow: hidden;
-}
-
-.catalog-expand-enter-active,
-.catalog-expand-leave-active {
-  transition:
-    grid-template-rows 0.3s cubic-bezier(0.22, 0.8, 0.3, 1),
-    opacity 0.24s cubic-bezier(0.22, 0.8, 0.3, 1),
-    margin-top 0.3s cubic-bezier(0.22, 0.8, 0.3, 1);
-}
-
-.catalog-expand-enter-from,
-.catalog-expand-leave-to {
-  grid-template-rows: 0fr;
-  opacity: 0;
-  margin-top: 0;
+  padding-top: var(--catalog-expand-gap, 0px);
+  contain: layout style;
 }

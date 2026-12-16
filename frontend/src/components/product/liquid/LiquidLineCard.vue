@@ -93,7 +93,7 @@
       <SignificanceMark :mark="mark" />
     </div>
 
-    <Transition v-if="hasMountedBody" name="catalog-expand" appear>
+    <Transition v-if="hasMountedBody" v-bind="catalogExpandTransition" appear>
       <div
         v-show="expanded"
         class="liquid-line-body-wrapper catalog-expand-panel"
@@ -140,7 +140,7 @@
             </div>
 
             <!-- Раскрытый список вариантов -->
-            <Transition name="catalog-expand">
+            <Transition v-bind="catalogExpandTransition">
               <div
                 v-if="isVariantProductExpanded(product.id)"
                 class="liquid-variants-panel catalog-expand-panel"
@@ -305,6 +305,7 @@ import {
 } from "@heroicons/vue/24/outline";
 import { useCartStore } from "@/stores/cart";
 import { useCartFlight } from "@/composables/useCartFlight";
+import { catalogExpandTransition } from "@/composables/useCatalogExpandTransition";
 import { useCatalogStore, type Product, type ProductVariant } from "@/stores/catalog";
 import FavoriteGroupHeart from "@/components/product/FavoriteGroupHeart.vue";
 import ColorPreviewModal from "@/components/product/ColorPreviewModal.vue";
@@ -664,10 +665,7 @@ function isVariantProductExpanded(productId: string): boolean {
 }
 
 function toggleVariantProductExpansion(productId: string) {
-  expandedVariantProducts.value = {
-    ...expandedVariantProducts.value,
-    [productId]: !isVariantProductExpanded(productId),
-  };
+  expandedVariantProducts.value[productId] = !isVariantProductExpanded(productId);
 }
 
 
@@ -923,7 +921,13 @@ function closeColorPreview() {
   z-index: 4;
   pointer-events: none;
   opacity: 0;
-  display: none;
+  display: grid;
+  place-items: center;
+  /* Тот же красный, что у кнопки никобустера и остальных акцентных
+     поверхностей приложения. */
+  background: var(--customer-red-gradient, linear-gradient(106.76deg, #f50302 -2.64%, #a90f0e 85.78%));
+  animation: nvl-reveal 5.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: opacity;
 }
 
 /* Световой проход слева направо. */
@@ -954,6 +958,7 @@ function closeColorPreview() {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(0, 0, 0, 0.04));
 }
 
+.nvl-effect.is-offscreen,
 .nvl-effect.is-offscreen::before,
 .nvl-effect.is-offscreen .nvl-word {
   animation-play-state: paused;
@@ -986,17 +991,17 @@ function closeColorPreview() {
 }
 
 @keyframes nvl-word {
-  0%, 9% { opacity: 0; transform: translateY(5px) scale(0.985); }
-  18% { opacity: 1; transform: translateY(0) scale(1); }
-  42% { opacity: 1; transform: translateY(0) scale(1); }
-  50%, 100% { opacity: 0; transform: translateY(-2px) scale(0.99); }
+  0%, 9% { opacity: 0; transform: translate3d(0, 5px, 0) scale3d(0.985, 0.985, 1); }
+  18% { opacity: 1; transform: translate3d(0, 0, 0) scale3d(1, 1, 1); }
+  42% { opacity: 1; transform: translate3d(0, 0, 0) scale3d(1, 1, 1); }
+  50%, 100% { opacity: 0; transform: translate3d(0, -2px, 0) scale3d(0.99, 0.99, 1); }
 }
 
 @keyframes nvl-sheen {
-  0%, 10% { transform: translateX(-65%) skewX(-12deg); opacity: 0; }
+  0%, 10% { transform: translate3d(-65%, 0, 0) skewX(-12deg); opacity: 0; }
   18% { opacity: 1; }
-  44% { transform: translateX(55%) skewX(-12deg); opacity: 0.94; }
-  50%, 100% { transform: translateX(55%) skewX(-12deg); opacity: 0; }
+  44% { transform: translate3d(55%, 0, 0) skewX(-12deg); opacity: 0.94; }
+  50%, 100% { transform: translate3d(55%, 0, 0) skewX(-12deg); opacity: 0; }
 }
 
 /* Линейку открыли: эффект гаснет и больше не запускается. */
@@ -1259,12 +1264,12 @@ function closeColorPreview() {
   /* Тусклее, чем был: рядом с ценой стрелка — служебная.
      Сдвиг вниз выравнивает её центр по строке валюты. */
   opacity: 0.8;
-  transition: transform 180ms cubic-bezier(0.22, 1.3, 0.36, 1);
-  transform: translateY(2px) rotate(-90deg);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform: translate3d(0, 2px, 0) rotate(-90deg);
 }
 
 .liquid-line-chevron.expanded {
-  transform: translateY(2px) rotate(-90deg) rotate(90deg);
+  transform: translate3d(0, 2px, 0) rotate(0deg);
 }
 
 /* ========== Подлинейки (sublines) ========== */

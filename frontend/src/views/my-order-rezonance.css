@@ -428,8 +428,8 @@
 }
 
 /* Graphic and motion timings from the REZONANCE reference. */
-@keyframes aoIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
-@keyframes aoMeterSlide{0%{left:-44%}100%{left:100%}}
+@keyframes aoIn{from{opacity:0;transform:translate3d(0,6px,0)}to{opacity:1;transform:translate3d(0,0,0)}}
+@keyframes aoMeterSlide{0%{transform:translate3d(-100%,0,0)}100%{transform:translate3d(228%,0,0)}}
 .ao-pack-motion {
   width:64px;
   height:64px;
@@ -473,10 +473,11 @@
   top:0;
   bottom:0;
   width:44%;
-  left:-44%;
+  left:0;
   border-radius:inherit;
   background:linear-gradient(90deg,rgba(255,255,255,0) 0%,rgba(255,255,255,.45) 12%,rgba(84,170,255,.95) 48%,rgba(255,255,255,.45) 86%,rgba(255,255,255,0) 100%);
   box-shadow:0 0 12px rgba(84,170,255,.5);
+  will-change:transform;
   animation:aoMeterSlide 1.9s cubic-bezier(.4,0,.2,1) infinite;
 }
 .ao-pack-meter i {
