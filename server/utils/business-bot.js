@@ -662,6 +662,20 @@ export function buildOrderVariables(orderOrId, { storeName, pickupCell = null } 
     pickupCell ||
     getActivePickupCellAssignment(order.id) ||
     getLatestPickupCellAssignment(order.id);
+  let cashbackMinor = 0;
+  try {
+    const cashbackRow = db
+      .prepare(
+        `SELECT COALESCE(SUM(delta_minor), 0) AS total_minor
+         FROM cashback_ledger
+         WHERE order_id = ? AND reason = 'order_issue' AND delta_minor > 0`,
+      )
+      .get(String(order.id));
+    cashbackMinor = Math.max(0, Number(cashbackRow?.total_minor || 0));
+  } catch {
+    cashbackMinor = 0;
+  }
+  const cashbackValue = (cashbackMinor / 100).toFixed(2).replace(/\.00$/, '');
   return {
     // В сообщениях клиенту «номер заказа» — короткий номер места выдачи.
     // Постоянный orders.order_number намеренно не отдаём в шаблонизатор.
@@ -669,6 +683,8 @@ export function buildOrderVariables(orderOrId, { storeName, pickupCell = null } 
     client_number: clientNumber,
     final_amount: Number.isFinite(finalAmount) ? finalAmount.toFixed(2).replace(/\.00$/, '') : '0',
     total_amount: Number.isFinite(totalAmount) ? totalAmount.toFixed(2).replace(/\.00$/, '') : '0',
+    cashback: cashbackValue,
+    cashback_amount: cashbackValue,
     customer_name: customerName || 'клиент',
     customer_username: customer?.telegram_username || '',
     customer_telegram_id: customer?.telegram_id || '',

@@ -166,6 +166,7 @@
           <code class="rounded bg-gray-100 px-1 py-0.5">{customer_username}</code> имя клиента в Telegram,
           <code class="rounded bg-gray-100 px-1 py-0.5">{verification_code}</code> код доступа,
           <code class="rounded bg-gray-100 px-1 py-0.5">{store_name}</code> название магазина,
+          <code class="rounded bg-gray-100 px-1 py-0.5">{cashback}</code> начисленный кэшбэк за заказ (BYN),
           <code class="rounded bg-gray-100 px-1 py-0.5">{edit_order_link}</code> ссылка «Изменить этот заказ» (откроет приложение сразу в корзине).
           <span class="mt-1 block">
             Полный номер заказа клиенту не отправляется.
@@ -199,6 +200,14 @@
                   @click="insertEditOrderLink(event)"
                 >
                   + Вставить «Изменить этот заказ»
+                </button>
+                <button
+                  v-if="event === 'order_issued'"
+                  type="button"
+                  class="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100"
+                  @click="insertCashbackPlaceholder(event)"
+                >
+                  + Вставить «Кэшбэк»
                 </button>
                 <label class="inline-flex items-center gap-2 text-xs text-gray-600">
                   <input
@@ -659,6 +668,15 @@ async function insertEditOrderLink(event: string) {
   if (/\{edit_order_link\}/i.test(current)) return;
   const trimmed = current.trimEnd();
   const next = trimmed ? `${trimmed}\n\n{edit_order_link}` : "{edit_order_link}";
+  onInputStatusBody(event, next);
+  await onBlurStatusBody(event, next);
+}
+
+async function insertCashbackPlaceholder(event: string) {
+  const current = statusBodyDraft[event] ?? getTemplateForEvent(event)?.body ?? "";
+  if (/\{cashback(?:_amount)?\}/i.test(current)) return;
+  const trimmed = current.trimEnd();
+  const next = trimmed ? `${trimmed}\n\nНачислено кэшбэка: {cashback} BYN` : "Начислено кэшбэка: {cashback} BYN";
   onInputStatusBody(event, next);
   await onBlurStatusBody(event, next);
 }
