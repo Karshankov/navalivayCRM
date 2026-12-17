@@ -494,3 +494,43 @@ export async function resolveUsernameViaUserbot({ username, expectedTelegramId =
     return { ok: false, error: `${msg}${cause ? ` (${cause})` : ''}` };
   }
 }
+
+export async function getUserbotHealth() {
+  try {
+    const r = await fetch(`${USERBOT_BASE}/health`, {
+      signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+    });
+    if (!r.ok) return null;
+    return await r.json().catch(() => null);
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchUserbotCustomEmojis({ set = '' } = {}) {
+  const headers = {};
+  if (SHARED_SECRET) headers['X-Userbot-Secret'] = SHARED_SECRET;
+  const qs = set ? `?set=${encodeURIComponent(String(set).trim())}` : '';
+  const response = await fetch(`${USERBOT_BASE}/custom-emojis${qs}`, {
+    headers,
+    signal: AbortSignal.timeout(10_000),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data?.ok) {
+    throw new Error(data?.error || `http_${response.status}`);
+  }
+  return data;
+}
+
+export async function fetchUserbotCustomEmojiThumb(id) {
+  const headers = {};
+  if (SHARED_SECRET) headers['X-Userbot-Secret'] = SHARED_SECRET;
+  const response = await fetch(`${USERBOT_BASE}/custom-emoji-thumb/${encodeURIComponent(String(id))}`, {
+    headers,
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) return null;
+  const contentType = response.headers.get('content-type') || 'image/webp';
+  const buf = Buffer.from(await response.arrayBuffer());
+  return { buffer: buf, contentType };
+}

@@ -773,10 +773,153 @@ app.get('/health', (req, res) => {
   res.json({
     ok: !sessionDead,
     me: myUserId,
+    premium: Boolean(me?.premium),
     connected: client.connected && !sessionDead,
     session_dead: sessionDead || undefined,
     session_dead_reason: sessionDeadReason || undefined,
   });
+});
+
+const customEmojiThumbCache = new Map();
+
+function extractShortNameFromSetInput(raw) {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  const match = value.match(/(?:t\.me|telegram\.me)\/addemoji\/([A-Za-z0-9_]+)/i);
+  if (match) return match[1];
+  const clean = value.replace(/^@+/, '').trim();
+  return /^[A-Za-z0-9_]{3,64}$/.test(clean) ? clean : '';
+}
+
+function getEmojiAltFromDoc(doc) {
+  const attrs = Array.isArray(doc?.attributes) ? doc.attributes : [];
+  for (const attr of attrs) {
+    if (attr?.alt) return String(attr.alt);
+  }
+  return '✨';
+}
+
+app.get('/custom-emojis', checkSecret, async (req, res) => {
+  try {
+    if (sessionDead || !client.connected) {
+      return res.status(503).json({ ok: false, error: 'userbot_disconnected' });
+    }
+    const rawSet = String(req.query?.set || '').trim();
+    if (rawSet) {
+      const shortName = extractShortNameFromSetInput(rawSet);
+      if (!shortName) {
+        return res.status(400).json({ ok: false, error: 'invalid_emoji_set' });
+      }
+      const result = await client.invoke(
+        new Api.messages.GetStickerSet({
+          stickerset: new Api.InputStickerSetShortName({ shortName }),
+          hash: 0,
+        }),
+      );
+      const docs = Array.isArray(result?.documents) ? result.documents : [];
+      const items = docs
+        .filter((d) => d?.id)
+        .slice(0, 60)
+        .map((d) => ({
+          id: String(d.id),
+          alt: getEmojiAltFromDoc(d),
+          mime_type: d.mimeType || null,
+        }));
+      return res.json({
+        ok: true,
+        source: 'set',
+        title: result?.set?.title || shortName,
+        items,
+      });
+    }
+
+    const messages = await client.getMessages('me', { limit: 30 });
+    const seen = new Set();
+    const items = [];
+    for (const msg of messages || []) {
+      const text = String(msg?.message || '');
+      const entities = Array.isArray(msg?.entities) ? msg.entities : [];
+      for (const ent of entities) {
+        if (ent?.className !== 'MessageEntityCustomEmoji' || !ent?.documentId) continue;
+        const id = String(ent.documentId);
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const offset = Number(ent.offset || 0);
+        const length = Number(ent.length || 1);
+        const alt = text.slice(offset, offset + length).trim() || '✨';
+        items.push({ id, alt });
+      }
+      const doc = msg?.media?.document;
+      if (doc?.id && !seen.has(String(doc.id))) {
+        const isCustom = Array.isArray(doc.attributes)
+          && doc.attributes.some((a) => a?.className === 'DocumentAttributeCustomEmoji');
+        if (isCustom) {
+          const id = String(doc.id);
+          seen.add(id);
+          items.push({ id, alt: getEmojiAltFromDoc(doc), mime_type: doc.mimeType || null });
+        }
+      }
+      if (items.length >= 60) break;
+    }
+    return res.json({
+      ok: true,
+      source: 'saved',
+      title: 'Избранное',
+      items,
+    });
+  } catch (err) {
+    const rawError = err?.errorMessage || err?.message || String(err);
+    return res.status(502).json({ ok: false, error: redactSecrets(rawError) });
+  }
+});
+
+app.get('/custom-emoji-thumb/:id', checkSecret, async (req, res) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    if (!/^\d{5,25}$/.test(id)) {
+      return res.status(400).end();
+    }
+    const cached = customEmojiThumbCache.get(id);
+    if (cached) {
+      res.setHeader('Content-Type', cached.contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.send(cached.buffer);
+    }
+    if (sessionDead || !client.connected) {
+      return res.status(503).end();
+    }
+    const docs = await client.invoke(
+      new Api.messages.GetCustomEmojiDocuments({
+        documentId: [BigInt(id)],
+      }),
+    );
+    const doc = Array.isArray(docs) ? docs[0] : null;
+    if (!doc) return res.status(404).end();
+
+    let buf = null;
+    let contentType = 'image/webp';
+    const mime = String(doc.mimeType || '').toLowerCase();
+    if (mime === 'image/webp' || mime === 'image/png' || mime === 'image/jpeg') {
+      buf = await client.downloadMedia(doc, {});
+      contentType = mime;
+    } else if (Array.isArray(doc.thumbs) && doc.thumbs.length > 0) {
+      buf = await client.downloadMedia(doc, { thumb: 0 });
+      contentType = 'image/webp';
+    }
+    if (!buf || !Buffer.isBuffer(buf) || !buf.length) {
+      return res.status(404).end();
+    }
+    if (customEmojiThumbCache.size > 300) {
+      const firstKey = customEmojiThumbCache.keys().next().value;
+      if (firstKey) customEmojiThumbCache.delete(firstKey);
+    }
+    customEmojiThumbCache.set(id, { buffer: buf, contentType });
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.send(buf);
+  } catch {
+    return res.status(404).end();
+  }
 });
 
 // Валидация chat_id: только положительный целый числовой Telegram user ID.

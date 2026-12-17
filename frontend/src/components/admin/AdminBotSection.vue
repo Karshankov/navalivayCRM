@@ -279,7 +279,7 @@
                     type="button"
                     class="rounded-md px-2.5 py-1 text-xs font-medium transition"
                     :class="emojiPickerTab === 'premium' ? 'bg-slate-900 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'"
-                    @click="emojiPickerTab = 'premium'"
+                    @click="openPremiumEmojiTab()"
                   >
                     Telegram Premium (анимация)
                   </button>
@@ -303,34 +303,102 @@
                   {{ em }}
                 </button>
               </div>
-              <div v-else class="mt-2 space-y-2">
-                <p class="text-[11px] text-gray-500">
-                  Вставьте числовой <code class="rounded bg-gray-100 px-1">Emoji ID</code> анимированного эмодзи Telegram Premium и базовый смайлик-запас. Для отправки у подключённого Telegram-аккаунта должна быть подписка Telegram Premium.
-                </p>
+              <div v-else class="mt-2 space-y-2.5">
+                <div
+                  v-if="status && status.userbot_connected && status.userbot_premium === false"
+                  class="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900"
+                >
+                  <strong>У аккаунта Telegram нет подписки Premium.</strong> Без неё Telegram не анимирует такие смайлики и отправляет клиентам обычный запасной символ.
+                </div>
+
                 <div class="flex flex-wrap items-center gap-2">
-                  <input
-                    v-model="premiumEmojiId"
-                    type="text"
-                    inputmode="numeric"
-                    placeholder="Emoji ID, например 5368324170671202286"
-                    class="min-w-[200px] flex-1 rounded-md border border-gray-300 px-2.5 py-1.5 font-mono text-xs text-gray-800 focus:border-slate-500 focus:outline-none"
-                  />
-                  <input
-                    v-model="premiumEmojiFallback"
-                    type="text"
-                    maxlength="4"
-                    placeholder="✨"
-                    aria-label="Запасной смайлик"
-                    class="w-14 rounded-md border border-gray-300 px-2 py-1.5 text-center text-sm focus:border-slate-500 focus:outline-none"
-                  />
                   <button
                     type="button"
-                    class="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
-                    @click="insertPremiumEmoji(event)"
+                    class="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-700 transition hover:bg-blue-100 disabled:opacity-50"
+                    :disabled="customEmojisLoading"
+                    @click="loadCustomEmojis('')"
                   >
-                    Вставить
+                    {{ customEmojisLoading && !customEmojiSetInput ? 'Загружаем…' : 'Из Избранного Telegram' }}
                   </button>
+                  <div class="flex min-w-[210px] flex-1 items-center gap-1.5">
+                    <input
+                      v-model="customEmojiSetInput"
+                      type="text"
+                      placeholder="Или ссылка t.me/addemoji/..."
+                      class="min-w-0 flex-1 rounded-md border border-gray-300 px-2.5 py-1.5 text-xs text-gray-800 focus:border-slate-500 focus:outline-none"
+                      @keydown.enter.prevent="loadCustomEmojis(customEmojiSetInput)"
+                    />
+                    <button
+                      type="button"
+                      class="rounded-md bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
+                      :disabled="customEmojisLoading || !customEmojiSetInput.trim()"
+                      @click="loadCustomEmojis(customEmojiSetInput)"
+                    >
+                      Загрузить пак
+                    </button>
+                  </div>
                 </div>
+
+                <p v-if="customEmojisError" class="text-[11px] text-red-600">
+                  {{ customEmojisError }}
+                </p>
+
+                <div v-if="customEmojisList.length" class="space-y-1.5">
+                  <p v-if="customEmojisTitle" class="text-[11px] font-medium text-gray-500">
+                    {{ customEmojisTitle }} · нажмите, чтобы вставить в сообщение:
+                  </p>
+                  <div class="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto rounded-md border border-gray-100 bg-gray-50 p-1.5">
+                    <button
+                      v-for="item in customEmojisList"
+                      :key="item.id"
+                      type="button"
+                      :title="`Вставить ${item.alt} (ID ${item.id})`"
+                      class="flex h-9 w-9 items-center justify-center rounded-md border border-gray-200 bg-white text-base transition hover:border-blue-300 hover:bg-blue-50"
+                      @click="insertTextAtCursor(event, `<tg-emoji emoji-id=&quot;${item.id}&quot;>${item.alt || '✨'}</tg-emoji>`)"
+                    >
+                      <img
+                        v-if="!failedCustomEmojiThumbs[item.id]"
+                        :src="`/api/admin/crm/bot/custom-emoji-thumb/${item.id}`"
+                        :alt="item.alt"
+                        class="h-6 w-6 object-contain"
+                        loading="lazy"
+                        @error="failedCustomEmojiThumbs[item.id] = true"
+                      />
+                      <span v-else>{{ item.alt || '✨' }}</span>
+                    </button>
+                  </div>
+                </div>
+                <p v-else-if="!customEmojisLoading" class="text-[11px] text-gray-500">
+                  Отправьте нужные анимированные смайлики в «Избранное» (Saved Messages) аккаунта Telegram и нажмите <strong>«Из Избранного Telegram»</strong> — или вставьте ссылку на набор <code class="rounded bg-gray-100 px-1">t.me/addemoji/...</code>.
+                </p>
+
+                <details class="pt-1 text-[11px] text-gray-500">
+                  <summary class="cursor-pointer select-none hover:text-gray-700">Вставить по Emoji ID вручную</summary>
+                  <div class="mt-2 flex flex-wrap items-center gap-2">
+                    <input
+                      v-model="premiumEmojiId"
+                      type="text"
+                      inputmode="numeric"
+                      placeholder="Emoji ID, например 5368324170671202286"
+                      class="min-w-[200px] flex-1 rounded-md border border-gray-300 px-2.5 py-1.5 font-mono text-xs text-gray-800 focus:border-slate-500 focus:outline-none"
+                    />
+                    <input
+                      v-model="premiumEmojiFallback"
+                      type="text"
+                      maxlength="4"
+                      placeholder="✨"
+                      aria-label="Запасной смайлик"
+                      class="w-14 rounded-md border border-gray-300 px-2 py-1.5 text-center text-sm focus:border-slate-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      class="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
+                      @click="insertPremiumEmoji(event)"
+                    >
+                      Вставить
+                    </button>
+                  </div>
+                </details>
               </div>
             </div>
             <textarea
@@ -518,6 +586,7 @@ interface BotStatus {
   active_connection: BotConnection | null;
   connections: BotConnection[];
   userbot_connected: boolean;
+  userbot_premium?: boolean | null;
   delivery_ready: boolean;
   quick_reply_count: number;
   quick_reply_active_count: number;
@@ -646,6 +715,12 @@ const emojiPickerEvent = ref<string | null>(null);
 const emojiPickerTab = ref<"standard" | "premium">("standard");
 const premiumEmojiId = ref("");
 const premiumEmojiFallback = ref("✨");
+const customEmojiSetInput = ref("");
+const customEmojisLoading = ref(false);
+const customEmojisError = ref<string | null>(null);
+const customEmojisTitle = ref<string | null>(null);
+const customEmojisList = ref<Array<{ id: string; alt: string }>>([]);
+const failedCustomEmojiThumbs = reactive<Record<string, boolean>>({});
 
 function setStatusTextareaRef(event: string, el: unknown) {
   statusTextareaRefs[event] = el instanceof HTMLTextAreaElement ? el : null;
@@ -653,6 +728,34 @@ function setStatusTextareaRef(event: string, el: unknown) {
 
 function toggleEmojiPicker(event: string) {
   emojiPickerEvent.value = emojiPickerEvent.value === event ? null : event;
+}
+
+async function loadCustomEmojis(setQuery: string) {
+  customEmojisLoading.value = true;
+  customEmojisError.value = null;
+  try {
+    const qs = setQuery.trim() ? `?set=${encodeURIComponent(setQuery.trim())}` : "";
+    const response = await fetch(`/api/admin/crm/bot/custom-emojis${qs}`, {
+      credentials: "include",
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data?.ok) {
+      throw new Error(data?.error || "Не удалось загрузить эмодзи из Telegram");
+    }
+    customEmojisTitle.value = data.title || null;
+    customEmojisList.value = Array.isArray(data.items) ? data.items : [];
+  } catch (err) {
+    customEmojisError.value = err instanceof Error ? err.message : String(err);
+  } finally {
+    customEmojisLoading.value = false;
+  }
+}
+
+function openPremiumEmojiTab() {
+  emojiPickerTab.value = "premium";
+  if (!customEmojisList.value.length && !customEmojisLoading.value) {
+    void loadCustomEmojis("");
+  }
 }
 
 async function insertTextAtCursor(event: string, snippet: string) {

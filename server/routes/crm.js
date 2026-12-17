@@ -150,6 +150,9 @@ import {
 import {
   sendViaUserbot,
   isUserbotAvailable,
+  getUserbotHealth,
+  fetchUserbotCustomEmojis,
+  fetchUserbotCustomEmojiThumb,
 } from '../utils/userbot-client.js';
 import {
   DISCOUNT_BLOCK_NOTIFY_TEMPLATE_KEY,
@@ -1617,7 +1620,10 @@ crmRouter.get('/api/admin/crm/bot/status', authMiddleware, async (req, res) => {
     // userbot_available = MTProto-клиент от лица аккаунта менеджера живой
     // (см. server/userbot/index.js + utils/userbot-client.js). Это сейчас
     // основной канал отправки, без 24-часового окна Telegram Business.
-    const userbotConnected = await isUserbotAvailable();
+    const [userbotConnected, userbotHealth] = await Promise.all([
+      isUserbotAvailable(),
+      getUserbotHealth(),
+    ]);
     res.json({
       auto_replies_enabled: isAutoReplyEnabled(),
       bot_token_configured: Boolean((process.env.BOT_TOKEN || '').trim()),
@@ -1629,6 +1635,7 @@ crmRouter.get('/api/admin/crm/bot/status', authMiddleware, async (req, res) => {
       // Userbot: основной канал отправки. true = шлёт от лица менеджера
       // через MTProto, без 24-часового окна Business mode.
       userbot_connected: userbotConnected,
+      userbot_premium: userbotHealth?.premium ?? null,
       // delivery_ready: хотя бы один канал доставки рабочий (userbot ИЛИ
       // Business mode). UI ориентируется на это для общей доступности
       // отправки клиентам — менеджеру не важен конкретный канал.
@@ -1641,6 +1648,28 @@ crmRouter.get('/api/admin/crm/bot/status', authMiddleware, async (req, res) => {
   } catch (err) {
     console.error('[crm] Bot status error:', err);
     res.status(500).json({ error: 'failed', message: err.message });
+  }
+});
+
+crmRouter.get('/api/admin/crm/bot/custom-emojis', authMiddleware, async (req, res) => {
+  try {
+    const setParam = String(req.query?.set || '').trim();
+    const data = await fetchUserbotCustomEmojis({ set: setParam });
+    return res.json(data);
+  } catch (err) {
+    return res.status(502).json({ ok: false, error: err?.message || 'failed' });
+  }
+});
+
+crmRouter.get('/api/admin/crm/bot/custom-emoji-thumb/:id', authMiddleware, async (req, res) => {
+  try {
+    const result = await fetchUserbotCustomEmojiThumb(req.params.id);
+    if (!result) return res.status(404).end();
+    res.setHeader('Content-Type', result.contentType);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.send(result.buffer);
+  } catch {
+    return res.status(404).end();
   }
 });
 
