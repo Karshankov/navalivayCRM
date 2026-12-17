@@ -14,6 +14,7 @@ const routerPush = vi.hoisted(() => vi.fn())
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: routerPush }),
+  useRoute: () => ({ params: {} }),
 }))
 
 vi.mock('@/utils/favoritesApi', () => {
@@ -419,8 +420,8 @@ describe('FavoritesView (карточки каталога LiquidLineTree)', () 
 
     cartStore.items = [{ productId: 'prod1', title: 'Товар один', priceRub: 10, quantity: 2 }]
     const wrapper = await mountView([favoriteGroup()])
-    // Функционал корзины живёт в верхней панели (TopCartBar).
     expect(wrapper.find('.cart-button').exists()).toBe(false)
+    expect(wrapper.find('.qnav__checkout--open').exists()).toBe(true)
     wrapper.unmount()
   })
 

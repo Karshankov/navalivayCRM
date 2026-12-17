@@ -59,7 +59,7 @@
 
       <section class="category-content">
           <div
-            v-if="groupCards.length && !showLiquidShowcase && activeGroupCard && !isFlavorSearchActive"
+            v-if="!showLiquidShowcase && groupCards.length && activeGroupCard && !isFlavorSearchActive"
             key="group-focus"
             class="group-focus-panel page-enter"
           >
@@ -98,12 +98,12 @@
           </div>
 
           <div
-            v-else-if="groupCards.length && !showLiquidShowcase"
+            v-else-if="!showLiquidShowcase && groupCards.length"
             key="group-list"
             class="group-list-container"
           >
             <GroupLineItem
-              v-for="(group, idx) in effectiveGroupCards"
+              v-for="(group, idx) in visibleGroupCards"
               :key="group.id"
               :class="{ rise: idx < 10 }"
               :style="idx < 10 ? { '--i': idx } : undefined"
@@ -352,7 +352,7 @@ import CatalogOverlay, { type SearchAnchorRect } from "@/components/product/Cata
 import { searchFlavorGroups, MIN_QUERY_LENGTH, buildSearchStems, isProductInStock, productMatchesQuery } from "@/utils/flavorSearch";
 import { hasDiscountForProduct } from "@/components/product/groupPrice";
 import { useProductCardLayout } from "@/composables/useProductCardLayout";
-import { useCategoryFilters, type StrengthTier } from "@/composables/useCategoryFilters";
+import { useCategoryFilters, hasCachedTopSales, type StrengthTier } from "@/composables/useCategoryFilters";
 import CategoryQuickNav from "@/components/CategoryQuickNav.vue";
 
 const props = defineProps<{
@@ -665,25 +665,67 @@ function toggleGroupExpansion(groupId: string) {
   }
 }
 
-// Строим иерархическое дерево линеек с товарами
-const groupCards = computed<GroupCardNode[]>(() => {
-  if (!selectedCategory.value) return [];
+/** Глобальный O(N) индекс всех товаров по categoryId и groupId:
+ *  строится ОДИН раз при загрузке/обновлении каталога, поэтому переключение
+ *  между вкладками (Жидкости ↔ Снюс ↔ Расходники ↔ Устройства) работает за O(1) без фильтрации массива. */
+interface CategoryBucket {
+  all: Product[];
+  byGroup: Map<string, Product[]>;
+  ungrouped: Product[];
+}
 
-  const groups = selectedCategory.value.groups;
-  // Используем allProducts для полного списка товаров (не ограниченного пагинацией)
+const EMPTY_CATEGORY_BUCKET: CategoryBucket = {
+  all: [],
+  byGroup: new Map(),
+  ungrouped: [],
+};
+
+const globalProductsByCategory = computed<Map<string, CategoryBucket>>(() => {
   const productsPool = catalogStore.allProducts.length
     ? catalogStore.allProducts
     : catalogStore.products;
-  const categoryProducts = productsPool.filter(
-    (p) => p.categoryId === selectedCategory.value!.id,
-  );
+  const map = new Map<string, CategoryBucket>();
+  for (const product of productsPool) {
+    const catId = product.categoryId;
+    if (!catId) continue;
+    let bucket = map.get(catId);
+    if (!bucket) {
+      bucket = { all: [], byGroup: new Map(), ungrouped: [] };
+      map.set(catId, bucket);
+    }
+    bucket.all.push(product);
+    if (product.groupId) {
+      let grp = bucket.byGroup.get(product.groupId);
+      if (!grp) {
+        grp = [];
+        bucket.byGroup.set(product.groupId, grp);
+      }
+      grp.push(product);
+    } else {
+      bucket.ungrouped.push(product);
+    }
+  }
+  return map;
+});
+
+const categoryProductsIndex = computed<CategoryBucket>(() => {
+  const category = selectedCategory.value;
+  if (!category) return EMPTY_CATEGORY_BUCKET;
+  return globalProductsByCategory.value.get(category.id) ?? EMPTY_CATEGORY_BUCKET;
+});
+
+const categoryProductsAll = computed<Product[]>(() => categoryProductsIndex.value.all);
+
+const groupCards = computed<GroupCardNode[]>(() => {
+  if (showLiquidShowcase.value || !selectedCategory.value) return [];
+
+  const groups = selectedCategory.value.groups;
+  const byGroup = categoryProductsIndex.value.byGroup;
   const nodes = new Map<string, GroupCardNode>();
 
-  // Создаём узлы для всех групп
-  groups.forEach((group) => {
-    const groupProducts = categoryProducts.filter(
-      (p) => p.groupId === group.id,
-    );
+  // Создаём узлы для всех групп за O(G)
+  for (const group of groups) {
+    const groupProducts = byGroup.get(group.id) ?? [];
     nodes.set(group.id, {
       ...group,
       depth: 0,
@@ -692,11 +734,11 @@ const groupCards = computed<GroupCardNode[]>(() => {
       children: [],
       products: groupProducts,
     });
-  });
+  }
 
   const roots: GroupCardNode[] = [];
 
-  // Строим иерархию
+  // Строим иерархию за O(G)
   nodes.forEach((node) => {
     const parentId = node.parentId ? String(node.parentId) : null;
     if (parentId && nodes.has(parentId)) {
@@ -722,88 +764,57 @@ const liquidStructure = computed(() => {
   }
 
   const category = selectedCategory.value;
-  // Используем allProducts для полного списка товаров (не ограниченного пагинацией)
-  const productsPool = catalogStore.allProducts.length
-    ? catalogStore.allProducts
-    : catalogStore.products;
-  const categoryProducts = productsPool.filter(
-    (p) => p.categoryId === category.id,
-  );
+  const { byGroup, ungrouped } = categoryProductsIndex.value;
 
-  // Строим иерархическое дерево для liquid-режима
-  const buildLiquidTree = (): LiquidGroup[] => {
-    const groupMap = new Map<string, LiquidGroup>();
+  // Строим иерархическое дерево для liquid-режима за O(G)
+  const groupMap = new Map<string, LiquidGroup>();
+  const parentIdByGroup = new Map<string, string | null>();
 
-    // Создаём узлы для всех групп
-    category.groups.forEach((group) => {
-      const groupProducts = categoryProducts.filter(
-        (p) => p.groupId === group.id,
-      );
-      groupMap.set(group.id, {
-        id: group.id,
-        name: group.name,
-        slug: group.slug,
-        order: group.order ?? 0,
-        coverImage: group.coverImage || null,
-        coverZoom: (group as any).coverZoom ?? null,
-        coverShift: (group as any).coverShift ?? null,
-        /* Без этих двух строк витрина теряла ручной кадр: карточка
-           показывала автоподбор, а сотрудник в CRM — свой кадр. */
-        coverOffsetY: (group as any).coverOffsetY ?? null,
-        coverManual: (group as any).coverManual ?? null,
-        products: groupProducts,
-        productCount: groupProducts.length,
-        badge: group.badge ?? null,
-        badgeColor: group.badgeColor ?? null,
-        metaLabel: group.metaLabel ?? null,
-        metaValue: group.metaValue ?? null,
-        strengthTier: group.strengthTier ?? null,
-        isNew: group.isNew ?? false,
-        newSince: group.newSince ?? null,
-        mark: group.mark ?? null,
-        children: [],
-      });
+  for (const group of category.groups) {
+    const groupProducts = byGroup.get(group.id) ?? [];
+    parentIdByGroup.set(group.id, group.parentId ? String(group.parentId) : null);
+    groupMap.set(group.id, {
+      id: group.id,
+      name: group.name,
+      slug: group.slug,
+      order: group.order ?? 0,
+      coverImage: group.coverImage || null,
+      coverZoom: (group as any).coverZoom ?? null,
+      coverShift: (group as any).coverShift ?? null,
+      coverOffsetY: (group as any).coverOffsetY ?? null,
+      coverManual: (group as any).coverManual ?? null,
+      products: groupProducts,
+      productCount: groupProducts.length,
+      badge: group.badge ?? null,
+      badgeColor: group.badgeColor ?? null,
+      metaLabel: group.metaLabel ?? null,
+      metaValue: group.metaValue ?? null,
+      strengthTier: group.strengthTier ?? null,
+      isNew: group.isNew ?? false,
+      newSince: group.newSince ?? null,
+      mark: group.mark ?? null,
+      children: [],
     });
-
-    const roots: LiquidGroup[] = [];
-
-    // Строим иерархию
-    groupMap.forEach((group) => {
-      const parentId = category.groups.find((g) => g.id === group.id)?.parentId;
-      if (parentId && groupMap.has(parentId)) {
-        groupMap.get(parentId)!.children.push(group);
-      } else {
-        roots.push(group);
-      }
-    });
-
-    // Новинка выходит из своей линейки наверх, дальше обычный порядок.
-    const arranged = arrangeLineups(roots);
-
-    return arranged.filter((g) => g.products.length > 0 || g.children.length > 0);
-  };
-
-  const liquidGroups = buildLiquidTree();
-  const ungrouped: Product[] = [];
-
-  for (const product of categoryProducts) {
-    if (!product.groupId) ungrouped.push(product);
   }
+
+  const roots: LiquidGroup[] = [];
+
+  groupMap.forEach((group) => {
+    const parentId = parentIdByGroup.get(group.id);
+    if (parentId && groupMap.has(parentId)) {
+      groupMap.get(parentId)!.children.push(group);
+    } else {
+      roots.push(group);
+    }
+  });
+
+  const arranged = arrangeLineups(roots);
+  const liquidGroups = arranged.filter((g) => g.products.length > 0 || g.children.length > 0);
 
   return { groups: liquidGroups, ungrouped };
 });
 
 const liquidGroups = computed(() => liquidStructure.value.groups);
-
-/** Все товары категории: полный пул важнее пагинированного. */
-const categoryProductsAll = computed<Product[]>(() => {
-  const category = selectedCategory.value;
-  if (!category) return [];
-  const productsPool = catalogStore.allProducts.length
-    ? catalogStore.allProducts
-    : catalogStore.products;
-  return productsPool.filter((p) => p.categoryId === category.id);
-});
 
 function matchesDiscount(product: Product) {
   if (!filterDiscountActive.value) return true;
@@ -862,7 +873,61 @@ function triggerCategoryEnterCascade() {
   }, 620);
 }
 
+const INITIAL_GROUP_BATCH = 14;
+const GROUP_BATCH_STEP = 28;
+const isTestEnv = import.meta.env.MODE === "test";
+const renderedGroupLimit = ref<number>(
+  isTestEnv ? Number.MAX_SAFE_INTEGER : INITIAL_GROUP_BATCH,
+);
+let progressiveMountRaf: number | null = null;
+let deferredPreloadTimer: number | null = null;
+
+function cancelProgressiveMount() {
+  if (progressiveMountRaf !== null && typeof window !== "undefined") {
+    window.cancelAnimationFrame(progressiveMountRaf);
+    progressiveMountRaf = null;
+  }
+}
+
+function scheduleProgressiveGroupMount() {
+  if (isTestEnv || typeof window === "undefined") {
+    renderedGroupLimit.value = Number.MAX_SAFE_INTEGER;
+    return;
+  }
+  cancelProgressiveMount();
+  renderedGroupLimit.value = INITIAL_GROUP_BATCH;
+
+  // Даём браузеру отрисовать первый экран и запустить CSS-каскад .rise без нагрузки,
+  // а затем догружаем карточки ниже сгиба порциями по кадрам.
+  let warmupFrames = 2;
+  const pump = () => {
+    progressiveMountRaf = null;
+    if (warmupFrames > 0) {
+      warmupFrames -= 1;
+      progressiveMountRaf = window.requestAnimationFrame(pump);
+      return;
+    }
+    const total = Math.max(
+      effectiveLiquidGroups.value.length,
+      effectiveGroupCards.value.length,
+      1,
+    );
+    if (renderedGroupLimit.value >= total) {
+      renderedGroupLimit.value = Number.MAX_SAFE_INTEGER;
+      return;
+    }
+    renderedGroupLimit.value += GROUP_BATCH_STEP;
+    progressiveMountRaf = window.requestAnimationFrame(pump);
+  };
+  progressiveMountRaf = window.requestAnimationFrame(pump);
+}
+
 onBeforeUnmount(() => {
+  cancelProgressiveMount();
+  if (deferredPreloadTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(deferredPreloadTimer);
+    deferredPreloadTimer = null;
+  }
   if (categoryEnterTimer !== null && typeof window !== "undefined") {
     window.clearTimeout(categoryEnterTimer);
     categoryEnterTimer = null;
@@ -881,11 +946,27 @@ watch(isFlavorSearchActive, (active, prevActive) => {
   }
 });
 
-const visibleLiquidGroups = computed<LiquidGroup[]>(() => effectiveLiquidGroups.value);
+const visibleLiquidGroups = computed<LiquidGroup[]>(() => {
+  const list = effectiveLiquidGroups.value;
+  if (isFlavorSearchActive.value || renderedGroupLimit.value >= list.length) {
+    return list;
+  }
+  return list.slice(0, renderedGroupLimit.value);
+});
 
 const effectiveGroupCards = computed<GroupCardNode[]>(() =>
   isFlavorSearchActive.value ? searchGroups(groupCards.value) : filteredGroupCards.value,
 );
+
+const visibleGroupCards = computed<GroupCardNode[]>(() => {
+  const list = effectiveGroupCards.value;
+  if (isFlavorSearchActive.value || renderedGroupLimit.value >= list.length) {
+    return list;
+  }
+  return list.slice(0, renderedGroupLimit.value);
+});
+
+scheduleProgressiveGroupMount();
 
 const pageScroller = usePageScroller();
 
@@ -1006,18 +1087,9 @@ const resultCount = computed(() => {
   return groups.reduce((count, group) => count + group.products.length, ungrouped.length);
 });
 
-const discountedCategoryProducts = computed(() => {
-  const category = selectedCategory.value;
-  if (!category) return [];
-  const products = catalogStore.allProducts.length
-    ? catalogStore.allProducts
-    : catalogStore.products;
-
-  return products.filter((product) =>
-    product.categoryId === category.id &&
-    hasDiscountForProduct(product),
-  );
-});
+const discountedCategoryProducts = computed(() =>
+  categoryProductsAll.value.filter((product) => hasDiscountForProduct(product)),
+);
 
 const discountedProductsCount = computed(() => discountedCategoryProducts.value.length);
 
@@ -1330,9 +1402,30 @@ watch(
       groupExpansionState.value = {};
       liquidExpansionState.value = {};
       categoryFilters.resetFilters();
+      scrollPageTo(pageScroller, 0);
+      scheduleProgressiveGroupMount();
       void catalogStore.setActiveCategory(newSlug);
-      void syncCategoryFilters();
-      preloadCategoryProductImages(catalogStore.products, newSlug);
+
+      const nextCat = catalogStore.categories.find((c) => c.slug === newSlug);
+      const topCached = nextCat?.id ? hasCachedTopSales(nextCat.id, 5) : false;
+      if (topCached || isTestEnv || typeof window === "undefined") {
+        void syncCategoryFilters();
+      }
+
+      if (deferredPreloadTimer !== null && typeof window !== "undefined") {
+        window.clearTimeout(deferredPreloadTimer);
+      }
+      if (typeof window !== "undefined") {
+        deferredPreloadTimer = window.setTimeout(() => {
+          deferredPreloadTimer = null;
+          if (!topCached && !isTestEnv) {
+            void syncCategoryFilters();
+          }
+          preloadCategoryProductImages(catalogStore.products, newSlug);
+        }, 420);
+      } else {
+        preloadCategoryProductImages(catalogStore.products, newSlug);
+      }
       if (oldSlug && newSlug !== oldSlug) {
         triggerCategoryEnterCascade();
       }
@@ -1878,25 +1971,5 @@ watch(
   font-size: 1rem;
   color: var(--customer-ink, #191919);
   margin-bottom: 1rem;
-}
-
-:deep(.liquid-collapse-enter-active),
-:deep(.liquid-collapse-leave-active) {
-  transition:
-    max-height 0.25s ease,
-    opacity 0.2s ease;
-  overflow: hidden;
-}
-
-:deep(.liquid-collapse-enter-from),
-:deep(.liquid-collapse-leave-to) {
-  max-height: 0;
-  opacity: 0;
-}
-
-:deep(.liquid-collapse-enter-to),
-:deep(.liquid-collapse-leave-from) {
-  max-height: 800px;
-  opacity: 1;
 }
 </style>

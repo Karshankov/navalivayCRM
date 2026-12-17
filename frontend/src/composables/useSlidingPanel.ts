@@ -252,12 +252,19 @@ export function useSlidingPanel(options: {
     closing.value = false;
     dragHeight.value = null;
     await nextTick();
-    // Замер содержимого возможен только после отрисовки панели.
+    // Замеряем и выставляем высоту при отключённом transition (dragging = true),
+    // чтобы не запускать тяжёлый layout-переход height поверх анимации выезда панели.
     if (options.autoFitSelector && panelRef.value) {
-      dragHeight.value = smallHeight();
-      await nextTick();
-      dragHeight.value = null;
+      dragging.value = true;
       fittedHeight.value = smallHeight();
+      await nextTick();
+      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        window.requestAnimationFrame(() => {
+          if (!drag) dragging.value = false;
+        });
+      } else {
+        dragging.value = false;
+      }
     }
     panelRef.value?.focus({ preventScroll: true });
   }

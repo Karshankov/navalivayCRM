@@ -59,12 +59,10 @@ describe("Список вкусов в раскрытии", () => {
     expect(variant).toContain("border-bottom: 1px solid #f0f2f5");
   });
 
-  it("верхний разделитель заметнее остальных", async () => {
+  it("над первым вкусом нет верхней серой полоски", async () => {
     const src = await readCard();
     const first = block(src, ".liquid-flavor-row:first-child");
-    console.log("верхний:", first.match(/border-top:[^;]+/)?.[0]);
-    // Тонкий и темнее приглушённых: отделяет шапку линейки от списка.
-    expect(first).toContain("border-top: 1px solid #dce1e8");
+    expect(first).not.toContain("border-top");
   });
 
   it("толщина разделителей осталась 1px", async () => {

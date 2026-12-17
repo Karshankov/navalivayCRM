@@ -33,11 +33,17 @@ export function getStrengthLabel(tier: StrengthTier): string {
   return STRENGTH_LABELS[tier];
 }
 
-const TOP_SALES_CACHE_TTL_MS = 60_000;
+const TOP_SALES_CACHE_TTL_MS = 300_000;
 const topSalesCache = new Map<string, { items: TopSalesItem[]; updatedAt: number }>();
 
 export function setPreloadedTopSales(categoryId: string, limit: number, items: TopSalesItem[]): void {
   topSalesCache.set(`${categoryId}:${limit}`, { items, updatedAt: Date.now() });
+}
+
+export function hasCachedTopSales(categoryId: string, limit = 5): boolean {
+  if (import.meta.env.MODE === "test") return false;
+  const cached = topSalesCache.get(`${categoryId}:${limit}`);
+  return Boolean(cached && Date.now() - cached.updatedAt < TOP_SALES_CACHE_TTL_MS);
 }
 
 export function useCategoryFilters() {

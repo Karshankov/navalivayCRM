@@ -35,9 +35,13 @@
 
       <!-- Список линеек: каталогные LiquidLineTree-карточки в свёрнутом виде;
            режим сортировки переключает их на грид-карточки макета. -->
-      <div class="list" ref="listEl" @pointerdown="onPointerDown" @pointermove="onPointerMove"
-        @pointerup="endDrag($event)" @pointercancel="endDrag($event, true)"
-        @lostpointercapture="endDrag($event, true)" @keydown="onListKeydown">
+      <div class="list" ref="listEl"
+        @pointerdown="isEditing ? onPointerDown($event) : undefined"
+        @pointermove="isEditing ? onPointerMove($event) : undefined"
+        @pointerup="isEditing ? endDrag($event) : undefined"
+        @pointercancel="isEditing ? endDrag($event, true) : undefined"
+        @lostpointercapture="isEditing ? endDrag($event, true) : undefined"
+        @keydown="isEditing ? onListKeydown($event) : undefined">
         <!-- Обычный режим: карточки каталога 1в1 -->
         <template v-if="!isEditing">
           <LiquidLineTree v-for="(group, idx) in liquidGroups" :key="`${cardsEpoch}-${group.id}`" :group="group"
@@ -87,6 +91,11 @@
       <p class="announcement" role="status" aria-live="polite">{{ announcement }}</p>
     </template>
 
+    <!-- Кнопка «Оформить заказ» как в каталоге -->
+    <div v-if="!isEditing" class="qnav-dock">
+      <CategoryQuickNav :checkout-only="true" />
+    </div>
+
     <!-- Toast -->
     <ToastNotification v-if="toastMessage" :key="toastKey" :message="toastMessage" :type="toastType"
       :duration="toastDuration" bottom-offset="calc(env(safe-area-inset-bottom, 0px) + 96px)"
@@ -107,6 +116,7 @@ import { useRouter } from 'vue-router'
 import ToastNotification from '@/components/ToastNotification.vue'
 import FavoriteGroupHeart from '@/components/product/FavoriteGroupHeart.vue'
 import LiquidLineTree from '@/components/product/liquid/LiquidLineTree.vue'
+import CategoryQuickNav from '@/components/CategoryQuickNav.vue'
 import { useFavoritesStore } from '@/stores/favorites'
 import { useCartStore } from '@/stores/cart'
 import { useCatalogStore, type Product, type ProductMark } from '@/stores/catalog'
@@ -181,9 +191,18 @@ const liquidGroups = computed<LiquidGroup[]>(() => {
     favoritesStore.groups.flatMap((g) => g.items.map((i) => i.productId)),
   )
 
-  // Каждая избранная группа — свой корень карточки. seenCategoryIds
-  // здесь не годился: несколько избранных линеек одной категории
-  // (PODONKI + ЗЛАЯ МОНАШКА + ...) пропускались после первой.
+  // Однократная O(N) индексация избранных товаров по groupId вместо O(G×P) фильтрации
+  const favProductsByGroup = new Map<string, Product[]>()
+  for (const p of productsPool) {
+    if (!p.groupId || !favoriteProductIds.has(p.id)) continue
+    let bucket = favProductsByGroup.get(p.groupId)
+    if (!bucket) {
+      bucket = []
+      favProductsByGroup.set(p.groupId, bucket)
+    }
+    bucket.push(p)
+  }
+
   const roots: LiquidGroup[] = []
   const builtIds = new Set<string>()
 
@@ -191,12 +210,10 @@ const liquidGroups = computed<LiquidGroup[]>(() => {
     for (const group of category.groups) {
       if (!favoriteIds.has(group.id)) continue
       if (builtIds.has(group.id)) continue
-      // Группа, вложенная в другую избранную, уже внутри родительского
-      // дерева: отдельной карточкой не строим.
       const parentId = (group as { parentId?: string | null }).parentId
       if (parentId && favoriteIds.has(parentId)) continue
       builtIds.add(group.id)
-      roots.push(buildGroupTree(group, category, productsPool, favoriteProductIds, builtIds))
+      roots.push(buildGroupTree(group, category, favProductsByGroup, builtIds))
     }
   }
 
@@ -250,20 +267,15 @@ const liquidGroups = computed<LiquidGroup[]>(() => {
 function buildGroupTree(
   group: { id: string; name: string; slug: string; order: number; coverImage?: string | null; parentId?: string | null; badge?: string | null; badgeColor?: string | null; metaLabel?: string | null; metaValue?: string | null; strengthTier?: string | null; isNew?: boolean; newSince?: string | null; mark?: ProductMark | null },
   category: { id: string; groups: Array<{ id: string }> },
-  productsPool: Product[],
-  favoriteProductIds: Set<string>,
+  favProductsByGroup: Map<string, Product[]>,
   builtIds?: Set<string>,
 ): LiquidGroup {
   if (builtIds) builtIds.add(group.id)
-  // Товары только этой группы; оставляем только избранные позиции
-  // (в наличии — сервер уже отфильтровал).
-  const groupProducts = productsPool.filter(
-    (p) => p.groupId === group.id && favoriteProductIds.has(p.id),
-  )
+  const groupProducts = favProductsByGroup.get(group.id) ?? []
   const children = category.groups
     .filter((g) => (g as { parentId?: string | null }).parentId === group.id)
     .map((child) =>
-      buildGroupTree(child as never, category, productsPool, favoriteProductIds, builtIds),
+      buildGroupTree(child as never, category, favProductsByGroup, builtIds),
     )
     .filter((child) => child.products.length > 0 || child.children.length > 0)
 
@@ -634,12 +646,21 @@ onBeforeUnmount(() => {
   max-width: 430px;
   margin: auto;
   min-height: calc(100dvh - var(--app-safe-top, 0px));
-  padding-bottom: calc(24px + max(var(--tg-content-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+  padding-bottom: calc(var(--nav-cart-height, 72px) + 24px + max(var(--tg-content-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
   background: #f5f6fa;
   color: #1c1c1c;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
   position: relative;
   box-sizing: border-box;
+}
+
+.qnav-dock {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  width: min(calc(100% - 16px), 446px);
+  z-index: 40;
 }
 
 .toolbar {

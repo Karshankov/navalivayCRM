@@ -16,11 +16,15 @@ function getContentEl(el: HTMLElement): HTMLElement | null {
   return first instanceof HTMLElement ? first : null;
 }
 
-function collectVisibleSiblingsBelow(el: HTMLElement): HTMLElement[] {
+function collectVisibleSiblingsBelow(el: HTMLElement, deltaY: number): HTMLElement[] {
   const boundary = el.closest(
     ".liquid-showcase-container, .group-list-container, .list, main",
   );
-  const maxY = (typeof window !== "undefined" ? window.innerHeight : 900) + 320;
+  // el уже находится в потоке с высотой deltaY (и при enter, и при leave),
+  // поэтому соседи, которые были на экране ДО раскрытия (или появятся ПОСЛЕ закрытия),
+  // сейчас сдвинуты вниз на deltaY. Обязательно прибавляем deltaY к порогу!
+  const maxY =
+    (typeof window !== "undefined" ? window.innerHeight : 900) + deltaY + 320;
   const result: HTMLElement[] = [];
 
   let curr: HTMLElement | null = el;
@@ -66,7 +70,9 @@ function runGpuExpand(
     return;
   }
 
-  const deltaY = Math.round(el.getBoundingClientRect().height);
+  // Используем offsetHeight (немасштабированную layout-высоту), чтобы активный
+  // scale3d(0.97) от нажатия пальцем не искажал расчёт deltaY.
+  const deltaY = Math.round(el.offsetHeight || el.getBoundingClientRect().height);
   if (deltaY <= 0) {
     done();
     return;
@@ -74,15 +80,16 @@ function runGpuExpand(
 
   const duration = direction === "enter" ? ENTER_DURATION_MS : LEAVE_DURATION_MS;
   const content = getContentEl(el);
-  const card = el.closest<HTMLElement>(".liquid-line-card");
+  const card = el.closest<HTMLElement>(".liquid-line-card, .group-line-item--leaf");
   const clipTarget = card ?? el;
-  const clipRadius = card ? " round 20px" : "";
-  const siblings = collectVisibleSiblingsBelow(el);
+  const siblings = collectVisibleSiblingsBelow(el, deltaY);
   const animations: Animation[] = [];
 
+  // Прямоугольный inset(...) без `round 20px` обрабатывается GPU-композитором
+  // через аппаратный scissor-quad без растеризации векторной маски всей карточки на CPU.
   const isEnter = direction === "enter";
-  const clipFrom = isEnter ? `inset(0 0 ${deltaY}px 0${clipRadius})` : `inset(0 0 0px 0${clipRadius})`;
-  const clipTo = isEnter ? `inset(0 0 0px 0${clipRadius})` : `inset(0 0 ${deltaY}px 0${clipRadius})`;
+  const clipFrom = isEnter ? `inset(0 0 ${deltaY}px 0)` : "inset(0 0 0px 0)";
+  const clipTo = isEnter ? "inset(0 0 0px 0)" : `inset(0 0 ${deltaY}px 0)`;
 
   clipTarget.style.willChange = "clip-path";
   animations.push(

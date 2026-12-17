@@ -25,6 +25,7 @@
       :unavailable="group.unavailable ?? false"
       :defer-cover="deferCover"
       @toggle="toggleExpand"
+      @prewarm="hasMountedChildren = true"
       @show-toast="
         (msg: string, type: 'error' | 'success' | 'info') =>
           $emit('showToast', msg, type)

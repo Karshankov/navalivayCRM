@@ -269,7 +269,10 @@ const metaText = computed(() => {
 
 function onHeaderPointerDown() {
   if (!isExpanded.value) {
-    warmGroupImages(props.node.products);
+    hasMountedBody.value = true;
+    if (props.node.products.some((p) => p?.hasVariants)) {
+      warmGroupImages(props.node.products);
+    }
   }
 }
 
@@ -303,9 +306,11 @@ function forwardToast(
   emit("showToast", message, type);
 }
 
+const RU_PRICE_FORMATTER = new Intl.NumberFormat("ru-RU");
+
 function formatPrice(value?: number | null) {
   if (value === null || value === undefined) return "-";
-  return value.toLocaleString("ru-RU");
+  return RU_PRICE_FORMATTER.format(value);
 }
 
 </script>
@@ -334,7 +339,7 @@ function formatPrice(value?: number | null) {
 .group-line-card {
   position: relative;
   overflow: clip;
-  contain: layout style;
+  contain: layout style paint;
 }
 
 /* Угловая лента «Новинка»: свешивается из правого верхнего угла.

@@ -174,6 +174,8 @@ defineExpose({
   height: calc(var(--app-safe-top, 0px) * 1.18);
   pointer-events: none;
   z-index: 25;
+  transform: translateZ(0);
+  contain: strict;
   background: linear-gradient(
     to bottom,
     rgba(245, 247, 250, 0.72) 0%,

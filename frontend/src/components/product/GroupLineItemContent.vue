@@ -74,7 +74,7 @@
                   @click.stop="decrementVariantQuantity(product, variant, $event)"
                   aria-label="Убавить количество"
                 >
-                  <MinusIcon class="group-qty-icon" />
+                  <svg class="group-qty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14" /></svg>
                 </button>
                 <span class="group-qty-field">{{ getVariantQuantity(variant.id) }}</span>
               </div>
@@ -86,7 +86,7 @@
               @click.stop="handleVariantIncrement(product, variant, $event)"
               :aria-label="getVariantQuantity(variant.id) > 0 ? 'Добавить еще' : 'Добавить в корзину'"
             >
-              <PlusIcon class="group-qty-icon" />
+              <svg class="group-qty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
             </button>
           </div>
         </div>
@@ -119,7 +119,7 @@
                 @click.stop="decrementQuantity(product, $event)"
                 aria-label="Убавить количество"
               >
-                <MinusIcon class="group-qty-icon" />
+                <svg class="group-qty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14" /></svg>
               </button>
               <span class="group-qty-field">{{ getQuantity(product.id) }}</span>
             </div>
@@ -131,14 +131,15 @@
             @click.stop="handleIncrement(product, $event)"
             :aria-label="getQuantity(product.id) > 0 ? 'Добавить еще' : 'Добавить в корзину'"
           >
-            <PlusIcon class="group-qty-icon" />
+            <svg class="group-qty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
           </button>
         </div>
       </li>
     </ul>
 
-    <!-- Модальное окно для просмотра цвета -->
+    <!-- Модальное окно для просмотра цвета (ленивый монтаж) -->
     <ColorPreviewModal
+      v-if="hasOpenedColorPreview || colorPreviewOpen"
       :is-open="colorPreviewOpen"
       :image-url="colorPreviewImage"
       :title="colorPreviewTitle"
@@ -149,7 +150,6 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref } from "vue";
-import { PlusIcon, MinusIcon } from "@heroicons/vue/24/outline";
 import { useCartStore } from "@/stores/cart";
 import { useCatalogStore } from "@/stores/catalog";
 import { useCartFlight } from "@/composables/useCartFlight";
@@ -197,6 +197,7 @@ const flyCover = computed(
 
 // Состояние для модального окна просмотра цвета
 const colorPreviewOpen = ref(false);
+const hasOpenedColorPreview = ref(false);
 const colorPreviewImage = ref<string | null>(null);
 const colorPreviewTitle = ref("");
 
@@ -253,9 +254,11 @@ function priceDropPercent(item: Product | ProductVariant): number {
   return discountPercent(oldPriceOf(item), Number(item.priceRub ?? 0));
 }
 
+const RU_PRICE_FORMATTER = new Intl.NumberFormat("ru-RU");
+
 function formatPrice(value?: number | null) {
   if (value === null || value === undefined) return "—";
-  return value.toLocaleString("ru-RU");
+  return RU_PRICE_FORMATTER.format(value);
 }
 
 function getVariantColorStyle(variant: ProductVariant): Record<string, string> {
@@ -292,6 +295,7 @@ function showColorPreview(variant: ProductVariant) {
   if (!imageUrl) return;
   colorPreviewImage.value = imageUrl;
   colorPreviewTitle.value = variant.name;
+  hasOpenedColorPreview.value = true;
   colorPreviewOpen.value = true;
 }
 
@@ -301,8 +305,9 @@ function closeColorPreview() {
 
 // Функции для работы с обычными товарами
 function getQuantity(productId: string): number {
-  const item = cartStore.items.find((item) => item.productId === productId);
-  return item ? item.quantity : 0;
+  return typeof cartStore.getItemQuantity === "function"
+    ? cartStore.getItemQuantity(productId, null)
+    : (cartStore.items.find((item) => item.productId === productId)?.quantity ?? 0);
 }
 
 function canAdd(product?: Product | null): boolean {
@@ -358,10 +363,19 @@ function decrementQuantity(product: Product, event: MouseEvent) {
 }
 
 // Функции для работы с вариантами
+const variantQtyById = computed(() => {
+  const map = new Map<string, number>();
+  for (const item of cartStore.items) {
+    if (item.variantId) {
+      map.set(item.variantId, (map.get(item.variantId) ?? 0) + item.quantity);
+    }
+  }
+  return map;
+});
+
 function getVariantQuantity(variantId?: string): number {
   if (!variantId) return 0;
-  const item = cartStore.items.find((item) => item.variantId === variantId);
-  return item ? item.quantity : 0;
+  return variantQtyById.value.get(variantId) ?? 0;
 }
 
 function reservedVariantStock(variantId?: string) {

@@ -182,35 +182,112 @@ async function loadHistory() {
   }
 }
 
-const orderAnimations = new WeakMap<HTMLDetailsElement, Animation>();
+const orderAnimations = new WeakMap<HTMLDetailsElement, () => void>();
+
+function animateDetailsFlip(
+  details: HTMLDetailsElement,
+  startHeight: number,
+  endHeight: number,
+  onDone: () => void,
+) {
+  const deltaY = Math.round(endHeight - startHeight);
+  if (
+    Math.abs(deltaY) < 2 ||
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+    !details.animate
+  ) {
+    onDone();
+    return;
+  }
+
+  const opening = deltaY > 0;
+  const absDelta = Math.abs(deltaY);
+  const duration = opening ? 260 : 210;
+  const easing = "cubic-bezier(0.22, 1, 0.36, 1)";
+  const animations: Animation[] = [];
+
+  details.style.willChange = "clip-path";
+  animations.push(
+    details.animate(
+      opening
+        ? [{ clipPath: `inset(0 0 ${absDelta}px 0)` }, { clipPath: "inset(0 0 0px 0)" }]
+        : [{ clipPath: "inset(0 0 0px 0)" }, { clipPath: `inset(0 0 ${absDelta}px 0)` }],
+      { duration, easing, fill: "forwards" },
+    ),
+  );
+
+  const maxY = window.innerHeight + absDelta + 240;
+  const siblings: HTMLElement[] = [];
+  let sib = details.nextElementSibling;
+  while (sib) {
+    if (sib instanceof HTMLElement) {
+      if (sib.getBoundingClientRect().top <= maxY) {
+        siblings.push(sib);
+      } else {
+        break;
+      }
+    }
+    sib = sib.nextElementSibling;
+  }
+
+  const sibFrom = opening ? `translate3d(0, ${-absDelta}px, 0)` : "translate3d(0, 0, 0)";
+  const sibTo = opening ? "translate3d(0, 0, 0)" : `translate3d(0, ${-absDelta}px, 0)`;
+  for (const el of siblings) {
+    el.style.willChange = "transform";
+    animations.push(
+      el.animate([{ transform: sibFrom }, { transform: sibTo }], {
+        duration,
+        easing,
+        fill: "forwards",
+      }),
+    );
+  }
+
+  let finished = false;
+  const cleanup = () => {
+    for (const anim of animations) {
+      try {
+        anim.cancel();
+      } catch {
+        /* noop */
+      }
+    }
+    details.style.willChange = "";
+    for (const el of siblings) el.style.willChange = "";
+  };
+
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    orderAnimations.delete(details);
+    cleanup();
+    onDone();
+  };
+
+  orderAnimations.set(details, () => {
+    finished = true;
+    cleanup();
+  });
+
+  void animations[0].finished.then(finish, finish);
+}
 
 function toggleOrder(event: MouseEvent) {
   const summary = event.currentTarget as HTMLElement;
   const details = summary.parentElement as HTMLDetailsElement;
   event.preventDefault();
-  const running = orderAnimations.get(details);
+  const stopRunning = orderAnimations.get(details);
   const startHeight = details.offsetHeight;
   const opening = !details.open || details.dataset.closing === "true";
-  running?.cancel();
+  stopRunning?.();
   orderAnimations.delete(details);
   details.dataset.closing = opening ? "false" : "true";
   details.open = true;
   const endHeight = opening ? details.scrollHeight : summary.offsetHeight;
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || !details.animate) {
+  animateDetailsFlip(details, startHeight, endHeight, () => {
     details.open = opening;
     delete details.dataset.closing;
-    return;
-  }
-  const animation = details.animate(
-    [{ height: `${startHeight}px` }, { height: `${endHeight}px` }],
-    { duration: 280, easing: "cubic-bezier(.22, 1, .36, 1)" },
-  );
-  orderAnimations.set(details, animation);
-  animation.onfinish = () => {
-    details.open = opening;
-    delete details.dataset.closing;
-    orderAnimations.delete(details);
-  };
+  });
 }
 
 function onToggle(event: Event, order: HistoricalOrder) {

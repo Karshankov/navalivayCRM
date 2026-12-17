@@ -2,7 +2,11 @@
   <nav
     ref="navRef"
     class="qnav"
-    :class="{ 'qnav--dragging': isDragging }"
+    :class="{
+      'qnav--dragging': isDragging,
+      'qnav--checkout-only': checkoutOnly,
+      'qnav--checkout-only-hidden': checkoutOnly && !hasCartItems,
+    }"
     aria-label="Категории товаров"
     :data-category="categorySlug || String(route.params.slug || '')"
     :data-discounts="discountCount > 0"
@@ -11,7 +15,7 @@
     @pointerup="onPointerUp"
     @pointercancel="onPointerUp"
   >
-    <section class="filter-variant" aria-label="Фильтры"><div class="filter-clip"><div class="filter-row"><label class="filter-control strength" title="Выбор крепости"><svg class="f-icon f-strength" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V15M9.3 20V11M14.7 20V7M20 20V4" stroke-width="2.4"/></svg><select aria-label="Крепость" :value="strengthTier ?? ''" required @change="emit('update:strengthTier', ($event.target as HTMLSelectElement).value)"><option value="">Крепость</option><option value="light">Лёгкая</option><option value="strong">Крепкая</option><option value="very_strong">Очень крепкая</option></select><span class="strength-label" aria-hidden="true"></span><svg class="f-icon f-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></label><label class="filter-control toggle discount"><input type="checkbox" aria-label="Скидки" :checked="discountActive" @change="emit('update:discountActive', ($event.target as HTMLInputElement).checked)"><svg class="f-icon f-discount" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13 13 20a2 2 0 0 1-2.8 0L3 12.8V4h8.8L20 12.2a.6.6 0 0 1 0 .8Z"/><circle cx="7.6" cy="8" r="1.3"/><path d="m11 15 4-4"/></svg><span class="filter-label">Скидки</span><span class="discount-count" aria-hidden="true">{{ discountCount }}</span></label><label class="filter-control toggle top"><input type="checkbox" aria-label="Топ" :checked="topActive" :disabled="topLoading" @change="emit('update:topActive', ($event.target as HTMLInputElement).checked)"><svg class="f-icon f-top" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2c1 4 5 5.4 5 9.2 1.4-.7 2-1.6 2-2.5 2.5 4.4.4 10.1-7 10.1S2.8 14.6 6 10c.2 2 1.5 3 2 3.2-.5-4.1 2.1-6.1 4-10Z"/><path d="M12 14c-2.2 2.1-2.3 4.1 0 6 2.4-1.7 2.5-3.8 0-6Z"/></svg><span class="filter-label">Топ</span></label></div></div></section>
+    <section v-if="!checkoutOnly" class="filter-variant" aria-label="Фильтры"><div class="filter-clip"><div class="filter-row"><label class="filter-control strength" title="Выбор крепости"><svg class="f-icon f-strength" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V15M9.3 20V11M14.7 20V7M20 20V4" stroke-width="2.4"/></svg><select aria-label="Крепость" :value="strengthTier ?? ''" required @change="emit('update:strengthTier', ($event.target as HTMLSelectElement).value)"><option value="">Крепость</option><option value="light">Лёгкая</option><option value="strong">Крепкая</option><option value="very_strong">Очень крепкая</option></select><span class="strength-label" aria-hidden="true"></span><svg class="f-icon f-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></label><label class="filter-control toggle discount"><input type="checkbox" aria-label="Скидки" :checked="discountActive" @change="emit('update:discountActive', ($event.target as HTMLInputElement).checked)"><svg class="f-icon f-discount" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13 13 20a2 2 0 0 1-2.8 0L3 12.8V4h8.8L20 12.2a.6.6 0 0 1 0 .8Z"/><circle cx="7.6" cy="8" r="1.3"/><path d="m11 15 4-4"/></svg><span class="filter-label">Скидки</span><span class="discount-count" aria-hidden="true">{{ discountCount }}</span></label><label class="filter-control toggle top"><input type="checkbox" aria-label="Топ" :checked="topActive" :disabled="topLoading" @change="emit('update:topActive', ($event.target as HTMLInputElement).checked)"><svg class="f-icon f-top" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2c1 4 5 5.4 5 9.2 1.4-.7 2-1.6 2-2.5 2.5 4.4.4 10.1-7 10.1S2.8 14.6 6 10c.2 2 1.5 3 2 3.2-.5-4.1 2.1-6.1 4-10Z"/><path d="M12 14c-2.2 2.1-2.3 4.1 0 6 2.4-1.7 2.5-3.8 0-6Z"/></svg><span class="filter-label">Топ</span></label></div></div></section>
     <!-- Строка «Оформить заказ»: появляется, когда в корзине что-то
          есть. Раскрывается по высоте, без display:none — иначе
          исчезновение обрывалось бы мгновенно. -->
@@ -52,7 +56,7 @@
 
     <!-- Дорожка-карусель: viewport прячет горизонтальный скролл
          страниц, чтобы страница карусели не выезжала за панель. -->
-    <div class="qnav__viewport">
+    <div v-if="!checkoutOnly" class="qnav__viewport">
       <div
         class="qnav__track"
         :class="{ 'qnav__track--teasing': teasing && teasingAnimating }"
@@ -85,7 +89,7 @@
     </div>
 
     <!-- Точки-индикаторы страниц. -->
-    <div class="qnav__dots" aria-hidden="true">
+    <div v-if="!checkoutOnly" class="qnav__dots" aria-hidden="true">
       <span
         v-for="(chunk, pageIndex) in pages"
         :key="`dot-${pageIndex}`"
@@ -97,7 +101,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, onUpdated, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useCartStore } from "@/stores/cart";
 import NumberFlow, { continuous } from "@number-flow/vue";
@@ -150,7 +154,7 @@ const pages = computed<QuickNavItem[][]>(() => {
   return result;
 });
 
-withDefaults(defineProps<{ strengthTier?: string | null; topActive?: boolean; topLoading?: boolean; discountActive?: boolean; discountCount?: number; categorySlug?: string }>(), { strengthTier: "", topActive: false, topLoading: false, discountActive: false, discountCount: 0, categorySlug: "" });
+withDefaults(defineProps<{ strengthTier?: string | null; topActive?: boolean; topLoading?: boolean; discountActive?: boolean; discountCount?: number; categorySlug?: string; checkoutOnly?: boolean }>(), { strengthTier: "", topActive: false, topLoading: false, discountActive: false, discountCount: 0, categorySlug: "", checkoutOnly: false });
 
 const emit = defineEmits<{
   (e: "update:strengthTier", value: string): void;
@@ -302,20 +306,33 @@ function openCart(event: MouseEvent) {
  * Отдаёт высоту панели наружу: каталог резервирует столько места
  * снизу, чтобы последний товар прокручивался выше доки.
  */
+let lastPublishedHeight = -1;
+let heightPublishTimer: ReturnType<typeof setTimeout> | null = null;
+
 function publishHeight() {
   const el = navRef.value;
   if (!el) return;
   const box = el.getBoundingClientRect();
   const safeArea = Math.max(8, window.innerHeight - box.bottom);
-  document.documentElement.style.setProperty(
-    "--nav-cart-height",
-    `${Math.round(box.height + safeArea)}px`,
-  );
+  const nextHeight = Math.round(box.height + safeArea);
+  if (Math.abs(nextHeight - lastPublishedHeight) < 2) return;
+  lastPublishedHeight = nextHeight;
+  document.documentElement.style.setProperty("--nav-cart-height", `${nextHeight}px`);
+}
+
+function schedulePublishHeight() {
+  if (heightPublishTimer !== null) {
+    clearTimeout(heightPublishTimer);
+  }
+  // Коалесцируем пересчёт во время 110мс transition панели фильтров,
+  // чтобы не дёргать CSS-переменную на :root каждый кадр анимации смены вкладки.
+  heightPublishTimer = setTimeout(() => {
+    heightPublishTimer = null;
+    publishHeight();
+  }, 130);
 }
 
 let heightObserver: ResizeObserver | null = null;
-
-onUpdated(publishHeight);
 
 function select(cat: QuickNavItem) {
   if (suppressClick) { suppressClick = false; return; }
@@ -372,13 +389,17 @@ onMounted(() => {
 
   publishHeight();
   if (typeof ResizeObserver !== "undefined" && navRef.value) {
-    heightObserver = new ResizeObserver(publishHeight);
+    heightObserver = new ResizeObserver(schedulePublishHeight);
     heightObserver.observe(navRef.value);
   }
 });
 
 onBeforeUnmount(() => {
   timeoutHandles.forEach(clearTimeout);
+  if (heightPublishTimer !== null) {
+    clearTimeout(heightPublishTimer);
+    heightPublishTimer = null;
+  }
   heightObserver?.disconnect();
   heightObserver = null;
 });
@@ -407,6 +428,23 @@ onBeforeUnmount(() => {
   touch-action: pan-y;
   user-select: none;
   -webkit-user-select: none;
+  transition: opacity 0.28s ease, transform 0.36s cubic-bezier(0.22, 0.68, 0.22, 1);
+}
+
+.qnav--checkout-only {
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.qnav--checkout-only .qnav__checkout-inner {
+  padding: 0;
+}
+
+.qnav--checkout-only-hidden {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(16px);
 }
 
 /* Обёртка дорожки: маскирует горизонтальный скролл страниц,
@@ -879,7 +917,7 @@ onBeforeUnmount(() => {
 .qnav__category{touch-action:manipulation;}
 .filter-variant{display:grid;grid-template-rows:1fr;padding:0 2px;transition:grid-template-rows 110ms cubic-bezier(.22,.72,.24,1);}
 .filter-clip{min-height:0;overflow:hidden;}
-.filter-row{--fg:7px;position:relative;display:block;height:48px;}
+.filter-row{--fg:7px;position:relative;display:block;height:48px;contain:layout paint;}
 .filter-control{position:absolute;top:12px;left:var(--fx);width:var(--fw);height:36px;opacity:1;visibility:visible;transform:translateY(0) scale(1);transition:left 110ms cubic-bezier(.22,.72,.24,1),width 110ms cubic-bezier(.22,.72,.24,1),opacity 90ms ease,transform 100ms cubic-bezier(.22,.72,.24,1),visibility 0s,background .1s,color .1s,box-shadow .1s;}
 .filter-control.strength{--fx:0%;--fw:calc((100% - 2 * var(--fg)) * .421875);}
 .filter-control.discount{--fx:calc((100% - 2 * var(--fg)) * .421875 + var(--fg));--fw:calc((100% - 2 * var(--fg)) * .3125);}
