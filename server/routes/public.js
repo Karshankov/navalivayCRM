@@ -138,6 +138,7 @@ import {
   getPublicReviewsFeed,
   getReviewErrorMessage,
   getReviewPromptForCustomer,
+  getReviewRewardProgress,
   shouldDevBypassForCustomer,
   listQuickTags,
   resolvePurchasedVariantName,
@@ -3396,7 +3397,11 @@ publicRouter.get(
       const customer = findCustomerByTelegram({ telegramId, telegramUsername });
 
       if (!customer) {
-        return res.json({ show: false, reason: "no_customer" });
+        return res.json({
+          show: false,
+          reason: "no_customer",
+          reward_progress: getReviewRewardProgress(null),
+        });
       }
 
       const devBypass = shouldDevBypassForCustomer(customer);
@@ -3584,7 +3589,21 @@ publicRouter.post(
         devBypass,
       });
 
-      return res.status(201).json({ ok: true, review });
+      const rewardProgress = getReviewRewardProgress(customer.id);
+      const justAwarded =
+        rewardProgress.submitted_count > 0 &&
+        rewardProgress.submitted_count % rewardProgress.target === 0;
+
+      return res.status(201).json({
+        ok: true,
+        review,
+        reward_progress: {
+          ...rewardProgress,
+          just_awarded: justAwarded,
+          awarded_minor: justAwarded ? rewardProgress.reward_minor : 0,
+        },
+        cashback: getCustomerCashbackSummary(customer.id),
+      });
     } catch (error) {
       const code = error?.code || "review_create_failed";
       const status =

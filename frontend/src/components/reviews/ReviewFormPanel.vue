@@ -163,7 +163,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: "close"): void;
-  (e: "submitted"): void;
+  (e: "submitted", payload?: Record<string, unknown>): void;
   /** Просят открыть форму для следующей покупки. */
   (e: "next"): void;
 }>();
@@ -248,7 +248,7 @@ async function submit() {
     // Отзыв принят: сообщаем наружу, чтобы родитель перечитал промпт
     // и отдал следующую позицию. Если она есть — форма обновится на
     // месте с затуханием, без промежуточных экранов.
-    emit("submitted");
+    emit("submitted", data);
   } catch {
     errorMessage.value = "Не удалось отправить отзыв";
   } finally {

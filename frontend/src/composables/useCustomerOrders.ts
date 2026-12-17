@@ -158,6 +158,15 @@ export interface SubmitReviewResult {
     is_anonymous: number;
     created_at: string;
   };
+  reward_progress?: {
+    target: number;
+    reward_minor: number;
+    reward_byn: number;
+    submitted_count: number;
+    remaining: number;
+    just_awarded?: boolean;
+    awarded_minor?: number;
+  };
 }
 
 export interface ReviewPreferences {
@@ -302,6 +311,17 @@ export function useCustomerOrders() {
 
     // Refresh prompt after successful submission.
     void fetchReviewPrompt().catch(() => undefined);
+
+    if (result.reward_progress?.just_awarded && typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("app-toast", {
+          detail: {
+            message: `Начислено ${result.reward_progress.reward_byn} BYN кэшбэка за ${result.reward_progress.target} отзывов!`,
+            type: "success",
+          },
+        }),
+      );
+    }
 
     return result;
   }

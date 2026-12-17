@@ -1327,5 +1327,158 @@ console.log('\n--- QA usernames: parse and bypass ---');
   setReviewSetting('qa_active', '0');
 }
 
+// =========================================================================
+// 11. Кэшбэк за каждые 10 отзывов и обратный отсчёт 10 -> 1 -> 10
+// =========================================================================
+{
+  console.log('\n--- review milestone reward: every 10 reviews credits 3 BYN ---');
+
+  db.prepare('INSERT INTO categories (id, slug, name, storefront_filters_profile) VALUES (?, ?, ?, ?)').run(
+    'cat_rw',
+    'zhidkosti',
+    'Жидкости',
+    'liquids',
+  );
+  db.prepare('INSERT INTO customers (id, telegram_id, telegram_username, first_name) VALUES (?, ?, ?, ?)').run(
+    'cust_rw',
+    '990001',
+    'rw_tester',
+    'RW',
+  );
+
+  let orderCounter = 0;
+  function createDeliveredGroupAndOrder(idx) {
+    orderCounter += 1;
+    const grpId = `grp_rw_${idx}`;
+    const prodId = `prod_rw_${idx}`;
+    const ordId = `ord_rw_${idx}`;
+    const oiId = `oi_rw_${idx}`;
+
+    db.prepare('INSERT INTO category_groups (id, categoryId, name, slug) VALUES (?, ?, ?, ?)').run(
+      grpId,
+      'cat_rw',
+      `Линейка ${idx}`,
+      `line-${idx}`,
+    );
+    db.prepare('INSERT INTO products (id, categoryId, groupId, title, priceRub, createdAt) VALUES (?, ?, ?, ?, ?, ?)').run(
+      prodId,
+      'cat_rw',
+      grpId,
+      `Товар ${idx}`,
+      25,
+      '2026-07-01T10:00:00.000Z',
+    );
+    db.prepare(`
+      INSERT INTO orders (id, order_number, customer_id, telegram_username, status, total_amount, final_amount, created_at, completed_at)
+      VALUES (?, ?, ?, ?, 'delivered', 25, 25, ?, ?)
+    `).run(ordId, 5000 + orderCounter, 'cust_rw', 'rw_tester', '2026-07-01T10:00:00.000Z', '2026-07-01T12:00:00.000Z');
+    db.prepare(`
+      INSERT INTO order_items (id, order_id, product_id, product_title, quantity, price_per_unit, total_price)
+      VALUES (?, ?, ?, ?, 1, 25, 25)
+    `).run(oiId, ordId, prodId, `Товар ${idx}`);
+
+    return { grpId, ordId, oiId };
+  }
+
+  const initialPrompt = getReviewPromptForCustomer({ id: 'cust_rw', telegram_id: '990001', telegram_username: 'rw_tester' });
+  ok(initialPrompt.reward_progress?.remaining === 10, 'initial remaining is 10');
+
+  for (let i = 1; i <= 20; i += 1) {
+    const { grpId, ordId, oiId } = createDeliveredGroupAndOrder(i);
+    createProductReview({
+      customerId: 'cust_rw',
+      orderId: ordId,
+      groupId: grpId,
+      orderItemId: oiId,
+      rating: 5,
+      bodyText: `Отзыв номер ${i} — всё отлично`,
+    });
+
+    const prompt = getReviewPromptForCustomer({ id: 'cust_rw', telegram_id: '990001', telegram_username: 'rw_tester' });
+    const expectedRemaining = i % 10 === 0 ? 10 : 10 - (i % 10);
+    ok(prompt.reward_progress?.remaining === expectedRemaining, `after review #${i}, remaining is ${expectedRemaining}`);
+
+    const balanceRow = db.prepare('SELECT balance_minor FROM cashback_balances WHERE customer_id = ?').get('cust_rw');
+    const expectedBalance = i < 10 ? 0 : i < 20 ? 300 : 600;
+    ok(Number(balanceRow?.balance_minor || 0) === expectedBalance, `after review #${i}, cashback balance is ${expectedBalance}`);
+  }
+
+  const ledgerEntries = db
+    .prepare("SELECT delta_minor, reason FROM cashback_ledger WHERE customer_id = ? AND reason = 'review_milestone' ORDER BY rowid ASC")
+    .all('cust_rw');
+  ok(ledgerEntries.length === 2 && ledgerEntries[0].delta_minor === 300 && ledgerEntries[1].delta_minor === 300, 'two 300 minor review_milestone ledger entries');
+}
+
+// =========================================================================
+// 12. Несколько вкусов одной линейки в одном заказе -> отдельный отзыв на каждый вкус
+// =========================================================================
+{
+  console.log('\n--- per-flavor reviews: 4 flavors in one line allow 4 reviews ---');
+
+  db.prepare('INSERT OR IGNORE INTO customers (id, telegram_id, telegram_username, first_name) VALUES (?, ?, ?, ?)').run(
+    'cust_fl',
+    '990002',
+    'fl_tester',
+    'FL',
+  );
+  db.prepare('INSERT OR IGNORE INTO category_groups (id, categoryId, name, slug) VALUES (?, ?, ?, ?)').run(
+    'grp_animalov',
+    'cat_rw',
+    'Animalov Killer',
+    'animalov-killer',
+  );
+  db.prepare(`
+    INSERT INTO orders (id, order_number, customer_id, telegram_username, status, total_amount, final_amount, created_at, completed_at)
+    VALUES ('ord_fl_1', 6001, 'cust_fl', 'fl_tester', 'delivered', 100, 100, '2026-07-02T10:00:00.000Z', '2026-07-02T12:00:00.000Z')
+  `).run();
+
+  const flavors = ['Арбуз', 'Клубника', 'Манго', 'Виноград'];
+  flavors.forEach((flavor, idx) => {
+    const pid = `prod_fl_${idx + 1}`;
+    const oiid = `oi_fl_${idx + 1}`;
+    db.prepare('INSERT INTO products (id, categoryId, groupId, title, priceRub, createdAt) VALUES (?, ?, ?, ?, 25, ?)').run(
+      pid,
+      'cat_rw',
+      'grp_animalov',
+      `Animalov Killer ${flavor}`,
+      '2026-07-02T10:00:00.000Z',
+    );
+    db.prepare(`
+      INSERT INTO order_items (id, order_id, product_id, product_title, quantity, price_per_unit, total_price)
+      VALUES (?, 'ord_fl_1', ?, ?, 1, 25, 25)
+    `).run(oiid, pid, `Animalov Killer ${flavor}`);
+  });
+
+  const ordRow = db.prepare("SELECT * FROM orders WHERE id = 'ord_fl_1'").get();
+  const linesBefore = buildReviewableLinesForOrder(ordRow, 'cust_fl');
+  ok(linesBefore.length === 4, '4 flavors in same line produce 4 reviewable lines');
+  ok(linesBefore.every((l) => l.eligibility.canReview), 'all 4 flavors are initially reviewable');
+
+  const prompt1 = getReviewPromptForCustomer({ id: 'cust_fl', telegram_id: '990002', telegram_username: 'fl_tester' });
+  ok(prompt1.show === true && prompt1.pending_review_count === 4, 'prompt shows 4 pending flavors');
+
+  // Оставляем отзыв на первый вкус
+  createProductReview({
+    customerId: 'cust_fl',
+    orderId: 'ord_fl_1',
+    groupId: 'grp_animalov',
+    orderItemId: 'oi_fl_1',
+    rating: 5,
+    bodyText: 'Отличный арбузный вкус!',
+  });
+
+  const prompt2 = getReviewPromptForCustomer({ id: 'cust_fl', telegram_id: '990002', telegram_username: 'fl_tester' });
+  ok(prompt2.show === true && prompt2.pending_review_count === 3, 'after 1st flavor review, 3 flavors remain');
+  ok(prompt2.order_item_id === 'oi_fl_2', 'next prompt points to 2nd flavor');
+
+  const dupElig = getGroupReviewEligibility({
+    customerId: 'cust_fl',
+    groupId: 'grp_animalov',
+    orderId: 'ord_fl_1',
+    orderItemId: 'oi_fl_1',
+  });
+  ok(dupElig.canReview === false && dupElig.reason === 'pending_moderation', 'same flavor cannot be reviewed twice');
+}
+
 console.log(`\nDone: ${results.passed} passed, ${results.failed} failed\n`);
 process.exit(results.failed > 0 ? 1 : 0);

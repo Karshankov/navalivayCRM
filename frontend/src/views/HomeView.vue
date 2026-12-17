@@ -146,15 +146,13 @@
               {{ reviewsAverageLabel }}
               <span class="review-entry__sub">{{ reviewsCountLabel }}</span>
             </span>
-            <!-- Вознаграждение за отзывы: визуальный пример из макета.
-                 Логику начисления подключим отдельно. -->
             <span class="review-reward">
               <span class="reward-line">
-                <span>Оставьте ещё <b>10 отзывов</b></span>
+                <span>Оставьте ещё <b>{{ reviewRewardRemainingLabel }}</b></span>
                 <span class="reward-promise">
                   Начислим
                   <span class="reward-value">
-                    3 BYN кэшбэка
+                    {{ reviewRewardByn }} BYN кэшбэка
                     <img class="reward-coin" src="/shortcuts/reviews-coin.png" alt="" width="19" height="19" loading="lazy" decoding="async" />
                   </span>
                 </span>
@@ -209,6 +207,7 @@
         :open="reviewFormOpen"
         :order-id="reviewPrompt?.order_id ?? null"
         :group-id="reviewPrompt?.group_id ?? null"
+        :order-item-id="reviewPrompt?.order_item_id ?? null"
         :title="reviewPromptTitle"
         :image-url="reviewPromptImage"
         :has-next="pendingReviewCount > 1"
@@ -262,19 +261,54 @@ const reviewsPanelOpen = ref(false);
 /** Покупка без отзыва: строка «Как вам …?» показывается только при ней.
  *  Сервер сам решает, есть ли что оценивать (getReviewPromptForCustomer),
  *  поэтому после отправки отзыва промпт пропадает и строка исчезает. */
+interface ReviewRewardProgress {
+  target: number;
+  reward_minor: number;
+  reward_byn: number;
+  submitted_count: number;
+  remaining: number;
+  just_awarded?: boolean;
+  awarded_minor?: number;
+}
+
 interface ReviewPrompt {
   show: boolean;
   reason: string;
   order_id?: string;
   group_id?: string;
+  order_item_id?: string | null;
   group_name?: string | null;
   purchased_variant_name?: string | null;
   pending_review_count?: number;
+  reward_progress?: ReviewRewardProgress;
 }
 
 const reviewPrompt = ref<ReviewPrompt | null>(null);
 const reviewPromptImageBroken = ref(false);
 const reviewFormOpen = ref(false);
+const reviewRewardRemaining = ref<number>(10);
+const reviewRewardByn = ref<number>(3);
+
+const reviewRewardRemainingLabel = computed(() => {
+  const n = reviewRewardRemaining.value;
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${n} отзыв`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return `${n} отзыва`;
+  return `${n} отзывов`;
+});
+
+function applyRewardProgress(progress?: ReviewRewardProgress | null) {
+  if (!progress || typeof progress !== "object") return;
+  const rem = Number(progress.remaining);
+  if (Number.isFinite(rem) && rem >= 1 && rem <= 10) {
+    reviewRewardRemaining.value = rem;
+  }
+  const byn = Number(progress.reward_byn);
+  if (Number.isFinite(byn) && byn > 0) {
+    reviewRewardByn.value = byn;
+  }
+}
 
 /**
  * Название товара в строке. В макете это просто название линейки
@@ -292,8 +326,8 @@ const reviewPromptTitle = computed(() => {
   if (!group) return variant;
   if (!variant || variant === group) return group;
 
-  // Цвет, сопротивление и прочие технические пометки не показываем.
-  const technical = /[Ωω]|\d+\s*(мл|ml|мг|mg|w|вт|mm|мм)|^(black|white|blue|red|green|grey|gray|purple|pink|silver|gold|space|matte|classic|dark|light|teal|rose|pastel|flowing|carbon|mist|ss|titanium|stone|арбузный|земляничный|виноградный|персиковый|клубничный|вишнёвый|вишневый|манго|яблочный|лимонный)/i;
+  // Цвет, сопротивление и прочие технические пометки не показываем, а конкретный вкус — оставляем.
+  const technical = /[Ωω]|\d+\s*(мл|ml|мг|mg|w|вт|mm|мм)|^(black|white|blue|red|green|grey|gray|purple|pink|silver|gold|space|matte|classic|dark|light|teal|rose|pastel|flowing|carbon|mist|ss|titanium|stone)$/i;
   if (technical.test(variant)) return group;
 
   return `${group} — ${variant}`;
@@ -315,6 +349,7 @@ async function loadReviewPrompt() {
       return;
     }
     const data = (await response.json()) as ReviewPrompt;
+    applyRewardProgress(data.reward_progress);
     reviewPrompt.value = data.show ? data : null;
     reviewPromptImageBroken.value = false;
   } catch {
@@ -334,7 +369,28 @@ const pendingReviewCount = computed(() => Number(reviewPrompt.value?.pending_rev
  *  есть следующая позиция, форма обновится на месте с затуханием.
  *  Если покупок больше нет, промпт придёт пустой, строка исчезнет,
  *  и окно закроется. */
-async function handleReviewSubmitted() {
+async function handleReviewSubmitted(payload?: Record<string, unknown>) {
+  const progress = payload?.reward_progress as ReviewRewardProgress | undefined;
+  applyRewardProgress(progress);
+  if (payload?.cashback && userStore.profile) {
+    userStore.profile = {
+      ...userStore.profile,
+      cashback: payload.cashback as typeof userStore.profile.cashback,
+    };
+  }
+  if (progress?.just_awarded) {
+    if (!payload?.cashback) {
+      void userStore.fetchProfile();
+    }
+    window.dispatchEvent(
+      new CustomEvent("app-toast", {
+        detail: {
+          message: `Начислено ${progress.reward_byn} BYN кэшбэка за ${progress.target} отзывов!`,
+          type: "success",
+        },
+      }),
+    );
+  }
   await loadReviewPrompt();
   if (!reviewPrompt.value) {
     reviewFormOpen.value = false;
@@ -458,6 +514,7 @@ onPageActivated(() => {
   if (!cartStore.editingOrderId) {
     void activeOrderStore.refresh({ maxAgeMs: 15_000 }).catch(() => {});
   }
+  void loadReviewPrompt();
 });
 
 onPageDeactivated(() => {

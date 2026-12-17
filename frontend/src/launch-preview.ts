@@ -1,8 +1,8 @@
 import { createApp, h, ref } from 'vue'
 import RezonanceLaunch from './components/rezonance/RezonanceLaunch.vue'
 
-type Screen = 'returning' | 'referral' | 'no-username' | 'offline' | 'blocked'
-const allowed: Screen[] = ['returning', 'referral', 'no-username', 'offline', 'blocked']
+type Screen = 'returning' | 'referral' | 'no-username' | 'offline' | 'blocked' | 'link-exhausted' | 'link-invalid'
+const allowed: Screen[] = ['returning', 'referral', 'no-username', 'offline', 'blocked', 'link-exhausted', 'link-invalid']
 const requested = new URLSearchParams(location.search).get('screen') as Screen
 const screen = allowed.includes(requested) ? requested : 'returning'
 

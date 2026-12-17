@@ -158,6 +158,10 @@
 .rz-totals { border-top: 1px solid #e8e8ed; padding-top: 12px; gap: 9px; }
 .rz-redeem { display:flex; align-items:center; gap:10px; width:100%; background:#f5f5f7; border-radius:13px; min-height:54px; padding:9px 11px; box-sizing:border-box; cursor:pointer; border:1px solid transparent; text-align:left; color:#303234; transition:background .2s,border-color .2s; }
 .rz-redeem--active { background:#eaf3ff; border-color:#bdd9ff; }
+.rz-redeem--frozen { background:#f0f0f2; color:#8c8c96; cursor:not-allowed; opacity:.72; }
+.rz-redeem--frozen .rz-redeem-icon,
+.rz-redeem--frozen .rz-redeem-copy small { color:#8c8c96; }
+.rz-redeem--frozen .rz-redeem-switch { background:#d5d6db; }
 .rz-redeem-icon { display:grid; place-items:center; color:#0764d9; width:26px; flex-shrink:0; }
 .rz-redeem-icon svg { width:24px; height:24px; }
 .rz-redeem-copy { display:grid; gap:3px; flex:1; min-width:0; }

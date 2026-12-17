@@ -1,8 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { db } from '../db.js';
+import { addCashbackMinor } from './cashback-service.js';
 import { resolvePublicCustomerPhotoUrl } from './customer-photo.js';
 import { hasCustomerPhotoOnDisk } from './customer-photo-disk.js';
 import { getBusinessPeriodRange, getUtcDateForTimeZoneLocalTime } from './business-time.js';
+
+export const REVIEW_REWARD_TARGET = 10;
+export const REVIEW_REWARD_MINOR = 300;
 
 /** First day the customer order history + reviews cabinet went live on prod. */
 export const CUSTOMER_ORDER_HISTORY_LAUNCH = Object.freeze({
@@ -490,7 +494,27 @@ function getLatestReviewForGroup(customerId, groupId) {
   `).get(customerId, groupId);
 }
 
-function resolvePendingModerationBlock({ customerId, groupId, orderId = null }) {
+function resolvePendingModerationBlock({ customerId, groupId, orderId = null, orderItemId = null }) {
+  if (orderItemId) {
+    const itemReview = db.prepare(`
+      SELECT *
+      FROM product_reviews
+      WHERE customer_id = ? AND order_item_id = ? AND status != ?
+      ORDER BY created_at DESC
+      LIMIT 1
+    `).get(customerId, orderItemId, REVIEW_STATUSES.REJECTED);
+
+    if (itemReview) {
+      return {
+        canReview: false,
+        reason: itemReview.status === REVIEW_STATUSES.PENDING ? 'pending_moderation' : 'already_reviewed',
+        reviewId: itemReview.id,
+        existingReview: itemReview,
+      };
+    }
+    return null;
+  }
+
   if (orderId) {
     const scoped = db.prepare(`
       SELECT *
@@ -615,7 +639,7 @@ export function getGroupReviewEligibility({
     return { canReview: false, reason: 'missing_context' };
   }
 
-  const pendingBlock = resolvePendingModerationBlock({ customerId, groupId, orderId });
+  const pendingBlock = resolvePendingModerationBlock({ customerId, groupId, orderId, orderItemId });
   if (pendingBlock) return pendingBlock;
 
   if (devBypass) {
@@ -717,11 +741,14 @@ function loadOrderItemsGrouped(orderId) {
     ORDER BY oi.rowid ASC
   `).all(orderId);
 
-  const byGroup = new Map();
+  const byItem = new Map();
   for (const row of rows) {
-    const groupId = row.group_id || `item:${row.id}`;
-    if (!byGroup.has(groupId)) {
-      byGroup.set(groupId, {
+    // Каждый отдельный товар/вкус в заказе оценивается независимо.
+    const itemKey = row.product_id
+      ? `prod:${row.product_id}:${row.variant_id || ''}`
+      : `item:${row.id}`;
+    if (!byItem.has(itemKey)) {
+      byItem.set(itemKey, {
         group_id: row.group_id,
         group_name: row.group_name || row.resolved_group_name || null,
         category_id: row.category_id || null,
@@ -736,7 +763,7 @@ function loadOrderItemsGrouped(orderId) {
         items: [],
       });
     }
-    byGroup.get(groupId).items.push({
+    byItem.get(itemKey).items.push({
       id: row.id,
       product_id: row.product_id,
       product_title: row.product_title,
@@ -749,7 +776,7 @@ function loadOrderItemsGrouped(orderId) {
       image: row.group_cover_image || row.category_cover_image || null,
     });
   }
-  return [...byGroup.values()];
+  return [...byItem.values()];
 }
 
 function loadOrderStatusTimeline(orderId) {
@@ -828,13 +855,21 @@ export function buildReviewableLinesForOrder(order, customerId, { devBypass = fa
         devBypass,
       });
 
-      const latestReview = db.prepare(`
-        SELECT id, status, rating, created_at
-        FROM product_reviews
-        WHERE customer_id = ? AND group_id = ? AND order_id = ?
-        ORDER BY created_at DESC
-        LIMIT 1
-      `).get(customerId, group.group_id, order.id);
+      const latestReview = primaryItem?.id
+        ? db.prepare(`
+            SELECT id, status, rating, created_at
+            FROM product_reviews
+            WHERE customer_id = ? AND order_id = ? AND (order_item_id = ? OR (order_item_id IS NULL AND group_id = ?))
+            ORDER BY created_at DESC
+            LIMIT 1
+          `).get(customerId, order.id, primaryItem.id, group.group_id)
+        : db.prepare(`
+            SELECT id, status, rating, created_at
+            FROM product_reviews
+            WHERE customer_id = ? AND group_id = ? AND order_id = ?
+            ORDER BY created_at DESC
+            LIMIT 1
+          `).get(customerId, group.group_id, order.id);
 
       return {
         group_id: group.group_id,
@@ -933,11 +968,31 @@ export function serializeOrderDetail(order, customerId, { devBypass = false } = 
   };
 }
 
+export function getReviewRewardProgress(customerId) {
+  let submittedCount = 0;
+  if (customerId) {
+    const row = db
+      .prepare("SELECT COUNT(*) AS cnt FROM product_reviews WHERE customer_id = ? AND status != 'rejected'")
+      .get(customerId);
+    submittedCount = Math.max(0, Number(row?.cnt || 0));
+  }
+  const remainder = submittedCount % REVIEW_REWARD_TARGET;
+  const remaining = REVIEW_REWARD_TARGET - remainder;
+  return {
+    target: REVIEW_REWARD_TARGET,
+    reward_minor: REVIEW_REWARD_MINOR,
+    reward_byn: REVIEW_REWARD_MINOR / 100,
+    submitted_count: submittedCount,
+    remaining,
+  };
+}
+
 export function getReviewPromptForCustomer(customer, { devBypass = false } = {}) {
-  if (!customer) return { show: false, reason: 'no_customer' };
+  const rewardProgress = getReviewRewardProgress(customer?.id ?? null);
+  if (!customer) return { show: false, reason: 'no_customer', reward_progress: rewardProgress };
   const preferences = buildReviewPreferencesPayload(customer);
   if (Number(customer.reviews_opt_out || 0) === 1) {
-    return { show: false, reason: 'opt_out', preferences };
+    return { show: false, reason: 'opt_out', preferences, reward_progress: rewardProgress };
   }
 
   const orders = findOwnedOrders({
@@ -987,10 +1042,11 @@ export function getReviewPromptForCustomer(customer, { devBypass = false } = {})
       preview_icons_overflow: previewIconsOverflow,
       lottery_hint_text: getReviewSetting('lottery_hint_text', ''),
       preferences,
+      reward_progress: rewardProgress,
     };
   }
 
-  return { show: false, reason: 'nothing_to_review', preferences };
+  return { show: false, reason: 'nothing_to_review', preferences, reward_progress: rewardProgress };
 }
 
 export function listQuickTags(categoryKey, starRating) {
@@ -1088,30 +1144,45 @@ export function createProductReview({
   const reviewId = randomUUID();
   const now = new Date().toISOString();
 
-  db.prepare(`
-    INSERT INTO product_reviews (
-      id, customer_id, order_id, order_item_id, group_id, category_id,
-      purchased_variant_id, purchased_variant_name,
-      rating, body_text, quick_tag_ids, status, is_anonymous,
-      created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    reviewId,
-    customerId,
-    orderId,
-    eligibility.orderItemId || orderItemId || null,
-    groupId,
-    groupMeta.category_id || null,
-    eligibility.purchasedVariantId || null,
-    eligibility.purchasedVariantName || null,
-    normalizedRating,
-    trimmedBody,
-    JSON.stringify(tagIds),
-    REVIEW_STATUSES.PENDING,
-    isAnonymous ? 1 : 0,
-    now,
-    now,
-  );
+  const insertAndReward = db.transaction(() => {
+    db.prepare(`
+      INSERT INTO product_reviews (
+        id, customer_id, order_id, order_item_id, group_id, category_id,
+        purchased_variant_id, purchased_variant_name,
+        rating, body_text, quick_tag_ids, status, is_anonymous,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      reviewId,
+      customerId,
+      orderId,
+      eligibility.orderItemId || orderItemId || null,
+      groupId,
+      groupMeta.category_id || null,
+      eligibility.purchasedVariantId || null,
+      eligibility.purchasedVariantName || null,
+      normalizedRating,
+      trimmedBody,
+      JSON.stringify(tagIds),
+      REVIEW_STATUSES.PENDING,
+      isAnonymous ? 1 : 0,
+      now,
+      now,
+    );
+
+    const { submitted_count: submittedCount } = getReviewRewardProgress(customerId);
+    if (submittedCount > 0 && submittedCount % REVIEW_REWARD_TARGET === 0) {
+      addCashbackMinor({
+        customerId,
+        deltaMinor: REVIEW_REWARD_MINOR,
+        reason: 'review_milestone',
+        actor: 'system.review_milestone',
+        note: `Кэшбэк за ${submittedCount} отзывов`,
+      });
+    }
+  });
+
+  insertAndReward();
 
   return db.prepare('SELECT * FROM product_reviews WHERE id = ?').get(reviewId);
 }
