@@ -259,8 +259,8 @@ async function submit() {
 /* Смена позиции при открытой форме: сбрасываем поля и пересоздаём
    форму с затуханием, окно не закрывается. */
 watch(
-  () => props.title,
-  async () => {
+  [() => props.orderId, () => props.groupId, () => props.orderItemId, () => props.title],
+  () => {
     if (!props.open) return;
     rating.value = 0;
     bodyText.value = "";
@@ -632,7 +632,8 @@ watch(
    проявляется на её месте — окно при этом остаётся открытым. */
 .rw-swap-enter-active,
 .rw-swap-leave-active {
-  transition: opacity 0.22s ease, transform 0.22s ease;
+  transition: opacity 0.18s cubic-bezier(0.22, 0.78, 0.24, 1), transform 0.18s cubic-bezier(0.22, 0.78, 0.24, 1);
+  will-change: opacity, transform;
 }
 
 .rw-swap-enter-from {

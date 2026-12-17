@@ -3589,7 +3589,8 @@ publicRouter.post(
         devBypass,
       });
 
-      const rewardProgress = getReviewRewardProgress(customer.id);
+      const nextPrompt = getReviewPromptForCustomer(customer, { devBypass });
+      const rewardProgress = nextPrompt.reward_progress || getReviewRewardProgress(customer.id);
       const justAwarded =
         rewardProgress.submitted_count > 0 &&
         rewardProgress.submitted_count % rewardProgress.target === 0;
@@ -3602,6 +3603,7 @@ publicRouter.post(
           just_awarded: justAwarded,
           awarded_minor: justAwarded ? rewardProgress.reward_minor : 0,
         },
+        next_prompt: nextPrompt,
         cashback: getCustomerCashbackSummary(customer.id),
       });
     } catch (error) {

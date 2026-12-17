@@ -391,7 +391,14 @@ async function handleReviewSubmitted(payload?: Record<string, unknown>) {
       }),
     );
   }
-  await loadReviewPrompt();
+  const nextPrompt = payload?.next_prompt as ReviewPrompt | undefined;
+  if (nextPrompt && typeof nextPrompt === "object") {
+    applyRewardProgress(nextPrompt.reward_progress);
+    reviewPrompt.value = nextPrompt.show ? nextPrompt : null;
+    reviewPromptImageBroken.value = false;
+  } else {
+    await loadReviewPrompt();
+  }
   if (!reviewPrompt.value) {
     reviewFormOpen.value = false;
   }
