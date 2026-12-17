@@ -1598,9 +1598,6 @@ function closeColorPreview() {
 }
 
 .liquid-flavor-row:first-child {
-  /* Верхний — единственный заметный: он отделяет шапку линейки от
-     списка вкусов. Остальные приглушены, чтобы не дробить список. */
-  border-top: 1px solid #dce1e8;
   margin-top: 8px;
 }
 
@@ -1649,11 +1646,6 @@ function closeColorPreview() {
 }
 
 .liquid-line-body-wrapper {
-  position: relative;
-  z-index: 1;
-  margin-left: calc(-1 * var(--liquid-card-padding-left, 12px));
-  padding-left: var(--liquid-card-padding-left, 12px);
-  background: var(--liquid-card-bg, #ffffff);
   --catalog-expand-gap: 7px;
 }
 
