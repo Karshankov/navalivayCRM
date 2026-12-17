@@ -903,7 +903,8 @@ function closeColorPreview() {
 .liquid-line-card {
   position: relative;
   box-sizing: border-box;
-  background: #ffffff;
+  --liquid-card-bg: #ffffff;
+  background: var(--liquid-card-bg);
   border-radius: 20px;
   --liquid-card-padding-left: 12px;
   overflow: clip;
@@ -1031,7 +1032,8 @@ function closeColorPreview() {
 
 /* Линейка закончилась (избранное): приглушённая карточка. */
 .liquid-line-card--unavailable {
-  background: #f5f6f8;
+  --liquid-card-bg: #f5f6f8;
+  background: var(--liquid-card-bg);
 }
 
 .liquid-line-actions {
@@ -1647,6 +1649,11 @@ function closeColorPreview() {
 }
 
 .liquid-line-body-wrapper {
+  position: relative;
+  z-index: 1;
+  margin-left: calc(-1 * var(--liquid-card-padding-left, 12px));
+  padding-left: var(--liquid-card-padding-left, 12px);
+  background: var(--liquid-card-bg, #ffffff);
   --catalog-expand-gap: 7px;
 }
 

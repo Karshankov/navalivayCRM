@@ -71,7 +71,7 @@
               </button>
               <button v-if="delivery" type="button" :class="{ 'rz-conditions--glow': coach }" class="rz-conditions" aria-haspopup="dialog" @click="showConditions">Условия <InformationCircleIcon /></button>
               <div v-if="coach && delivery" class="rz-coach" role="status" @animationend.self="coach = false">
-                <span><strong>Условия доставки</strong><small>Посмотрите условия доставки и компенсации Яндекс Доставки.</small></span>
+                <span><strong>Условия доставки</strong><small>Посмотрите условия Яндекс Доставки.</small></span>
                 <span class="rz-clock" aria-hidden="true">
                   <svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" /><circle cx="17" cy="17" r="15" pathLength="100" /></svg>
                   <i />
@@ -171,9 +171,45 @@
 
     <RezonanceCheckoutSheet :open="sheet === 'conditions'" title="Условия доставки" @close="sheet = null">
       <div class="rz-terms rz-terms-preview">
-        <div class="rz-terms-intro"><svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" viewBox="0 0 24 24"><path d="m3 10 18-7-4 18-6-6-4 3 1-6 10-6-7 9" /></svg><div><b>Дождитесь сообщения в Telegram</b><p>Соберём заказ и пришлём реквизиты для оплаты. После оплаты отправим адрес и инструкцию. Вызовите доставку сами, выбрав «От двери до двери».</p></div></div>
-        <div class="rz-terms-rules"><h3>Компенсируем доставку, если</h3><div class="rz-terms-rows"><small>Сумма к оплате после кэшбэка</small><div :class="{ 'rz-tier-active': payableTotal >= 70 && payableTotal < 100 }"><span>Заказ от 70 BYN</span><b>До 5 BYN</b></div><div :class="{ 'rz-tier-active': payableTotal >= 100 && payableTotal < 125 }"><span>Заказ от 100 BYN</span><b>До 10 BYN</b></div><div :class="{ 'rz-tier-active': payableTotal >= 125 }"><span>Заказ от 125 BYN</span><b>Бесплатно</b></div></div></div>
-        <div class="rz-terms-example"><p><b>Например:</b> заказ на {{ previewTier.minimum }} BYN</p><div class="rz-terms-math"><div><small>Доставка</small><strong>14 BYN</strong></div><i>=</i><div><small>Мы платим</small><strong>{{ previewTier.paid }} BYN</strong></div><i>+</i><div><small>Вы платите</small><strong>{{ 14 - previewTier.paid }} BYN</strong></div></div></div>
+        <div class="rz-terms-step">
+          <span class="rz-terms-step-icon" aria-hidden="true">
+            <svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24">
+              <path d="m3 11 18-8-4.5 18-5.5-5.5-4 2.5 1-5.5L18 6l-7.5 8.5" />
+            </svg>
+          </span>
+          <div>
+            <b>Дождитесь сообщения</b>
+            <p>Соберём заказ, проверим оплату и сообщим, когда можно вызывать доставку.</p>
+          </div>
+        </div>
+        <div class="rz-terms-step">
+          <span class="rz-terms-step-icon" aria-hidden="true">
+            <svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24">
+              <path d="M5 17h14v-5l-2-5H7l-2 5v5Z" />
+              <path d="M3 13h18M7.5 17v1.5M16.5 17v1.5" />
+              <circle cx="8" cy="14" r="1" fill="currentColor" stroke="none" />
+              <circle cx="16" cy="14" r="1" fill="currentColor" stroke="none" />
+            </svg>
+          </span>
+          <div>
+            <b>Вызов доставки</b>
+            <p>После сообщения от нас вызовите Яндекс Доставку и выберите «От двери до двери».</p>
+          </div>
+        </div>
+        <div class="rz-terms-step">
+          <span class="rz-terms-step-icon" aria-hidden="true">
+            <svg fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24">
+              <ellipse cx="9.5" cy="7.5" rx="5.5" ry="2.5" />
+              <path d="M4 7.5v4c0 1.38 2.46 2.5 5.5 2.5s5.5-1.12 5.5-2.5v-4" />
+              <path d="M4 11.5v4c0 1.38 2.46 2.5 5.5 2.5s5.5-1.12 5.5-2.5v-4" />
+              <path d="M15 11.5c2.76.12 5 1.18 5 2.5v4c0 1.38-2.46 2.5-5.5 2.5-1.65 0-3.13-.32-4.14-.83" />
+            </svg>
+          </span>
+          <div>
+            <b>Оплата доставки</b>
+            <p>Доставку оплачиваете самостоятельно по тарифу Яндекса.</p>
+          </div>
+        </div>
       </div>
       <template #footer><button type="button" class="rz-action" @click="sheet = null">Понятно</button></template>
     </RezonanceCheckoutSheet>
@@ -268,7 +304,6 @@ const cashbackForOrder = computed(() => {
   return Math.floor(props.payableTotal * 100 * cashbackRate.value / 100) / 100;
 });
 const rewardAmount = (value: number) => value.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const previewTier = computed(() => props.payableTotal >= 125 ? { minimum: 125, paid: 14 } : props.payableTotal >= 100 ? { minimum: 100, paid: 10 } : props.payableTotal >= 70 ? { minimum: 70, paid: 5 } : { minimum: 50, paid: 0 });
 const quantity = computed(() => props.items.reduce((sum, item) => sum + item.quantity, 0));
 const quantityLabel = computed(() => {
   const n = quantity.value;

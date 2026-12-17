@@ -187,9 +187,21 @@ import {
 
 import { parseListPaging } from '../utils/list-paging.js';
 import { listBlocksPage } from '../utils/customer-blocks.js';
+import { getGomelWeather } from '../utils/gomel-weather.js';
 
 export const crmRouter = express.Router();
 const staffManagerAccess = createStaffAccessMiddleware({ manager: true });
+
+crmRouter.get('/api/admin/crm/weather', authMiddleware, async (req, res) => {
+  try {
+    const forceRefresh = req.query?.refresh === '1';
+    const weather = await getGomelWeather({ forceRefresh });
+    return res.json(weather);
+  } catch (error) {
+    console.error('[crm] Weather fetch error:', error?.message || error);
+    return res.status(502).json({ error: 'weather_unavailable' });
+  }
+});
 
 // Card payments are intentionally available to every authenticated CRM user
 // who is on the orders page. These routes do not use shift middleware and do

@@ -71,6 +71,8 @@
           <strong v-else>—/—</strong>
         </button>
 
+        <CrmWeatherWidget />
+
       </div>
 
       <div class="crm-orders-toolbar">
@@ -1620,6 +1622,7 @@ import OrderIssueModal from "@/components/admin/crm/OrderIssueModal.vue";
 import { buildAutoNotifyToast } from "@/utils/auto-notify-message";
 import CrmProfitPasswordField from "@/components/crm/CrmProfitPasswordField.vue";
 import StaffShiftBar from "@/components/admin/staff/StaffShiftBar.vue";
+import CrmWeatherWidget from "@/components/admin/crm/CrmWeatherWidget.vue";
 import CardPaymentsModal from "@/components/admin/crm/CardPaymentsModal.vue";
 import BarcodeCameraScannerModal from "@/components/admin/crm/BarcodeCameraScannerModal.vue";
 import { getBusinessDateParts } from "@/utils/businessTime";

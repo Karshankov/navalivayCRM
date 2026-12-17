@@ -948,6 +948,29 @@ export function buildReferralsMiniAppUrl() {
   return buildMiniAppStartUrl('referrals');
 }
 
+export function buildBalanceMiniAppUrl() {
+  return buildMiniAppStartUrl('balance');
+}
+
+function replaceNotificationActionLinks(text) {
+  let result = String(text ?? '');
+  if (/\{referrals_link\}/i.test(result)) {
+    const referralsUrl = buildReferralsMiniAppUrl();
+    const linkHtml = referralsUrl
+      ? `<a href="${escapeTelegramHtml(referralsUrl)}">Посмотреть моих рефералов</a>`
+      : '';
+    result = result.replace(/\{referrals_link\}/gi, linkHtml);
+  }
+  if (/\{balance_link\}/i.test(result)) {
+    const balanceUrl = buildBalanceMiniAppUrl();
+    const linkHtml = balanceUrl
+      ? `<a href="${escapeTelegramHtml(balanceUrl)}">Посмотреть свой баланс</a>`
+      : '';
+    result = result.replace(/\{balance_link\}/gi, linkHtml);
+  }
+  return result;
+}
+
 export function renderReferralNotificationMessage({
   event,
   referralUsername = '',
@@ -976,13 +999,7 @@ export function renderReferralNotificationMessage({
   };
   const templateBody = convertLegacyTelegramMarkup(template.body);
   let text = renderTemplate(templateBody, variables, { escapeValues: true });
-  if (/\{referrals_link\}/i.test(text)) {
-    const referralsUrl = buildReferralsMiniAppUrl();
-    const linkHtml = referralsUrl
-      ? `<a href="${escapeTelegramHtml(referralsUrl)}">Открыть реферальную программу</a>`
-      : '';
-    text = text.replace(/\{referrals_link\}/gi, linkHtml);
-  }
+  text = replaceNotificationActionLinks(text);
   if (!text.trim()) {
     return { ok: false, reason: 'template_empty' };
   }
@@ -1047,6 +1064,7 @@ export function prepareStatusNotification({ orderId, event, storeName, pickupCel
   const templateBody = convertLegacyTelegramMarkup(template.body).replace(/\{payment_details\}/gi, '{payment_details}');
   if (deliveryDetails !== null) variables.payment_details = deliveryDetails;
   let text = renderTemplate(templateBody, variables, { escapeValues: true });
+  text = replaceNotificationActionLinks(text);
   if (/\{edit_order_link\}/i.test(text)) {
     const editOrderUrl = buildEditOrderMiniAppUrl();
     const editOrderLinkHtml = editOrderUrl

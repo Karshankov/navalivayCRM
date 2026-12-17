@@ -102,6 +102,16 @@ function openSheet(kind: Sheet, event?: MouseEvent) {
   }
 }
 
+// --- Реферальные данные и одноразовые ссылки ---
+const referralData = ref<ReferralOverview | null>(null);
+const referralLoading = ref(false);
+const referralError = ref("");
+
+const inviteLinkUrl = ref("");
+const inviteLinkLoading = ref(false);
+const inviteLinkError = ref("");
+const inviteCannotInviteReason = ref<string | null>(null);
+
 watch(
   () => routeRef?.query?.sheet,
   (sheetQuery) => {
@@ -116,16 +126,6 @@ watch(
   },
   { immediate: true },
 );
-
-// --- Реферальные данные и одноразовые ссылки ---
-const referralData = ref<ReferralOverview | null>(null);
-const referralLoading = ref(false);
-const referralError = ref("");
-
-const inviteLinkUrl = ref("");
-const inviteLinkLoading = ref(false);
-const inviteLinkError = ref("");
-const inviteCannotInviteReason = ref<string | null>(null);
 
 async function loadReferralOverview() {
   referralLoading.value = true;
@@ -547,15 +547,12 @@ useEventListener("pointercancel", (event) => {
                   Получайте {{ formatByn(referralData.terms.reward_minor) }} BYN за каждого друга
                 </h3>
                 <p>
-                  Когда приглашённый друг сделает покупок на общую сумму
-                  <b>{{ formatByn(referralData.terms.required_amount_minor) }} BYN</b>
-                  (по выданным заказам), на ваш баланс кэшбэка автоматически начислится
-                  <b>{{ formatByn(referralData.terms.reward_minor) }} BYN</b>.
+                  Как только приглашённый друг потратит у нас суммарно
+                  <b>{{ formatByn(referralData.terms.required_amount_minor) }} BYN</b>,
+                  вы получите
+                  <b>{{ formatByn(referralData.terms.reward_minor) }} BYN</b>
+                  на баланс кэшбэка.
                 </p>
-                <div class="rf-earned-pill">
-                  <span>Заработано рефералами</span>
-                  <strong>{{ formatByn(referralData.total_earned_minor) }} BYN</strong>
-                </div>
               </section>
 
               <div v-if="referralData.program_status !== 'active'" class="rf-notice">
@@ -566,9 +563,9 @@ useEventListener("pointercancel", (event) => {
                 }}
               </div>
 
-              <div v-if="referralData.invited_by" class="rf-invited-by">
-                <span>Вас пригласил</span>
-                <strong>{{ referralData.invited_by.name }}</strong>
+              <div class="rf-invited-by">
+                <span>Заработано рефералами</span>
+                <strong>{{ formatByn(referralData.total_earned_minor) }} BYN</strong>
               </div>
 
               <div class="rf-tools">

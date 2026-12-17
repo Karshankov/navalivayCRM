@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { onBeforeRouteLeave } from "vue-router";
+import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 
 const props = defineProps<{ cancelled: boolean; ready: boolean }>();
 const active = ref(false);
@@ -23,11 +23,18 @@ onBeforeRouteLeave(cleanup);
 onBeforeUnmount(cleanup);
 
 let requested = false;
+const route = useRoute();
+const router = useRouter();
 onMounted(() => {
-  if (!history.state?.focusCashback) return;
+  const fromQuery = route.query?.focus === "cashback";
+  if (!history.state?.focusCashback && !fromQuery) return;
   const state = { ...history.state };
   state.focusCashback = false;
   history.replaceState(state, "");
+  if (fromQuery) {
+    const { focus: _removed, ...restQuery } = route.query;
+    void router.replace({ path: route.path, query: restQuery, state });
+  }
   requested = true;
   if (props.ready) void start();
 });

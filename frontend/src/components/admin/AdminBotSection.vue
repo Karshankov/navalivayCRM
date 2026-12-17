@@ -171,7 +171,8 @@
           <code class="rounded bg-gray-100 px-1 py-0.5">{referral_username}</code> username реферала,
           <code class="rounded bg-gray-100 px-1 py-0.5">{required_amount}</code> сумма покупок для бонуса (BYN),
           <code class="rounded bg-gray-100 px-1 py-0.5">{reward_amount}</code> сумма награды за реферала (BYN),
-          <code class="rounded bg-gray-100 px-1 py-0.5">{referrals_link}</code> ссылка «Открыть реферальную программу» (откроет приложение сразу в реферальной системе).
+          <code class="rounded bg-gray-100 px-1 py-0.5">{balance_link}</code> ссылка «Посмотреть свой баланс» (откроет профиль и подсветит кэшбэк),
+          <code class="rounded bg-gray-100 px-1 py-0.5">{referrals_link}</code> ссылка «Посмотреть моих рефералов» (откроет приложение сразу в окне рефералов).
           <span class="mt-1 block">
             Полный номер заказа клиенту не отправляется.
           </span>
@@ -182,6 +183,7 @@
             <code class="rounded bg-gray-100 px-1 py-0.5">&lt;b&gt;жирный&lt;/b&gt;</code>
             <code class="rounded bg-gray-100 px-1 py-0.5">&lt;i&gt;курсив&lt;/i&gt;</code>
             <code class="min-w-0 max-w-full break-all whitespace-normal rounded bg-gray-100 px-1 py-0.5">&lt;a href=&quot;https://site.by&quot;&gt;название ссылки&lt;/a&gt;</code>
+            <code class="min-w-0 max-w-full break-all whitespace-normal rounded bg-gray-100 px-1 py-0.5">&lt;tg-emoji emoji-id=&quot;ID&quot;&gt;😀&lt;/tg-emoji&gt;</code>
           </span>
         </p>
         <div class="space-y-3">
@@ -222,12 +224,30 @@
                   + Вставить «Username реферала»
                 </button>
                 <button
-                  v-if="event === 'referral_joined' || event === 'referral_rewarded'"
+                  type="button"
+                  class="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100"
+                  @click="insertBalanceLink(event)"
+                >
+                  + Посмотреть свой баланс
+                </button>
+                <button
                   type="button"
                   class="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100"
                   @click="insertReferralsLink(event)"
                 >
-                  + Вставить «Открыть реферальную систему»
+                  + Посмотреть моих рефералов
+                </button>
+                <button
+                  type="button"
+                  class="rounded-lg border px-2.5 py-1 text-xs font-medium transition"
+                  :class="
+                    emojiPickerEvent === event
+                      ? 'border-amber-300 bg-amber-100 text-amber-900'
+                      : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-100'
+                  "
+                  @click="toggleEmojiPicker(event)"
+                >
+                  😀 Смайлик
                 </button>
                 <label class="inline-flex items-center gap-2 text-xs text-gray-600">
                   <input
@@ -241,7 +261,80 @@
                 </label>
               </div>
             </div>
+            <div
+              v-if="emojiPickerEvent === event"
+              class="mt-2 rounded-lg border border-gray-200 bg-white p-3 shadow-sm"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-2">
+                <div class="flex gap-1.5">
+                  <button
+                    type="button"
+                    class="rounded-md px-2.5 py-1 text-xs font-medium transition"
+                    :class="emojiPickerTab === 'standard' ? 'bg-slate-900 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'"
+                    @click="emojiPickerTab = 'standard'"
+                  >
+                    Обычные Telegram
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded-md px-2.5 py-1 text-xs font-medium transition"
+                    :class="emojiPickerTab === 'premium' ? 'bg-slate-900 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'"
+                    @click="emojiPickerTab = 'premium'"
+                  >
+                    Telegram Premium (анимация)
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  class="text-xs text-gray-400 hover:text-gray-600"
+                  @click="emojiPickerEvent = null"
+                >
+                  Закрыть
+                </button>
+              </div>
+              <div v-if="emojiPickerTab === 'standard'" class="mt-2 flex flex-wrap gap-1.5">
+                <button
+                  v-for="em in STANDARD_TELEGRAM_EMOJIS"
+                  :key="em"
+                  type="button"
+                  class="flex h-8 w-8 items-center justify-center rounded-md border border-gray-200 bg-gray-50 text-base transition hover:bg-blue-50"
+                  @click="insertEmojiAtCursor(event, em)"
+                >
+                  {{ em }}
+                </button>
+              </div>
+              <div v-else class="mt-2 space-y-2">
+                <p class="text-[11px] text-gray-500">
+                  Вставьте числовой <code class="rounded bg-gray-100 px-1">Emoji ID</code> анимированного эмодзи Telegram Premium и базовый смайлик-запас. Для отправки у подключённого Telegram-аккаунта должна быть подписка Telegram Premium.
+                </p>
+                <div class="flex flex-wrap items-center gap-2">
+                  <input
+                    v-model="premiumEmojiId"
+                    type="text"
+                    inputmode="numeric"
+                    placeholder="Emoji ID, например 5368324170671202286"
+                    class="min-w-[200px] flex-1 rounded-md border border-gray-300 px-2.5 py-1.5 font-mono text-xs text-gray-800 focus:border-slate-500 focus:outline-none"
+                  />
+                  <input
+                    v-model="premiumEmojiFallback"
+                    type="text"
+                    maxlength="4"
+                    placeholder="✨"
+                    aria-label="Запасной смайлик"
+                    class="w-14 rounded-md border border-gray-300 px-2 py-1.5 text-center text-sm focus:border-slate-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    class="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
+                    @click="insertPremiumEmoji(event)"
+                  >
+                    Вставить
+                  </button>
+                </div>
+              </div>
+            </div>
             <textarea
+              :ref="(el) => setStatusTextareaRef(event, el)"
               :value="statusBodyDraft[event] ?? getTemplateForEvent(event)?.body ?? ''"
               rows="4"
               maxlength="4000"
@@ -541,6 +634,62 @@ const busyEvent = ref<string | null>(null);
 // race-condition'а между набором текста и фоновым refresh status).
 const statusBodyDraft = reactive<Record<string, string>>({});
 const statusBodyDirty = reactive<Record<string, boolean>>({});
+const statusTextareaRefs = reactive<Record<string, HTMLTextAreaElement | null>>({});
+
+const STANDARD_TELEGRAM_EMOJIS = [
+  "😊", "❤️", "🔥", "🎉", "✅", "📦", "🚚", "🏪",
+  "💰", "💳", "🎁", "⚡", "🚀", "✨", "💎", "👍",
+  "🙏", "👋", "😎", "🥳", "😍", "🤝", "💬", "🔔",
+  "🕒", "📍", "❗", "⚠️", "🛍️", "🌟", "💯", "🥂",
+];
+const emojiPickerEvent = ref<string | null>(null);
+const emojiPickerTab = ref<"standard" | "premium">("standard");
+const premiumEmojiId = ref("");
+const premiumEmojiFallback = ref("✨");
+
+function setStatusTextareaRef(event: string, el: unknown) {
+  statusTextareaRefs[event] = el instanceof HTMLTextAreaElement ? el : null;
+}
+
+function toggleEmojiPicker(event: string) {
+  emojiPickerEvent.value = emojiPickerEvent.value === event ? null : event;
+}
+
+async function insertTextAtCursor(event: string, snippet: string) {
+  const current = statusBodyDraft[event] ?? getTemplateForEvent(event)?.body ?? "";
+  const textarea = statusTextareaRefs[event];
+  let next = "";
+  let caretPos = current.length + snippet.length;
+  if (textarea && typeof textarea.selectionStart === "number" && typeof textarea.selectionEnd === "number") {
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+    next = current.slice(0, start) + snippet + current.slice(end);
+    caretPos = start + snippet.length;
+  } else {
+    next = current ? `${current}${snippet}` : snippet;
+  }
+  onInputStatusBody(event, next);
+  await onBlurStatusBody(event, next);
+  if (textarea) {
+    textarea.focus();
+    textarea.setSelectionRange(caretPos, caretPos);
+  }
+}
+
+async function insertEmojiAtCursor(event: string, emoji: string) {
+  await insertTextAtCursor(event, emoji);
+}
+
+async function insertPremiumEmoji(event: string) {
+  const id = premiumEmojiId.value.trim();
+  if (!/^\d+$/.test(id)) {
+    alert("Введите числовой Emoji ID из Telegram (только цифры).");
+    return;
+  }
+  const fallback = premiumEmojiFallback.value.trim() || "✨";
+  await insertTextAtCursor(event, `<tg-emoji emoji-id="${id}">${fallback}</tg-emoji>`);
+  premiumEmojiId.value = "";
+}
 
 const quickReplyFormOpen = ref(false);
 const editingQuickReplyId = ref<number | null>(null);
@@ -708,6 +857,15 @@ async function insertReferralUsername(event: string) {
   if (/\{referral_username\}/i.test(current)) return;
   const trimmed = current.trimEnd();
   const next = trimmed ? `${trimmed} {referral_username}` : "{referral_username}";
+  onInputStatusBody(event, next);
+  await onBlurStatusBody(event, next);
+}
+
+async function insertBalanceLink(event: string) {
+  const current = statusBodyDraft[event] ?? getTemplateForEvent(event)?.body ?? "";
+  if (/\{balance_link\}/i.test(current)) return;
+  const trimmed = current.trimEnd();
+  const next = trimmed ? `${trimmed}\n\n{balance_link}` : "{balance_link}";
   onInputStatusBody(event, next);
   await onBlurStatusBody(event, next);
 }

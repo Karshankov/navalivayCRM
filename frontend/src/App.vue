@@ -221,6 +221,22 @@ function hasReferralsStartParam(): boolean {
 
 let pendingReferralsDeepLink = hasReferralsStartParam();
 
+function hasBalanceStartParam(): boolean {
+  if (typeof window === "undefined") return false;
+  const tgParam = String(window.Telegram?.WebApp?.initDataUnsafe?.start_param || "").trim();
+  if (tgParam === "balance") return true;
+  try {
+    const qs = new URLSearchParams(window.location.search);
+    const urlParam = String(qs.get("startapp") || qs.get("tgWebAppStartParam") || "").trim();
+    if (urlParam === "balance") return true;
+  } catch {
+    /* noop */
+  }
+  return false;
+}
+
+let pendingBalanceDeepLink = hasBalanceStartParam();
+
 async function openActiveOrderInCheckoutEdit() {
   try {
     const order = activeOrderStore.order || (await activeOrderStore.refresh({ force: true }));
@@ -345,6 +361,10 @@ async function refresh(recheckUsername = false) {
       pendingReferralsDeepLink = false;
       enter();
       void router.replace({ path: "/profile", query: { sheet: "referrals" } });
+    } else if (pendingBalanceDeepLink || hasBalanceStartParam()) {
+      pendingBalanceDeepLink = false;
+      enter();
+      void router.replace({ path: "/profile", query: { focus: "cashback" }, state: { focusCashback: true } });
     }
   } catch (error) {
     if (run === generation) fail(error);
