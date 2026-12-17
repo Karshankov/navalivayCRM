@@ -1353,7 +1353,7 @@ watch(
 }
 .category-content.search-pinned {
   position: sticky;
-  top: 0;
+  top: var(--app-safe-top, 0px);
   z-index: 18;
   padding-block: 8px;
   margin-top: -8px;
@@ -1451,7 +1451,7 @@ watch(
 
 .compatibility-notice-sticky {
   position: sticky;
-  top: 0;
+  top: var(--app-safe-top, 0px);
   z-index: 19;
   padding: var(--notice-block-gap) 16px;
   /* При прилипании мягкий градиент вниз, без резкой подложки. */

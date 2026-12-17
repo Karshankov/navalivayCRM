@@ -17,6 +17,7 @@
         <component :is="Component" v-if="Component" />
       </RouterView>
     </div>
+    <div class="page-stack__top-blur" aria-hidden="true" />
     <div ref="dimEl" class="page-stack__dim" aria-hidden="true" />
     <div ref="shadowEl" class="page-stack__edge-shadow" aria-hidden="true" />
   </div>
@@ -148,7 +149,6 @@ defineExpose({
 .page-stack__page {
   position: fixed;
   inset: 0;
-  padding-top: var(--app-safe-top, 0px);
   box-sizing: border-box;
   background: var(--app-page-background, #f5f7fa);
   z-index: 1;
@@ -158,10 +158,32 @@ defineExpose({
 .page-stack__scroller {
   width: 100%;
   height: 100%;
+  padding-top: var(--app-safe-top, 0px);
+  box-sizing: border-box;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
+}
+
+.page-stack__top-blur {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: calc(var(--app-safe-top, 0px) * 1.18);
+  pointer-events: none;
+  z-index: 25;
+  background: linear-gradient(
+    to bottom,
+    rgba(245, 247, 250, 0.72) 0%,
+    rgba(245, 247, 250, 0.36) 62%,
+    rgba(245, 247, 250, 0) 100%
+  );
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 66%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 66%, transparent 100%);
 }
 
 .page-stack__page--locked-scroll > .page-stack__scroller {
