@@ -212,8 +212,11 @@
         :image-url="reviewPromptImage"
         :has-next="pendingReviewCount > 1"
         :pending-count="pendingReviewCount"
+        :optimistic="true"
         @close="reviewFormOpen = false"
+        @submit-optimistic="handleOptimisticReviewSubmit"
         @submitted="handleReviewSubmitted"
+        @submit-error="handleReviewSubmitError"
       />
     </div>
   </div>
@@ -271,6 +274,15 @@ interface ReviewRewardProgress {
   awarded_minor?: number;
 }
 
+interface ReviewPromptPendingItem {
+  order_id: string;
+  order_number?: number;
+  group_id: string;
+  group_name?: string | null;
+  purchased_variant_name?: string | null;
+  order_item_id?: string | null;
+}
+
 interface ReviewPrompt {
   show: boolean;
   reason: string;
@@ -280,6 +292,7 @@ interface ReviewPrompt {
   group_name?: string | null;
   purchased_variant_name?: string | null;
   pending_review_count?: number;
+  pending_items?: ReviewPromptPendingItem[];
   reward_progress?: ReviewRewardProgress;
 }
 
@@ -288,6 +301,7 @@ const reviewPromptImageBroken = ref(false);
 const reviewFormOpen = ref(false);
 const reviewRewardRemaining = ref<number>(10);
 const reviewRewardByn = ref<number>(3);
+const inFlightReviewSubmits = ref(0);
 
 const reviewRewardRemainingLabel = computed(() => {
   const n = reviewRewardRemaining.value;
@@ -369,9 +383,55 @@ const pendingReviewCount = computed(() => Number(reviewPrompt.value?.pending_rev
  *  есть следующая позиция, форма обновится на месте с затуханием.
  *  Если покупок больше нет, промпт придёт пустой, строка исчезнет,
  *  и окно закроется. */
+function handleOptimisticReviewSubmit(payload?: Record<string, unknown>) {
+  inFlightReviewSubmits.value += 1;
+  reviewRewardRemaining.value =
+    reviewRewardRemaining.value <= 1 ? 10 : reviewRewardRemaining.value - 1;
+
+  const current = reviewPrompt.value;
+  if (!current) {
+    reviewFormOpen.value = false;
+    return;
+  }
+
+  const submittedOrderId = String(payload?.order_id || current.order_id || "");
+  const submittedItemId = payload?.order_item_id ? String(payload.order_item_id) : null;
+  const submittedGroupId = String(payload?.group_id || current.group_id || "");
+
+  const queue = Array.isArray(current.pending_items) ? [...current.pending_items] : [];
+  const remainingQueue = queue.filter((item, idx) => {
+    if (idx === 0) return false;
+    if (submittedItemId && item.order_item_id) {
+      return !(item.order_id === submittedOrderId && item.order_item_id === submittedItemId);
+    }
+    return !(item.order_id === submittedOrderId && item.group_id === submittedGroupId);
+  });
+
+  if (remainingQueue.length > 0) {
+    const next = remainingQueue[0];
+    reviewPrompt.value = {
+      ...current,
+      order_id: next.order_id,
+      group_id: next.group_id,
+      order_item_id: next.order_item_id ?? null,
+      group_name: next.group_name ?? null,
+      purchased_variant_name: next.purchased_variant_name ?? null,
+      pending_review_count: Math.max(remainingQueue.length, Number(current.pending_review_count || 1) - 1),
+      pending_items: remainingQueue,
+    };
+    reviewPromptImageBroken.value = false;
+  } else {
+    reviewPrompt.value = null;
+    reviewFormOpen.value = false;
+  }
+}
+
 async function handleReviewSubmitted(payload?: Record<string, unknown>) {
+  inFlightReviewSubmits.value = Math.max(0, inFlightReviewSubmits.value - 1);
   const progress = payload?.reward_progress as ReviewRewardProgress | undefined;
-  applyRewardProgress(progress);
+  if (inFlightReviewSubmits.value === 0) {
+    applyRewardProgress(progress);
+  }
   if (payload?.cashback && userStore.profile) {
     userStore.profile = {
       ...userStore.profile,
@@ -391,6 +451,9 @@ async function handleReviewSubmitted(payload?: Record<string, unknown>) {
       }),
     );
   }
+  if (inFlightReviewSubmits.value > 0) {
+    return;
+  }
   const nextPrompt = payload?.next_prompt as ReviewPrompt | undefined;
   if (nextPrompt && typeof nextPrompt === "object") {
     applyRewardProgress(nextPrompt.reward_progress);
@@ -401,6 +464,13 @@ async function handleReviewSubmitted(payload?: Record<string, unknown>) {
   }
   if (!reviewPrompt.value) {
     reviewFormOpen.value = false;
+  }
+}
+
+function handleReviewSubmitError() {
+  inFlightReviewSubmits.value = Math.max(0, inFlightReviewSubmits.value - 1);
+  if (inFlightReviewSubmits.value === 0) {
+    void loadReviewPrompt();
   }
 }
 

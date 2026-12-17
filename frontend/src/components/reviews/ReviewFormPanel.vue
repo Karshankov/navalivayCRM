@@ -159,11 +159,15 @@ const props = defineProps<{
   hasNext?: boolean;
   /** Сколько всего покупок ждёт оценки. */
   pendingCount?: number;
+  /** Мгновенное переключение на следующую позицию без ожидания ответа сервера. */
+  optimistic?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: "close"): void;
+  (e: "submit-optimistic", payload: Record<string, unknown>): void;
   (e: "submitted", payload?: Record<string, unknown>): void;
+  (e: "submit-error", payload?: Record<string, unknown>): void;
   /** Просят открыть форму для следующей покупки. */
   (e: "next"): void;
 }>();
@@ -219,6 +223,56 @@ async function submit() {
     return;
   }
 
+  const payload = {
+    order_id: props.orderId,
+    group_id: props.groupId,
+    order_item_id: props.orderItemId || null,
+    rating: rating.value,
+    body_text: bodyText.value,
+  };
+
+  if (props.optimistic) {
+    errorMessage.value = "";
+    emit("submit-optimistic", payload);
+    void (async () => {
+      try {
+        const response = await fetch("/api/reviews", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...withTelegramAuthHeaders(),
+          },
+          body: JSON.stringify(payload),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          window.dispatchEvent(
+            new CustomEvent("app-toast", {
+              detail: {
+                message: data?.message || "Не удалось отправить отзыв",
+                type: "error",
+              },
+            }),
+          );
+          emit("submit-error", data);
+          return;
+        }
+        emit("submitted", data);
+      } catch {
+        window.dispatchEvent(
+          new CustomEvent("app-toast", {
+            detail: {
+              message: "Не удалось отправить отзыв",
+              type: "error",
+            },
+          }),
+        );
+        emit("submit-error");
+      }
+    })();
+    return;
+  }
+
   submitting.value = true;
   errorMessage.value = "";
 
@@ -229,13 +283,7 @@ async function submit() {
         "Content-Type": "application/json",
         ...withTelegramAuthHeaders(),
       },
-      body: JSON.stringify({
-        order_id: props.orderId,
-        group_id: props.groupId,
-        order_item_id: props.orderItemId || null,
-        rating: rating.value,
-        body_text: bodyText.value,
-      }),
+      body: JSON.stringify(payload),
     });
 
     const data = await response.json().catch(() => ({}));
@@ -245,9 +293,6 @@ async function submit() {
       return;
     }
 
-    // Отзыв принят: сообщаем наружу, чтобы родитель перечитал промпт
-    // и отдал следующую позицию. Если она есть — форма обновится на
-    // месте с затуханием, без промежуточных экранов.
     emit("submitted", data);
   } catch {
     errorMessage.value = "Не удалось отправить отзыв";
