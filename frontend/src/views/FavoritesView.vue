@@ -658,8 +658,8 @@ onBeforeUnmount(() => {
   position: fixed;
   left: 50%;
   transform: translateX(-50%);
-  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
-  width: min(calc(100% - 16px), 446px);
+  bottom: calc(22px + max(var(--tg-content-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+  width: min(calc(100% - 32px), 416px);
   z-index: 40;
 }
 

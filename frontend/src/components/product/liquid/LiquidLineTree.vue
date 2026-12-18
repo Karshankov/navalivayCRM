@@ -164,10 +164,7 @@ function toggleExpand(groupId: string) {
 function collapseAndScroll() {
   const el = rootRef.value;
   if (collapseHighlightTimer) clearTimeout(collapseHighlightTimer);
-  justCollapsed.value = true;
-  collapseHighlightTimer = setTimeout(() => {
-    justCollapsed.value = false;
-  }, 900);
+  justCollapsed.value = false;
 
   emit("toggle", props.group.id);
   if (!el) return;
@@ -176,12 +173,20 @@ function collapseAndScroll() {
     window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   void nextTick(() => {
     const rect = el.getBoundingClientRect();
-    if (rect.top < 80 || rect.top > window.innerHeight * 0.7) {
+    const needsScroll = rect.top < 80 || rect.top > window.innerHeight * 0.7;
+    if (needsScroll) {
       el.scrollIntoView({
         behavior: reduced ? "auto" : "smooth",
         block: "start",
       });
     }
+    const startDelay = needsScroll && !reduced ? 260 : 40;
+    collapseHighlightTimer = setTimeout(() => {
+      justCollapsed.value = true;
+      collapseHighlightTimer = setTimeout(() => {
+        justCollapsed.value = false;
+      }, 1150);
+    }, startDelay);
   });
 }
 
@@ -194,17 +199,13 @@ function collapseAndScroll() {
 }
 
 .liquid-tree-item--parent.is-expanded {
-  margin-top: 10px;
-  margin-bottom: 14px;
-  padding: 2px;
   border-radius: 22px;
-  background: #eaeef5;
-  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.06);
+  background: #eef1f6;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.05);
 }
 
 .liquid-tree-item--parent.is-expanded > :deep(.liquid-line-card) {
-  border-radius: 20px 20px 14px 14px;
-  box-shadow: 0 2px 8px -4px rgba(15, 23, 42, 0.12);
+  border-radius: 20px;
 }
 
 .liquid-tree-children-wrapper {
@@ -212,28 +213,11 @@ function collapseAndScroll() {
 }
 
 .liquid-tree-children {
-  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 6px 4px 16px;
+  padding: 8px 8px 6px;
   contain: style;
-}
-
-.liquid-tree-children::before {
-  content: "";
-  position: absolute;
-  left: 7px;
-  top: 10px;
-  bottom: 40px;
-  width: 2.5px;
-  border-radius: 99px;
-  background: linear-gradient(
-    180deg,
-    rgba(225, 11, 11, 0.58) 0%,
-    rgba(148, 163, 184, 0.35) 100%
-  );
-  pointer-events: none;
 }
 
 .liquid-tree-children > .liquid-tree-item {
@@ -242,7 +226,7 @@ function collapseAndScroll() {
 
 .liquid-tree-children > .liquid-tree-item > :deep(.liquid-line-card) {
   border-radius: 16px;
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
 }
 
 .liquid-tree-collapse {
@@ -251,7 +235,7 @@ function collapseAndScroll() {
   justify-content: center;
   gap: 5px;
   width: 100%;
-  height: 32px;
+  height: 34px;
   margin-top: 2px;
   padding: 0 10px;
   border: 0;
@@ -278,24 +262,31 @@ function collapseAndScroll() {
 }
 
 .liquid-tree-item.is-just-collapsed > :deep(.liquid-line-card) {
-  animation: liquidCollapseFocus 0.42s cubic-bezier(0.22, 1, 0.36, 1) 2;
+  animation: liquidCollapseFocus 1.1s ease-in-out both;
 }
 
 @keyframes liquidCollapseFocus {
-  0%, 100% {
-    transform: scale(1);
+  0% {
     box-shadow: 0 0 0 0 rgba(225, 11, 11, 0);
   }
-  45% {
-    transform: scale(0.992);
-    box-shadow: 0 0 0 2.5px rgba(225, 11, 11, 0.85), 0 6px 16px -6px rgba(225, 11, 11, 0.35);
+  22% {
+    box-shadow: 0 0 0 2px rgba(225, 11, 11, 0.55), 0 4px 14px -4px rgba(225, 11, 11, 0.22);
+  }
+  46% {
+    box-shadow: 0 0 0 0 rgba(225, 11, 11, 0);
+  }
+  70% {
+    box-shadow: 0 0 0 2px rgba(225, 11, 11, 0.5), 0 4px 14px -4px rgba(225, 11, 11, 0.18);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(225, 11, 11, 0);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .liquid-tree-item.is-just-collapsed > :deep(.liquid-line-card) {
     animation: none;
-    box-shadow: 0 0 0 2px rgba(225, 11, 11, 0.6);
+    box-shadow: 0 0 0 2px rgba(225, 11, 11, 0.5);
   }
 }
 </style>

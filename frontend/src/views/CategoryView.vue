@@ -982,8 +982,14 @@ watch([searchQuery, filterStrengthTier, filterTopActive, filterDiscountActive], 
 function toggleSearchGroup(id: string) {
   searchExpansion.value[id] = !(searchExpansion.value[id] ?? true);
 }
-function expandedResults(groups: { id: string }[]) {
-  return Object.fromEntries(groups.map(({ id }) => [id, searchExpansion.value[id] ?? true]));
+function expandedResults<G extends { id: string; children?: G[] }>(groups: G[]): Record<string, boolean> {
+  const result: Record<string, boolean> = {};
+  const visit = (group: G) => {
+    result[group.id] = searchExpansion.value[group.id] ?? true;
+    (group.children ?? []).forEach(visit);
+  };
+  groups.forEach(visit);
+  return result;
 }
 const effectiveLiquidExpansionState = computed(() =>
   isFlavorSearchActive.value ? expandedResults(effectiveLiquidGroups.value) : liquidExpansionState.value,
@@ -1448,9 +1454,13 @@ watch(
   position: sticky;
   top: var(--app-safe-top, 0px);
   z-index: 18;
-  padding-block: 8px;
-  margin-top: -8px;
-  background: transparent;
+  padding: 4px 16px 10px;
+  margin-top: -4px;
+  background: linear-gradient(
+    to bottom,
+    var(--app-page-background, #f5f7fa) 74%,
+    rgba(245, 247, 250, 0) 100%
+  );
 }
 .category-content.search-pinned :deep(.filter-search) {
   box-shadow: 0 4px 16px rgba(17, 24, 39, 0.08);

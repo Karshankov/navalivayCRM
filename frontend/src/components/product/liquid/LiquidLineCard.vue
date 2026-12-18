@@ -1612,7 +1612,7 @@ function closeColorPreview() {
 }
 
 .liquid-flavor-row:first-child {
-  margin-top: 8px;
+  margin-top: 0;
 }
 
 .liquid-flavor-row:last-child {
@@ -1660,12 +1660,13 @@ function closeColorPreview() {
 }
 
 .liquid-line-body-wrapper {
-  --catalog-expand-gap: 7px;
+  --catalog-expand-gap: 20px;
 }
 
 .liquid-line-body {
   margin-top: 0;
-  padding: 0;
+  padding-inline: 0;
+  padding-bottom: 0;
 }
 
 /* Адаптивные стили */
