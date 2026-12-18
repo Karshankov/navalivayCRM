@@ -4,6 +4,7 @@
     class="liquid-tree-item"
     :class="{
       'is-expanded': isExpanded,
+      'is-just-collapsed': justCollapsed,
       'liquid-tree-item--parent': group.children.length > 0,
     }"
   >
@@ -153,6 +154,8 @@ watch(isExpanded, (val) => {
 });
 
 const rootRef = ref<HTMLElement | null>(null);
+const justCollapsed = ref(false);
+let collapseHighlightTimer: ReturnType<typeof setTimeout> | null = null;
 
 function toggleExpand(groupId: string) {
   emit("toggle", groupId);
@@ -160,6 +163,12 @@ function toggleExpand(groupId: string) {
 
 function collapseAndScroll() {
   const el = rootRef.value;
+  if (collapseHighlightTimer) clearTimeout(collapseHighlightTimer);
+  justCollapsed.value = true;
+  collapseHighlightTimer = setTimeout(() => {
+    justCollapsed.value = false;
+  }, 900);
+
   emit("toggle", props.group.id);
   if (!el) return;
   const reduced =
@@ -266,5 +275,27 @@ function collapseAndScroll() {
   width: 15px;
   height: 15px;
   flex-shrink: 0;
+}
+
+.liquid-tree-item.is-just-collapsed > :deep(.liquid-line-card) {
+  animation: liquidCollapseFocus 0.42s cubic-bezier(0.22, 1, 0.36, 1) 2;
+}
+
+@keyframes liquidCollapseFocus {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(225, 11, 11, 0);
+  }
+  45% {
+    transform: scale(0.992);
+    box-shadow: 0 0 0 2.5px rgba(225, 11, 11, 0.85), 0 6px 16px -6px rgba(225, 11, 11, 0.35);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .liquid-tree-item.is-just-collapsed > :deep(.liquid-line-card) {
+    animation: none;
+    box-shadow: 0 0 0 2px rgba(225, 11, 11, 0.6);
+  }
 }
 </style>

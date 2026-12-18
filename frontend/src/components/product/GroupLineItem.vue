@@ -6,6 +6,7 @@
       'group-line-item--leaf': !node.children.length,
       'group-line-item--parent': node.children.length > 0,
       'is-expanded': isExpanded,
+      'is-just-collapsed': justCollapsed,
     }"
   >
     <div class="group-line-card" :class="{ 'has-new-ribbon': node.isNew }">
@@ -223,9 +224,17 @@ const panelId = computed(() => `group-line-panel-${props.node.id}`);
 const isExpanded = computed(() => props.expandedGroups[props.node.id] ?? false);
 
 const rootRef = ref<HTMLElement | null>(null);
+const justCollapsed = ref(false);
+let collapseHighlightTimer: ReturnType<typeof setTimeout> | null = null;
 
 function collapseAndScroll() {
   const el = rootRef.value;
+  if (collapseHighlightTimer) clearTimeout(collapseHighlightTimer);
+  justCollapsed.value = true;
+  collapseHighlightTimer = setTimeout(() => {
+    justCollapsed.value = false;
+  }, 900);
+
   toggle();
   if (!el) return;
   const reduced =
@@ -726,5 +735,27 @@ function formatPrice(value?: number | null) {
    отступ 16px — добавляем только вертикальный, чтобы блок не слипался. */
 .group-line-mark-wrapper {
   margin-top: 10px;
+}
+
+.group-line-item.is-just-collapsed > .group-line-card {
+  animation: groupCollapseFocus 0.42s cubic-bezier(0.22, 1, 0.36, 1) 2;
+}
+
+@keyframes groupCollapseFocus {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(225, 11, 11, 0);
+  }
+  45% {
+    transform: scale(0.992);
+    box-shadow: 0 0 0 2.5px rgba(225, 11, 11, 0.85), 0 6px 16px -6px rgba(225, 11, 11, 0.35);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .group-line-item.is-just-collapsed > .group-line-card {
+    animation: none;
+    box-shadow: 0 0 0 2px rgba(225, 11, 11, 0.6);
+  }
 }
 </style>
