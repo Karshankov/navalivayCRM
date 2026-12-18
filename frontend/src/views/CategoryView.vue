@@ -49,12 +49,13 @@
               @search-focus="onSearchFocus"
               @search-clear="onSearchClear"
             />
-            <div v-if="isFlavorSearchActive && !catalogStore.isLoading && !resultCount" class="search-empty">
-              <strong>Не нашли этот вкус</strong>
-              <p v-if="filterHasActiveFilters">Попробуйте убрать фильтры или изменить запрос.</p>
-              <p v-else>Попробуйте ввести другой вкус</p>
-              <button v-if="filterHasActiveFilters" type="button" class="search-empty__reset" @click="clearFilters">Сбросить фильтры</button>
-            </div>
+          </div>
+          <div v-if="showSearch && isFlavorSearchActive" class="search-pinned-spacer" aria-hidden="true" />
+          <div v-if="showSearch && isFlavorSearchActive && !catalogStore.isLoading && !resultCount" class="category-content search-empty">
+            <strong>Не нашли этот вкус</strong>
+            <p v-if="filterHasActiveFilters">Попробуйте убрать фильтры или изменить запрос.</p>
+            <p v-else>Попробуйте ввести другой вкус</p>
+            <button v-if="filterHasActiveFilters" type="button" class="search-empty__reset" @click="clearFilters">Сбросить фильтры</button>
           </div>
 
       <section class="category-content">
@@ -1451,16 +1452,22 @@ watch(
   pointer-events: none;
 }
 .category-content.search-pinned {
-  position: sticky;
+  position: fixed;
   top: var(--app-safe-top, 0px);
-  z-index: 18;
-  padding: 4px 16px 10px;
-  margin-top: -4px;
+  left: 0;
+  right: 0;
+  z-index: 26;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 6px 16px 12px;
   background: linear-gradient(
     to bottom,
-    var(--app-page-background, #f5f7fa) 74%,
+    var(--app-page-background, #f5f7fa) 78%,
     rgba(245, 247, 250, 0) 100%
   );
+}
+.search-pinned-spacer {
+  height: 62px;
 }
 .category-content.search-pinned :deep(.filter-search) {
   box-shadow: 0 4px 16px rgba(17, 24, 39, 0.08);
