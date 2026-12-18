@@ -1011,22 +1011,28 @@ export function replaceNotificationActionLinks(text) {
   let result = String(text ?? '');
   if (/\{referrals_link\}/i.test(result)) {
     const referralsUrl = buildReferralsMiniAppUrl();
-    const linkHtml = referralsUrl
-      ? `<a href="${escapeTelegramHtml(referralsUrl)}">Посмотреть моих рефералов</a>`
+    const safeUrl = referralsUrl ? escapeTelegramHtml(referralsUrl) : '';
+    result = result.replace(/href=(["']?)\{referrals_link\}\1/gi, `href="${safeUrl}"`);
+    const linkHtml = safeUrl
+      ? `<a href="${safeUrl}">Посмотреть моих рефералов</a>`
       : '';
     result = result.replace(/\{referrals_link\}/gi, linkHtml);
   }
   if (/\{balance_link\}/i.test(result)) {
     const balanceUrl = buildBalanceMiniAppUrl();
-    const linkHtml = balanceUrl
-      ? `<a href="${escapeTelegramHtml(balanceUrl)}">Посмотреть свой баланс</a>`
+    const safeUrl = balanceUrl ? escapeTelegramHtml(balanceUrl) : '';
+    result = result.replace(/href=(["']?)\{balance_link\}\1/gi, `href="${safeUrl}"`);
+    const linkHtml = safeUrl
+      ? `<a href="${safeUrl}">Посмотреть свой баланс</a>`
       : '';
     result = result.replace(/\{balance_link\}/gi, linkHtml);
   }
   if (/\{edit_order_link\}/i.test(result)) {
     const editOrderUrl = buildEditOrderMiniAppUrl();
-    const editOrderLinkHtml = editOrderUrl
-      ? `<a href="${escapeTelegramHtml(editOrderUrl)}">Изменить этот заказ</a>`
+    const safeUrl = editOrderUrl ? escapeTelegramHtml(editOrderUrl) : '';
+    result = result.replace(/href=(["']?)\{edit_order_link\}\1/gi, `href="${safeUrl}"`);
+    const editOrderLinkHtml = safeUrl
+      ? `<a href="${safeUrl}">Изменить этот заказ</a>`
       : '';
     result = result.replace(/\{edit_order_link\}/gi, editOrderLinkHtml);
   }
