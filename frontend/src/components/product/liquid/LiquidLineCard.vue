@@ -93,7 +93,7 @@
       <SignificanceMark :mark="mark" />
     </div>
 
-    <Transition v-if="hasMountedBody" v-bind="catalogExpandTransition" appear>
+    <Transition v-if="hasMountedBody && hasBodyContent" v-bind="catalogExpandTransition" appear>
       <div
         v-show="expanded"
         class="liquid-line-body-wrapper catalog-expand-panel"
@@ -436,6 +436,10 @@ const productsWithVariants = computed(() =>
 
 const productsWithoutVariants = computed(() =>
   props.products.filter((p) => !p.hasVariants),
+);
+
+const hasBodyContent = computed(
+  () => productsWithVariants.value.length > 0 || productsWithoutVariants.value.length > 0,
 );
 
 const coverUrl = computed(
