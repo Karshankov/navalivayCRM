@@ -1459,18 +1459,14 @@ watch(
   z-index: 26;
   max-width: 1280px;
   margin: 0 auto;
-  padding: 6px 16px 12px;
-  background: linear-gradient(
-    to bottom,
-    var(--app-page-background, #f5f7fa) 78%,
-    rgba(245, 247, 250, 0) 100%
-  );
+  padding: 6px 16px 8px;
+  background: transparent;
 }
 .search-pinned-spacer {
   height: 62px;
 }
 .category-content.search-pinned :deep(.filter-search) {
-  box-shadow: 0 4px 16px rgba(17, 24, 39, 0.08);
+  box-shadow: 0 3px 12px rgba(17, 24, 39, 0.06);
 }
 .search-pinned:not(:has(.search-empty)) { margin-bottom: 5px; }
 .search-empty { text-align: center; padding: 36px 20px; font-family: Montserrat, sans-serif; }
