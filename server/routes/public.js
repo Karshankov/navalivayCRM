@@ -1,4 +1,9 @@
 import { pickupBarcode } from "../utils/pickup-barcode.js";
+import {
+  getBadWeatherSettings,
+  getPublicBadWeatherConfig,
+  calculateBadWeatherDiscount,
+} from "../utils/bad-weather-service.js";
 import express from "express";
 import rateLimit from "express-rate-limit";
 import { db } from "../db.js";
@@ -90,7 +95,7 @@ import {
 import { STOREFRONT_FILTER_PROFILES } from "../utils/storefront-filters.js";
 import { resolveCatalogUnitPrice } from "../utils/order-line-pricing.js";
 import { resolveCoverImage, getCachedCoverUrl, getCachedProductThumbUrl } from "../services/image-thumbnail-service.js";
-import { getRateForLevel, resolveLevel, getCustomerCashbackSummary, validateRedemption, revertAccrualForOrder, revertRedemptionForOrder, redeemForOrder } from "../utils/cashback-service.js";
+import { getRateForOrder, getCustomerCashbackSummary, validateRedemption, revertAccrualForOrder, revertRedemptionForOrder, redeemForOrder } from "../utils/cashback-service.js";
 import { roundMoney } from "../utils/money.js";
 import { ensureCustomerClientNumber } from "../utils/client-number.js";
 
@@ -793,10 +798,11 @@ function serializeCustomerOrder(order) {
   const items = loadCustomerOrderItems(order.id);
   const summary = order.customer_id ? getCustomerCashbackSummary(order.customer_id) : null;
   const dueMinor = Math.round(Number(order.final_amount ?? 0) * 100);
-  const rate = !summary || summary.frozen ? 0 : getRateForLevel(
-    resolveLevel(summary.yearSpentMinor + dueMinor, summary.manualLevelOverride),
-    { wholesale: Boolean(order.is_wholesale) },
-  );
+  const rate = !summary || summary.frozen ? 0 : getRateForOrder({
+    level: summary.level,
+    orderAmountMinor: dueMinor,
+    wholesale: Boolean(order.is_wholesale),
+  });
   const isActive = ACTIVE_CUSTOMER_ORDER_STATUSES.has(order.status);
   const pickupCell = getActivePickupCellAssignment(order.id);
   const wholesaleTier = order.wholesale_tier_id
@@ -817,6 +823,7 @@ function serializeCustomerOrder(order) {
     notes: order.notes || null,
     total_amount: Number(order.total_amount || 0),
     discount_amount: Number(order.discount_amount || 0),
+    bad_weather_discount_amount: Number(order.bad_weather_discount_amount || 0),
     cashback_redeemed_minor: Number(order.cashback_redeemed_minor || 0),
     final_amount: Number(order.final_amount || 0),
     additional_cost: Number(order.additional_cost || 0),
@@ -2422,6 +2429,7 @@ function buildPublicSettings() {
       "order_redirect_text_template",
       "Здравствуйте, хочу уточнить по покупке",
     ),
+    bad_weather: getPublicBadWeatherConfig(),
   };
 }
 
@@ -3893,12 +3901,19 @@ publicRouter.post(
       if (!customer) return res.status(404).json({ error: "not_found" });
       const customerName = [customer.first_name, customer.last_name].filter(Boolean).join(" ") || null;
       const explanation = reason === "other" ? `${labels[reason]}: ${text}` : labels[reason];
+      const displayReason = reason === "other" ? text : labels[reason];
       db.prepare(`
         INSERT OR IGNORE INTO customer_feedbacks
           (id, customer_id, telegram_username, customer_name, reason)
         VALUES (?, ?, ?, ?, ?)
       `).run(`cancel_order_${order.id}`, customer.id, customer.telegram_username, customerName,
         `Отмена заказа №${order.order_number}: ${explanation}`);
+      db.prepare(`
+        UPDATE orders
+           SET cancellation_reason = ?,
+               updated_at = DATETIME('now')
+         WHERE id = ?
+      `).run(displayReason, order.id);
       return res.json({ success: true });
     } catch (error) {
       console.error("[public] Cancellation feedback error:", error);
@@ -4132,8 +4147,20 @@ publicRouter.put(
         const manualOrderDiscount = Math.max(0, Number(order.discount_amount || 0));
         const manualOrderPercent = Math.min(100, Math.max(0, Number(order.discount_percent || 0)));
         const manualItemDiscount = orderBuild.items.reduce((sum, item) => sum + Number(item.manual_discount_amount || 0), 0);
+        const badWeatherSettingsOnEdit = getBadWeatherSettings();
+        const existingBadWeatherDiscount = Math.max(0, Number(order.bad_weather_discount_amount || 0));
+        const nextBadWeatherDiscount = !wholesaleContext
+          ? (badWeatherSettingsOnEdit.enabled
+            ? calculateBadWeatherDiscount(orderBuild.totalAmount, badWeatherSettingsOnEdit.tiers)
+            : (existingBadWeatherDiscount > 0
+              ? roundMoney(Math.min(orderBuild.totalAmount, existingBadWeatherDiscount))
+              : 0))
+          : 0;
         const discountedSubtotal = Math.max(0, orderBuild.totalAmount - manualItemDiscount - Number(orderBuild.totalLoyaltyDiscount || 0) - manualOrderDiscount);
-        const nextBaseAmount = roundMoney(discountedSubtotal * (1 - manualOrderPercent / 100) + Number(order.additional_cost || 0));
+        const nextBaseAmount = Math.max(
+          0,
+          roundMoney(discountedSubtotal * (1 - manualOrderPercent / 100) + Number(order.additional_cost || 0) - nextBadWeatherDiscount),
+        );
 
         // Кэшбэк при редактировании: сначала возвращаем прежнее списание,
         // затем списываем заново по новым правилам. Клиент не может выйти
@@ -4319,6 +4346,7 @@ publicRouter.put(
               total_amount = ?,
               discount_amount = ?,
               discount_percent = ?,
+              bad_weather_discount_amount = ?,
               final_amount = ?,
               profit = ?,
               needs_manager_action = 1,
@@ -4349,6 +4377,7 @@ publicRouter.put(
           orderBuild.totalAmount,
           manualOrderDiscount,
           manualOrderPercent,
+          nextBadWeatherDiscount,
           nextFinalAmount,
           nextProfit,
           nextManagerActionNote,
@@ -4769,9 +4798,13 @@ publicRouter.post(
           throw error;
         }
 
+        const badWeatherSettingsOnCreate = getBadWeatherSettings();
+        const createdBadWeatherDiscount = !wholesaleContext && badWeatherSettingsOnCreate.enabled
+          ? calculateBadWeatherDiscount(orderBuild.totalAmount, badWeatherSettingsOnCreate.tiers)
+          : 0;
         const createdFinalAmount = Math.max(
           0,
-          orderBuild.totalAmount - orderBuild.totalLoyaltyDiscount,
+          roundMoney(orderBuild.totalAmount - orderBuild.totalLoyaltyDiscount - createdBadWeatherDiscount),
         );
 
         // Кэшбэк: списание кратное 1 BYN, в пределах баланса и лимита % от заказа.
@@ -4823,11 +4856,11 @@ publicRouter.post(
           `
           INSERT INTO orders (
             id, order_number, customer_id, status, delivery_type, delivery_address,
-            total_amount, discount_amount, discount_percent, final_amount, profit, notes, phone, telegram_username,
+            total_amount, discount_amount, discount_percent, bad_weather_discount_amount, final_amount, profit, notes, phone, telegram_username,
             is_wholesale, wholesale_tier_id, wholesale_tier_label, wholesale_min_amount, wholesale_min_quantity,
             accepted_agreements, payment_type, card_amount_minor, cash_due_minor, cashback_redeemed_minor
           ) VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
           )
         `,
         ).run(
@@ -4840,6 +4873,7 @@ publicRouter.post(
           orderBuild.totalAmount,
           0,
           0,
+          createdBadWeatherDiscount,
           createdFinalWithCashback,
           createdProfit,
           notes || null,

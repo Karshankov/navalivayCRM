@@ -2,14 +2,23 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { withTelegramAuthHeaders } from '@/utils/telegramAuth'
 
+export interface CashbackOrderTier {
+  min_order_byn: number
+  rate: number
+}
+
 export interface CashbackSummary {
   balanceMinor: number
+  lifetimeSpentMinor?: number
   yearSpentMinor: number
-  level: 1 | 2 | 3
+  level: 1 | 2
   manualLevelOverride: number | null
   rate: number
+  maxRate?: number
+  nextLevelRate?: number | null
   frozen: boolean
   nextLevelAt: number | null
+  orderTiers?: CashbackOrderTier[]
   // Ограничения списания — показываем в чекауте.
   minRedemptionMinor: number
   maxRedemptionPercent: number

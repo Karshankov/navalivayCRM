@@ -155,6 +155,10 @@
           <dl class="order-facts">
             <div><dt>Получение</dt><dd>{{ order.delivery_type === "delivery" ? "Доставка" : "Самовывоз" }}</dd></div>
             <div><dt>Оплата</dt><dd>{{ paymentLabel }}</dd></div>
+            <div v-if="Number(order.bad_weather_discount_amount || 0) > 0" data-test="my-order-bad-weather-discount">
+              <dt>Плохая погода</dt>
+              <dd style="color: #e10b0b; font-weight: 700">−{{ formatPrice(Number(order.bad_weather_discount_amount)) }} BYN</dd>
+            </div>
             <div class="order-due"><dt>Итого</dt><dd>{{ formatPrice(order.final_amount) }} BYN</dd></div>
             <div class="order-reward"><dt>Кэшбэк после покупки</dt><dd>{{ rewardLabel }}</dd></div>
           </dl>

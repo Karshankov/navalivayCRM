@@ -157,7 +157,7 @@
                 class="crm-hub-plate"
                 :class="hub.cashback.frozen ? 'crm-hub-plate--danger' : 'crm-hub-plate--info'"
                 data-test="customer-hub-cashback-level"
-              >Уровень {{ hub.cashback.level }} · {{ hub.cashback.rate }}%</span>
+              >Уровень {{ hub.cashback.level }} · {{ hub.cashback.level >= 2 && hub.cashback.maxRate && hub.cashback.maxRate > hub.cashback.rate ? `${hub.cashback.rate}% (до ${hub.cashback.maxRate}%)` : `${hub.cashback.rate}%` }}</span>
             </div>
 
             <template v-if="hub.cashback">
@@ -169,7 +169,7 @@
                 Кэшбэк заморожен: не начисляется и не списывается.
               </p>
               <p v-else class="crm-hub-cashback-note">
-                Сумма заказов за год: {{ formatByn(hub.cashback.yearSpentMinor) }} · {{ levelHint }}
+                Розничные покупки за всё время: {{ formatByn(hub.cashback.lifetimeSpentMinor ?? hub.cashback.yearSpentMinor) }} · {{ levelHint }}
               </p>
               <div
                 v-if="loyaltyStamps > 0"
@@ -582,9 +582,13 @@ const redeemableMinor = computed(() => {
 const levelHint = computed(() => {
   const cashback = hub.value?.cashback
   if (!cashback) return ''
-  if (cashback.level >= 3) return 'максимальный уровень'
-  const left = Math.max(0, (cashback.nextLevelAt ?? 0) - cashback.yearSpentMinor)
-  return `до уровня ${cashback.level + 1}: осталось ${formatByn(left)}`
+  if (cashback.level >= 2) {
+    const maxRate = cashback.maxRate ?? cashback.rate
+    return maxRate > cashback.rate ? `постоянный уровень · до ${maxRate}% за заказ` : 'постоянный уровень'
+  }
+  const spent = cashback.lifetimeSpentMinor ?? cashback.yearSpentMinor
+  const left = Math.max(0, (cashback.nextLevelAt ?? 0) - spent)
+  return `до уровня 2: осталось ${formatByn(left)}`
 })
 
 function handleClose() {

@@ -1,5 +1,12 @@
 <template>
-  <div class="group-line-item" :class="{ 'group-line-item--leaf': !node.children.length, 'is-expanded': isExpanded }">
+  <div
+    class="group-line-item"
+    :class="{
+      'group-line-item--leaf': !node.children.length,
+      'group-line-item--parent': node.children.length > 0,
+      'is-expanded': isExpanded,
+    }"
+  >
     <div class="group-line-card" :class="{ 'has-new-ribbon': node.isNew }">
       <span v-if="node.isNew" class="new-ribbon">НОВИНКА</span>
       <span v-if="topRank" class="group-line-top-rank">#{{ topRank }}</span>
@@ -100,6 +107,16 @@
               @productClick="$emit('productClick', $event)"
               @showToast="forwardToast"
             />
+            <button
+              type="button"
+              class="group-line-collapse"
+              @click="toggle"
+            >
+              <span>Свернуть {{ node.name }}</span>
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="m6 12 4-4 4 4" />
+              </svg>
+            </button>
           </div>
         </div>
       </div>
@@ -582,11 +599,80 @@ function formatPrice(value?: number | null) {
   border-start-end-radius: 0;
 }
 
+.group-line-item--parent.is-expanded {
+  margin-top: 10px;
+  margin-bottom: 14px;
+  padding: 2px;
+  border-radius: 22px;
+  background: #eaeef5;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.06);
+}
+
+.group-line-item--parent.is-expanded > .group-line-card {
+  border-radius: 20px 20px 14px 14px;
+  box-shadow: 0 2px 8px -4px rgba(15, 23, 42, 0.12);
+}
+
 .group-line-children {
-  padding-top: 8px;
+  position: relative;
+  padding: 10px 6px 4px 16px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  contain: style;
+}
+
+.group-line-children::before {
+  content: "";
+  position: absolute;
+  left: 7px;
+  top: 10px;
+  bottom: 40px;
+  width: 2.5px;
+  border-radius: 99px;
+  background: linear-gradient(
+    180deg,
+    rgba(225, 11, 11, 0.58) 0%,
+    rgba(148, 163, 184, 0.35) 100%
+  );
+  pointer-events: none;
+}
+
+.group-line-children > .group-line-item > .group-line-card {
+  border-radius: 16px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+}
+
+.group-line-collapse {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  height: 32px;
+  margin-top: 2px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: #535b68;
+  font-family: "Montserrat", sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.group-line-collapse:active {
+  background: rgba(15, 23, 42, 0.06);
+  color: #191919;
+}
+
+.group-line-collapse svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
 }
 
 @media (max-width: 360px) {

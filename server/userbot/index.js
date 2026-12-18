@@ -655,6 +655,7 @@ client.addEventHandler((event) => {
 // Локальный HTTP API: принимает команды от api-процесса.
 // ---------------------------------------------------------------------------
 const app = express();
+app.use('/send-story', express.json({ limit: '16mb' }));
 app.use(express.json({ limit: '64kb' }));
 
 // Constant-time сравнение секрета (защита от timing-side-channel,
@@ -1201,6 +1202,259 @@ app.post('/send-photo', checkSecret, async (req, res) => {
     logEvent('send_photo', { outcome: 'failed', error: redactSecrets(rawError), chat_id: chatId, order_id: req.body?.order_id || null });
     console.error('[userbot] sendPhoto error:', redactSecrets(rawError));
     return res.status(502).json({ ok: false, error: 'photo_send_failed' });
+  }
+});
+
+function normalizeChannelIdentifier(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/^-?\d+$/.test(s)) return s;
+  const cleaned = s
+    .replace(/^https?:\/\/(t\.me|telegram\.me)\//i, '')
+    .replace(/^@+/, '')
+    .split(/[/?#]/)[0]
+    .trim();
+  return cleaned ? `@${cleaned}` : '';
+}
+
+async function resolveStoryChannelEntity(rawChannel) {
+  const ident = normalizeChannelIdentifier(rawChannel);
+  if (!ident) throw new Error('channel_required');
+  const target = /^-?\d+$/.test(ident) ? Number(ident) : ident;
+  const entity = await client.getEntity(target);
+  const inputPeer = await client.getInputEntity(entity);
+  const rawId = entity?.id != null ? String(entity.id) : '';
+  const channelId = rawId
+    ? (rawId.startsWith('-100') ? rawId : `-100${rawId.replace(/^-/, '')}`)
+    : ident;
+  return {
+    entity,
+    inputPeer,
+    channelId,
+    title: String(entity?.title || ident),
+    username: entity?.username ? `@${entity.username}` : null,
+  };
+}
+
+function extractStoryIdFromUpdates(result) {
+  const updates = Array.isArray(result?.updates) ? result.updates : [];
+  for (const upd of updates) {
+    if (upd?.story?.id) return Number(upd.story.id);
+    if (upd?.id && upd?.className === 'UpdateStory') return Number(upd.id);
+  }
+  if (result?.story?.id) return Number(result.story.id);
+  if (result?.id && Number.isFinite(Number(result.id))) return Number(result.id);
+  return null;
+}
+
+app.get('/story-channels', checkSecret, async (_req, res) => {
+  try {
+    if (!client.connected) {
+      return res.status(503).json({ ok: false, error: 'disconnected' });
+    }
+    const dialogs = await client.getDialogs({ limit: 200 });
+    const channels = [];
+    for (const dialog of dialogs) {
+      const entity = dialog?.entity;
+      if (!entity || entity.className !== 'Channel' || !entity.broadcast) continue;
+      const isAdmin = Boolean(entity.creator || entity.adminRights);
+      if (!isAdmin) continue;
+      const canPostStories = Boolean(
+        entity.creator || entity.adminRights?.postStories || entity.adminRights?.postMessages,
+      );
+      const rawId = entity.id != null ? String(entity.id) : '';
+      const id = rawId.startsWith('-100') ? rawId : `-100${rawId.replace(/^-/, '')}`;
+      channels.push({
+        id,
+        title: String(entity.title || id),
+        username: entity.username ? `@${entity.username}` : null,
+        can_post_stories: canPostStories,
+      });
+    }
+    return res.json({ ok: true, channels });
+  } catch (err) {
+    const rawError = err?.errorMessage || err?.message || String(err);
+    console.error('[userbot] story-channels error:', redactSecrets(rawError));
+    return res.status(502).json({ ok: false, error: redactSecrets(rawError) });
+  }
+});
+
+app.post('/check-story-channel', checkSecret, async (req, res) => {
+  try {
+    if (!client.connected) {
+      return res.status(503).json({ ok: false, error: 'disconnected' });
+    }
+    const channel = String(req.body?.channel || '').trim();
+    if (!channel) {
+      return res.status(400).json({ ok: false, error: 'channel_required' });
+    }
+    const resolved = await resolveStoryChannelEntity(channel);
+    let canSend = true;
+    let reason = null;
+    try {
+      await client.invoke(new Api.stories.CanSendStory({ peer: resolved.inputPeer }));
+    } catch (checkErr) {
+      canSend = false;
+      reason = redactSecrets(checkErr?.errorMessage || checkErr?.message || String(checkErr));
+    }
+    return res.json({
+      ok: true,
+      channel_id: resolved.channelId,
+      title: resolved.title,
+      username: resolved.username,
+      can_send: canSend,
+      reason,
+    });
+  } catch (err) {
+    const rawError = err?.errorMessage || err?.message || String(err);
+    return res.status(400).json({ ok: false, error: redactSecrets(rawError) });
+  }
+});
+
+app.post('/send-story', checkSecret, async (req, res) => {
+  try {
+    if (!client.connected) {
+      return res.status(503).json({ ok: false, error: 'disconnected' });
+    }
+    if (floodWaitUntil > Date.now()) {
+      const retryAfter = Math.ceil((floodWaitUntil - Date.now()) / 1000);
+      return res.status(429).json({ ok: false, error: 'flood_wait', retry_after_seconds: retryAfter });
+    }
+    const channel = String(req.body?.channel || '').trim();
+    const rawPhoto = String(req.body?.photo_base64 || '').trim();
+    if (!channel || !rawPhoto) {
+      return res.status(400).json({ ok: false, error: 'channel_and_photo_required' });
+    }
+    const buf = Buffer.from(rawPhoto, 'base64');
+    if (!buf.length) return res.status(400).json({ ok: false, error: 'empty_photo' });
+    if (buf.length > MAX_PHOTO_BYTES) return res.status(400).json({ ok: false, error: 'photo_too_large' });
+
+    const caption = String(req.body?.caption || '').trim();
+    let captionOptions = { message: '', formattingEntities: [] };
+    if (caption) {
+      try {
+        captionOptions = buildUserbotSendOptions(caption, req.body?.parse_mode || 'HTML');
+      } catch (error) {
+        const errorCode = error?.code === 'invalid_parse_mode' ? 'invalid_parse_mode' : 'invalid_html';
+        return res.status(400).json({ ok: false, error: errorCode });
+      }
+    }
+
+    const periodHoursRaw = Number(req.body?.period_hours || 24);
+    const allowedHours = [6, 12, 24, 48];
+    const periodHours = allowedHours.includes(periodHoursRaw) ? periodHoursRaw : 24;
+    const periodSeconds = periodHours * 3600;
+    const linkUrl = String(req.body?.link_url || '').trim();
+
+    const resolved = await resolveStoryChannelEntity(channel);
+    const isJpeg = buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xd8;
+    const filename = String(req.body?.filename || (isJpeg ? 'story.jpg' : 'story.png')).replace(/[^a-zA-Z0-9._-]/g, '_');
+    const uploadedFile = await client.uploadFile({
+      file: new CustomFile(filename, buf.length, '', buf),
+      workers: 1,
+    });
+    const media = new Api.InputMediaUploadedPhoto({ file: uploadedFile });
+    const privacyRules = [new Api.InputPrivacyValueAllowAll()];
+    const randomId = BigInt('0x' + crypto.randomBytes(7).toString('hex'));
+
+    const buildSendStoryReq = (withLinkArea) => {
+      const payload = {
+        peer: resolved.inputPeer,
+        media,
+        caption: captionOptions.message || undefined,
+        entities: captionOptions.formattingEntities?.length ? captionOptions.formattingEntities : undefined,
+        privacyRules,
+        randomId,
+        period: periodSeconds,
+      };
+      if (withLinkArea && linkUrl && /^https?:\/\//i.test(linkUrl)) {
+        payload.mediaAreas = [
+          new Api.MediaAreaUrl({
+            coordinates: new Api.MediaAreaCoordinates({
+              x: 50,
+              y: 78,
+              w: 68,
+              h: 9,
+              rotation: 0,
+            }),
+            url: linkUrl,
+          }),
+        ];
+      }
+      return new Api.stories.SendStory(payload);
+    };
+
+    let result;
+    let linkAreaFallback = false;
+    try {
+      result = await client.invoke(buildSendStoryReq(Boolean(linkUrl)));
+    } catch (storyErr) {
+      const msg = String(storyErr?.errorMessage || storyErr?.message || '');
+      if (linkUrl && /MEDIA_AREA|URL|BOOST|PREMIUM/i.test(msg)) {
+        linkAreaFallback = true;
+        result = await client.invoke(buildSendStoryReq(false));
+      } else {
+        throw storyErr;
+      }
+    }
+
+    const storyId = extractStoryIdFromUpdates(result);
+    logEvent('send_story', {
+      outcome: 'sent',
+      channel_id: resolved.channelId,
+      story_id: storyId,
+      period_hours: periodHours,
+      link_area_fallback: linkAreaFallback,
+    });
+    return res.json({
+      ok: true,
+      story_id: storyId,
+      channel_id: resolved.channelId,
+      channel_title: resolved.title,
+      period_hours: periodHours,
+      link_area_fallback: linkAreaFallback,
+    });
+  } catch (err) {
+    const rawError = err?.errorMessage || err?.message || String(err);
+    const floodMatch = rawError.match(/FLOOD(?:_WAIT)?[_\s]+(\d+)/i);
+    const floodSeconds = Number(err?.seconds || floodMatch?.[1] || 0);
+    if (floodSeconds > 0) {
+      floodWaitUntil = Date.now() + Math.min(floodSeconds, FLOOD_WAIT_CAP_SEC) * 1000;
+      return res.status(429).json({ ok: false, error: 'flood_wait', retry_after_seconds: floodSeconds });
+    }
+    if (looksLikeSessionDead(rawError)) {
+      sessionDead = true;
+      sessionDeadReason = redactSecrets(rawError);
+      return res.status(503).json({ ok: false, error: 'session_dead' });
+    }
+    console.error('[userbot] sendStory error:', redactSecrets(rawError));
+    return res.status(502).json({ ok: false, error: redactSecrets(rawError) });
+  }
+});
+
+app.post('/delete-story', checkSecret, async (req, res) => {
+  try {
+    if (!client.connected) {
+      return res.status(503).json({ ok: false, error: 'disconnected' });
+    }
+    const channel = String(req.body?.channel || '').trim();
+    const storyId = Number(req.body?.story_id || 0);
+    if (!channel || !Number.isInteger(storyId) || storyId <= 0) {
+      return res.status(400).json({ ok: false, error: 'channel_and_story_id_required' });
+    }
+    const resolved = await resolveStoryChannelEntity(channel);
+    await client.invoke(
+      new Api.stories.DeleteStories({
+        peer: resolved.inputPeer,
+        id: [storyId],
+      }),
+    );
+    logEvent('delete_story', { outcome: 'deleted', channel_id: resolved.channelId, story_id: storyId });
+    return res.json({ ok: true, deleted_story_id: storyId });
+  } catch (err) {
+    const rawError = err?.errorMessage || err?.message || String(err);
+    console.error('[userbot] deleteStory error:', redactSecrets(rawError));
+    return res.status(502).json({ ok: false, error: redactSecrets(rawError) });
   }
 });
 

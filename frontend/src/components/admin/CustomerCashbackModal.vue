@@ -26,7 +26,7 @@
             </span>
             <div class="crm-cashback-customer__plates">
               <span class="crm-cashback-customer__plate crm-cashback-customer__plate--info">
-                Уровень {{ summary.level }} · {{ summary.rate }}%
+                Уровень {{ summary.level }} · {{ summary.level >= 2 && summary.maxRate && summary.maxRate > summary.rate ? `${summary.rate}% (до ${summary.maxRate}%)` : `${summary.rate}%` }}
               </span>
               <span
                 v-if="summary.frozen"
@@ -40,13 +40,13 @@
           </section>
 
           <section class="crm-cashback-customer__level-card">
-            <span class="crm-cashback-customer__label">Сумма заказов за год</span>
-            <strong class="crm-cashback-customer__amount">{{ formatByn(summary.yearSpentMinor) }}</strong>
+            <span class="crm-cashback-customer__label">Розничные покупки за всё время</span>
+            <strong class="crm-cashback-customer__amount">{{ formatByn(summary.lifetimeSpentMinor ?? summary.yearSpentMinor) }}</strong>
             <span class="crm-cashback-customer__hint">{{ levelProgressText }}</span>
 
             <div class="crm-cashback-customer__level-actions">
               <button
-                v-for="level in [1, 2, 3]"
+                v-for="level in [1, 2]"
                 :key="level"
                 type="button"
                 class="crm-cashback-customer__level-button"
@@ -65,7 +65,7 @@
               >Авто</button>
             </div>
             <span class="crm-cashback-customer__hint">
-              Авто — по сумме заказов за год. Ручной уровень действует, пока вы его не сбросите.
+              Авто — по сумме розничных покупок за всё время. Ручной уровень действует, пока вы его не сбросите.
             </span>
           </section>
         </div>
@@ -222,11 +222,11 @@ const wholeRubleBalanceMinor = computed(() => {
 const levelProgressText = computed(() => {
   const current = summary.value
   if (!current) return ''
-  if (current.level >= 3) return 'Максимальный уровень достигнут.'
+  if (current.level >= 2) return 'Постоянный 2-й уровень — действует шкала от суммы заказа.'
+  const spent = current.lifetimeSpentMinor ?? current.yearSpentMinor
   const next = current.nextLevelAt ?? 0
-  const left = Math.max(0, next - current.yearSpentMinor)
-  const nextLevel = current.level + 1
-  return `До уровня ${nextLevel} осталось ${formatByn(left)}.`
+  const left = Math.max(0, next - spent)
+  return `До уровня 2 осталось ${formatByn(left)}.`
 })
 
 const adjustmentValid = computed(() => {

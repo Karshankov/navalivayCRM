@@ -3,6 +3,7 @@ import { RouterView, useRoute, useRouter } from "vue-router";
 import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, watch, nextTick } from "vue";
 import BetaBadge from "@/components/BetaBadge.vue";
 import RezonanceLaunch from "@/components/rezonance/RezonanceLaunch.vue";
+import RezonanceWeatherPromo from "@/components/rezonance/RezonanceWeatherPromo.vue";
 import PageStack from "@/components/navigation/PageStack.vue";
 
 const InviteFriendSheet = defineAsyncComponent(() => import("@/components/profile/InviteFriendSheet.vue"));
@@ -67,6 +68,14 @@ const entered = ref(false);
 const entering = ref(false);
 const readyToEnter = ref(false);
 const introSettled = ref(false);
+const weatherPromoDismissed = ref(false);
+const shouldShowWeatherPromo = computed(() =>
+  !isAdminRoute.value
+  && entered.value
+  && !weatherPromoDismissed.value
+  && Boolean(settingsStore.settings.bad_weather?.enabled)
+  && (settingsStore.settings.bad_weather?.tiers?.length ?? 0) > 0,
+);
 const inviteSheetOpen = ref(false);
 const inviteBusy = ref(false);
 const inviteCannotReason = ref<string | null>(null);
@@ -556,6 +565,11 @@ onBeforeUnmount(() => {
       @check-referral="authorize"
       @check-username="refresh(true)"
       @retry="refresh()"
+    />
+    <RezonanceWeatherPromo
+      v-if="shouldShowWeatherPromo && settingsStore.settings.bad_weather"
+      :config="settingsStore.settings.bad_weather"
+      @done="weatherPromoDismissed = true"
     />
     <InviteFriendSheet
       v-if="!isAdminRoute"

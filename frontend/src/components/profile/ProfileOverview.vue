@@ -52,35 +52,68 @@ const cashbackExplanation = computed(() => {
   return "Возвращается с каждой покупки";
 });
 
+const cashbackTiersExpanded = ref(false);
+
 const nextCashbackRate = computed(() => {
-  if (!props.cashback || props.cashback.level >= 3) return null;
-  if (props.cashback.level === 1) return 5;
-  if (props.cashback.level === 2) return 7;
-  return null;
+  if (!props.cashback || props.cashback.level >= 2) return null;
+  return props.cashback.nextLevelRate ?? 5;
 });
 
-/** Сколько BYN осталось до следующего порога; null на максимальном уровне. */
+/** Сколько BYN осталось до 2-го уровня; null на 2-м уровне. */
 const nextLevelRemainingByn = computed(() => {
   const cashback = props.cashback;
-  if (!cashback || cashback.level >= 3) return null;
+  if (!cashback || cashback.level >= 2) return null;
   const next = Number(cashback.nextLevelAt || 0);
-  const spent = Number(cashback.yearSpentMinor || 0);
+  const spent = Number(cashback.lifetimeSpentMinor ?? cashback.yearSpentMinor ?? 0);
   const left = Math.max(0, next - spent);
   return (left / 100).toLocaleString("ru-RU", { maximumFractionDigits: 0 });
 });
 
-/** Полоса прогресса: путь от порога текущего уровня к следующему. */
+/** Полоса прогресса на 1-м уровне: от 0 до порога 2-го уровня. */
 const cashbackProgress = computed(() => {
   const cashback = props.cashback;
   if (!cashback) return 0;
-  if (cashback.level >= 3) return 100;
-  const spent = Number(cashback.yearSpentMinor || 0);
+  if (cashback.level >= 2) return 100;
+  const spent = Number(cashback.lifetimeSpentMinor ?? cashback.yearSpentMinor ?? 0);
   const next = Number(cashback.nextLevelAt || 0);
-  const previous = cashback.level === 1 ? 0 : 50000;
-  const span = next - previous;
-  if (span <= 0) return 100;
-  const progress = ((spent - previous) / span) * 100;
+  if (next <= 0) return 100;
+  const progress = (spent / next) * 100;
   return Math.min(100, Math.max(0, Math.round(progress)));
+});
+
+const maxOrderTierRate = computed(() => {
+  const cashback = props.cashback;
+  if (!cashback) return 0;
+  if (typeof cashback.maxRate === "number" && cashback.maxRate > 0) return cashback.maxRate;
+  const tiers = cashback.orderTiers || [];
+  return tiers.reduce((max, t) => Math.max(max, Number(t.rate || 0)), cashback.rate);
+});
+
+const formattedOrderTiers = computed(() => {
+  const cashback = props.cashback;
+  if (!cashback || cashback.level < 2) return [];
+  const raw = cashback.orderTiers?.length
+    ? cashback.orderTiers
+    : [
+        { min_order_byn: 0, rate: cashback.rate },
+        { min_order_byn: 100, rate: 7 },
+        { min_order_byn: 250, rate: 10 },
+      ];
+  const sorted = [...raw].sort((a, b) => Number(a.min_order_byn) - Number(b.min_order_byn));
+  return sorted.map((tier, idx) => {
+    const min = Number(tier.min_order_byn);
+    const next = sorted[idx + 1];
+    let label = "";
+    if (min === 0) {
+      label = next ? `Заказ до ${next.min_order_byn} BYN` : "Любой заказ";
+    } else if (next) {
+      const upper = next.min_order_byn > min + 1 ? next.min_order_byn - 1 : next.min_order_byn;
+      label = `Заказ на ${min}–${upper} BYN`;
+    } else {
+      label = `Заказ от ${min} BYN`;
+    }
+    return { label, rate: `${tier.rate}%` };
+  });
 });
 
 watch(
@@ -440,24 +473,63 @@ useEventListener("pointercancel", (event) => {
           </strong>
         </div>
       </div>
-      <div class="cashback-next cashback-money">
-        <span v-if="cashback && nextLevelRemainingByn !== null && nextCashbackRate">
-          До кэшбэка <b class="cashback-next-rate">{{ nextCashbackRate }}%</b> осталось потратить
-        </span>
-        <span v-else-if="cashback">Максимальный кэшбэк</span>
-        <span v-else>Условия начисления</span>
-        <strong v-if="cashback && nextLevelRemainingByn !== null">
-          {{ nextLevelRemainingByn }} <small>BYN</small>
-        </strong>
-        <strong v-else>{{ cashback ? `${cashback.rate}%` : "—" }}</strong>
-      </div>
-      <div
-        class="cashback-track"
-        aria-hidden="true"
-        :style="cashback ? { '--cashback-progress': cashbackProgress + '%' } : undefined"
-      >
-        <span v-if="cashback" class="cashback-track-fill" :style="{ width: cashbackProgress + '%' }"></span>
-      </div>
+      <template v-if="cashback && cashback.level >= 2">
+        <div class="cashback-tier-summary">
+          <span class="cashback-tier-summary-text">
+            Кэшбэк до <strong>{{ maxOrderTierRate }}%</strong> за заказ
+          </span>
+          <button
+            v-if="formattedOrderTiers.length"
+            type="button"
+            class="cashback-tier-toggle"
+            :aria-expanded="cashbackTiersExpanded"
+            @click="cashbackTiersExpanded = !cashbackTiersExpanded"
+          >
+            <span>{{ cashbackTiersExpanded ? "Свернуть" : "Подробнее" }}</span>
+            <svg
+              aria-hidden="true"
+              class="cashback-tier-chevron"
+              :class="{ 'is-open': cashbackTiersExpanded }"
+              width="12"
+              height="12"
+              viewBox="0 0 12 12"
+              fill="none"
+            >
+              <path d="m2.5 4.5 3.5 3.5 3.5-3.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" />
+            </svg>
+          </button>
+        </div>
+
+        <div v-if="cashbackTiersExpanded && formattedOrderTiers.length" class="cashback-tiers-panel">
+          <strong class="cashback-tiers-title">Кэшбэк зависит от суммы заказа</strong>
+          <ul class="cashback-tiers-list">
+            <li v-for="tier in formattedOrderTiers" :key="tier.label" class="cashback-tiers-item">
+              <span>{{ tier.label }}</span>
+              <strong>{{ tier.rate }}</strong>
+            </li>
+          </ul>
+        </div>
+      </template>
+
+      <template v-else>
+        <div class="cashback-next cashback-money">
+          <span v-if="cashback && nextLevelRemainingByn !== null && nextCashbackRate">
+            До кэшбэка <b class="cashback-next-rate">{{ nextCashbackRate }}%</b> осталось потратить
+          </span>
+          <span v-else>Условия начисления</span>
+          <strong v-if="cashback && nextLevelRemainingByn !== null">
+            {{ nextLevelRemainingByn }} <small>BYN</small>
+          </strong>
+          <strong v-else>{{ cashback ? `${cashback.rate}%` : "—" }}</strong>
+        </div>
+        <div
+          class="cashback-track"
+          aria-hidden="true"
+          :style="cashback ? { '--cashback-progress': cashbackProgress + '%' } : undefined"
+        >
+          <span v-if="cashback" class="cashback-track-fill" :style="{ width: cashbackProgress + '%' }"></span>
+        </div>
+      </template>
       <p v-if="cashback?.frozen" class="cashback-frozen">Кэшбэк заморожен менеджером — начисление и списание приостановлены.</p>
     </section>
 

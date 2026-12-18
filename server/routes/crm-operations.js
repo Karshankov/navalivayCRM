@@ -1,5 +1,9 @@
 import { scannedCustomer } from "../utils/pickup-barcode.js";
 import {
+  getBadWeatherSettings,
+  calculateBadWeatherDiscount,
+} from "../utils/bad-weather-service.js";
+import {
   handleOrderDeliveredForReferral,
   handleOrderRevertedForReferral,
 } from "../utils/referral-program-service.js";
@@ -45,7 +49,7 @@ import {
 } from "../utils/crm-kanban-board.js";
 import { buildTotalControlGroups } from "../utils/total-control-groups.js";
 import { resolveCatalogUnitPrice } from "../utils/order-line-pricing.js";
-import { accrueForIssuedOrder, revertAccrualForOrder, revertRedemptionForOrder } from "../utils/cashback-service.js";
+import { accrueForIssuedOrder, notifyCustomerLevel2Upgrade, revertAccrualForOrder, revertRedemptionForOrder } from "../utils/cashback-service.js";
 import { syncGroupParking } from "../utils/group-parking.js";
 import { attachFirstOrderToReferral } from "../utils/referral-authorization.js";
 import {
@@ -1191,10 +1195,19 @@ crmOperationsRouter.post(
         0,
       );
 
-      const finalAmount = applyDiscounts(
-        itemsSubtotal,
-        discount_amount,
-        discount_percent,
+      const badWeatherSettingsOnCrmCreate = getBadWeatherSettings();
+      const badWeatherDiscount = badWeatherSettingsOnCrmCreate.enabled
+        ? calculateBadWeatherDiscount(totalAmount, badWeatherSettingsOnCrmCreate.tiers)
+        : 0;
+      const finalAmount = Math.max(
+        0,
+        roundMoney(
+          applyDiscounts(
+            itemsSubtotal,
+            discount_amount,
+            discount_percent,
+          ) - badWeatherDiscount,
+        ),
       );
       const profit = roundMoney(finalAmount - totalCost);
 
@@ -1216,8 +1229,8 @@ crmOperationsRouter.post(
           `
         INSERT INTO orders (
           id, order_number, customer_id, employee_id, status, delivery_type, delivery_address,
-          total_amount, discount_amount, discount_percent, final_amount, profit, notes
-        ) VALUES (?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?)
+          total_amount, discount_amount, discount_percent, bad_weather_discount_amount, final_amount, profit, notes
+        ) VALUES (?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
         ).run(
           orderId,
@@ -1229,6 +1242,7 @@ crmOperationsRouter.post(
           totalAmount,
           discount_amount,
           discount_percent,
+          badWeatherDiscount,
           finalAmount,
           profit,
           notes || null,
@@ -1895,14 +1909,16 @@ crmOperationsRouter.patch(
 
           // Кэшбэк могли только что отменить в этом же PATCH-запросе —
           // перечитываем актуальное значение из БД, а не из снимка order.
-          const cashbackRedeemedByn = Number(
-            db.prepare("SELECT cashback_redeemed_minor FROM orders WHERE id = ?").get(id)?.cashback_redeemed_minor || 0,
-          ) / 100;
+          const freshPricingRow = db
+            .prepare("SELECT cashback_redeemed_minor, bad_weather_discount_amount FROM orders WHERE id = ?")
+            .get(id);
+          const cashbackRedeemedByn = Number(freshPricingRow?.cashback_redeemed_minor || 0) / 100;
+          const badWeatherDiscountByn = Number(freshPricingRow?.bad_weather_discount_amount || 0);
           const finalAmount = Math.max(0, roundMoney(applyDiscounts(
             itemsSubtotal,
             updatedDiscountAmount,
             updatedDiscountPercent,
-          ) + updatedAdditionalCost - cashbackRedeemedByn));
+          ) + updatedAdditionalCost - badWeatherDiscountByn - cashbackRedeemedByn));
           const profit = roundMoney(finalAmount - totalCost);
 
           db.prepare(
@@ -1940,14 +1956,16 @@ crmOperationsRouter.patch(
           const totalCost = Number(totals?.total_cost || 0);
 
           // Перечитываем актуальное значение из БД
-          const cashbackRedeemedByn = Number(
-            db.prepare("SELECT cashback_redeemed_minor FROM orders WHERE id = ?").get(id)?.cashback_redeemed_minor || 0,
-          ) / 100;
+          const freshPricingRow = db
+            .prepare("SELECT cashback_redeemed_minor, bad_weather_discount_amount FROM orders WHERE id = ?")
+            .get(id);
+          const cashbackRedeemedByn = Number(freshPricingRow?.cashback_redeemed_minor || 0) / 100;
+          const badWeatherDiscountByn = Number(freshPricingRow?.bad_weather_discount_amount || 0);
           const finalAmount = Math.max(0, roundMoney(applyDiscounts(
             itemsSubtotal,
             updatedDiscountAmount,
             updatedDiscountPercent,
-          ) + updatedAdditionalCost - cashbackRedeemedByn));
+          ) + updatedAdditionalCost - badWeatherDiscountByn - cashbackRedeemedByn));
           const profit = roundMoney(finalAmount - totalCost);
 
           db.prepare(
@@ -2549,9 +2567,10 @@ crmOperationsRouter.post(
         });
 
         // Кэшбэк: начисление после выдачи (см. docs/cashback-rules.md).
+        let cashbackIssueResult = null;
         if (freshOrder.customer_id && freshOrder.final_amount > 0) {
           try {
-            accrueForIssuedOrder({
+            cashbackIssueResult = accrueForIssuedOrder({
               orderId: id,
               customerId: freshOrder.customer_id,
               finalAmountByn: Number(freshOrder.final_amount),
@@ -2567,9 +2586,18 @@ crmOperationsRouter.post(
             console.error("[cashback] issue accrual failed:", cashbackError);
           }
         }
+        return cashbackIssueResult;
       });
 
-      tx.immediate();
+      const cashbackIssueResult = tx.immediate();
+      if (cashbackIssueResult?.crossedToLevel2 && freshOrder?.customer_id) {
+        void notifyCustomerLevel2Upgrade({
+          customerId: freshOrder.customer_id,
+          orderId: id,
+        }).catch((err) => {
+          console.error("[cashback] level 2 upgrade notify failed:", err);
+        });
+      }
 
       const updatedOrder = db
         .prepare(

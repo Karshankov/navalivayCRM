@@ -795,6 +795,9 @@
                 <div v-else-if="settingsSubTab === 'cashback'" class="rz-settings-embedded">
                   <CrmCashback />
                 </div>
+                <div v-else-if="settingsSubTab === 'bad_weather'" class="rz-settings-embedded">
+                  <CrmBadWeather />
+                </div>
 
                 <!-- 5. Реферальная программа -->
                 <div v-else-if="settingsSubTab === 'referral'" class="space-y-6">
@@ -1282,7 +1285,7 @@
 import { ref, onMounted, onUnmounted, computed, watch, reactive, nextTick, defineAsyncComponent } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { storeToRefs } from 'pinia'
-import { ChevronUpIcon, ChevronDownIcon, PencilSquareIcon, TrashIcon, PlusIcon, ArrowTrendingUpIcon, CurrencyDollarIcon, ChartBarIcon, BoltIcon, TruckIcon, ClipboardDocumentCheckIcon, SparklesIcon, LockOpenIcon, Cog6ToothIcon, PhotoIcon, ShieldCheckIcon, KeyIcon, BanknotesIcon, BellIcon, UsersIcon, ChatBubbleLeftRightIcon, EyeIcon, EyeSlashIcon, AdjustmentsHorizontalIcon } from '@heroicons/vue/24/outline'
+import { ChevronUpIcon, ChevronDownIcon, PencilSquareIcon, TrashIcon, PlusIcon, ArrowTrendingUpIcon, CurrencyDollarIcon, ChartBarIcon, BoltIcon, TruckIcon, ClipboardDocumentCheckIcon, SparklesIcon, LockOpenIcon, Cog6ToothIcon, PhotoIcon, ShieldCheckIcon, KeyIcon, BanknotesIcon, BellIcon, UsersIcon, ChatBubbleLeftRightIcon, EyeIcon, EyeSlashIcon, AdjustmentsHorizontalIcon, CloudIcon } from '@heroicons/vue/24/outline'
 import './admin-settings-tabs.css'
 import { useAdminStore, type Category, type CategoryGroup, type Product } from '@/stores/admin'
 import { useCrmStore, type Order } from '@/stores/crm'
@@ -1313,6 +1316,7 @@ import AdminSignificanceMarksSection from '@/components/admin/AdminSignificanceM
 import AdminReferralSettingsSection from '@/components/admin/AdminReferralSettingsSection.vue'
 const CrmDelivery = defineAsyncComponent(() => import('@/views/admin/crm/CrmDelivery.vue'))
 const CrmCashback = defineAsyncComponent(() => import('@/views/admin/crm/CrmCashback.vue'))
+const CrmBadWeather = defineAsyncComponent(() => import('@/views/admin/crm/CrmBadWeather.vue'))
 import CashierLockScreen from '@/components/admin/CashierLockScreen.vue'
 import ProfitAccessGate from '@/components/admin/ProfitAccessGate.vue'
 import '@/styles/crm-reference-page.css'
@@ -1811,12 +1815,13 @@ const getInitialTab = (): AdminTabId => {
 }
 
 const activeTab = ref<AdminTabId>(getInitialTab())
-type SettingsSubTabId = 'general' | 'security' | 'delivery' | 'cashback' | 'referral' | 'notifications' | 'reminders'
+type SettingsSubTabId = 'general' | 'security' | 'delivery' | 'cashback' | 'bad_weather' | 'referral' | 'notifications' | 'reminders'
 const settingsTabs: Array<{ id: SettingsSubTabId; label: string; icon: any; title: string; description: string }> = [
   { id: 'general', label: 'Общие', icon: AdjustmentsHorizontalIcon, title: 'Общие настройки', description: 'Менеджер, соглашение перед заказом, пометки и сборка' },
   { id: 'security', label: 'Пароли и ключи', icon: ShieldCheckIcon, title: 'Пароли и ключи', description: 'Пароль администратора и лицензионный ключ' },
   { id: 'delivery', label: 'Доставка', icon: TruckIcon, title: 'Настройки доставки', description: 'Сообщения и реквизиты для Яндекс Доставки' },
   { id: 'cashback', label: 'Кешбек', icon: BanknotesIcon, title: 'Настройки кешбека', description: 'Уровни начисления, лимиты и миграция' },
+  { id: 'bad_weather', label: 'Плохая погода', icon: CloudIcon, title: 'Плохая погода', description: 'Автоскидки, промо-экран и уведомления клиентам' },
   { id: 'referral', label: 'Реферальная программа', icon: UsersIcon, title: 'Реферальная программа', description: 'Условия приглашения друзей и вознаграждения' },
   { id: 'notifications', label: 'Уведомления', icon: ChatBubbleLeftRightIcon, title: 'Уведомления и бот', description: 'Telegram-уведомления клиентам и быстрые ответы' },
   { id: 'reminders', label: 'Напоминания', icon: BellIcon, title: 'Напоминания', description: 'Автосообщения по расписанию' },

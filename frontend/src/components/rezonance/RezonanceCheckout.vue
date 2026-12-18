@@ -129,6 +129,13 @@
         <span class="rz-redeem-switch" aria-hidden="true"><i /></span>
       </button>
       <div class="rz-totals">
+        <div
+          class="rz-discount-reveal"
+          :class="{ 'rz-discount-reveal--open': (badWeatherDiscountByn || 0) > 0 }"
+          data-test="checkout-bad-weather-discount"
+        >
+          <div class="rz-discount-line"><span>Скидка за плохую погоду</span><b>−{{ amount(badWeatherDiscountByn || 0) }} BYN</b></div>
+        </div>
         <div class="rz-discount-reveal" :class="{ 'rz-discount-reveal--open': cashbackAppliedByn > 0 }"><div class="rz-discount-line"><span>Списание кэшбэка</span><b>−{{ amount(cashbackAppliedByn) }} BYN</b></div></div>
         <div class="rz-total"><span>{{ delivery && payableTotal < 125 ? 'Итого без доставки' : 'Итого к оплате' }}</span><strong>{{ amount(payableTotal) }} BYN</strong></div>
         <div v-if="cashbackRate" class="rz-reward"><span>Кэшбэк за этот заказ <small>{{ cashbackRate }}%</small></span><strong>+{{ rewardAmount(cashbackForOrder) }} BYN</strong></div>
@@ -241,13 +248,16 @@ const props = defineProps<{
   /** Кэшбэк: реальный баланс/ставка с сервера; null — клиента нет или не загрузился. */
   cashback?: {
     balanceMinor: number;
+    level?: number;
     rate: number;
     frozen: boolean;
     minRedemptionMinor?: number;
     maxRedemptionPercent?: number;
+    orderTiers?: Array<{ min_order_byn: number; rate: number }>;
   } | null;
   cashbackRedeemableByn: number;
   cashbackAppliedByn: number;
+  badWeatherDiscountByn?: number;
   payableTotal: number;
   items: CartItem[];
   cartTotal: number;
@@ -286,7 +296,23 @@ const coach = ref(false);
 const entryActive = ref(true);
 const cashbackAvailable = computed(() => Boolean(props.cashback || props.redeem || props.cashbackRedeemableByn));
 const cashbackFrozen = computed(() => Boolean(props.cashback?.frozen));
-const cashbackRate = computed(() => (cashbackFrozen.value ? 0 : Number(props.cashback?.rate || 0)));
+const cashbackRate = computed(() => {
+  if (cashbackFrozen.value || !props.cashback) return 0;
+  const level = Number(props.cashback.level || 1);
+  const tiers = props.cashback.orderTiers;
+  if (level >= 2 && Array.isArray(tiers) && tiers.length > 0) {
+    const payableMinor = Math.round(Number(props.payableTotal || 0) * 100);
+    const sorted = [...tiers].sort((a, b) => Number(a.min_order_byn) - Number(b.min_order_byn));
+    let matched = sorted[0];
+    for (const tier of sorted) {
+      if (payableMinor >= Math.round(Number(tier.min_order_byn || 0) * 100)) {
+        matched = tier;
+      }
+    }
+    return Number(matched?.rate ?? props.cashback.rate ?? 0);
+  }
+  return Number(props.cashback.rate || 0);
+});
 const cashbackBalanceByn = computed(() =>
   props.cashback ? props.cashback.balanceMinor / 100 : props.cashbackRedeemableByn,
 );

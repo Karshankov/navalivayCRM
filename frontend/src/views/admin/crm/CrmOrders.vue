@@ -72,6 +72,10 @@
         </button>
 
         <CrmWeatherWidget />
+        <CrmBadWeatherToggle
+          @toggled="onBadWeatherToggled"
+          @error="(msg) => showOrderToast({ kind: 'error', message: msg })"
+        />
 
       </div>
 
@@ -919,6 +923,13 @@
                       size="xs"
                     />
                   </div>
+                  <div
+                    v-if="order.status === 'cancelled' && order.cancellation_reason"
+                    class="rounded-xl bg-red-50/90 px-3 py-2 text-xs text-red-800 ring-1 ring-inset ring-red-100"
+                    data-test="order-card-cancellation-reason"
+                  >
+                    <span class="font-semibold">Причина отмены:</span> {{ order.cancellation_reason }}
+                  </div>
                   <!-- Сумма, способ оплаты и существующие действия заказа -->
                   <div class="order-card-finance">
                     <div class="order-card-footer">
@@ -986,6 +997,14 @@
                       v-if="getOrderTotalDiscount(order) > 0"
                       class="mt-1 space-y-0.5 text-xs"
                     >
+                      <div
+                        v-if="getOrderBadWeatherDiscount(order) > 0"
+                        class="flex items-center gap-1 text-rose-600"
+                        data-test="order-bad-weather-discount"
+                      >
+                        <span class="text-gray-500">Плохая погода:</span>
+                        <span class="font-medium">-{{ formatCurrency(getOrderBadWeatherDiscount(order)) }}</span>
+                      </div>
                       <div
                         v-if="getOrderCashbackRedeemed(order) > 0"
                         class="flex items-center gap-1 text-amber-600"
@@ -1434,8 +1453,12 @@
             <div class="mt-1 text-sm font-medium text-gray-800">
               {{ order.customer_name || "Без имени" }}
             </div>
-            <div class="mt-0.5 text-xs text-gray-500">
-              {{ order.notes || "Причина не указана" }}
+            <div
+              v-if="order.cancellation_reason"
+              class="mt-1 text-xs text-red-700"
+              data-test="cancelled-order-reason"
+            >
+              Причина отмены: <span class="font-medium">{{ order.cancellation_reason }}</span>
             </div>
           </div>
           <div class="flex items-center gap-2">
@@ -1623,6 +1646,7 @@ import { buildAutoNotifyToast } from "@/utils/auto-notify-message";
 import CrmProfitPasswordField from "@/components/crm/CrmProfitPasswordField.vue";
 import StaffShiftBar from "@/components/admin/staff/StaffShiftBar.vue";
 import CrmWeatherWidget from "@/components/admin/crm/CrmWeatherWidget.vue";
+import CrmBadWeatherToggle from "@/components/admin/crm/CrmBadWeatherToggle.vue";
 import CardPaymentsModal from "@/components/admin/crm/CardPaymentsModal.vue";
 import BarcodeCameraScannerModal from "@/components/admin/crm/BarcodeCameraScannerModal.vue";
 import { getBusinessDateParts } from "@/utils/businessTime";
@@ -2549,9 +2573,20 @@ function copyToastValue(value: string) {
 }
 
 function getOrderOrderLevelDiscount(order: Order) {
-  // Скидка менеджера на заказ = общее уменьшение минус списание кэшбэка,
-  // чтобы не показывать одно и то же дважды («На заказ» и «Кэшбэк»).
-  return Math.max(0, getOrderTotalDiscount(order) - getOrderCashbackRedeemed(order));
+  // Скидка менеджера на заказ = общее уменьшение минус списание кэшбэка и скидка за плохую погоду,
+  // чтобы не показывать одно и то же дважды.
+  return Math.max(0, getOrderTotalDiscount(order) - getOrderCashbackRedeemed(order) - getOrderBadWeatherDiscount(order));
+}
+
+function getOrderBadWeatherDiscount(order: Order) {
+  return Number(order.bad_weather_discount_amount || 0);
+}
+
+function onBadWeatherToggled(payload: { enabled: boolean; message: string; recalculatedCount: number }) {
+  showOrderToast({ kind: 'success', message: payload.message });
+  if (payload.recalculatedCount > 0) {
+    void refreshOrders({ skipNotify: true });
+  }
 }
 
 function getOrderTotalDiscount(order: Order) {
@@ -2644,10 +2679,11 @@ const orderPriceFinal = computed(() => {
   // как на сервере (PATCH сохраняет cashback_redeemed_minor в final).
   const order = discountOrder.value;
   const cashback = order ? getOrderCashbackRedeemed(order) : 0;
-  return Math.round((
+  const badWeather = order ? getOrderBadWeatherDiscount(order) : 0;
+  return Math.max(0, Math.round((
     Math.max(0, orderPriceSubtotal.value - Number(discountAmount.value))
-    * (1 - discountPercent.value / 100) + Number(additionalCost.value) - cashback
-  ) * 100) / 100;
+    * (1 - discountPercent.value / 100) + Number(additionalCost.value) - badWeather - cashback
+  ) * 100) / 100);
 });
 
 // Cancel order modal state

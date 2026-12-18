@@ -298,12 +298,16 @@ export interface DiscountBlockStatus {
 /** Кэшбэк клиента: баланс, уровень и ставка. */
 export interface CustomerCashbackSummary {
   balanceMinor: number;
+  lifetimeSpentMinor?: number;
   yearSpentMinor: number;
-  level: 1 | 2 | 3;
+  level: 1 | 2;
   manualLevelOverride: number | null;
   rate: number;
+  maxRate?: number;
+  nextLevelRate?: number | null;
   frozen: boolean;
   nextLevelAt: number | null;
+  orderTiers?: CashbackOrderTier[];
 }
 
 export interface CashbackLedgerEntry {
@@ -322,12 +326,21 @@ export interface CashbackLevelSetting {
   rate: number;
 }
 
+export interface CashbackOrderTier {
+  min_order_byn: number;
+  rate: number;
+}
+
 export interface CashbackSettings {
   min_redemption_minor: number;
   max_redemption_percent: number;
   wholesale_rate: number;
   stamp_conversion_minor: number;
+  level2_notify_enabled?: boolean;
+  level2_tier_prefix?: string;
+  level2_notify_message?: string;
   levels: CashbackLevelSetting[];
+  order_tiers: CashbackOrderTier[];
 }
 
 export interface CustomerBlock {
@@ -425,6 +438,8 @@ export interface Order {
   additional_cost?: number;
   /** Списание кэшбэка на заказе, целые копейки (0 — не списывали). */
   cashback_redeemed_minor?: number;
+  bad_weather_discount_amount?: number;
+  cancellation_reason?: string | null;
   final_amount: number;
   profit: number;
   notes: string | null;
@@ -4098,7 +4113,7 @@ export const useCrmStore = defineStore("crm", () => {
     );
   }
 
-  /** Ручной уровень: 1–3 или "auto" (по сумме за год). */
+  /** Ручной уровень: 1–2 или "auto" (по сумме розничных покупок). */
   async function setCustomerCashbackLevel(
     customerId: string,
     level: number | "auto",

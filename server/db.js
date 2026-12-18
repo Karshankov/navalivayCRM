@@ -82,6 +82,8 @@ import { migrateReferralProgram } from './migrations/add_referral_program.js';
 import { migratePickupCells } from './migrations/add_pickup_cells.js';
 import { migrateClientNumber } from './migrations/add_client_number.js';
 import { migrateOrderCashbackRedeemedMinor } from './migrations/add_cashback_redeemed_minor.js';
+import { migrateBadWeatherPromo } from './migrations/add_bad_weather_promo.js';
+import { migrateOrderCancellationReason } from './migrations/add_order_cancellation_reason.js';
 import { migrateRoundMoneyColumns } from './migrations/round_money_columns.js';
 import { migrateOrderAdditionalCost } from './migrations/add_order_additional_cost.js';
 import { migrateOrderAudit } from './migrations/add_order_audit.js';
@@ -254,6 +256,8 @@ export function initDb() {
   migrateCashPacingTables();
   migrateCashbackTables();
   migrateOrderCashbackRedeemedMinor();
+  migrateBadWeatherPromo();
+  migrateOrderCancellationReason();
   migrateCardPaymentLimits();
   migrateCardPaymentTariffLimits();
   // Касса добавляет card_payment_operations.pos_sale_id, поэтому идёт после

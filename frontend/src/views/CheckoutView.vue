@@ -85,6 +85,7 @@
       :cashback="hasCashback ? cashbackSummary : null"
       :cashback-redeemable-byn="cashbackRedeemableByn"
       :cashback-applied-byn="cashbackAppliedAmount"
+      :bad-weather-discount-byn="badWeatherDiscountByn"
       :payable-total="displayedFinalTotal"
       :items="cartStore.items"
       :cart-total="cartStore.totalAmount"
@@ -1446,10 +1447,34 @@ const unchangedOrder = computed(() => {
   return sameItems && sameOptions;
 });
 
+const badWeatherDiscountByn = computed(() => {
+  if (wholesaleStore.isWholesale) return 0;
+  const subtotal = Math.round((Number(cartStore.totalAmount || 0) + Number.EPSILON) * 100) / 100;
+  if (subtotal <= 0) return 0;
+  const bw = settingsStore.settings.bad_weather;
+  if (bw?.enabled && Array.isArray(bw.tiers) && bw.tiers.length > 0) {
+    const sorted = [...bw.tiers]
+      .filter((t) => Number.isFinite(Number(t.min_order_byn)) && Number(t.discount_byn) > 0)
+      .sort((a, b) => Number(a.min_order_byn) - Number(b.min_order_byn));
+    let matched: { min_order_byn: number; discount_byn: number } | null = null;
+    for (const tier of sorted) {
+      if (subtotal >= Number(tier.min_order_byn)) matched = tier;
+    }
+    return matched ? Math.round((Math.min(subtotal, Number(matched.discount_byn)) + Number.EPSILON) * 100) / 100 : 0;
+  }
+  const existing = Number(editingOrderDetails.value?.bad_weather_discount_amount || 0);
+  if (isEditingOrder.value && existing > 0) {
+    return Math.round((Math.min(subtotal, existing) + Number.EPSILON) * 100) / 100;
+  }
+  return 0;
+});
+
 const finalTotal = computed(() => {
   if (useRezonance.value) {
     const order = editingOrderDetails.value;
-    if (!isEditingOrder.value || !order) return cartStore.totalAmount;
+    if (!isEditingOrder.value || !order) {
+      return Math.max(0, Math.round((cartStore.totalAmount - badWeatherDiscountByn.value + Number.EPSILON) * 100) / 100);
+    }
     if (unchangedOrder.value) return (Math.round(Number(order.final_amount || 0) * 100) + previousRedemptionMinor.value) / 100;
     const itemDiscount = cartStore.items.reduce((sum, item) => {
       const previous = order.items.filter(old => old.product_id === item.productId && (old.variant_id || null) === (item.variantId || null));
@@ -1458,10 +1483,10 @@ const finalTotal = computed(() => {
     }, 0);
     const fixed = Math.max(0, Number(order.manual_order_discount_amount || 0));
     const percent = Math.min(100, Math.max(0, Number(order.manual_order_discount_percent || 0)));
-    const total = Math.max(0, cartStore.totalAmount - itemDiscount - fixed) * (1 - percent / 100) + Number(order.additional_cost || 0);
-    return Math.round((total + Number.EPSILON) * 100) / 100;
+    const total = Math.max(0, cartStore.totalAmount - itemDiscount - fixed) * (1 - percent / 100) + Number(order.additional_cost || 0) - badWeatherDiscountByn.value;
+    return Math.max(0, Math.round((total + Number.EPSILON) * 100) / 100);
   }
-  return cartStore.totalAmount;
+  return Math.max(0, Math.round((cartStore.totalAmount - badWeatherDiscountByn.value + Number.EPSILON) * 100) / 100);
 });
 
 // Демонстрационное списание удалено — кэшбэк считается по реальному API.

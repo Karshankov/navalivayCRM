@@ -30,6 +30,7 @@ export interface CustomerOrderItem {
   price_per_unit: number;
   manual_discount_amount?: number;
   discount_amount: number;
+  bad_weather_discount_amount?: number;
   total_price: number;
   total_cost: number;
   image?: string | null;
@@ -53,6 +54,7 @@ export interface CustomerActiveOrder {
   notes: string | null;
   total_amount: number;
   discount_amount: number;
+  bad_weather_discount_amount?: number;
   /** Списание кэшбэка на заказе, копейки (0 — не списывали). */
   cashback_redeemed_minor?: number;
   final_amount: number;

@@ -347,6 +347,95 @@
   line-height: 1.35;
 }
 
+.cashback-tier-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.cashback-tier-summary-text {
+  color: #737b88;
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1.35;
+  letter-spacing: -.15px;
+}
+
+.cashback-tier-summary-text strong {
+  color: #25272c;
+  font-weight: 750;
+}
+
+.cashback-tier-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+  color: #2687dd;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.cashback-tier-toggle:active {
+  opacity: .7;
+}
+
+.cashback-tier-chevron {
+  display: block;
+  transition: transform .2s ease;
+}
+
+.cashback-tier-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.cashback-tiers-panel {
+  margin-top: 11px;
+  padding-top: 11px;
+  border-top: 1px solid #eef0f4;
+}
+
+.cashback-tiers-title {
+  display: block;
+  margin-bottom: 9px;
+  color: #25272c;
+  font-size: 12px;
+  font-weight: 750;
+  line-height: 1.3;
+  letter-spacing: -.2px;
+}
+
+.cashback-tiers-list {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cashback-tiers-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  color: #737b88;
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1.35;
+  letter-spacing: -.15px;
+}
+
+.cashback-tiers-item strong {
+  color: #25272c;
+  font-size: 11.5px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
 /* Telegram places its fullscreen controls below the system safe area. */
 :global(.profile-safe-area) {
   --profile-safe-top: calc(max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px));

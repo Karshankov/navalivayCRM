@@ -1,5 +1,22 @@
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import multer from 'multer';
+import { resolveUploadsSubdir } from '../utils/uploads-dir.js';
+import {
+  listStoryChannelsViaUserbot,
+  checkStoryChannelViaUserbot,
+} from '../utils/userbot-client.js';
 import { getDeliverySettings, saveDeliverySettings } from '../utils/delivery-settings.js';
+import {
+  getBadWeatherSettings,
+  saveBadWeatherSettings,
+  setBadWeatherEnabledFlag,
+  previewActiveOrdersForBadWeather,
+  applyBadWeatherToActiveOrders,
+  publishBadWeatherStory,
+  deleteActiveBadWeatherStory,
+} from '../utils/bad-weather-service.js';
 import {
   getCustomerCashbackSummary,
   getCustomerLoyaltyStamps,
@@ -203,6 +220,143 @@ crmRouter.get('/api/admin/crm/weather', authMiddleware, async (req, res) => {
   } catch (error) {
     console.error('[crm] Weather fetch error:', error?.message || error);
     return res.status(502).json({ error: 'weather_unavailable' });
+  }
+});
+
+crmRouter.get('/api/admin/crm/bad-weather', authMiddleware, (_req, res) => {
+  try {
+    const settings = getBadWeatherSettings();
+    const preview = previewActiveOrdersForBadWeather(settings);
+    return res.json({
+      ...settings,
+      preview,
+    });
+  } catch (error) {
+    console.error('[crm] Get bad weather settings error:', error);
+    return res.status(500).json({ error: 'failed', message: error.message });
+  }
+});
+
+crmRouter.put('/api/admin/crm/bad-weather', authMiddleware, (req, res) => {
+  try {
+    const updated = saveBadWeatherSettings(req.body || {});
+    const preview = previewActiveOrdersForBadWeather(updated);
+    return res.json({
+      ...updated,
+      preview,
+    });
+  } catch (error) {
+    const status = error?.status || 500;
+    return res.status(status).json({ error: error?.code || 'failed', message: error.message });
+  }
+});
+
+const badWeatherStoryStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => {
+    const dir = resolveUploadsSubdir('bad-weather');
+    fs.mkdirSync(dir, { recursive: true });
+    cb(null, dir);
+  },
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const safeExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(ext) ? ext : '.jpg';
+    cb(null, `story_${Date.now()}_${randomUUID().slice(0, 8)}${safeExt}`);
+  },
+});
+
+const badWeatherStoryUpload = multer({
+  storage: badWeatherStoryStorage,
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (/^image\/(jpeg|jpg|png|webp)$/i.test(file.mimetype || '')) {
+      cb(null, true);
+    } else {
+      cb(new Error('Поддерживаются только изображения JPG, PNG или WEBP'));
+    }
+  },
+});
+
+crmRouter.post(
+  '/api/admin/crm/bad-weather/story-image',
+  authMiddleware,
+  (req, res) => {
+    badWeatherStoryUpload.single('image')(req, res, (err) => {
+      if (err) {
+        return res.status(400).json({ error: 'upload_failed', message: err.message });
+      }
+      if (!req.file) {
+        return res.status(400).json({ error: 'file_required', message: 'Выберите файл изображения' });
+      }
+      const url = `/uploads/bad-weather/${req.file.filename}`;
+      return res.json({ ok: true, url });
+    });
+  },
+);
+
+crmRouter.get('/api/admin/crm/bad-weather/story-channels', authMiddleware, async (_req, res) => {
+  try {
+    const result = await listStoryChannelsViaUserbot();
+    return res.json(result);
+  } catch (error) {
+    return res.status(502).json({ ok: false, error: error.message, channels: [] });
+  }
+});
+
+crmRouter.post('/api/admin/crm/bad-weather/story-check', authMiddleware, async (req, res) => {
+  try {
+    const channel = String(req.body?.channel || '').trim();
+    if (!channel) {
+      return res.status(400).json({ ok: false, error: 'channel_required' });
+    }
+    const result = await checkStoryChannelViaUserbot(channel);
+    return res.json(result);
+  } catch (error) {
+    return res.status(502).json({ ok: false, error: error.message });
+  }
+});
+
+crmRouter.post('/api/admin/crm/bad-weather/story-publish', authMiddleware, async (_req, res) => {
+  try {
+    const storyResult = await publishBadWeatherStory({ force: true });
+    const settings = getBadWeatherSettings();
+    return res.json({
+      ok: Boolean(storyResult.published),
+      story_result: storyResult,
+      story: settings.story,
+    });
+  } catch (error) {
+    console.error('[crm] Manual bad weather story publish error:', error);
+    return res.status(500).json({ ok: false, error: 'failed', message: error.message });
+  }
+});
+
+crmRouter.post('/api/admin/crm/bad-weather/toggle', authMiddleware, async (req, res) => {
+  try {
+    const nextEnabled = Boolean(req.body?.enabled);
+    const prevEnabled = getBadWeatherSettings().enabled;
+    setBadWeatherEnabledFlag(nextEnabled);
+
+    let applied = null;
+    let storyResult = null;
+    if (nextEnabled) {
+      applied = await applyBadWeatherToActiveOrders();
+      storyResult = await publishBadWeatherStory({ force: false });
+    } else {
+      storyResult = await deleteActiveBadWeatherStory();
+    }
+
+    const settings = getBadWeatherSettings();
+    const preview = previewActiveOrdersForBadWeather(settings);
+    return res.json({
+      ...settings,
+      prev_enabled: prevEnabled,
+      applied,
+      story_result: storyResult,
+      preview,
+    });
+  } catch (error) {
+    console.error('[crm] Toggle bad weather error:', error);
+    return res.status(500).json({ error: 'failed', message: error.message });
   }
 });
 
@@ -3445,7 +3599,17 @@ crmRouter.get('/api/admin/crm/cashback/settings', authMiddleware, (_req, res) =>
 
 crmRouter.put('/api/admin/crm/cashback/settings', authMiddleware, (req, res) => {
   try {
-    const { min_redemption_byn, max_redemption_percent, wholesale_rate, stamp_conversion_byn, levels } = req.body;
+    const {
+      min_redemption_byn,
+      max_redemption_percent,
+      wholesale_rate,
+      stamp_conversion_byn,
+      levels,
+      order_tiers,
+      level2_notify_enabled,
+      level2_tier_prefix,
+      level2_notify_message,
+    } = req.body;
     if (min_redemption_byn != null && (!Number.isFinite(Number(min_redemption_byn)) || min_redemption_byn < 0)) {
       return res.status(400).json({ error: 'invalid_min_redemption' });
     }
@@ -3459,24 +3623,57 @@ crmRouter.put('/api/admin/crm/cashback/settings', authMiddleware, (req, res) => 
       return res.status(400).json({ error: 'invalid_stamp_conversion' });
     }
     if (levels != null) {
-      if (!Array.isArray(levels) || levels.length !== 3) {
+      if (!Array.isArray(levels) || levels.length !== 2) {
         return res.status(400).json({ error: 'invalid_levels' });
       }
       for (const l of levels) {
+        if (![1, 2].includes(Number(l.level))) {
+          return res.status(400).json({ error: 'invalid_levels' });
+        }
         if (!Number.isFinite(Number(l.rate)) || Number(l.rate) < 0 || Number(l.rate) > 50) {
           return res.status(400).json({ error: 'invalid_level_rate' });
         }
-        if (!Number.isFinite(Number(l.min_byn)) || Number(l.min_byn) < 0) {
+        if (!Number.isFinite(Number(l.min_byn)) || Number(l.min_byn) < 0 || (Number(l.level) === 2 && Number(l.min_byn) <= 0)) {
           return res.status(400).json({ error: 'invalid_level_min' });
         }
       }
     }
+    if (order_tiers != null) {
+      if (!Array.isArray(order_tiers) || order_tiers.length === 0 || order_tiers.length > 10) {
+        return res.status(400).json({ error: 'invalid_order_tiers' });
+      }
+      const seenThresholds = new Set();
+      let hasZeroTier = false;
+      for (const tier of order_tiers) {
+        const minOrderByn = Number(tier?.min_order_byn);
+        const rate = Number(tier?.rate);
+        if (!Number.isFinite(minOrderByn) || minOrderByn < 0) {
+          return res.status(400).json({ error: 'invalid_order_tier_min' });
+        }
+        if (!Number.isFinite(rate) || rate < 0 || rate > 50) {
+          return res.status(400).json({ error: 'invalid_order_tier_rate' });
+        }
+        const minorKey = Math.round(minOrderByn * 100);
+        if (seenThresholds.has(minorKey)) {
+          return res.status(400).json({ error: 'duplicate_order_tier_min' });
+        }
+        seenThresholds.add(minorKey);
+        if (minorKey === 0) hasZeroTier = true;
+      }
+      if (!hasZeroTier) {
+        return res.status(400).json({ error: 'missing_base_order_tier' });
+      }
+    }
     const settings = setCashbackSettings({
-        ...(min_redemption_byn != null ? { min_redemption_minor: Math.round(Number(min_redemption_byn) * 100) } : {}),
-        ...(max_redemption_percent != null ? { max_redemption_percent: Number(max_redemption_percent) } : {}),
-        ...(wholesale_rate != null ? { wholesale_rate: Number(wholesale_rate) } : {}),
-        ...(stamp_conversion_byn != null ? { stamp_conversion_minor: Math.round(Number(stamp_conversion_byn) * 100) } : {}),
-        ...(levels != null ? { levels: levels.map((l) => ({ level: Number(l.level), min_byn: Number(l.min_byn), rate: Number(l.rate) })) } : {}),
+      ...(min_redemption_byn != null ? { min_redemption_minor: Math.round(Number(min_redemption_byn) * 100) } : {}),
+      ...(max_redemption_percent != null ? { max_redemption_percent: Number(max_redemption_percent) } : {}),
+      ...(wholesale_rate != null ? { wholesale_rate: Number(wholesale_rate) } : {}),
+      ...(stamp_conversion_byn != null ? { stamp_conversion_minor: Math.round(Number(stamp_conversion_byn) * 100) } : {}),
+      ...(level2_notify_enabled != null ? { level2_notify_enabled: Boolean(level2_notify_enabled) } : {}),
+      ...(level2_tier_prefix != null ? { level2_tier_prefix: String(level2_tier_prefix).slice(0, 200) } : {}),
+      ...(level2_notify_message != null ? { level2_notify_message: String(level2_notify_message).slice(0, 4000) } : {}),
+      ...(levels != null ? { levels: levels.map((l) => ({ level: Number(l.level), min_byn: Number(l.level) === 1 ? 0 : Number(l.min_byn), rate: Number(l.rate) })) } : {}),
+      ...(order_tiers != null ? { order_tiers: order_tiers.map((t) => ({ min_order_byn: Number(t.min_order_byn), rate: Number(t.rate) })) } : {}),
     });
     res.json(settings);
   } catch (e) {
@@ -3562,8 +3759,8 @@ crmRouter.put('/api/admin/crm/customers/:id/cashback/level', authMiddleware, (re
     const customer = db.prepare("SELECT id FROM customers WHERE id = ?").get(req.params.id);
     if (!customer) return res.status(404).json({ error: 'customer_not_found' });
     const raw = req.body?.level;
-    if (!['auto', 1, 2, 3, '1', '2', '3'].includes(raw)) {
-      return res.status(400).json({ error: 'invalid_level', message: 'Уровень 1–3 или auto' });
+    if (!['auto', 1, 2, '1', '2'].includes(raw)) {
+      return res.status(400).json({ error: 'invalid_level', message: 'Уровень 1–2 или auto' });
     }
     const level = raw === 'auto' ? null : Number(raw);
     db.prepare(

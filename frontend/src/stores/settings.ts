@@ -2,6 +2,19 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { $fetch } from '@/utils/http'
 
+export interface BadWeatherTier {
+  min_order_byn: number
+  discount_byn: number
+}
+
+export interface BadWeatherPublicConfig {
+  enabled: boolean
+  tiers: BadWeatherTier[]
+  screen_title: string
+  screen_subtitle: string
+  read_seconds: number
+}
+
 export interface PublicSettings {
   manager_telegram: string
   /** Имя бота без @ для ссылок t.me/...?startapp= */
@@ -22,6 +35,8 @@ export interface PublicSettings {
   // Редирект в Telegram после заказа
   order_redirect_telegram: string
   order_redirect_text_template: string
+  // Акция «Плохая погода»
+  bad_weather?: BadWeatherPublicConfig
 }
 
 export const useSettingsStore = defineStore('settings', () => {

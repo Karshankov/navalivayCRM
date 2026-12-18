@@ -534,3 +534,97 @@ export async function fetchUserbotCustomEmojiThumb(id) {
   const buf = Buffer.from(await response.arrayBuffer());
   return { buffer: buf, contentType };
 }
+
+export async function listStoryChannelsViaUserbot() {
+  const headers = {};
+  if (SHARED_SECRET) headers['X-Userbot-Secret'] = SHARED_SECRET;
+  try {
+    const response = await fetch(`${USERBOT_BASE}/story-channels`, {
+      headers,
+      signal: AbortSignal.timeout(15_000),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.ok && data?.ok) {
+      return { ok: true, channels: Array.isArray(data.channels) ? data.channels : [] };
+    }
+    return { ok: false, error: data?.error || `http_${response.status}`, channels: [] };
+  } catch (err) {
+    return { ok: false, error: classifyFetchError(err).error || 'userbot_unreachable', channels: [] };
+  }
+}
+
+export async function checkStoryChannelViaUserbot(channel) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (SHARED_SECRET) headers['X-Userbot-Secret'] = SHARED_SECRET;
+  try {
+    const response = await fetch(`${USERBOT_BASE}/check-story-channel`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ channel }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.ok && data?.ok) {
+      return data;
+    }
+    return { ok: false, error: data?.error || `http_${response.status}` };
+  } catch (err) {
+    return { ok: false, error: classifyFetchError(err).error || 'userbot_unreachable' };
+  }
+}
+
+export async function sendStoryViaUserbot({
+  channel,
+  photoBase64,
+  filename = 'story.jpg',
+  caption = '',
+  parseMode = 'HTML',
+  periodHours = 24,
+  linkUrl = '',
+}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (SHARED_SECRET) headers['X-Userbot-Secret'] = SHARED_SECRET;
+  try {
+    const response = await fetch(`${USERBOT_BASE}/send-story`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        channel,
+        photo_base64: photoBase64,
+        filename,
+        caption,
+        parse_mode: normalizeTelegramParseMode(parseMode) || 'HTML',
+        period_hours: periodHours,
+        link_url: linkUrl || undefined,
+      }),
+      signal: AbortSignal.timeout(45_000),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.ok && data?.ok) {
+      return data;
+    }
+    return { ok: false, error: data?.error || `http_${response.status}` };
+  } catch (err) {
+    return { ok: false, error: classifyFetchError(err).error || 'userbot_unreachable' };
+  }
+}
+
+export async function deleteStoryViaUserbot({ channel, storyId }) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (SHARED_SECRET) headers['X-Userbot-Secret'] = SHARED_SECRET;
+  try {
+    const response = await fetch(`${USERBOT_BASE}/delete-story`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ channel, story_id: storyId }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.ok && data?.ok) {
+      return data;
+    }
+    return { ok: false, error: data?.error || `http_${response.status}` };
+  } catch (err) {
+    return { ok: false, error: classifyFetchError(err).error || 'userbot_unreachable' };
+  }
+}

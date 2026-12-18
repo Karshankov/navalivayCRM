@@ -195,6 +195,13 @@
                     size="xs"
                   />
                 </div>
+                <p
+                  v-if="currentOrder.cancellation_reason"
+                  class="mt-2 text-xs text-red-800"
+                  data-test="order-detail-cancellation-reason"
+                >
+                  <span class="font-semibold">Причина отмены:</span> {{ currentOrder.cancellation_reason }}
+                </p>
               </div>
               <button
                 @click="resolveAction"
@@ -212,6 +219,14 @@
             </div>
           </div>
         </div>
+      </div>
+
+      <div
+        v-else-if="currentOrder?.status === 'cancelled' && currentOrder?.cancellation_reason"
+        class="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+        data-test="order-detail-cancellation-reason"
+      >
+        <span class="font-semibold">Причина отмены покупателем:</span> {{ currentOrder.cancellation_reason }}
       </div>
 
       <div v-if="loading || !currentOrder" class="rounded-2xl bg-white p-12 text-center shadow-sm">

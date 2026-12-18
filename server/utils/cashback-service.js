@@ -1,16 +1,39 @@
 import { db } from "../db.js";
+import { sendViaUserbot } from "./userbot-client.js";
+import { getActiveBlockForCustomerId } from "./customer-blocks.js";
+import { assertOutgoingRecipientAllowed } from "./beta-guard.js";
+import { convertLegacyTelegramMarkup, TELEGRAM_HTML_PARSE_MODE } from "./telegram-message-format.js";
 
 /**
- * Кэшбэк: уровни по сумме выданных заказов за календарный год,
- * начисление при выдаче, списание в чекауте кратно 1 BYN.
- * Все деньги — целые копейки (minor units). Правила см. docs/cashback-rules.md.
+ * Кэшбэк: 2 уровня по сумме розничных выданных заказов за всё время,
+ * начисление при выдаче (на 2-м уровне — по шкале от суммы заказа), списание в чекауте кратно 1 BYN.
+ * Все деньги — целые копейки (minor units).
  */
 
 export const CASHBACK_LEVELS = [
   { level: 1, min_minor: 0, rate: 3 },
   { level: 2, min_minor: 50000, rate: 5 },
-  { level: 3, min_minor: 100000, rate: 7 },
 ];
+
+export const DEFAULT_ORDER_TIERS = [
+  { min_order_byn: 0, rate: 5 },
+  { min_order_byn: 100, rate: 7 },
+  { min_order_byn: 250, rate: 10 },
+];
+
+export const DEFAULT_LEVEL2_TIER_PREFIX = "🪙";
+
+export const DEFAULT_LEVEL2_MESSAGE = [
+  "⚡ <b>Поздравляю! Ты на новом уровне!</b>",
+  "",
+  "Теперь у тебя <b>{level2_rate}% кэшбэка навсегда</b> и доступ к повышенному кэшбэку.",
+  "",
+  "Чем больше сумма заказа, тем выше кэшбэк:",
+  "",
+  "{order_tiers}",
+  "",
+  "❤️ Спасибо, что выбираешь нас и остаёшься с нами. Мы ценим твоё доверие и продолжаем становиться лучше для тебя. Дальше — больше!",
+].join("\n");
 
 const DEFAULT_SETTINGS = {
   /** Минимальная сумма списания за раз, копейки. */
@@ -21,7 +44,14 @@ const DEFAULT_SETTINGS = {
   wholesale_rate: 1,
   /** Сколько кэшбэка даёт один штамп при переносе, копейки. */
   stamp_conversion_minor: 100,
+  /** Отправлять ли сообщение при достижении 2-го уровня. */
+  level2_notify_enabled: true,
+  /** Префикс (обычный или премиум-эмодзи Telegram) перед каждой ступенью в сообщении. */
+  level2_tier_prefix: DEFAULT_LEVEL2_TIER_PREFIX,
+  /** HTML-шаблон сообщения при переходе на 2-й уровень. */
+  level2_notify_message: DEFAULT_LEVEL2_MESSAGE,
   levels: CASHBACK_LEVELS.map((l) => ({ level: l.level, min_byn: l.min_minor / 100, rate: l.rate })),
+  order_tiers: DEFAULT_ORDER_TIERS.map((t) => ({ min_order_byn: t.min_order_byn, rate: t.rate })),
 };
 
 export function toMinor(byn) {
@@ -32,54 +62,156 @@ export function toByn(minor) {
   return Math.round(Number(minor || 0)) / 100;
 }
 
+function normalizeOrderTiers(rawTiers, fallbackBaseRate = 5) {
+  const source = Array.isArray(rawTiers) && rawTiers.length > 0
+    ? rawTiers
+    : DEFAULT_ORDER_TIERS.map((t, idx) => ({
+        min_order_byn: t.min_order_byn,
+        rate: idx === 0 ? fallbackBaseRate : t.rate,
+      }));
+
+  const byThreshold = new Map();
+  for (const item of source) {
+    const minOrderByn = Math.max(0, Number(item?.min_order_byn ?? 0));
+    const rate = Math.max(0, Number(item?.rate ?? 0));
+    if (!Number.isFinite(minOrderByn) || !Number.isFinite(rate)) continue;
+    byThreshold.set(Math.round(minOrderByn * 100), {
+      min_order_byn: Math.round(minOrderByn * 100) / 100,
+      rate,
+    });
+  }
+
+  if (!byThreshold.has(0)) {
+    byThreshold.set(0, { min_order_byn: 0, rate: fallbackBaseRate });
+  }
+
+  return Array.from(byThreshold.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([, tier]) => tier);
+}
+
+function normalizeCashbackSettings(raw = {}) {
+  const merged = { ...DEFAULT_SETTINGS, ...raw };
+  const rawLevels = Array.isArray(merged.levels) ? merged.levels : [];
+  const rawL1 = rawLevels.find((l) => Number(l.level) === 1);
+  const rawL2 = rawLevels.find((l) => Number(l.level) === 2);
+
+  const l1Rate = Number.isFinite(Number(rawL1?.rate)) ? Number(rawL1.rate) : 3;
+  const l2MinByn = Number.isFinite(Number(rawL2?.min_byn)) && Number(rawL2.min_byn) > 0
+    ? Number(rawL2.min_byn)
+    : 500;
+  const l2RateFallback = Number.isFinite(Number(rawL2?.rate)) ? Number(rawL2.rate) : 5;
+
+  const orderTiers = normalizeOrderTiers(raw.order_tiers, l2RateFallback);
+  const syncedL2Rate = raw.order_tiers ? Number(orderTiers[0].rate) : l2RateFallback;
+  if (!raw.order_tiers && orderTiers[0]) {
+    orderTiers[0] = { ...orderTiers[0], rate: syncedL2Rate };
+  }
+
+  return {
+    ...merged,
+    level2_notify_enabled: merged.level2_notify_enabled !== false,
+    level2_tier_prefix: typeof merged.level2_tier_prefix === "string"
+      ? merged.level2_tier_prefix
+      : DEFAULT_LEVEL2_TIER_PREFIX,
+    level2_notify_message: typeof merged.level2_notify_message === "string" && merged.level2_notify_message.trim()
+      ? merged.level2_notify_message
+      : DEFAULT_LEVEL2_MESSAGE,
+    levels: [
+      { level: 1, min_byn: 0, rate: l1Rate },
+      { level: 2, min_byn: l2MinByn, rate: syncedL2Rate },
+    ],
+    order_tiers: orderTiers,
+  };
+}
+
 export function getCashbackSettings() {
   const row = db.prepare("SELECT value FROM settings WHERE key = 'cashback_settings'").get();
-  if (!row) return { ...DEFAULT_SETTINGS };
+  if (!row) return normalizeCashbackSettings();
   try {
-    const parsed = JSON.parse(row.value);
-    return { ...DEFAULT_SETTINGS, ...parsed };
+    return normalizeCashbackSettings(JSON.parse(row.value));
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return normalizeCashbackSettings();
   }
 }
 
 export function setCashbackSettings(patch) {
-  const next = { ...getCashbackSettings(), ...patch };
+  const current = getCashbackSettings();
+  const merged = { ...current, ...patch };
+  // Если обновили только levels[1].rate без order_tiers — синхронизируем 1-ю ступень заказа.
+  if (patch.levels && !patch.order_tiers && Array.isArray(current.order_tiers) && current.order_tiers.length > 0) {
+    const nextL2 = patch.levels.find((l) => Number(l.level) === 2);
+    if (nextL2 && Number.isFinite(Number(nextL2.rate))) {
+      merged.order_tiers = current.order_tiers.map((tier, idx) =>
+        idx === 0 ? { ...tier, rate: Number(nextL2.rate) } : tier,
+      );
+    }
+  }
+  const next = normalizeCashbackSettings(merged);
   db.prepare(
     "INSERT INTO settings (key, value) VALUES ('cashback_settings', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
   ).run(JSON.stringify(next));
   return next;
 }
 
-/** Сумма выданных заказов клиента за календарный год (копейки). POS-продажи мимо кэшбэка — их тут нет. */
-export function getYearSpentMinor(customerId, year = new Date().getFullYear()) {
-  const from = `${year}-01-01`;
+/** Сумма выданных розничных заказов клиента за всё время (копейки). Опт и POS не учитываются. */
+export function getLifetimeSpentMinor(customerId, { excludeOrderId = null } = {}) {
+  const params = [customerId];
+  const excludeClause = excludeOrderId ? "AND id != ?" : "";
+  if (excludeOrderId) params.push(excludeOrderId);
   const row = db
     .prepare(
       `SELECT COALESCE(SUM(final_amount), 0) AS s
        FROM orders
        WHERE customer_id = ?
          AND status IN ('delivered', 'completed')
-         AND paid_at >= ?`,
+         AND paid_at IS NOT NULL
+         AND COALESCE(is_wholesale, 0) = 0
+         ${excludeClause}`,
     )
-    .get(customerId, from);
+    .get(...params);
   return Math.round(Number(row?.s || 0) * 100);
 }
 
-export function resolveLevel(yearSpentMinor, manualOverride) {
-  if (manualOverride != null && manualOverride >= 1 && manualOverride <= 3) {
-    return manualOverride;
+/** @deprecated Используйте getLifetimeSpentMinor. Оставлено для совместимости. */
+export function getYearSpentMinor(customerId) {
+  return getLifetimeSpentMinor(customerId);
+}
+
+export function resolveLevel(spentMinor, manualOverride, settings = getCashbackSettings()) {
+  if (manualOverride != null && Number(manualOverride) >= 1) {
+    return Number(manualOverride) >= 2 ? 2 : 1;
   }
-  if (yearSpentMinor > 100000) return 3;
-  if (yearSpentMinor >= 50000) return 2;
+  const level2 = (settings.levels || []).find((l) => Number(l.level) === 2);
+  const thresholdMinor = toMinor(level2?.min_byn ?? 500);
+  if (spentMinor >= thresholdMinor) return 2;
   return 1;
 }
 
-export function getRateForLevel(level, { wholesale = false } = {}) {
-  if (wholesale) return Number(getCashbackSettings().wholesale_rate) || 0;
-  const settings = getCashbackSettings();
-  const found = (settings.levels || []).find((l) => Number(l.level) === Number(level));
-  return Number(found?.rate ?? 3);
+export function resolveOrderTierRate(orderAmountMinor, settings = getCashbackSettings()) {
+  const tiers = settings.order_tiers || DEFAULT_ORDER_TIERS;
+  let matched = tiers[0];
+  for (const tier of tiers) {
+    if (orderAmountMinor >= toMinor(tier.min_order_byn)) {
+      matched = tier;
+    }
+  }
+  return Number(matched?.rate ?? 5);
+}
+
+export function getRateForLevel(level, { wholesale = false, settings = getCashbackSettings() } = {}) {
+  if (wholesale) return Number(settings.wholesale_rate) || 0;
+  const normalizedLevel = Number(level) >= 2 ? 2 : 1;
+  const found = (settings.levels || []).find((l) => Number(l.level) === normalizedLevel);
+  return Number(found?.rate ?? (normalizedLevel === 2 ? 5 : 3));
+}
+
+export function getRateForOrder({ level, orderAmountMinor = 0, wholesale = false, settings = getCashbackSettings() }) {
+  if (wholesale) return Number(settings.wholesale_rate) || 0;
+  if (Number(level) >= 2) {
+    return resolveOrderTierRate(orderAmountMinor, settings);
+  }
+  return getRateForLevel(1, { wholesale: false, settings });
 }
 
 export function getBalanceRow(customerId) {
@@ -152,19 +284,73 @@ export function isCashbackFrozen(customerId) {
   return Number.isFinite(until.getTime()) && until.getTime() > Date.now();
 }
 
+/** Форматирует текущие ступени кэшбэка для вставки в Telegram-сообщение. */
+export function formatOrderTiersForMessage(settings = getCashbackSettings()) {
+  const tiers = [...(settings.order_tiers || DEFAULT_ORDER_TIERS)].sort(
+    (a, b) => Number(a.min_order_byn) - Number(b.min_order_byn),
+  );
+  const rawPrefix = typeof settings.level2_tier_prefix === "string" ? settings.level2_tier_prefix.trim() : DEFAULT_LEVEL2_TIER_PREFIX;
+  const prefix = rawPrefix ? `${rawPrefix} ` : "";
+  return tiers
+    .map((tier, idx) => {
+      const min = Number(tier.min_order_byn);
+      const next = tiers[idx + 1];
+      let rangeLabel = "";
+      if (min === 0) {
+        rangeLabel = next ? `До ${next.min_order_byn} BYN` : "Любой заказ";
+      } else if (next) {
+        const upper = next.min_order_byn > min + 1 ? next.min_order_byn - 1 : next.min_order_byn;
+        rangeLabel = `От ${min} до ${upper} BYN`;
+      } else {
+        rangeLabel = `От ${min} BYN`;
+      }
+      return `${prefix}${rangeLabel} — <b>${tier.rate}%</b>`;
+    })
+    .join("\n");
+}
+
+export function renderLevel2UpgradeMessage(settings = getCashbackSettings()) {
+  const l2 = (settings.levels || []).find((l) => Number(l.level) === 2);
+  const level2Rate = String(l2?.rate ?? 5);
+  const orderTiersText = formatOrderTiersForMessage(settings);
+  const rawTemplate = typeof settings.level2_notify_message === "string" && settings.level2_notify_message.trim()
+    ? settings.level2_notify_message
+    : DEFAULT_LEVEL2_MESSAGE;
+  return convertLegacyTelegramMarkup(rawTemplate)
+    .replace(/\{level2_rate\}/g, level2Rate)
+    .replace(/\{order_tiers\}/g, orderTiersText);
+}
+
 /** Начисление при выдаче заказа. База = final_amount (уже после всех скидок и списаний). */
 export function accrueForIssuedOrder({ orderId, customerId, finalAmountByn, isWholesale, actor }) {
   if (!customerId) return null;
   if (isCashbackFrozen(customerId)) return null;
   if (getBalanceRow(customerId) === null) ensureBalanceRow(customerId);
 
-  const level = resolveLevel(getYearSpentMinor(customerId), getBalanceRow(customerId)?.manual_level_override ?? null);
-  const rate = getRateForLevel(level, { wholesale: Boolean(isWholesale) });
-  if (rate <= 0) return null;
-
+  const settings = getCashbackSettings();
+  const balanceRow = getBalanceRow(customerId);
+  // Текущий заказ исключается из накопленной суммы: пороговый заказ идёт по 1-му уровню,
+  // а 2-й уровень начинает действовать со следующего заказа.
+  const spentBeforeOrderMinor = getLifetimeSpentMinor(customerId, { excludeOrderId: orderId });
+  const level = resolveLevel(spentBeforeOrderMinor, balanceRow?.manual_level_override ?? null, settings);
   const baseMinor = toMinor(finalAmountByn);
+  const rate = getRateForOrder({ level, orderAmountMinor: baseMinor, wholesale: Boolean(isWholesale), settings });
+
+  const level2ThresholdMinor = toMinor((settings.levels || []).find((l) => Number(l.level) === 2)?.min_byn ?? 500);
+  const crossedToLevel2 = Boolean(
+    !isWholesale
+    && level === 1
+    && balanceRow?.manual_level_override == null
+    && !balanceRow?.level2_notified_at
+    && settings.level2_notify_enabled !== false
+    && spentBeforeOrderMinor < level2ThresholdMinor
+    && (spentBeforeOrderMinor + baseMinor) >= level2ThresholdMinor,
+  );
+
+  if (rate <= 0) return crossedToLevel2 ? { accrualMinor: 0, rate: 0, level, crossedToLevel2 } : null;
+
   const accrualMinor = Math.floor((baseMinor * rate) / 100);
-  if (accrualMinor <= 0) return null;
+  if (accrualMinor <= 0) return crossedToLevel2 ? { accrualMinor: 0, rate, level, crossedToLevel2 } : null;
 
   addCashbackMinor({
     customerId,
@@ -174,7 +360,51 @@ export function accrueForIssuedOrder({ orderId, customerId, finalAmountByn, isWh
     actor,
     note: `Начисление ${rate}% от ${finalAmountByn} BYN`,
   });
-  return { accrualMinor, rate, level };
+  return { accrualMinor, rate, level, crossedToLevel2 };
+}
+
+/** Отправляет клиенту поздравительное сообщение при переходе на 2-й уровень (не более 1 раза). */
+export async function notifyCustomerLevel2Upgrade({ customerId, orderId = null, sender = sendViaUserbot }) {
+  if (!customerId) return { sent: false, reason: "missing_customer" };
+  const settings = getCashbackSettings();
+  if (settings.level2_notify_enabled === false) return { sent: false, reason: "disabled" };
+
+  const balanceRow = getBalanceRow(customerId);
+  if (balanceRow?.level2_notified_at) return { sent: false, reason: "already_notified" };
+  if (getActiveBlockForCustomerId(String(customerId))) return { sent: false, reason: "customer_blocked" };
+
+  const customer = db
+    .prepare("SELECT id, telegram_id, telegram_username FROM customers WHERE id = ? AND deleted_at IS NULL")
+    .get(String(customerId));
+  const chatId = customer?.telegram_id ? String(customer.telegram_id).trim() : "";
+  if (!chatId) return { sent: false, reason: "missing_telegram_id" };
+
+  try {
+    assertOutgoingRecipientAllowed({ chatId, username: customer.telegram_username, context: "cashback.level2" });
+  } catch (err) {
+    return { sent: false, reason: err?.code || "beta_blocked" };
+  }
+
+  const text = renderLevel2UpgradeMessage(settings);
+  const res = await sender({
+    chatId,
+    text,
+    parseMode: TELEGRAM_HTML_PARSE_MODE,
+    username: customer.telegram_username || undefined,
+    orderId: orderId || undefined,
+    auto: true,
+  });
+
+  if (res && res.ok === false) {
+    return { sent: false, reason: res.error || "send_failed" };
+  }
+
+  ensureBalanceRow(customerId);
+  db.prepare(
+    "UPDATE cashback_balances SET level2_notified_at = DATETIME('now'), updated_at = DATETIME('now') WHERE customer_id = ? AND level2_notified_at IS NULL",
+  ).run(customerId);
+
+  return { sent: true, telegram_message_id: res?.telegram_message_id || null };
 }
 
 /** Откат начисления при отмене/откате выдачи. */
@@ -255,24 +485,33 @@ export function revertRedemptionForOrder(orderId) {
   return row.customer_id;
 }
 
-/** Виджет клиента: баланс, уровень, ставка, сумма года и лимиты списания. */
+/** Виджет клиента: баланс, уровень, ставка, накопленные розничные покупки и шкала от заказа. */
 export function getCustomerCashbackSummary(customerId) {
   const row = getBalanceRow(customerId);
-  const yearSpentMinor = getYearSpentMinor(customerId);
-  const manualOverride = row?.manual_level_override ?? null;
-  const level = resolveLevel(yearSpentMinor, manualOverride);
-  const frozen = isCashbackFrozen(customerId);
+  const lifetimeSpentMinor = getLifetimeSpentMinor(customerId);
+  const rawOverride = row?.manual_level_override ?? null;
+  const manualOverride = rawOverride == null ? null : (Number(rawOverride) >= 2 ? 2 : 1);
   const settings = getCashbackSettings();
-  const levels = settings.levels || CASHBACK_LEVELS.map((l) => ({ level: l.level, min_byn: l.min_minor / 100 }));
-  const nextThresholdByn = levels.find((l) => Number(l.level) === level + 1)?.min_byn ?? null;
+  const level = resolveLevel(lifetimeSpentMinor, manualOverride, settings);
+  const frozen = isCashbackFrozen(customerId);
+  const rate = getRateForLevel(level, { settings });
+  const orderTiers = settings.order_tiers || DEFAULT_ORDER_TIERS;
+  const maxTierRate = orderTiers.reduce((max, t) => Math.max(max, Number(t.rate || 0)), rate);
+  const level2 = (settings.levels || []).find((l) => Number(l.level) === 2);
+  const nextThresholdByn = level === 1 ? (level2?.min_byn ?? null) : null;
+  const nextLevelRate = level === 1 && level2 ? Number(level2.rate) : null;
   return {
     balanceMinor: Number(row?.balance_minor || 0),
-    yearSpentMinor,
+    lifetimeSpentMinor,
+    yearSpentMinor: lifetimeSpentMinor,
     level,
     manualLevelOverride: manualOverride,
-    rate: getRateForLevel(level),
+    rate,
+    maxRate: level >= 2 ? maxTierRate : rate,
+    nextLevelRate,
     frozen,
     nextLevelAt: nextThresholdByn == null ? null : Math.round(Number(nextThresholdByn) * 100),
+    orderTiers,
     // Ограничения списания — клиент показывает их в чекауте.
     minRedemptionMinor: Number(settings.min_redemption_minor || 0),
     maxRedemptionPercent: Number(settings.max_redemption_percent ?? 50),

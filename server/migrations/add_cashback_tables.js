@@ -54,6 +54,11 @@ export function migrateCashbackTables() {
   // Маркер одноразового переноса штампов: NULL = ещё не переносили.
   db.prepare("INSERT OR IGNORE INTO cashback_meta (key, value) VALUES ('stamps_migrated_at', NULL)").run();
 
+  const balanceCols = db.prepare("PRAGMA table_info(cashback_balances)").all().map((c) => c.name);
+  if (!balanceCols.includes("level2_notified_at")) {
+    db.exec("ALTER TABLE cashback_balances ADD COLUMN level2_notified_at TEXT");
+  }
+
   })();
   console.log("[migration] cashback tables ready");
 }
