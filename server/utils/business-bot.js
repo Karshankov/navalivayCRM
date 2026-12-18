@@ -552,6 +552,10 @@ export function normalizeCustomerOrderTerminology(value) {
     },
   );
   return normalized.replace(
+    /ячейк(а|и|у|е|ой|ою|ам|ами|ах)?(?:\s+номер\s+|\s*[:#№]\s*|\s+)(\d+)/gi,
+    (match, ending = '', num) =>
+      `${keepCase(customerTermByEnding[String(ending).toLowerCase()] || 'заказ', match.slice(0, 6))} №${num}`,
+  ).replace(
     /ячейк(а|и|у|е|ой|ою|ам|ами|ах)?/gi,
     (match, ending = '') => keepCase(
       customerTermByEnding[String(ending).toLowerCase()] || 'заказ',
@@ -561,7 +565,7 @@ export function normalizeCustomerOrderTerminology(value) {
     /(номер\s+(?:(?:вашего|этого|нашего|данного)\s+)?заказа)(?:\s*[:#№]\s*|\s+)(\d+)/gi,
     '$1 №$2',
   ).replace(
-    /(заказ)(?:\s+номер\s+|\s*[:#№]\s*|\s+)(\d+)/gi,
+    /(заказ)(?:\s+номер\s+|\s*[#№]\s*|\s+)(\d+)(?!\s*(?:[.,]\d|BYN|руб))/gi,
     '$1 №$2',
   )
     .replace(
