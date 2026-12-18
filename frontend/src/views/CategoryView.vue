@@ -1543,13 +1543,7 @@ watch(
 }
 
 .compatibility-notice-sticky {
-  position: sticky;
-  top: var(--app-safe-top, 0px);
-  z-index: 19;
-  padding: var(--notice-block-gap) 16px;
-  /* При прилипании мягкий градиент вниз, без резкой подложки. */
-  background: linear-gradient(#f5f7fa 86%, rgba(245, 247, 250, 0));
-  border-radius: 0 0 24px 24px;
+  padding: var(--notice-block-gap) 16px 12px;
 }
 .compatibility-notice-inner {
   max-width: 430px;
