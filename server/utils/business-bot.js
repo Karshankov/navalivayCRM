@@ -1170,9 +1170,6 @@ export function prepareStatusNotification({ orderId, event, storeName, pickupCel
     if (!cellNumber) {
       return { ok: false, reason: 'pickup_cell_inactive' };
     }
-    if (!/штрих/i.test(text)) {
-      text = `${text.trim()}\n\nДля получения покажите штрихкод продавцу.`;
-    }
   }
   // Старые редактируемые шаблоны могли содержать прежний внутренний термин.
   // Клиенту он не показывается: во внешнем общении это всегда «заказ».
