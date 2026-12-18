@@ -16,6 +16,7 @@ import { useActiveOrderStore } from "@/stores/activeOrder";
 import { useCartStore } from "@/stores/cart";
 import { useWholesaleStore } from "@/stores/wholesale";
 import { useFavoritesStore } from "@/stores/favorites";
+import { useReviewsStore } from "@/stores/reviews";
 import { getTelegramInitData, withTelegramAuthHeaders } from "@/utils/telegramAuth";
 import { isDevTelegramMockActive } from "@/utils/devTelegramMock";
 import { loadTelegramWebAppSdk } from "@/utils/loadTelegramWebAppSdk";
@@ -57,6 +58,7 @@ const activeOrderStore = useActiveOrderStore();
 const cartStore = useCartStore();
 const wholesaleStore = useWholesaleStore();
 const favoritesStore = useFavoritesStore();
+const reviewsStore = useReviewsStore();
 type Screen = "pending" | "returning" | "referral" | "no-username" | "offline" | "blocked" | "link-exhausted" | "link-invalid";
 const screen = ref<Screen>("pending");
 const authError = ref("");
@@ -183,11 +185,31 @@ async function prepare(run: number, signal: AbortSignal, bootstrap?: BootstrapPa
     favoritesStore.hydrateFromBootstrap(bootstrap.favorites);
   }
 
+  const reviewsFeedHydrated =
+    bootstrap?.reviewsFeed && typeof reviewsStore.hydrateFeedFromBootstrap === "function"
+      ? reviewsStore.hydrateFeedFromBootstrap(bootstrap.reviewsFeed)
+      : false;
+  if (!reviewsFeedHydrated) {
+    tasks.push(reviewsStore.fetchFeed({ signal }).catch(() => false));
+  }
+
+  const reviewPromptHydrated =
+    bootstrap?.reviewPrompt && typeof reviewsStore.hydratePromptFromBootstrap === "function"
+      ? reviewsStore.hydratePromptFromBootstrap(bootstrap.reviewPrompt)
+      : false;
+  if (!reviewPromptHydrated) {
+    tasks.push(reviewsStore.fetchPrompt({ signal }).catch(() => false));
+  }
+
   await Promise.race([Promise.all(tasks), abort]);
   if (signal.aborted || run !== generation) throw new Error("cancelled");
-  // Во время интро греем только картинки главной и обложки первой категории в 2 потока.
+  // Во время интро греем только картинки главной, обложку товара для оценки и обложки первой категории в 2 потока.
   // Второстепенные данные, остальные чанки и обложки догружаются после входа.
-  void preloadCriticalStorefrontImages(catalogStore.categories);
+  const reviewPromptCoverUrls =
+    reviewsStore.prompt?.show && reviewsStore.prompt?.group_id
+      ? [`/api/category-groups/${encodeURIComponent(reviewsStore.prompt.group_id)}/cover`]
+      : [];
+  void preloadCriticalStorefrontImages(catalogStore.categories, reviewPromptCoverUrls);
   releaseStartupAccess();
   await Promise.race([router.isReady(), abort]);
   if (signal.aborted || run !== generation) throw new Error("cancelled");

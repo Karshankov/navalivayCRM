@@ -194,8 +194,11 @@ function collectCategoryCovers(cat: Category): string[] {
  * только статический арт главной + обложки первой категории («Жидкости») в 2 потока,
  * чтобы не перегружать основной поток во время SVG-интро.
  */
-export function preloadCriticalStorefrontImages(categories: Category[]): Promise<void> {
-  const urls: string[] = [...HOME_CRITICAL_IMAGES]
+export function preloadCriticalStorefrontImages(
+  categories: Category[],
+  extraUrls: string[] = [],
+): Promise<void> {
+  const urls: string[] = [...HOME_CRITICAL_IMAGES, ...extraUrls.filter(Boolean)]
   const ordered = sortCategoriesPrimaryFirst(categories)
   if (ordered[0]) {
     urls.push(...collectCategoryCovers(ordered[0]))

@@ -6,6 +6,7 @@
       'group-line-item--leaf': !node.children.length,
       'group-line-item--parent': node.children.length > 0,
       'is-expanded': isExpanded,
+      'is-collapsing': isCollapsing,
       'is-just-collapsed': justCollapsed,
     }"
   >
@@ -78,7 +79,11 @@
     </div>
 
     <!-- Как в LiquidLineTree: дочерние карточки раскрываются под карточкой родителя. -->
-    <Transition v-if="hasMountedBody" v-bind="catalogExpandTransition" appear>
+    <Transition
+      v-if="hasMountedBody"
+      v-bind="node.children.length > 0 ? parentExpandTransition : catalogExpandTransition"
+      appear
+    >
       <div
         v-show="isExpanded"
         :id="panelId"
@@ -139,7 +144,7 @@
 import {
   computed,
   defineAsyncComponent,
-  nextTick,
+  onBeforeUnmount,
   onMounted,
   ref,
   watch,
@@ -158,7 +163,11 @@ import { ChevronDownIcon } from "@heroicons/vue/24/outline";
 import { useCatalogStore, type Product } from "@/stores/catalog";
 import GroupLineItemContent from "@/components/product/GroupLineItemContent.vue";
 import FavoriteGroupHeart from "@/components/product/FavoriteGroupHeart.vue";
-import { catalogExpandTransition } from "@/composables/useCatalogExpandTransition";
+import {
+  catalogExpandTransition,
+  createParentGroupExpandTransition,
+} from "@/composables/useCatalogExpandTransition";
+import { usePageScroller } from "@/composables/usePage";
 
 import DiscountBadge from "@/components/product/DiscountBadge.vue";
 import { getMinBasePriceForProducts, hasDiscountInTree } from "@/components/product/groupPrice";
@@ -224,37 +233,53 @@ const panelId = computed(() => `group-line-panel-${props.node.id}`);
 const isExpanded = computed(() => props.expandedGroups[props.node.id] ?? false);
 
 const rootRef = ref<HTMLElement | null>(null);
+const pageScroller = usePageScroller();
+const isCollapsing = ref(false);
 const justCollapsed = ref(false);
+let pendingScrollToParent = false;
+let pendingHighlightAfterCollapse = false;
 let collapseHighlightTimer: ReturnType<typeof setTimeout> | null = null;
 
+function triggerCollapseHighlight() {
+  if (collapseHighlightTimer) clearTimeout(collapseHighlightTimer);
+  justCollapsed.value = true;
+  collapseHighlightTimer = setTimeout(() => {
+    justCollapsed.value = false;
+    collapseHighlightTimer = null;
+  }, 1150);
+}
+
+const parentExpandTransition = createParentGroupExpandTransition({
+  getRootEl: () => rootRef.value,
+  getScroller: () => pageScroller.value,
+  consumeScrollToParent: () => {
+    const should = pendingScrollToParent;
+    pendingScrollToParent = false;
+    return should;
+  },
+  onLeaveStart: () => {
+    isCollapsing.value = true;
+  },
+  onLeaveEnd: () => {
+    isCollapsing.value = false;
+    if (pendingHighlightAfterCollapse) {
+      pendingHighlightAfterCollapse = false;
+      triggerCollapseHighlight();
+    }
+  },
+});
+
 function collapseAndScroll() {
-  const el = rootRef.value;
   if (collapseHighlightTimer) clearTimeout(collapseHighlightTimer);
   justCollapsed.value = false;
-
+  pendingScrollToParent = true;
+  pendingHighlightAfterCollapse = true;
   toggle();
-  if (!el) return;
-  const reduced =
-    typeof window !== "undefined" &&
-    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-  void nextTick(() => {
-    const rect = el.getBoundingClientRect();
-    const needsScroll = rect.top < 80 || rect.top > window.innerHeight * 0.7;
-    if (needsScroll) {
-      el.scrollIntoView({
-        behavior: reduced ? "auto" : "smooth",
-        block: "start",
-      });
-    }
-    const startDelay = needsScroll && !reduced ? 260 : 40;
-    collapseHighlightTimer = setTimeout(() => {
-      justCollapsed.value = true;
-      collapseHighlightTimer = setTimeout(() => {
-        justCollapsed.value = false;
-      }, 1150);
-    }, startDelay);
-  });
 }
+
+onBeforeUnmount(() => {
+  if (collapseHighlightTimer) clearTimeout(collapseHighlightTimer);
+});
 const hasMountedBody = ref(isExpanded.value);
 watch(isExpanded, (val) => {
   if (val) hasMountedBody.value = true;
@@ -639,13 +664,15 @@ function formatPrice(value?: number | null) {
   scroll-margin-top: calc(var(--app-safe-top, 0px) + 64px);
 }
 
-.group-line-item--parent.is-expanded {
+.group-line-item--parent.is-expanded,
+.group-line-item--parent.is-collapsing {
   border-radius: 22px;
   background: #eef1f6;
   box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.05);
 }
 
-.group-line-item--parent.is-expanded > .group-line-card {
+.group-line-item--parent.is-expanded > .group-line-card,
+.group-line-item--parent.is-collapsing > .group-line-card {
   border-radius: 20px;
 }
 

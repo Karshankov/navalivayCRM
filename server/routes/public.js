@@ -2815,6 +2815,8 @@ publicRouter.get(
           catalogRevision: null,
           activeOrder: null,
           favorites: [],
+          reviewsFeed: null,
+          reviewPrompt: null,
         });
       }
 
@@ -2856,6 +2858,8 @@ publicRouter.get(
             catalogRevision: null,
             activeOrder: null,
             favorites: [],
+            reviewsFeed: null,
+            reviewPrompt: null,
           });
         }
       }
@@ -2899,6 +2903,8 @@ publicRouter.get(
               catalogRevision: null,
               activeOrder: null,
               favorites: [],
+              reviewsFeed: null,
+              reviewPrompt: null,
             });
           }
         } catch (error) {
@@ -2924,14 +2930,17 @@ publicRouter.get(
           catalogRevision: null,
           activeOrder: null,
           favorites: [],
+          reviewsFeed: null,
+          reviewPrompt: null,
         });
       }
 
       const profile = buildCustomerProfilePayload(req, resolvedIdentity);
       const catalogRevision = getCatalogRevision(db);
+      const normalizedTelegramUsername = normalizeTelegramUsername(resolvedIdentity.telegramUsername);
       const activeOrderRow = findOwnedActiveOrder({
         telegramId,
-        telegramUsername: normalizeTelegramUsername(resolvedIdentity.telegramUsername),
+        telegramUsername: normalizedTelegramUsername,
       });
       const activeOrder = activeOrderRow ? serializeCustomerOrder(activeOrderRow) : null;
 
@@ -2949,6 +2958,39 @@ publicRouter.get(
             .all(telegramId)
         : [];
 
+      const bootstrapCustomer =
+        telegramId || normalizedTelegramUsername
+          ? findCustomerByTelegram({ telegramId, telegramUsername: normalizedTelegramUsername })
+          : null;
+
+      let reviewsFeed = null;
+      try {
+        reviewsFeed = getPublicReviewsFeed({
+          limit: 20,
+          offset: 0,
+          groupId: null,
+          viewerCustomerId: bootstrapCustomer?.id || null,
+        });
+      } catch (error) {
+        console.warn("[public] Bootstrap reviewsFeed failed:", error);
+      }
+
+      let reviewPrompt = null;
+      try {
+        if (!bootstrapCustomer) {
+          reviewPrompt = {
+            show: false,
+            reason: "no_customer",
+            reward_progress: getReviewRewardProgress(null),
+          };
+        } else {
+          const devBypass = shouldDevBypassForCustomer(bootstrapCustomer);
+          reviewPrompt = getReviewPromptForCustomer(bootstrapCustomer, { devBypass });
+        }
+      } catch (error) {
+        console.warn("[public] Bootstrap reviewPrompt failed:", error);
+      }
+
       return res.json({
         access,
         username,
@@ -2957,6 +2999,8 @@ publicRouter.get(
         catalogRevision,
         activeOrder,
         favorites: favoriteRows,
+        reviewsFeed,
+        reviewPrompt,
       });
     } catch (error) {
       console.error("[public] Failed to bootstrap mini app:", error);

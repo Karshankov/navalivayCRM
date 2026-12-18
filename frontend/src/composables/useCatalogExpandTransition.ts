@@ -197,3 +197,203 @@ export const catalogExpandTransition = {
   onEnterCancelled: onCancelled,
   onLeaveCancelled: onCancelled,
 };
+
+const PARENT_ENTER_DURATION_MS = 260;
+const PARENT_LEAVE_DURATION_MS = 260;
+
+function easeOutCubic(t: number): number {
+  const inv = 1 - t;
+  return 1 - inv * inv * inv;
+}
+
+export interface ParentGroupExpandOptions {
+  getRootEl: () => HTMLElement | null;
+  getScroller?: () => HTMLElement | null;
+  consumeScrollToParent?: () => boolean;
+  onLeaveStart?: () => void;
+  onLeaveEnd?: (didScroll: boolean) => void;
+}
+
+function resolveScroller(
+  el: HTMLElement,
+  getScroller?: () => HTMLElement | null,
+): HTMLElement | null {
+  const explicit = getScroller?.() ?? null;
+  if (explicit) return explicit;
+  const pageScroller = el.closest<HTMLElement>(".page-stack__scroller");
+  if (pageScroller) return pageScroller;
+  if (typeof document !== "undefined" && document.scrollingElement instanceof HTMLElement) {
+    return document.scrollingElement;
+  }
+  return null;
+}
+
+/**
+ * Плавная синхронная анимация раскрытия/сворачивания родительских линеек («папок»):
+ * - Реально изменяет height обёртки с overflow: hidden в едином rAF-цикле,
+ *   благодаря чему все нижние линейки физически приклеены к нижней границе папки
+ *   и мгновенно тянутся вверх без пустого пространства и без телепортации.
+ * - При нажатии «Свернуть <Название>» в том же rAF-цикле синхронно интерполирует
+ *   scrollTop скроллера к шапке родителя по той же кривой easeOutCubic.
+ */
+export function createParentGroupExpandTransition(options: ParentGroupExpandOptions) {
+  function runParentHeightAnimation(
+    el: HTMLElement,
+    direction: "enter" | "leave",
+    done: () => void,
+  ) {
+    cancelActive(el);
+
+    const isEnter = direction === "enter";
+    const content = getContentEl(el);
+    const shouldScrollRequested = !isEnter && Boolean(options.consumeScrollToParent?.());
+
+    if (!isEnter) {
+      options.onLeaveStart?.();
+    }
+
+    const startHeight = isEnter
+      ? 0
+      : Math.round(el.offsetHeight || el.getBoundingClientRect().height);
+    const targetHeight = isEnter
+      ? Math.round(el.scrollHeight || el.offsetHeight || el.getBoundingClientRect().height)
+      : 0;
+
+    const rootEl = options.getRootEl();
+    const scroller = resolveScroller(el, options.getScroller);
+
+    let startScrollTop = 0;
+    let targetScrollTop = 0;
+    let shouldScroll = false;
+
+    if (shouldScrollRequested && rootEl && scroller) {
+      const parentRect = rootEl.getBoundingClientRect();
+      const isDocScroller =
+        typeof document !== "undefined" && scroller === document.scrollingElement;
+      const scrollerTop = isDocScroller ? 0 : scroller.getBoundingClientRect().top;
+      const viewportHeight = isDocScroller
+        ? (typeof window !== "undefined" ? window.innerHeight : scroller.clientHeight)
+        : scroller.clientHeight;
+      const scrollMarginTop =
+        typeof window !== "undefined"
+          ? parseFloat(window.getComputedStyle(rootEl).scrollMarginTop) || 64
+          : 64;
+
+      const relTop = parentRect.top - scrollerTop;
+      const needsScroll = relTop < scrollMarginTop + 16 || relTop > viewportHeight * 0.7;
+
+      if (needsScroll) {
+        startScrollTop = scroller.scrollTop;
+        const desiredScrollTop = Math.max(0, startScrollTop + (relTop - scrollMarginTop));
+        const maxScrollAfter = Math.max(
+          0,
+          scroller.scrollHeight - startHeight - scroller.clientHeight,
+        );
+        targetScrollTop = Math.min(desiredScrollTop, maxScrollAfter);
+        shouldScroll = Math.abs(targetScrollTop - startScrollTop) > 1;
+      }
+    }
+
+    if (
+      prefersReducedMotion() ||
+      typeof requestAnimationFrame !== "function" ||
+      (isEnter ? targetHeight <= 0 : startHeight <= 0)
+    ) {
+      if (shouldScroll && scroller) {
+        scroller.scrollTop = targetScrollTop;
+      }
+      done();
+      if (!isEnter) {
+        options.onLeaveEnd?.(shouldScroll);
+      }
+      return;
+    }
+
+    const duration = isEnter ? PARENT_ENTER_DURATION_MS : PARENT_LEAVE_DURATION_MS;
+    let rafId: number | null = null;
+    let finished = false;
+    let startTime: number | null = null;
+
+    el.style.overflow = "hidden";
+    el.style.height = `${startHeight}px`;
+    el.style.willChange = "height";
+    if (content) {
+      content.style.willChange = "opacity";
+      content.style.opacity = isEnter ? "0" : "1";
+    }
+
+    const cleanupStyles = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      el.style.height = "";
+      el.style.overflow = "";
+      el.style.willChange = "";
+      if (content) {
+        content.style.opacity = "";
+        content.style.willChange = "";
+      }
+    };
+
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      activeCleanups.delete(el);
+      cleanupStyles();
+      if (shouldScroll && scroller) {
+        scroller.scrollTop = targetScrollTop;
+      }
+      done();
+      if (!isEnter) {
+        options.onLeaveEnd?.(shouldScroll);
+      }
+    };
+
+    activeCleanups.set(el, () => {
+      finished = true;
+      cleanupStyles();
+    });
+
+    const step = (now: number) => {
+      if (finished) return;
+      if (startTime === null) startTime = now;
+      const progress = Math.min(1, (now - startTime) / duration);
+      const eased = easeOutCubic(progress);
+
+      const currentHeight = startHeight + (targetHeight - startHeight) * eased;
+      el.style.height = `${Math.max(0, currentHeight).toFixed(2)}px`;
+
+      if (content) {
+        const opacity = isEnter
+          ? Math.min(1, eased * 1.45)
+          : Math.max(0, 1 - eased * 1.15);
+        content.style.opacity = opacity.toFixed(3);
+      }
+
+      if (shouldScroll && scroller) {
+        scroller.scrollTop = startScrollTop + (targetScrollTop - startScrollTop) * eased;
+      }
+
+      if (progress >= 1) {
+        finish();
+      } else {
+        rafId = requestAnimationFrame(step);
+      }
+    };
+
+    rafId = requestAnimationFrame(step);
+  }
+
+  return {
+    css: false,
+    onEnter(rawEl: Element, done: () => void) {
+      runParentHeightAnimation(rawEl as HTMLElement, "enter", done);
+    },
+    onLeave(rawEl: Element, done: () => void) {
+      runParentHeightAnimation(rawEl as HTMLElement, "leave", done);
+    },
+    onEnterCancelled: onCancelled,
+    onLeaveCancelled: onCancelled,
+  };
+}

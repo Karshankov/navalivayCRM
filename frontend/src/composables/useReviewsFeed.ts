@@ -10,45 +10,79 @@
  */
 import { ref, computed } from "vue";
 import { withTelegramAuthHeaders } from "@/utils/telegramAuth";
+import {
+  useReviewsStore,
+  type ReviewsFeedItem,
+  type ReviewsFeedResponse,
+  type ReviewsFeedReviewer,
+} from "@/stores/reviews";
 
-export interface ReviewsFeedReviewer {
-  display_name: string;
-  photo_url: string | null;
-  is_anonymous: boolean;
-  is_viewer: boolean;
-}
-
-export interface ReviewsFeedItem {
-  id: string;
-  rating: number;
-  body_text: string;
-  group_id: string | null;
-  group_name: string | null;
-  /** Обложка товара; null — у товара нет фото, показываем заглушку. */
-  product_image_url: string | null;
-  purchased_variant_name: string | null;
-  reviewer: ReviewsFeedReviewer;
-  created_at: string;
-  approved_at: string | null;
-}
-
-export interface ReviewsFeedResponse {
-  review_count: number;
-  average_rating: number | null;
-  items: ReviewsFeedItem[];
-}
+export type { ReviewsFeedReviewer, ReviewsFeedItem, ReviewsFeedResponse };
 
 const PAGE_SIZE = 20;
 
 export function useReviewsFeed(options: { groupId?: () => string | null } = {}) {
   const groupId = options.groupId;
-  const items = ref<ReviewsFeedItem[]>([]);
-  const reviewCount = ref(0);
-  const averageRating = ref<number | null>(null);
+  const reviewsStore = useReviewsStore();
+  const hasPreloadedGlobalFeed = !groupId?.() && reviewsStore.feedLoaded;
+
+  const localItems = ref<ReviewsFeedItem[]>(
+    hasPreloadedGlobalFeed ? [...reviewsStore.feedItems] : [],
+  );
+  const localReviewCount = ref(
+    hasPreloadedGlobalFeed ? reviewsStore.reviewCount : 0,
+  );
+  const localAverageRating = ref<number | null>(
+    hasPreloadedGlobalFeed ? reviewsStore.averageRating : null,
+  );
   const isLoading = ref(false);
   const isLoadingMore = ref(false);
   const errorMessage = ref("");
-  const hasMore = ref(false);
+  const localHasMore = ref(
+    hasPreloadedGlobalFeed
+      ? reviewsStore.feedItems.length < reviewsStore.reviewCount
+      : false,
+  );
+
+  const items = computed<ReviewsFeedItem[]>({
+    get: () =>
+      !groupId?.() && localItems.value.length === 0 && reviewsStore.feedLoaded
+        ? reviewsStore.feedItems
+        : localItems.value,
+    set: (val) => {
+      localItems.value = val;
+    },
+  });
+
+  const reviewCount = computed<number>({
+    get: () =>
+      !groupId?.() && reviewsStore.feedLoaded
+        ? reviewsStore.reviewCount
+        : localReviewCount.value,
+    set: (val) => {
+      localReviewCount.value = val;
+    },
+  });
+
+  const averageRating = computed<number | null>({
+    get: () =>
+      !groupId?.() && reviewsStore.feedLoaded
+        ? reviewsStore.averageRating
+        : localAverageRating.value,
+    set: (val) => {
+      localAverageRating.value = val;
+    },
+  });
+
+  const hasMore = computed<boolean>({
+    get: () =>
+      !groupId?.() && localItems.value.length === 0 && reviewsStore.feedLoaded
+        ? reviewsStore.feedItems.length < reviewsStore.reviewCount
+        : localHasMore.value,
+    set: (val) => {
+      localHasMore.value = val;
+    },
+  });
 
   /** Средняя оценка с запятой — «4,9», как показывают в интерфейсе. */
   const averageLabel = computed(() => {
@@ -92,17 +126,26 @@ export function useReviewsFeed(options: { groupId?: () => string | null } = {}) 
 
     items.value = append ? [...items.value, ...data.items] : data.items;
     hasMore.value = items.value.length < reviewCount.value;
+
+    if (!scopedGroup && !append && reviewsStore) {
+      reviewsStore.applyFeedData(data);
+    }
   }
 
   async function load() {
     if (isLoading.value) return;
-    isLoading.value = true;
+    const silentRefresh = items.value.length > 0;
+    if (!silentRefresh) {
+      isLoading.value = true;
+    }
     errorMessage.value = "";
     try {
       await fetchPage(0, { append: false });
     } catch (error) {
-      errorMessage.value =
-        error instanceof Error ? error.message : "Не удалось загрузить отзывы";
+      if (!silentRefresh) {
+        errorMessage.value =
+          error instanceof Error ? error.message : "Не удалось загрузить отзывы";
+      }
     } finally {
       isLoading.value = false;
     }

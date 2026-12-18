@@ -233,8 +233,12 @@ import { useWholesaleStore } from "@/stores/wholesale";
 import { useFavoritesStore } from "@/stores/favorites";
 import { useUserStore } from "@/stores/user";
 import { useActiveOrderStore } from "@/stores/activeOrder";
+import {
+  useReviewsStore,
+  type ReviewPrompt,
+  type ReviewRewardProgress,
+} from "@/stores/reviews";
 import { useReviewsFeed } from "@/composables/useReviewsFeed";
-import { withTelegramAuthHeaders } from "@/utils/telegramAuth";
 import ReviewsFeedPanel from "@/components/reviews/ReviewsFeedPanel.vue";
 import ReviewFormPanel from "@/components/reviews/ReviewFormPanel.vue";
 import HomeShortcuts from "@/components/HomeShortcuts.vue";
@@ -247,6 +251,7 @@ const wholesaleStore = useWholesaleStore();
 const favoritesStore = useFavoritesStore();
 const userStore = useUserStore();
 const activeOrderStore = useActiveOrderStore();
+const reviewsStore = useReviewsStore();
 const router = useRouter();
 const activeOrder = computed<CustomerActiveOrder | null>(() =>
   cartStore.editingOrderId ? null : activeOrderStore.order,
@@ -263,44 +268,28 @@ const reviewsPanelOpen = ref(false);
 
 /** Покупка без отзыва: строка «Как вам …?» показывается только при ней.
  *  Сервер сам решает, есть ли что оценивать (getReviewPromptForCustomer),
- *  поэтому после отправки отзыва промпт пропадает и строка исчезает. */
-interface ReviewRewardProgress {
-  target: number;
-  reward_minor: number;
-  reward_byn: number;
-  submitted_count: number;
-  remaining: number;
-  just_awarded?: boolean;
-  awarded_minor?: number;
-}
-
-interface ReviewPromptPendingItem {
-  order_id: string;
-  order_number?: number;
-  group_id: string;
-  group_name?: string | null;
-  purchased_variant_name?: string | null;
-  order_item_id?: string | null;
-}
-
-interface ReviewPrompt {
-  show: boolean;
-  reason: string;
-  order_id?: string;
-  group_id?: string;
-  order_item_id?: string | null;
-  group_name?: string | null;
-  purchased_variant_name?: string | null;
-  pending_review_count?: number;
-  pending_items?: ReviewPromptPendingItem[];
-  reward_progress?: ReviewRewardProgress;
-}
-
-const reviewPrompt = ref<ReviewPrompt | null>(null);
+ *  поэтому после отправки отзыва промпт пропадает и строка исчезает.
+ *  Состояние хранится в useReviewsStore и предзагружается на экране запуска. */
+const reviewPrompt = computed<ReviewPrompt | null>({
+  get: () => reviewsStore.prompt,
+  set: (value) => {
+    reviewsStore.prompt = value;
+  },
+});
 const reviewPromptImageBroken = ref(false);
 const reviewFormOpen = ref(false);
-const reviewRewardRemaining = ref<number>(10);
-const reviewRewardByn = ref<number>(3);
+const reviewRewardRemaining = computed<number>({
+  get: () => reviewsStore.rewardRemaining,
+  set: (value) => {
+    reviewsStore.rewardRemaining = value;
+  },
+});
+const reviewRewardByn = computed<number>({
+  get: () => reviewsStore.rewardByn,
+  set: (value) => {
+    reviewsStore.rewardByn = value;
+  },
+});
 const inFlightReviewSubmits = ref(0);
 
 const reviewRewardRemainingLabel = computed(() => {
@@ -313,15 +302,7 @@ const reviewRewardRemainingLabel = computed(() => {
 });
 
 function applyRewardProgress(progress?: ReviewRewardProgress | null) {
-  if (!progress || typeof progress !== "object") return;
-  const rem = Number(progress.remaining);
-  if (Number.isFinite(rem) && rem >= 1 && rem <= 10) {
-    reviewRewardRemaining.value = rem;
-  }
-  const byn = Number(progress.reward_byn);
-  if (Number.isFinite(byn) && byn > 0) {
-    reviewRewardByn.value = byn;
-  }
+  reviewsStore.applyRewardProgress(progress);
 }
 
 /**
@@ -354,20 +335,9 @@ const reviewPromptImage = computed(() => {
 });
 
 async function loadReviewPrompt() {
-  try {
-    const response = await fetch("/api/reviews/prompt", {
-      headers: withTelegramAuthHeaders(),
-    });
-    if (!response.ok) {
-      reviewPrompt.value = null;
-      return;
-    }
-    const data = (await response.json()) as ReviewPrompt;
-    applyRewardProgress(data.reward_progress);
-    reviewPrompt.value = data.show ? data : null;
+  const ok = await reviewsStore.fetchPrompt();
+  if (ok) {
     reviewPromptImageBroken.value = false;
-  } catch {
-    reviewPrompt.value = null;
   }
 }
 
@@ -564,12 +534,14 @@ onMounted(async () => {
   setHomeScrollLock(true);
   await refreshHomeState();
 
-  // Оценка и количество отзывов на плитке: тянем сразу, чтобы числа
-  // не появлялись позже остального экрана.
-  void loadReviewsFeed();
-
-  // Строка «Как вам …?»: сервер решает, есть ли покупка без отзыва.
-  void loadReviewPrompt();
+  // Оценка, количество отзывов и строка «Как вам …?» предзагружаются на экране
+  // запуска через /api/bootstrap. Догружаем здесь только если стор ещё пуст.
+  if (!reviewsStore.feedLoaded) {
+    void loadReviewsFeed();
+  }
+  if (!reviewsStore.promptLoaded) {
+    void loadReviewPrompt();
+  }
 
   // Избранное грузим один раз за сессию: сердечки и страница берут из стора.
   if (!favoritesStore.isLoaded) {

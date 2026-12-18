@@ -4,6 +4,7 @@
     class="liquid-tree-item"
     :class="{
       'is-expanded': isExpanded,
+      'is-collapsing': isCollapsing,
       'is-just-collapsed': justCollapsed,
       'liquid-tree-item--parent': group.children.length > 0,
     }"
@@ -41,7 +42,7 @@
     />
 
     <!-- Подлинейки (рекурсивно) -->
-    <Transition v-if="group.children.length && hasMountedChildren" v-bind="catalogExpandTransition" appear>
+    <Transition v-if="group.children.length && hasMountedChildren" v-bind="parentExpandTransition" appear>
       <div
         v-show="isExpanded"
         class="liquid-tree-children-wrapper catalog-expand-panel"
@@ -79,9 +80,10 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import LiquidLineCard from "./LiquidLineCard.vue";
-import { catalogExpandTransition } from "@/composables/useCatalogExpandTransition";
+import { createParentGroupExpandTransition } from "@/composables/useCatalogExpandTransition";
+import { usePageScroller } from "@/composables/usePage";
 import type { Product, ProductMark } from "@/stores/catalog";
 
 interface LiquidGroup {
@@ -154,41 +156,57 @@ watch(isExpanded, (val) => {
 });
 
 const rootRef = ref<HTMLElement | null>(null);
+const pageScroller = usePageScroller();
+const isCollapsing = ref(false);
 const justCollapsed = ref(false);
+let pendingScrollToParent = false;
+let pendingHighlightAfterCollapse = false;
 let collapseHighlightTimer: ReturnType<typeof setTimeout> | null = null;
+
+function triggerCollapseHighlight() {
+  if (collapseHighlightTimer) clearTimeout(collapseHighlightTimer);
+  justCollapsed.value = true;
+  collapseHighlightTimer = setTimeout(() => {
+    justCollapsed.value = false;
+    collapseHighlightTimer = null;
+  }, 1150);
+}
+
+const parentExpandTransition = createParentGroupExpandTransition({
+  getRootEl: () => rootRef.value,
+  getScroller: () => pageScroller.value,
+  consumeScrollToParent: () => {
+    const should = pendingScrollToParent;
+    pendingScrollToParent = false;
+    return should;
+  },
+  onLeaveStart: () => {
+    isCollapsing.value = true;
+  },
+  onLeaveEnd: () => {
+    isCollapsing.value = false;
+    if (pendingHighlightAfterCollapse) {
+      pendingHighlightAfterCollapse = false;
+      triggerCollapseHighlight();
+    }
+  },
+});
 
 function toggleExpand(groupId: string) {
   emit("toggle", groupId);
 }
 
 function collapseAndScroll() {
-  const el = rootRef.value;
   if (collapseHighlightTimer) clearTimeout(collapseHighlightTimer);
   justCollapsed.value = false;
-
+  pendingScrollToParent = true;
+  pendingHighlightAfterCollapse = true;
   emit("toggle", props.group.id);
-  if (!el) return;
-  const reduced =
-    typeof window !== "undefined" &&
-    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-  void nextTick(() => {
-    const rect = el.getBoundingClientRect();
-    const needsScroll = rect.top < 80 || rect.top > window.innerHeight * 0.7;
-    if (needsScroll) {
-      el.scrollIntoView({
-        behavior: reduced ? "auto" : "smooth",
-        block: "start",
-      });
-    }
-    const startDelay = needsScroll && !reduced ? 260 : 40;
-    collapseHighlightTimer = setTimeout(() => {
-      justCollapsed.value = true;
-      collapseHighlightTimer = setTimeout(() => {
-        justCollapsed.value = false;
-      }, 1150);
-    }, startDelay);
-  });
 }
+
+onBeforeUnmount(() => {
+  if (collapseHighlightTimer) clearTimeout(collapseHighlightTimer);
+});
 
 </script>
 
@@ -198,13 +216,15 @@ function collapseAndScroll() {
   scroll-margin-top: calc(var(--app-safe-top, 0px) + 64px);
 }
 
-.liquid-tree-item--parent.is-expanded {
+.liquid-tree-item--parent.is-expanded,
+.liquid-tree-item--parent.is-collapsing {
   border-radius: 22px;
   background: #eef1f6;
   box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.05);
 }
 
-.liquid-tree-item--parent.is-expanded > :deep(.liquid-line-card) {
+.liquid-tree-item--parent.is-expanded > :deep(.liquid-line-card),
+.liquid-tree-item--parent.is-collapsing > :deep(.liquid-line-card) {
   border-radius: 20px;
 }
 
