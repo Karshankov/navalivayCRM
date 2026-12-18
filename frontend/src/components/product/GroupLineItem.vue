@@ -1,5 +1,6 @@
 <template>
   <div
+    ref="rootRef"
     class="group-line-item"
     :class="{
       'group-line-item--leaf': !node.children.length,
@@ -110,7 +111,7 @@
             <button
               type="button"
               class="group-line-collapse"
-              @click="toggle"
+              @click="collapseAndScroll"
             >
               <span>Свернуть {{ node.name }}</span>
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -137,6 +138,7 @@
 import {
   computed,
   defineAsyncComponent,
+  nextTick,
   onMounted,
   ref,
   watch,
@@ -219,6 +221,26 @@ const reviewDisplayMode = computed(() =>
 const headerId = computed(() => `group-line-header-${props.node.id}`);
 const panelId = computed(() => `group-line-panel-${props.node.id}`);
 const isExpanded = computed(() => props.expandedGroups[props.node.id] ?? false);
+
+const rootRef = ref<HTMLElement | null>(null);
+
+function collapseAndScroll() {
+  const el = rootRef.value;
+  toggle();
+  if (!el) return;
+  const reduced =
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  void nextTick(() => {
+    const rect = el.getBoundingClientRect();
+    if (rect.top < 80 || rect.top > window.innerHeight * 0.7) {
+      el.scrollIntoView({
+        behavior: reduced ? "auto" : "smooth",
+        block: "start",
+      });
+    }
+  });
+}
 const hasMountedBody = ref(isExpanded.value);
 watch(isExpanded, (val) => {
   if (val) hasMountedBody.value = true;
@@ -597,6 +619,10 @@ function formatPrice(value?: number | null) {
   padding-top: 0;
   border-start-start-radius: 0;
   border-start-end-radius: 0;
+}
+
+.group-line-item {
+  scroll-margin-top: calc(var(--app-safe-top, 0px) + 64px);
 }
 
 .group-line-item--parent.is-expanded {

@@ -1,5 +1,6 @@
 <template>
   <div
+    ref="rootRef"
     class="liquid-tree-item"
     :class="{
       'is-expanded': isExpanded,
@@ -64,7 +65,7 @@
           <button
             type="button"
             class="liquid-tree-collapse"
-            @click="toggleExpand(group.id)"
+            @click="collapseAndScroll"
           >
             <span>Свернуть {{ group.name }}</span>
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -77,7 +78,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import LiquidLineCard from "./LiquidLineCard.vue";
 import { catalogExpandTransition } from "@/composables/useCatalogExpandTransition";
 import type { Product, ProductMark } from "@/stores/catalog";
@@ -151,8 +152,28 @@ watch(isExpanded, (val) => {
   if (val) hasMountedChildren.value = true;
 });
 
+const rootRef = ref<HTMLElement | null>(null);
+
 function toggleExpand(groupId: string) {
   emit("toggle", groupId);
+}
+
+function collapseAndScroll() {
+  const el = rootRef.value;
+  emit("toggle", props.group.id);
+  if (!el) return;
+  const reduced =
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  void nextTick(() => {
+    const rect = el.getBoundingClientRect();
+    if (rect.top < 80 || rect.top > window.innerHeight * 0.7) {
+      el.scrollIntoView({
+        behavior: reduced ? "auto" : "smooth",
+        block: "start",
+      });
+    }
+  });
 }
 
 </script>
@@ -160,6 +181,7 @@ function toggleExpand(groupId: string) {
 <style scoped>
 .liquid-tree-item {
   @apply mb-2;
+  scroll-margin-top: calc(var(--app-safe-top, 0px) + 64px);
 }
 
 .liquid-tree-item--parent.is-expanded {
