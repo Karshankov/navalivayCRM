@@ -356,7 +356,7 @@ const pendingReviewCount = computed(() => Number(reviewPrompt.value?.pending_rev
 function handleOptimisticReviewSubmit(payload?: Record<string, unknown>) {
   inFlightReviewSubmits.value += 1;
   reviewRewardRemaining.value =
-    reviewRewardRemaining.value <= 1 ? 10 : reviewRewardRemaining.value - 1;
+    reviewRewardRemaining.value <= 1 ? reviewsStore.rewardTarget : reviewRewardRemaining.value - 1;
 
   const current = reviewPrompt.value;
   if (!current) {

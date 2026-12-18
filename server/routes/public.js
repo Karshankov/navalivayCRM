@@ -144,6 +144,7 @@ import {
   getReviewErrorMessage,
   getReviewPromptForCustomer,
   getReviewRewardProgress,
+  notifyCustomerReviewMilestone,
   shouldDevBypassForCustomer,
   listQuickTags,
   resolvePurchasedVariantName,
@@ -3647,6 +3648,17 @@ publicRouter.post(
         rewardProgress.submitted_count > 0 &&
         rewardProgress.submitted_count % rewardProgress.target === 0;
 
+      const cashback = getCustomerCashbackSummary(customer.id);
+      if (justAwarded) {
+        void notifyCustomerReviewMilestone({
+          customerId: customer.id,
+          rewardProgress,
+          cashback,
+        }).catch((err) => {
+          console.warn("[public] review milestone notification failed:", err?.message || err);
+        });
+      }
+
       return res.status(201).json({
         ok: true,
         review,
@@ -3656,7 +3668,7 @@ publicRouter.post(
           awarded_minor: justAwarded ? rewardProgress.reward_minor : 0,
         },
         next_prompt: nextPrompt,
-        cashback: getCustomerCashbackSummary(customer.id),
+        cashback,
       });
     } catch (error) {
       const code = error?.code || "review_create_failed";

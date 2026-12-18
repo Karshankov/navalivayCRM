@@ -1,12 +1,23 @@
 import { randomUUID } from 'node:crypto';
 import { db } from '../db.js';
-import { addCashbackMinor } from './cashback-service.js';
+import { addCashbackMinor, getCustomerCashbackSummary } from './cashback-service.js';
 import { resolvePublicCustomerPhotoUrl } from './customer-photo.js';
 import { hasCustomerPhotoOnDisk } from './customer-photo-disk.js';
 import { getBusinessPeriodRange, getUtcDateForTimeZoneLocalTime } from './business-time.js';
+import { sendViaUserbot } from './userbot-client.js';
+import { getActiveBlockForCustomerId } from './customer-blocks.js';
+import { assertOutgoingRecipientAllowed } from './beta-guard.js';
+import {
+  convertLegacyTelegramMarkup,
+  escapeTelegramHtml,
+  TELEGRAM_HTML_PARSE_MODE,
+} from './telegram-message-format.js';
+import { buildBalanceMiniAppUrl, replaceNotificationActionLinks } from './business-bot.js';
 
 export const REVIEW_REWARD_TARGET = 10;
 export const REVIEW_REWARD_MINOR = 300;
+export const DEFAULT_REVIEW_REWARD_MESSAGE =
+  '🎉 <b>Спасибо за {review_count} отзывов!</b>\n\nМы начислили вам <b>{reward_byn} BYN</b> кэшбэка. Текущий баланс: <b>{cashback_balance} BYN</b>.\n\n👉 <a href="{app_link}">Открыть мой кэшбэк</a>';
 
 /** First day the customer order history + reviews cabinet went live on prod. */
 export const CUSTOMER_ORDER_HISTORY_LAUNCH = Object.freeze({
@@ -968,7 +979,150 @@ export function serializeOrderDetail(order, customerId, { devBypass = false } = 
   };
 }
 
+export function getReviewRewardSettings() {
+  const rawTarget = Number.parseInt(String(getReviewSetting('review_reward_target', REVIEW_REWARD_TARGET)), 10);
+  const target = Number.isInteger(rawTarget) && rawTarget >= 1 && rawTarget <= 1000 ? rawTarget : REVIEW_REWARD_TARGET;
+
+  const rawMinor = Number.parseInt(String(getReviewSetting('review_reward_minor', REVIEW_REWARD_MINOR)), 10);
+  const rewardMinor = Number.isInteger(rawMinor) && rawMinor >= 1 ? rawMinor : REVIEW_REWARD_MINOR;
+
+  const rawNotifyEnabled = getReviewSetting('review_reward_notify_enabled', '1');
+  const notifyEnabled = rawNotifyEnabled !== '0' && rawNotifyEnabled !== 'false';
+
+  const rawMessage = getReviewSetting('review_reward_notify_message', DEFAULT_REVIEW_REWARD_MESSAGE);
+  const notifyMessage =
+    typeof rawMessage === 'string' && rawMessage.trim()
+      ? rawMessage
+      : DEFAULT_REVIEW_REWARD_MESSAGE;
+
+  return {
+    target,
+    reward_minor: rewardMinor,
+    reward_byn: Math.round(rewardMinor) / 100,
+    notify_enabled: notifyEnabled,
+    notify_message: notifyMessage,
+  };
+}
+
+export function updateReviewRewardSettings(payload = {}) {
+  const target = Number(payload.target);
+  if (!Number.isInteger(target) || target < 1 || target > 1000) {
+    const err = new Error('Количество отзывов должно быть целым числом от 1 до 1000');
+    err.status = 400;
+    err.code = 'invalid_review_reward_target';
+    throw err;
+  }
+
+  const rewardMinor = Number(payload.reward_minor);
+  if (!Number.isInteger(rewardMinor) || rewardMinor <= 0) {
+    const err = new Error('Сумма вознаграждения должна быть больше 0');
+    err.status = 400;
+    err.code = 'invalid_review_reward_minor';
+    throw err;
+  }
+
+  const notifyEnabled = payload.notify_enabled !== false;
+  const rawMessage = typeof payload.notify_message === 'string' ? payload.notify_message.trim() : '';
+  const notifyMessage = rawMessage || DEFAULT_REVIEW_REWARD_MESSAGE;
+
+  setReviewSetting('review_reward_target', String(target));
+  setReviewSetting('review_reward_minor', String(rewardMinor));
+  setReviewSetting('review_reward_notify_enabled', notifyEnabled ? '1' : '0');
+  setReviewSetting('review_reward_notify_message', notifyMessage);
+
+  return getReviewRewardSettings();
+}
+
+function formatBynAmount(minor) {
+  const byn = Math.round(Number(minor || 0)) / 100;
+  return Number.isInteger(byn) ? String(byn) : byn.toFixed(2).replace(/\.?0+$/, '');
+}
+
+export function renderReviewMilestoneMessage({
+  template,
+  target,
+  rewardMinor,
+  cashbackBalanceMinor,
+  appLink,
+  customerName = '',
+  customerUsername = '',
+  storeName = 'НАВАЛИВАЙ',
+}) {
+  const base = convertLegacyTelegramMarkup(
+    typeof template === 'string' && template.trim() ? template : DEFAULT_REVIEW_REWARD_MESSAGE,
+  );
+  const resolvedLink = appLink || '';
+  const rewardStr = formatBynAmount(rewardMinor);
+  const rendered = base
+    .replace(/\{review_count\}/gi, escapeTelegramHtml(String(target)))
+    .replace(/\{reward_byn\}/gi, escapeTelegramHtml(rewardStr))
+    .replace(/\{cashback\}/gi, escapeTelegramHtml(rewardStr))
+    .replace(/\{cashback_amount\}/gi, escapeTelegramHtml(rewardStr))
+    .replace(/\{cashback_balance\}/gi, escapeTelegramHtml(formatBynAmount(cashbackBalanceMinor)))
+    .replace(/\{customer_name\}/gi, escapeTelegramHtml(customerName || 'клиент'))
+    .replace(/\{customer_username\}/gi, escapeTelegramHtml(customerUsername || ''))
+    .replace(/\{store_name\}/gi, escapeTelegramHtml(storeName || 'НАВАЛИВАЙ'))
+    .replace(/\{app_link\}/gi, escapeTelegramHtml(resolvedLink));
+  return replaceNotificationActionLinks(rendered);
+}
+
+export async function notifyCustomerReviewMilestone({
+  customerId,
+  rewardProgress = null,
+  cashback = null,
+  sender = sendViaUserbot,
+}) {
+  if (!customerId) return { sent: false, reason: 'missing_customer' };
+  const settings = getReviewRewardSettings();
+  if (!settings.notify_enabled) return { sent: false, reason: 'disabled' };
+  if (getActiveBlockForCustomerId(String(customerId))) return { sent: false, reason: 'customer_blocked' };
+
+  const customer = db
+    .prepare('SELECT id, telegram_id, telegram_username, first_name, last_name FROM customers WHERE id = ? AND deleted_at IS NULL')
+    .get(String(customerId));
+  const chatId = customer?.telegram_id ? String(customer.telegram_id).trim() : '';
+  if (!chatId) return { sent: false, reason: 'missing_telegram_id' };
+
+  try {
+    assertOutgoingRecipientAllowed({
+      chatId,
+      username: customer.telegram_username,
+      context: 'reviews.milestone',
+    });
+  } catch (err) {
+    return { sent: false, reason: err?.code || 'beta_blocked' };
+  }
+
+  const summary = cashback || getCustomerCashbackSummary(customerId);
+  const appLink = buildBalanceMiniAppUrl();
+  const fullName = [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim();
+  const text = renderReviewMilestoneMessage({
+    template: settings.notify_message,
+    target: rewardProgress?.target ?? settings.target,
+    rewardMinor: rewardProgress?.reward_minor ?? settings.reward_minor,
+    cashbackBalanceMinor: summary?.balance_minor ?? 0,
+    appLink,
+    customerName: fullName || customer.telegram_username || 'клиент',
+    customerUsername: customer.telegram_username || '',
+  });
+
+  const res = await sender({
+    chatId,
+    text,
+    parseMode: TELEGRAM_HTML_PARSE_MODE,
+    username: customer.telegram_username || undefined,
+    auto: true,
+  });
+
+  if (res && res.ok === false) {
+    return { sent: false, reason: res.error || 'send_failed' };
+  }
+
+  return { sent: true, telegram_message_id: res?.telegram_message_id || null };
+}
+
 export function getReviewRewardProgress(customerId) {
+  const settings = getReviewRewardSettings();
   let submittedCount = 0;
   if (customerId) {
     const row = db
@@ -976,12 +1130,12 @@ export function getReviewRewardProgress(customerId) {
       .get(customerId);
     submittedCount = Math.max(0, Number(row?.cnt || 0));
   }
-  const remainder = submittedCount % REVIEW_REWARD_TARGET;
-  const remaining = REVIEW_REWARD_TARGET - remainder;
+  const remainder = submittedCount % settings.target;
+  const remaining = settings.target - remainder;
   return {
-    target: REVIEW_REWARD_TARGET,
-    reward_minor: REVIEW_REWARD_MINOR,
-    reward_byn: REVIEW_REWARD_MINOR / 100,
+    target: settings.target,
+    reward_minor: settings.reward_minor,
+    reward_byn: settings.reward_byn,
     submitted_count: submittedCount,
     remaining,
   };
@@ -1178,11 +1332,11 @@ export function createProductReview({
       now,
     );
 
-    const { submitted_count: submittedCount } = getReviewRewardProgress(customerId);
-    if (submittedCount > 0 && submittedCount % REVIEW_REWARD_TARGET === 0) {
+    const { submitted_count: submittedCount, target, reward_minor: rewardMinor } = getReviewRewardProgress(customerId);
+    if (submittedCount > 0 && submittedCount % target === 0) {
       addCashbackMinor({
         customerId,
-        deltaMinor: REVIEW_REWARD_MINOR,
+        deltaMinor: rewardMinor,
         reason: 'review_milestone',
         actor: 'system.review_milestone',
         note: `Кэшбэк за ${submittedCount} отзывов`,

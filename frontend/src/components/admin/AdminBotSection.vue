@@ -155,37 +155,57 @@
 
       <!-- Tab: Status templates ---------------------------------------------->
       <div v-if="activeTab === 'status'" class="mt-4 space-y-3">
-        <p class="text-sm text-gray-600">
-          Тексты, которые отправляются клиенту. Вставка
-          <code class="rounded bg-gray-100 px-1 py-0.5">{order_number}</code>
-          покажет клиенту короткий номер заказа.
-          <code class="rounded bg-gray-100 px-1 py-0.5">{pickup_cell_number}</code>
-          покажет тот же номер. Другие вставки:
-          <code class="rounded bg-gray-100 px-1 py-0.5">{final_amount}</code> покажет сумму заказа,
-          <code class="rounded bg-gray-100 px-1 py-0.5">{customer_name}</code> имя клиента,
-          <code class="rounded bg-gray-100 px-1 py-0.5">{customer_username}</code> имя клиента в Telegram,
-          <code class="rounded bg-gray-100 px-1 py-0.5">{verification_code}</code> код доступа,
-          <code class="rounded bg-gray-100 px-1 py-0.5">{store_name}</code> название магазина,
-          <code class="rounded bg-gray-100 px-1 py-0.5">{cashback}</code> начисленный кэшбэк за заказ (BYN),
-          <code class="rounded bg-gray-100 px-1 py-0.5">{edit_order_link}</code> ссылка «Изменить этот заказ» (откроет приложение сразу в корзине),
-          <code class="rounded bg-gray-100 px-1 py-0.5">{referral_username}</code> username реферала,
-          <code class="rounded bg-gray-100 px-1 py-0.5">{required_amount}</code> сумма покупок для бонуса (BYN),
-          <code class="rounded bg-gray-100 px-1 py-0.5">{reward_amount}</code> сумма награды за реферала (BYN),
-          <code class="rounded bg-gray-100 px-1 py-0.5">{balance_link}</code> ссылка «Посмотреть свой баланс» (откроет профиль и подсветит кэшбэк),
-          <code class="rounded bg-gray-100 px-1 py-0.5">{referrals_link}</code> ссылка «Посмотреть моих рефералов» (откроет приложение сразу в окне рефералов).
-          <span class="mt-1 block">
-            Полный номер заказа клиенту не отправляется.
-          </span>
-        </p>
-        <p class="text-sm text-gray-600">
-          В сообщениях о заказе и прайсе можно сделать текст жирным, курсивным или добавить ссылку:
-          <span class="mt-1 flex flex-wrap gap-1.5 pr-12 sm:pr-0">
-            <code class="rounded bg-gray-100 px-1 py-0.5">&lt;b&gt;жирный&lt;/b&gt;</code>
-            <code class="rounded bg-gray-100 px-1 py-0.5">&lt;i&gt;курсив&lt;/i&gt;</code>
-            <code class="min-w-0 max-w-full break-all whitespace-normal rounded bg-gray-100 px-1 py-0.5">&lt;a href=&quot;https://site.by&quot;&gt;название ссылки&lt;/a&gt;</code>
-            <code class="min-w-0 max-w-full break-all whitespace-normal rounded bg-gray-100 px-1 py-0.5">&lt;tg-emoji emoji-id=&quot;ID&quot;&gt;😀&lt;/tg-emoji&gt;</code>
-          </span>
-        </p>
+        <div class="rounded-xl border border-gray-200 bg-gray-50/70 p-3.5 text-sm text-gray-700">
+          <p class="font-medium text-gray-900">
+            Переменные для вставки в тексты сообщений клиенту (нажмите, чтобы скопировать):
+          </p>
+          <ul class="mt-2 space-y-1.5 text-xs leading-relaxed text-gray-600">
+            <li v-for="item in STATUS_TEMPLATE_VARIABLES" :key="item.token" class="flex flex-wrap items-baseline gap-1.5">
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono font-semibold transition ring-1"
+                :class="
+                  copiedSnippet === item.token
+                    ? 'bg-emerald-50 text-emerald-700 ring-emerald-300'
+                    : 'bg-white text-gray-900 ring-gray-200 hover:bg-blue-50 hover:text-blue-700 hover:ring-blue-300'
+                "
+                :title="`Скопировать ${item.token}`"
+                @click="copySnippet(item.token)"
+              >
+                <span>{{ item.token }}</span>
+                <span v-if="copiedSnippet === item.token" class="font-sans text-[10px] font-semibold">✓</span>
+              </button>
+              <span>— {{ item.description }}</span>
+            </li>
+          </ul>
+          <p v-if="false" class="mt-2 text-xs text-gray-500">
+          </p>
+        </div>
+
+        <div class="rounded-xl border border-gray-200 bg-gray-50/70 p-3.5 text-sm text-gray-700">
+          <p class="font-medium text-gray-900">
+            Форматирование текста и смайлики (нажмите, чтобы скопировать):
+          </p>
+          <ul class="mt-2 space-y-1.5 text-xs leading-relaxed text-gray-600">
+            <li v-for="item in STATUS_FORMAT_SNIPPETS" :key="item.token" class="flex flex-wrap items-baseline gap-1.5">
+              <button
+                type="button"
+                class="inline-flex max-w-full items-center gap-1 break-all rounded px-1.5 py-0.5 text-left font-mono font-semibold transition ring-1"
+                :class="
+                  copiedSnippet === item.token
+                    ? 'bg-emerald-50 text-emerald-700 ring-emerald-300'
+                    : 'bg-white text-gray-900 ring-gray-200 hover:bg-blue-50 hover:text-blue-700 hover:ring-blue-300'
+                "
+                :title="`Скопировать ${item.token}`"
+                @click="copySnippet(item.token)"
+              >
+                <span>{{ item.token }}</span>
+                <span v-if="copiedSnippet === item.token" class="font-sans text-[10px] font-semibold">✓</span>
+              </button>
+              <span>— {{ item.description }}</span>
+            </li>
+          </ul>
+        </div>
         <div class="space-y-3">
           <div
             v-for="event in statusEvents"
@@ -199,44 +219,6 @@
                 </p>
               </div>
               <div class="flex flex-wrap items-center gap-3">
-                <button
-                  v-if="event === 'order_assembled' || event === 'order_accepted'"
-                  type="button"
-                  class="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100"
-                  @click="insertEditOrderLink(event)"
-                >
-                  + Вставить «Изменить этот заказ»
-                </button>
-                <button
-                  v-if="event === 'order_issued'"
-                  type="button"
-                  class="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100"
-                  @click="insertCashbackPlaceholder(event)"
-                >
-                  + Вставить «Кэшбэк»
-                </button>
-                <button
-                  v-if="event === 'referral_joined' || event === 'referral_rewarded'"
-                  type="button"
-                  class="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100"
-                  @click="insertReferralUsername(event)"
-                >
-                  + Вставить «Username реферала»
-                </button>
-                <button
-                  type="button"
-                  class="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100"
-                  @click="insertBalanceLink(event)"
-                >
-                  + Посмотреть свой баланс
-                </button>
-                <button
-                  type="button"
-                  class="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100"
-                  @click="insertReferralsLink(event)"
-                >
-                  + Посмотреть моих рефералов
-                </button>
                 <button
                   type="button"
                   class="rounded-lg border px-2.5 py-1 text-xs font-medium transition"
@@ -946,11 +928,74 @@ async function insertEditOrderLink(event: string) {
   await onBlurStatusBody(event, next);
 }
 
+const STATUS_TEMPLATE_VARIABLES = [
+  { token: "{final_amount}", description: "сумма заказа (BYN)" },
+  { token: "{customer_name}", description: "имя клиента" },
+  { token: "{customer_username}", description: "имя клиента в Telegram" },
+  { token: "{verification_code}", description: "код доступа" },
+  { token: "{store_name}", description: "название магазина" },
+  { token: "{cashback}", description: "начисленный кэшбэк за заказ (BYN)" },
+  { token: "{cashback_balance}", description: "баланс кэшбэка клиента после начисления (BYN)" },
+  { token: "{edit_order_link}", description: "ссылка «Изменить этот заказ» (откроет приложение сразу в корзине)" },
+  { token: "{referral_username}", description: "username реферала" },
+  { token: "{required_amount}", description: "сумма покупок для бонуса (BYN)" },
+  { token: "{reward_amount}", description: "сумма награды за реферала (BYN)" },
+  { token: "{review_count}", description: "порог отзывов для кэшбэка за отзывы" },
+  { token: "{reward_byn}", description: "награда за серию отзывов (BYN)" },
+  { token: "{balance_link}", description: "ссылка «Посмотреть свой баланс» (откроет профиль и подсветит кэшбэк)" },
+  { token: "{referrals_link}", description: "ссылка «Посмотреть моих рефералов» (откроет приложение сразу в окне рефералов)" },
+  { token: "{app_link}", description: "прямая ссылка на мини-приложение (кэшбэк)" },
+];
+
+const STATUS_FORMAT_SNIPPETS = [
+  { token: "<b>жирный</b>", description: "жирный текст" },
+  { token: "<i>курсив</i>", description: "курсивный текст" },
+  { token: '<a href="https://site.by">название ссылки</a>', description: "кликабельная ссылка" },
+  { token: '<tg-emoji emoji-id="ID">😀</tg-emoji>', description: "премиум-смайлик Telegram" },
+];
+
+const copiedSnippet = ref<string | null>(null);
+let copiedSnippetTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function copySnippet(text: string) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand("copy");
+      document.body.removeChild(textarea);
+    }
+    copiedSnippet.value = text;
+    if (copiedSnippetTimer) clearTimeout(copiedSnippetTimer);
+    copiedSnippetTimer = setTimeout(() => {
+      copiedSnippet.value = null;
+      copiedSnippetTimer = null;
+    }, 1500);
+  } catch {
+    /* ignore */
+  }
+}
+
 async function insertCashbackPlaceholder(event: string) {
   const current = statusBodyDraft[event] ?? getTemplateForEvent(event)?.body ?? "";
   if (/\{cashback(?:_amount)?\}/i.test(current)) return;
   const trimmed = current.trimEnd();
   const next = trimmed ? `${trimmed}\n\nНачислено кэшбэка: {cashback} BYN` : "Начислено кэшбэка: {cashback} BYN";
+  onInputStatusBody(event, next);
+  await onBlurStatusBody(event, next);
+}
+
+async function insertCashbackBalancePlaceholder(event: string) {
+  const current = statusBodyDraft[event] ?? getTemplateForEvent(event)?.body ?? "";
+  if (/\{cashback_balance\}/i.test(current)) return;
+  const trimmed = current.trimEnd();
+  const next = trimmed ? `${trimmed}\nВаш баланс кэшбэка: {cashback_balance} BYN` : "Ваш баланс кэшбэка: {cashback_balance} BYN";
   onInputStatusBody(event, next);
   await onBlurStatusBody(event, next);
 }

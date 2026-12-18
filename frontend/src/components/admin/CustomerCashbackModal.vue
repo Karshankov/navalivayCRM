@@ -261,7 +261,7 @@ const REASON_LABELS: Record<string, string> = {
   manual_credit: 'Ручное начисление',
   manual_debit: 'Ручное списание',
   stamps_migration: 'Перенос штампов',
-  review_milestone: 'Кэшбэк за 10 отзывов',
+  review_milestone: 'Кэшбэк за отзывы',
 }
 
 function reasonLabel(reason: string) {

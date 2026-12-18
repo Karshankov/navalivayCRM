@@ -678,6 +678,50 @@ export function buildOrderVariables(orderOrId, { storeName, pickupCell = null } 
     cashbackMinor = 0;
   }
   const cashbackValue = (cashbackMinor / 100).toFixed(2).replace(/\.00$/, '');
+
+  let cashbackBalanceValue = '0';
+  try {
+    if (customer?.id) {
+      const balRow = db
+        .prepare('SELECT balance_minor FROM cashback_balances WHERE customer_id = ?')
+        .get(String(customer.id));
+      const cashbackBalanceMinor = Math.max(0, Number(balRow?.balance_minor || 0));
+      cashbackBalanceValue = (cashbackBalanceMinor / 100).toFixed(2).replace(/\.00$/, '');
+    }
+  } catch {
+    cashbackBalanceValue = '0';
+  }
+
+  let requiredAmountValue = '';
+  let rewardAmountValue = '';
+  let reviewCountValue = '10';
+  let rewardBynValue = '3';
+  try {
+    const refRows = db
+      .prepare("SELECT key, value FROM settings WHERE key IN ('referral_required_amount_minor', 'referral_reward_minor')")
+      .all();
+    for (const r of refRows) {
+      const v = Math.round(Number(r?.value || 0)) / 100;
+      const formatted = Number.isInteger(v) ? String(v) : v.toFixed(2).replace(/\.00$/, '');
+      if (r.key === 'referral_required_amount_minor' && v > 0) requiredAmountValue = formatted;
+      if (r.key === 'referral_reward_minor' && v > 0) rewardAmountValue = formatted;
+    }
+    const revRows = db
+      .prepare("SELECT key, value FROM review_settings WHERE key IN ('review_reward_target', 'review_reward_minor')")
+      .all();
+    for (const r of revRows) {
+      if (r.key === 'review_reward_target' && Number(r.value) > 0) {
+        reviewCountValue = String(Math.round(Number(r.value)));
+      }
+      if (r.key === 'review_reward_minor' && Number(r.value) > 0) {
+        const v = Math.round(Number(r.value)) / 100;
+        rewardBynValue = Number.isInteger(v) ? String(v) : v.toFixed(2).replace(/\.00$/, '');
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+
   return {
     // В сообщениях клиенту «номер заказа» — короткий номер места выдачи.
     // Постоянный orders.order_number намеренно не отдаём в шаблонизатор.
@@ -687,12 +731,19 @@ export function buildOrderVariables(orderOrId, { storeName, pickupCell = null } 
     total_amount: Number.isFinite(totalAmount) ? totalAmount.toFixed(2).replace(/\.00$/, '') : '0',
     cashback: cashbackValue,
     cashback_amount: cashbackValue,
+    cashback_balance: cashbackBalanceValue,
     customer_name: customerName || 'клиент',
     customer_username: customer?.telegram_username || '',
     customer_telegram_id: customer?.telegram_id || '',
+    verification_code: customer?.bot_verification_code || '',
     payment_method: paymentMethod,
     pickup_cell_number: resolvedPickupCell?.cell_number ?? '',
     store_name: storeName || 'НАВАЛИВАЙ',
+    referral_username: '',
+    required_amount: requiredAmountValue,
+    reward_amount: rewardAmountValue,
+    review_count: reviewCountValue,
+    reward_byn: rewardBynValue,
   };
 }
 
@@ -952,7 +1003,7 @@ export function buildBalanceMiniAppUrl() {
   return buildMiniAppStartUrl('balance');
 }
 
-function replaceNotificationActionLinks(text) {
+export function replaceNotificationActionLinks(text) {
   let result = String(text ?? '');
   if (/\{referrals_link\}/i.test(result)) {
     const referralsUrl = buildReferralsMiniAppUrl();
@@ -967,6 +1018,17 @@ function replaceNotificationActionLinks(text) {
       ? `<a href="${escapeTelegramHtml(balanceUrl)}">Посмотреть свой баланс</a>`
       : '';
     result = result.replace(/\{balance_link\}/gi, linkHtml);
+  }
+  if (/\{edit_order_link\}/i.test(result)) {
+    const editOrderUrl = buildEditOrderMiniAppUrl();
+    const editOrderLinkHtml = editOrderUrl
+      ? `<a href="${escapeTelegramHtml(editOrderUrl)}">Изменить этот заказ</a>`
+      : '';
+    result = result.replace(/\{edit_order_link\}/gi, editOrderLinkHtml);
+  }
+  if (/\{app_link\}/i.test(result)) {
+    const balanceUrl = buildBalanceMiniAppUrl();
+    result = result.replace(/\{app_link\}/gi, escapeTelegramHtml(balanceUrl || ''));
   }
   return result;
 }

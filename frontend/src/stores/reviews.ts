@@ -68,6 +68,7 @@ export const useReviewsStore = defineStore("reviews", () => {
 
   const prompt = ref<ReviewPrompt | null>(null);
   const promptLoaded = ref(false);
+  const rewardTarget = ref<number>(10);
   const rewardRemaining = ref<number>(10);
   const rewardByn = ref<number>(3);
 
@@ -97,9 +98,13 @@ export const useReviewsStore = defineStore("reviews", () => {
 
   function applyRewardProgress(progress?: ReviewRewardProgress | null) {
     if (!progress || typeof progress !== "object") return;
+    const target = Number(progress.target);
+    if (Number.isFinite(target) && target >= 1) {
+      rewardTarget.value = Math.round(target);
+    }
     const rem = Number(progress.remaining);
-    if (Number.isFinite(rem) && rem >= 1 && rem <= 10) {
-      rewardRemaining.value = rem;
+    if (Number.isFinite(rem) && rem >= 1) {
+      rewardRemaining.value = Math.round(rem);
     }
     const byn = Number(progress.reward_byn);
     if (Number.isFinite(byn) && byn > 0) {
@@ -163,6 +168,7 @@ export const useReviewsStore = defineStore("reviews", () => {
     feedLoaded,
     prompt,
     promptLoaded,
+    rewardTarget,
     rewardRemaining,
     rewardByn,
     applyFeedData,

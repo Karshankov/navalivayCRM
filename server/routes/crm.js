@@ -50,10 +50,12 @@ import { getLatestPickupCellAssignment } from '../utils/pickup-cells.js';
 import {
   REVIEW_STATUSES,
   disableReviewQaModes,
+  getReviewRewardSettings,
   getReviewSetting,
   getReviewSettingsResponse,
   setQaUsernames,
   setReviewSetting,
+  updateReviewRewardSettings,
 } from '../utils/product-reviews.js';
 import { runReviewQaSeed } from '../utils/review-qa-seed.js';
 import {
@@ -1984,6 +1986,28 @@ crmRouter.put(
     }
   },
 );
+
+crmRouter.get('/api/admin/crm/referral-program/review-reward-settings', authMiddleware, (_req, res) => {
+  res.json(getReviewRewardSettings());
+});
+
+crmRouter.put('/api/admin/crm/referral-program/review-reward-settings', authMiddleware, (req, res) => {
+  try {
+    const settings = updateReviewRewardSettings({
+      target: req.body?.target,
+      reward_minor: req.body?.reward_minor,
+      notify_enabled: req.body?.notify_enabled,
+      notify_message: req.body?.notify_message,
+    });
+    return res.json({ ok: true, settings });
+  } catch (error) {
+    if (error?.status) {
+      return res.status(error.status).json({ error: error.code || 'invalid_settings', message: error.message });
+    }
+    console.error('[crm] Update review reward settings error:', error);
+    return res.status(500).json({ error: 'review_reward_settings_update_failed' });
+  }
+});
 
 crmRouter.put(
   '/api/admin/crm/customers/:id/referral-terms',
