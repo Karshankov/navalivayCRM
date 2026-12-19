@@ -29,6 +29,7 @@ export interface ReferralSummary {
   count: number
   total_earned_minor: number
   can_invite: boolean
+  cannot_invite_reason?: string | null
   program_status: 'active' | 'paused_new' | 'paused_all'
 }
 

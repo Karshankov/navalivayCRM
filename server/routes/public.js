@@ -3387,6 +3387,7 @@ function buildCustomerProfilePayload(req, authOverride = null) {
         count: ov.referrals.length,
         total_earned_minor: ov.total_earned_minor,
         can_invite: ov.can_invite,
+        cannot_invite_reason: ov.cannot_invite_reason,
         program_status: ov.program_status,
       };
     })(),
