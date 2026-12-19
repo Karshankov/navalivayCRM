@@ -119,6 +119,21 @@ const shouldShowWeatherPromo = computed(() =>
 const inviteSheetOpen = ref(false);
 const inviteBusy = ref(false);
 const inviteCannotReason = ref<string | null>(null);
+const inviteNoOrderErrorVisible = ref(false);
+const inviteNoOrderErrorKey = ref(0);
+let inviteNoOrderErrorTimer: ReturnType<typeof window.setTimeout> | null = null;
+function showInviteNoOrderError() {
+  if (inviteNoOrderErrorTimer) {
+    window.clearTimeout(inviteNoOrderErrorTimer);
+    inviteNoOrderErrorTimer = null;
+  }
+  inviteNoOrderErrorKey.value += 1;
+  inviteNoOrderErrorVisible.value = true;
+  inviteNoOrderErrorTimer = window.setTimeout(() => {
+    inviteNoOrderErrorVisible.value = false;
+    inviteNoOrderErrorTimer = null;
+  }, 4100);
+}
 const appToastMessage = ref("");
 const appToastType = ref<"error" | "success" | "info">("info");
 const appToastKey = ref(0);
@@ -533,6 +548,10 @@ async function invite() {
     inviteSheetOpen.value = true;
   } catch (err: any) {
     const code = err?.code;
+    if (code === "no_issued_order") {
+      showInviteNoOrderError();
+      return;
+    }
     if (typeof code === "string" && INVITE_FORBIDDEN_CODES.has(code)) {
       inviteCannotReason.value = code;
     }
@@ -640,6 +659,26 @@ onBeforeUnmount(() => {
       :config="settingsStore.settings.bad_weather"
       @done="weatherPromoDismissed = true"
     />
+    <Transition name="invite-err-fade">
+      <div
+        v-if="inviteNoOrderErrorVisible"
+        :key="inviteNoOrderErrorKey"
+        class="invite-inline-error"
+        role="alert"
+        data-test="invite-no-order-error"
+      >
+        <div class="invite-inline-error__content">
+          <svg aria-hidden="true" fill="none" focusable="false" viewBox="0 0 20 20">
+            <circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.5"></circle>
+            <path d="M10 5.8v4.7m0 3.2h.01" stroke="currentColor" stroke-linecap="round" stroke-width="1.7"></path>
+          </svg>
+          <div class="invite-inline-error__copy">
+            <strong>Вы ещё не сделали первый заказ, вы не можете приглашать</strong>
+            <div aria-hidden="true" class="invite-inline-error__timer"><i></i></div>
+          </div>
+        </div>
+      </div>
+    </Transition>
     <InviteFriendSheet
       v-if="!isAdminRoute"
       :open="inviteSheetOpen"
@@ -714,4 +753,85 @@ html.home-scroll-locked .app-shell {
     overflow: hidden;
   }
 }
+.invite-inline-error {
+  position: fixed;
+  left: 50%;
+  bottom: max(20px, calc(env(safe-area-inset-bottom, 0px) + 14px));
+  transform: translateX(-50%);
+  z-index: 10030;
+  width: min(calc(100vw - 32px), 420px);
+  padding: 11px 13px 10px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(225, 11, 11, 0.12);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+.invite-inline-error__content {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  text-align: left;
+  color: #c51414;
+  font: 500 12px/1.45 "Montserrat", Arial, sans-serif;
+}
+
+.invite-inline-error__content svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin-top: 1px;
+}
+
+.invite-inline-error__copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.invite-inline-error__copy strong {
+  display: block;
+  font-weight: 500;
+  font-size: inherit;
+}
+
+.invite-inline-error__timer {
+  height: 2px;
+  margin-top: 7px;
+  border-radius: 8px;
+  background: #e10b0b18;
+  overflow: hidden;
+}
+
+.invite-inline-error__timer i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #e10b0b;
+  border-radius: inherit;
+  transform-origin: left center;
+  animation: invite-err-countdown 3.65s linear 0.35s both;
+}
+
+@keyframes invite-err-countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.invite-err-fade-enter-active,
+.invite-err-fade-leave-active {
+  transition: opacity 0.24s ease, transform 0.35s cubic-bezier(0.22, 0.8, 0.25, 1);
+}
+
+.invite-err-fade-enter-from,
+.invite-err-fade-leave-to {
+  opacity: 0;
+  transform: translateX(-50%) translateY(8px);
+}
+
 </style>
