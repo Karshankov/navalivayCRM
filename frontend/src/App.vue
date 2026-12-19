@@ -643,6 +643,8 @@ onBeforeUnmount(() => {
       :block-reason="currentBlock?.reason"
       :busy="busy"
       :error-version="errorVersion"
+      :invite-error-visible="inviteNoOrderErrorVisible"
+      :invite-error-key="inviteNoOrderErrorKey"
       @continue="enter"
       @intro-settled="introSettled = true"
       @invite="invite"
@@ -659,26 +661,6 @@ onBeforeUnmount(() => {
       :config="settingsStore.settings.bad_weather"
       @done="weatherPromoDismissed = true"
     />
-    <Transition name="invite-err-fade">
-      <div
-        v-if="inviteNoOrderErrorVisible"
-        :key="inviteNoOrderErrorKey"
-        class="invite-inline-error"
-        role="alert"
-        data-test="invite-no-order-error"
-      >
-        <div class="invite-inline-error__content">
-          <svg aria-hidden="true" fill="none" focusable="false" viewBox="0 0 20 20">
-            <circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.5"></circle>
-            <path d="M10 5.8v4.7m0 3.2h.01" stroke="currentColor" stroke-linecap="round" stroke-width="1.7"></path>
-          </svg>
-          <div class="invite-inline-error__copy">
-            <strong>Вы ещё не сделали первый заказ, вы не можете приглашать</strong>
-            <div aria-hidden="true" class="invite-inline-error__timer"><i></i></div>
-          </div>
-        </div>
-      </div>
-    </Transition>
     <InviteFriendSheet
       v-if="!isAdminRoute"
       :open="inviteSheetOpen"

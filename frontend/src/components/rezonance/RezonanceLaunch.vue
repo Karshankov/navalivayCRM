@@ -13,7 +13,9 @@ const props = withDefaults(defineProps<{
   busy?: boolean
   errorVersion?: number
   photoUrl?: string | null
-}>(), { busy: false, errorVersion: 0, photoUrl: null })
+  inviteErrorVisible?: boolean
+  inviteErrorKey?: number
+}>(), { busy: false, errorVersion: 0, photoUrl: null, inviteErrorVisible: false, inviteErrorKey: 0 })
 
 const emit = defineEmits<{
   continue: []
@@ -287,7 +289,7 @@ onBeforeUnmount(() => {
         />
         <div v-else aria-label="Аватар" class="welcome-avatar welcome-step" role="img"></div>
         <div class="welcome-copy welcome-step"><div class="welcome-kicker">Добро пожаловать,</div><h1>{{ firstName || 'клиент' }}</h1></div>
-        <div class="welcome-action welcome-step"><button class="enter-app" data-action="continue" :disabled="busy" @click="$emit('continue')" type="button"><span class="action-label">Продолжить</span><svg aria-hidden="true" class="action-icon" fill="none" focusable="false" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path></svg></button><button aria-label="Пригласить друга" class="invite-friend" data-action="invite" :disabled="busy" @click="$emit('invite')" type="button"><span class="action-label">Пригласить друга</span><svg aria-hidden="true" class="action-icon" fill="none" focusable="false" viewBox="0 0 24 24"><path d="M21 3 10 14m11-11-6 18-5-7-7-5 18-6Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path></svg></button></div>
+        <div class="welcome-action welcome-step"><button class="enter-app" data-action="continue" :disabled="busy" @click="$emit('continue')" type="button"><span class="action-label">Продолжить</span><svg aria-hidden="true" class="action-icon" fill="none" focusable="false" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path></svg></button><button aria-label="Пригласить друга" class="invite-friend" data-action="invite" :disabled="busy" @click="$emit('invite')" type="button"><span class="action-label">Пригласить друга</span><svg aria-hidden="true" class="action-icon" fill="none" focusable="false" viewBox="0 0 24 24"><path d="M21 3 10 14m11-11-6 18-5-7-7-5 18-6Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path></svg></button><div v-if="inviteErrorVisible" :key="inviteErrorKey" class="launch-invite-inline-error" role="alert" data-test="launch-invite-no-order-error"><svg aria-hidden="true" fill="none" focusable="false" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.5"></circle><path d="M10 5.8v4.7m0 3.2h.01" stroke="currentColor" stroke-linecap="round" stroke-width="1.7"></path></svg><div class="launch-invite-inline-error__copy"><strong>Вы ещё не сделали первый заказ, вы не можете приглашать</strong><div aria-hidden="true" class="launch-invite-inline-error__timer"><i></i></div></div></div></div>
         </div>
         <div v-if="activeScreen === 'referral'" ref="referralWelcomeRef" class="welcome referral-welcome">
         <div class="ref-heading welcome-step"><h1>Кто тебя пригласил?</h1><p>Укажи его юзернейм в Telegram.</p></div>
@@ -377,5 +379,61 @@ img.welcome-avatar--photo {
   display: block;
   object-fit: cover;
   background: #09090a;
+}
+
+.launch-invite-inline-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 2px 1px;
+  width: 100%;
+  text-align: left;
+  color: #c51414;
+  font: 500 11.5px/1.45 "Montserrat", Arial, sans-serif;
+}
+
+.launch-invite-inline-error svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin-top: 1px;
+}
+
+.launch-invite-inline-error__copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.launch-invite-inline-error__copy strong {
+  display: block;
+  font-weight: 500;
+  font-size: inherit;
+}
+
+.launch-invite-inline-error__timer {
+  height: 2px;
+  margin-top: 6px;
+  border-radius: 8px;
+  background: #e10b0b18;
+  overflow: hidden;
+}
+
+.launch-invite-inline-error__timer i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #e10b0b;
+  border-radius: inherit;
+  transform-origin: left center;
+  animation: launch-invite-err-countdown 3.65s linear 0.35s both;
+}
+
+@keyframes launch-invite-err-countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
 }
 </style>
