@@ -416,14 +416,6 @@ async function loadOrder(options: { silent?: boolean } = {}) {
 async function handleEditOrder() {
   if (!order.value?.can_edit || isEditingOrder.value || isCancellingOrder.value) return;
 
-  if (
-    cartStore.items.length > 0 &&
-    !cartStore.editingOrderId &&
-    !window.confirm("Текущая корзина будет заменена товарами из заказа. Продолжить?")
-  ) {
-    return;
-  }
-
   isEditingOrder.value = true;
   try {
     if (order.value.is_wholesale) {

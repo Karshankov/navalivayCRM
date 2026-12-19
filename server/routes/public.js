@@ -4000,7 +4000,8 @@ publicRouter.put(
       } = req.body || {};
 
       if (!["pickup", "delivery"].includes(delivery_type)) return res.status(400).json({ error: "invalid_delivery_type" });
-      if (updated_payment_method !== undefined && (!Number.isInteger(expected_audit_revision) || expected_audit_revision < 0)) return res.status(409).json({ error: "order_not_modifiable", message: "Заказ мог измениться. Вернитесь в раздел «Мой заказ» и начните редактирование заново." });
+      // Не блокируем редактирование из-за устаревшей ревизии, если заказ всё ещё
+      // в активном статусе и не оплачен (например, продавец успел нажать «Собрано»).
       if (updated_payment_method !== undefined && !["cash", "card", "bank_transfer"].includes(updated_payment_method)) return res.status(400).json({ error: "invalid_payment_method" });
       if (updated_payment_method !== undefined && ((delivery_type === "delivery") !== (updated_payment_method === "bank_transfer"))) return res.status(400).json({ error: "invalid_payment_method" });
 
@@ -4077,10 +4078,7 @@ publicRouter.put(
         if (
           !freshOrder ||
           !ACTIVE_CUSTOMER_ORDER_STATUSES.has(freshOrder.status) ||
-          Number(freshOrder.paid_amount || 0) > 0 ||
-          freshOrder.updated_at !== order.updated_at ||
-          freshOrder.audit_revision !== order.audit_revision ||
-          (expected_audit_revision != null && Number(expected_audit_revision) !== Number(freshOrder.audit_revision || 0))
+          Number(freshOrder.paid_amount || 0) > 0
         ) {
           const error = new Error("order_not_modifiable");
           error.code = "order_not_modifiable";
