@@ -72,8 +72,8 @@ const entered = ref(false);
 const entering = ref(false);
 const readyToEnter = ref(false);
 const introSettled = ref(false);
-const GESTURES_ONBOARDING_KEY = "gestures_v1";
-const GESTURES_ONBOARDING_STORAGE_KEY = "rezonance_gestures_onboarding_seen_v1";
+const GESTURES_ONBOARDING_KEY = "gestures_v2";
+const GESTURES_ONBOARDING_STORAGE_KEY = "rezonance_gestures_onboarding_seen_v2";
 function readLocalGesturesOnboardingSeen(): boolean {
   try {
     return window.localStorage.getItem(GESTURES_ONBOARDING_STORAGE_KEY) === "1";
@@ -89,8 +89,10 @@ function writeLocalGesturesOnboardingSeen() {
   }
 }
 const gesturesOnboardingSeen = ref(readLocalGesturesOnboardingSeen());
+const isAssortmentRoute = computed(() => route.path.startsWith("/category/"));
 const shouldShowGesturesOnboarding = computed(() =>
   !isAdminRoute.value
+  && isAssortmentRoute.value
   && entered.value
   && !gesturesOnboardingSeen.value,
 );

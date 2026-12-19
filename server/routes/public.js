@@ -2952,7 +2952,7 @@ publicRouter.get(
         reviewsFeed,
         reviewPrompt,
         onboarding: {
-          gestures_seen: hasSeenOnboardingFlag(telegramId, "gestures_v1"),
+          gestures_seen: hasSeenOnboardingFlag(telegramId, "gestures_v2"),
         },
       });
     } catch (error) {
@@ -2965,7 +2965,7 @@ publicRouter.get(
   },
 );
 
-const ALLOWED_ONBOARDING_FLAGS = new Set(["gestures_v1"]);
+const ALLOWED_ONBOARDING_FLAGS = new Set(["gestures_v2"]);
 
 function hasSeenOnboardingFlag(telegramId, flagKey) {
   const id = String(telegramId || "").trim();

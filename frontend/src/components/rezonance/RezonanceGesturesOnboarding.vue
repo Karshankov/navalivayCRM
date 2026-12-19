@@ -319,7 +319,9 @@ onBeforeUnmount(() => {
 .rz-go__track {
   display: flex;
   height: 100%;
-  animation: rz-go-roll 5s ease-in-out infinite;
+  will-change: transform;
+  backface-visibility: hidden;
+  animation: rz-go-roll 5.2s linear infinite;
 }
 
 .rz-go__slide {
@@ -386,7 +388,7 @@ onBeforeUnmount(() => {
   display: block;
   border-radius: 1cqw;
   height: 1.3cqw;
-  animation: rz-go-dot 5s ease-in-out infinite;
+  animation: rz-go-dot 5.2s ease-in-out infinite;
 }
 
 .rz-go__dot--2 {
@@ -394,31 +396,36 @@ onBeforeUnmount(() => {
 }
 
 @keyframes rz-go-roll {
-  0%, 14%, 76%, 100% {
-    transform: translateX(0);
+  0%, 16%, 100% {
+    transform: translate3d(0, 0, 0);
+    animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
   }
-  34%, 56% {
-    transform: translateX(-100%);
+  38%, 64% {
+    transform: translate3d(-100%, 0, 0);
+    animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  86% {
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes rz-go-dot {
-  0%, 14%, 76%, 100% {
+  0%, 16%, 86%, 100% {
     width: 3.6cqw;
     background: #f10a0d;
   }
-  34%, 56% {
+  38%, 64% {
     width: 1.3cqw;
     background: #dadce1;
   }
 }
 
 @keyframes rz-go-dot2 {
-  0%, 14%, 76%, 100% {
+  0%, 16%, 86%, 100% {
     width: 1.3cqw;
     background: #dadce1;
   }
-  34%, 56% {
+  38%, 64% {
     width: 3.6cqw;
     background: #f10a0d;
   }
@@ -430,11 +437,14 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   width: 9.6cqw;
   aspect-ratio: 1;
-  transform: translate(-50%, -50%);
+  left: 0;
+  transform: translate3d(-50%, -50%, 0);
   background: #329ffaac;
   border: 0.62cqw solid #ffffff;
   box-shadow: 0 0 0 1.5cqw #309fff44, 0 0.8cqw 3cqw #116bcd55;
   pointer-events: none;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
 }
 
 .rz-go__touch::before {
@@ -447,24 +457,43 @@ onBeforeUnmount(() => {
 
 .rz-go__touch--swipe {
   top: 64%;
-  animation: rz-go-swipe 5s ease-in-out infinite;
+  left: 50%;
+  animation: rz-go-swipe 5.2s linear infinite;
 }
 
 @keyframes rz-go-swipe {
-  0%, 10%, 76%, 100% {
-    left: 81%;
+  0%, 10% {
+    transform: translate3d(calc(28.5cqw - 50%), -50%, 0) scale(1.06);
     opacity: 0;
+    animation-timing-function: ease-out;
   }
-  14%, 72% {
-    left: 81%;
+  16% {
+    transform: translate3d(calc(28.5cqw - 50%), -50%, 0) scale(0.94);
     opacity: 1;
+    animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
   }
-  30%, 56% {
-    left: 19%;
+  38% {
+    transform: translate3d(calc(-28.5cqw - 50%), -50%, 0) scale(0.94);
     opacity: 1;
+    animation-timing-function: ease-in;
   }
-  34%, 52% {
-    left: 19%;
+  44%, 58% {
+    transform: translate3d(calc(-28.5cqw - 50%), -50%, 0) scale(1.06);
+    opacity: 0;
+    animation-timing-function: ease-out;
+  }
+  64% {
+    transform: translate3d(calc(-28.5cqw - 50%), -50%, 0) scale(0.94);
+    opacity: 1;
+    animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  86% {
+    transform: translate3d(calc(28.5cqw - 50%), -50%, 0) scale(0.94);
+    opacity: 1;
+    animation-timing-function: ease-in;
+  }
+  92%, 100% {
+    transform: translate3d(calc(28.5cqw - 50%), -50%, 0) scale(1.06);
     opacity: 0;
   }
 }
@@ -547,24 +576,28 @@ onBeforeUnmount(() => {
 
 .rz-go__touch--edge {
   top: 50%;
-  animation: rz-go-hand 2.5s ease-in-out infinite;
+  left: 0;
+  animation: rz-go-hand 2.5s linear infinite;
 }
 
 @keyframes rz-go-hand {
   0%, 16% {
-    left: 6%;
+    transform: translate3d(calc(6cqw - 50%), -50%, 0) scale(1.06);
     opacity: 0;
+    animation-timing-function: ease-out;
   }
   22% {
-    left: 6%;
+    transform: translate3d(calc(6cqw - 50%), -50%, 0) scale(0.94);
     opacity: 1;
+    animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
   }
   59% {
-    left: 55%;
+    transform: translate3d(calc(55cqw - 50%), -50%, 0) scale(0.94);
     opacity: 1;
+    animation-timing-function: ease-in;
   }
   70%, 100% {
-    left: 55%;
+    transform: translate3d(calc(55cqw - 50%), -50%, 0) scale(1.06);
     opacity: 0;
   }
 }

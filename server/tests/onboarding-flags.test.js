@@ -37,7 +37,7 @@ test('onboarding_flags: unseen by default, persisted by POST /api/onboarding/see
   const tgId = '777001';
 
   const rowBefore = db
-    .prepare("SELECT * FROM onboarding_flags WHERE telegram_id = ? AND flag_key = 'gestures_v1'")
+    .prepare("SELECT * FROM onboarding_flags WHERE telegram_id = ? AND flag_key = 'gestures_v2'")
     .get(tgId);
   assert.equal(rowBefore, undefined);
 
@@ -51,30 +51,30 @@ test('onboarding_flags: unseen by default, persisted by POST /api/onboarding/see
   const markRes = await fetch(`${baseUrl}/api/onboarding/seen`, {
     method: 'POST',
     headers: devHeaders(tgId, 'test_onb_1'),
-    body: JSON.stringify({ key: 'gestures_v1' }),
+    body: JSON.stringify({ key: 'gestures_v2' }),
   });
   assert.equal(markRes.status, 200);
   const markJson = await markRes.json();
-  assert.deepEqual(markJson, { ok: true, key: 'gestures_v1', seen: true });
+  assert.deepEqual(markJson, { ok: true, key: 'gestures_v2', seen: true });
 
   // Second call is idempotent
   const markAgain = await fetch(`${baseUrl}/api/onboarding/seen`, {
     method: 'POST',
     headers: devHeaders(tgId, 'test_onb_1'),
-    body: JSON.stringify({ key: 'gestures_v1' }),
+    body: JSON.stringify({ key: 'gestures_v2' }),
   });
   assert.equal(markAgain.status, 200);
 
   const rowAfter = db
-    .prepare("SELECT * FROM onboarding_flags WHERE telegram_id = ? AND flag_key = 'gestures_v1'")
+    .prepare("SELECT * FROM onboarding_flags WHERE telegram_id = ? AND flag_key = 'gestures_v2'")
     .get(tgId);
   assert.ok(rowAfter);
   assert.equal(rowAfter.telegram_id, tgId);
-  assert.equal(rowAfter.flag_key, 'gestures_v1');
+  assert.equal(rowAfter.flag_key, 'gestures_v2');
 
   // Another user still has no flag
   const otherRow = db
-    .prepare("SELECT * FROM onboarding_flags WHERE telegram_id = ? AND flag_key = 'gestures_v1'")
+    .prepare("SELECT * FROM onboarding_flags WHERE telegram_id = ? AND flag_key = 'gestures_v2'")
     .get('777002');
   assert.equal(otherRow, undefined);
 });
