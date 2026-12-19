@@ -242,7 +242,7 @@ const catalogStore = useCatalogStore();
 const activeOrderStore = useActiveOrderStore();
 const wholesaleStore = useWholesaleStore();
 
-const order = ref<CustomerActiveOrder | null>(null);
+const order = ref<CustomerActiveOrder | null>(activeOrderStore.order);
 
 const barcode = computed(() => buildBarcode(order.value?.pickup_barcode));
 const rewardLabel = computed(() => {
@@ -257,7 +257,7 @@ const paymentLabel = computed(() => {
   if (current.card_amount_minor && current.cash_due_minor) return "Картой и наличными";
   return current.payment_type === "card" ? "Картой" : "Наличными";
 });
-const isLoading = ref(true);
+const isLoading = ref(!activeOrderStore.order && activeOrderStore.status !== "ready");
 const loadError = ref("");
 const compositionOpen = ref(false);
 const cancelOpen = ref(false);
@@ -300,6 +300,8 @@ function finishAcceptance() { showAcceptance.value = false; window.clearTimeout(
 let pollTimer: number | undefined;
 let loadSequence = 0;
 let isFetching = false;
+let activeLoadController: AbortController | null = null;
+const LOAD_TIMEOUT_MS = 8000;
 
 const isReady = computed(() => order.value?.status === "in_progress");
 const orderQuantity = computed(() => order.value?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0);
@@ -353,16 +355,27 @@ async function submitFeedback() {
   }
 }
 
+function abortPendingLoad() {
+  if (activeLoadController) {
+    activeLoadController.abort();
+    activeLoadController = null;
+  }
+}
+
 async function loadOrder(options: { silent?: boolean } = {}) {
   if (cancelled.value || isFetching || isCancellingOrder.value || isEditingOrder.value) return;
   isFetching = true;
   const sequence = ++loadSequence;
-  if (!options.silent) {
+  const controller = new AbortController();
+  activeLoadController = controller;
+  const timeoutId = window.setTimeout(() => controller.abort(), LOAD_TIMEOUT_MS);
+
+  if (!options.silent && !order.value) {
     isLoading.value = true;
   }
 
   try {
-    const nextOrder = await fetchMyActiveOrder(getTelegramIdentity());
+    const nextOrder = await fetchMyActiveOrder(getTelegramIdentity(), controller.signal);
     if (sequence !== loadSequence) return;
     if (order.value?.id !== nextOrder?.id) {
       compositionOpen.value = false;
@@ -374,9 +387,21 @@ async function loadOrder(options: { silent?: boolean } = {}) {
     loadError.value = "";
   } catch (error: unknown) {
     if (sequence !== loadSequence) return;
-    console.error("[MyOrder] Failed to load order", error);
-    loadError.value = error instanceof Error ? error.message : "Не удалось загрузить заказ";
+    const isAbort = error instanceof DOMException && error.name === "AbortError";
+    if (!options.silent && !order.value) {
+      loadError.value = isAbort
+        ? "Сервер отвечает слишком долго. Проверьте интернет и попробуйте снова."
+        : error instanceof Error
+          ? error.message
+          : "Не удалось загрузить заказ";
+    } else if (!isAbort) {
+      console.error("[MyOrder] Failed to refresh order", error);
+    }
   } finally {
+    window.clearTimeout(timeoutId);
+    if (activeLoadController === controller) {
+      activeLoadController = null;
+    }
     if (sequence === loadSequence) {
       isFetching = false;
       isLoading.value = false;
@@ -522,8 +547,10 @@ onMounted(() => {
   checkAcceptanceHistoryState();
   if (!order.value && activeOrderStore.order) {
     order.value = activeOrderStore.order;
+    isLoading.value = false;
   }
-  void loadOrder({ silent: Boolean(order.value) });
+  const hasKnownState = Boolean(order.value) || activeOrderStore.status === "ready";
+  void loadOrder({ silent: hasKnownState });
   startPolling();
 });
 
@@ -537,13 +564,16 @@ onPageActivated(() => {
   checkAcceptanceHistoryState();
   if (activeOrderStore.order && !order.value) {
     order.value = activeOrderStore.order;
+    isLoading.value = false;
   }
-  void loadOrder({ silent: Boolean(order.value) });
+  const hasKnownState = Boolean(order.value) || activeOrderStore.status === "ready";
+  void loadOrder({ silent: hasKnownState });
   startPolling();
 });
 
 onPageDeactivated(() => {
   ++loadSequence;
+  abortPendingLoad();
   isFetching = false;
   window.clearTimeout(acceptanceTimer);
   showAcceptance.value = false;
@@ -552,6 +582,7 @@ onPageDeactivated(() => {
 
 onUnmounted(() => {
   ++loadSequence;
+  abortPendingLoad();
   window.clearTimeout(acceptanceTimer);
   stopPolling();
 });
