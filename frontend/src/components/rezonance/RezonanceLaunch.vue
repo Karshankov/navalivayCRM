@@ -289,7 +289,7 @@ onBeforeUnmount(() => {
         />
         <div v-else aria-label="Аватар" class="welcome-avatar welcome-step" role="img"></div>
         <div class="welcome-copy welcome-step"><div class="welcome-kicker">Добро пожаловать,</div><h1>{{ firstName || 'клиент' }}</h1></div>
-        <div class="welcome-action welcome-step"><button class="enter-app" data-action="continue" :disabled="busy" @click="$emit('continue')" type="button"><span class="action-label">Продолжить</span><svg aria-hidden="true" class="action-icon" fill="none" focusable="false" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path></svg></button><button aria-label="Пригласить друга" class="invite-friend" data-action="invite" :disabled="busy" @click="$emit('invite')" type="button"><span class="action-label">Пригласить друга</span><svg aria-hidden="true" class="action-icon" fill="none" focusable="false" viewBox="0 0 24 24"><path d="M21 3 10 14m11-11-6 18-5-7-7-5 18-6Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path></svg></button><div v-if="inviteErrorVisible" :key="inviteErrorKey" class="launch-invite-inline-error" role="alert" data-test="launch-invite-no-order-error"><svg aria-hidden="true" fill="none" focusable="false" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.5"></circle><path d="M10 5.8v4.7m0 3.2h.01" stroke="currentColor" stroke-linecap="round" stroke-width="1.7"></path></svg><div class="launch-invite-inline-error__copy"><strong>Вы ещё не сделали первый заказ, вы не можете приглашать</strong><div aria-hidden="true" class="launch-invite-inline-error__timer"><i></i></div></div></div></div>
+        <div class="welcome-action welcome-step"><button class="enter-app" data-action="continue" :disabled="busy" @click="$emit('continue')" type="button"><span class="action-label">Продолжить</span><svg aria-hidden="true" class="action-icon" fill="none" focusable="false" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path></svg></button><button aria-label="Пригласить друга" class="invite-friend" data-action="invite" :disabled="busy" @click="$emit('invite')" type="button"><span class="action-label">Пригласить друга</span><svg aria-hidden="true" class="action-icon" fill="none" focusable="false" viewBox="0 0 24 24"><path d="M21 3 10 14m11-11-6 18-5-7-7-5 18-6Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path></svg></button><div class="launch-invite-inline-error" :class="{ 'is-active': inviteErrorVisible }" :aria-hidden="inviteErrorVisible ? undefined : 'true'" role="alert" data-test="launch-invite-no-order-error"><div class="launch-invite-error-clip"><div class="launch-invite-error-content"><svg aria-hidden="true" fill="none" focusable="false" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.5"></circle><path d="M10 5.8v4.7m0 3.2h.01" stroke="currentColor" stroke-linecap="round" stroke-width="1.7"></path></svg><div class="launch-invite-inline-error__copy"><strong>Вы ещё не сделали первый заказ, вы не можете приглашать</strong><div aria-hidden="true" class="launch-invite-inline-error__timer"><i :key="inviteErrorKey"></i></div></div></div></div></div></div>
         </div>
         <div v-if="activeScreen === 'referral'" ref="referralWelcomeRef" class="welcome referral-welcome">
         <div class="ref-heading welcome-step"><h1>Кто тебя пригласил?</h1><p>Укажи его юзернейм в Telegram.</p></div>
@@ -382,17 +382,44 @@ img.welcome-avatar--photo {
 }
 
 .launch-invite-inline-error {
+  display: grid;
+  grid-template-rows: 0fr;
+  width: 100%;
+  visibility: hidden;
+  pointer-events: none;
+  transition: grid-template-rows 0.35s cubic-bezier(0.22, 0.8, 0.25, 1), visibility 0s linear 0.35s;
+}
+
+.launch-invite-inline-error.is-active {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  transition: grid-template-rows 0.35s cubic-bezier(0.22, 0.8, 0.25, 1), visibility 0s linear 0s;
+}
+
+.launch-invite-error-clip {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.launch-invite-error-content {
   display: flex;
   align-items: flex-start;
   gap: 7px;
   padding: 8px 2px 1px;
-  width: 100%;
   text-align: left;
   color: #c51414;
   font: 500 11.5px/1.45 "Montserrat", Arial, sans-serif;
+  opacity: 0;
+  transform: translateY(-5px);
+  transition: opacity 0.24s ease, transform 0.35s cubic-bezier(0.22, 0.8, 0.25, 1);
 }
 
-.launch-invite-inline-error svg {
+.launch-invite-inline-error.is-active .launch-invite-error-content {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.launch-invite-error-content svg {
   width: 16px;
   height: 16px;
   flex: none;
@@ -425,6 +452,10 @@ img.welcome-avatar--photo {
   background: #e10b0b;
   border-radius: inherit;
   transform-origin: left center;
+  transform: scaleX(0);
+}
+
+.launch-invite-inline-error.is-active .launch-invite-inline-error__timer i {
   animation: launch-invite-err-countdown 3.65s linear 0.35s both;
 }
 
