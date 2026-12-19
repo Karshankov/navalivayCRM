@@ -58,6 +58,22 @@
             <button v-if="filterHasActiveFilters" type="button" class="search-empty__reset" @click="clearFilters">Сбросить фильтры</button>
           </div>
 
+          <!-- Никобустер (из «Вдруг пригодится» / cross-sell категории) -->
+          <div
+            v-if="nicoboosterProduct && !wholesaleStore.isWholesale && !isFlavorSearchActive"
+            class="category-content page-enter"
+            style="margin-bottom: 10px"
+          >
+            <NicoboosterTile
+              :product="nicoboosterProduct"
+              :quantity="getUngroupedQuantity(nicoboosterProduct.id)"
+              :can-add="canAddUngrouped(nicoboosterProduct)"
+              @add="handleUngroupedAdd(nicoboosterProduct, $event)"
+              @increment="handleUngroupedIncrement(nicoboosterProduct, $event)"
+              @decrement="decrementUngroupedQuantity(nicoboosterProduct)"
+            />
+          </div>
+
       <section class="category-content">
           <div
             v-if="!showLiquidShowcase && groupCards.length && activeGroupCard && !isFlavorSearchActive"
@@ -342,6 +358,7 @@ import { useCartFlight } from "@/composables/useCartFlight";
 import { resolveCategoryDisplayMode } from "@/utils/categoryDisplayMode";
 import { useWholesaleStore } from "@/stores/wholesale";
 import SingleProductCard from "@/components/product/SingleProductCard.vue";
+import NicoboosterTile from "@/components/product/NicoboosterTile.vue";
 import LiquidLineTree from "@/components/product/liquid/LiquidLineTree.vue";
 import { arrangeLineups } from "@/utils/lineupOrder";
 import ToastNotification from "@/components/ToastNotification.vue";
@@ -1258,6 +1275,24 @@ function isLiquidGroupExpanded(groupId: string): boolean {
   return liquidExpansionState.value[groupId] ?? false;
 }
 
+const crossSellItems = computed<Product[]>(() => {
+  return catalogStore.crossSellProducts[props.slug] ?? [];
+});
+
+/* Никобустер приходит кросс-селлом («Вдруг пригодится»): товар лежит
+   в расходниках, а предлагается в жидкостях. */
+const nicoboosterProduct = computed<Product | null>(() => {
+  const items = crossSellItems.value;
+  return (
+    items.find(
+      (p) =>
+        p.title.toLowerCase().includes("никобустер") ||
+        p.title.toLowerCase().includes("nikobuster") ||
+        p.title.toLowerCase().includes("nica booster"),
+    ) ?? null
+  );
+});
+
 // Ungrouped товары без линейки - cart functions
 function getUngroupedQuantity(productId: string): number {
   const item = cartStore.items.find((item) => item.productId === productId);
@@ -1360,6 +1395,7 @@ onMounted(async () => {
 
   // Устанавливаем активную категорию (синхронно, если allProducts уже в памяти)
   void catalogStore.setActiveCategory(props.slug);
+  void catalogStore.fetchCrossSell(props.slug);
   void syncCategoryFilters();
   preloadCategoryProductImages(catalogStore.products, props.slug);
 });
@@ -1368,6 +1404,9 @@ onPageActivated(() => {
   if (props.slug && catalogStore.activeCategory !== props.slug) {
     void catalogStore.setActiveCategory(props.slug);
     void syncCategoryFilters();
+  }
+  if (props.slug) {
+    void catalogStore.fetchCrossSell(props.slug);
   }
   preloadCategoryProductImages(catalogStore.products, props.slug);
 });
@@ -1412,6 +1451,7 @@ watch(
       scrollPageTo(pageScroller, 0);
       scheduleProgressiveGroupMount();
       void catalogStore.setActiveCategory(newSlug);
+      void catalogStore.fetchCrossSell(newSlug);
 
       const nextCat = catalogStore.categories.find((c) => c.slug === newSlug);
       const topCached = nextCat?.id ? hasCachedTopSales(nextCat.id, 5) : false;
