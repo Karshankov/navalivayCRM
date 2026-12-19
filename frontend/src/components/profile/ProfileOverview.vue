@@ -121,16 +121,59 @@ watch(
   () => { avatarError.value = false; },
 );
 
-function openSheet(kind: Sheet, event?: MouseEvent) {
+const inviteNoOrderErrorVisible = ref(false);
+const inviteNoOrderErrorKey = ref(0);
+let inviteNoOrderErrorTimer: ReturnType<typeof window.setTimeout> | null = null;
+function showInviteNoOrderError() {
+  if (inviteNoOrderErrorTimer) {
+    window.clearTimeout(inviteNoOrderErrorTimer);
+    inviteNoOrderErrorTimer = null;
+  }
+  inviteNoOrderErrorKey.value += 1;
+  inviteNoOrderErrorVisible.value = true;
+  inviteNoOrderErrorTimer = window.setTimeout(() => {
+    inviteNoOrderErrorVisible.value = false;
+    inviteNoOrderErrorTimer = null;
+  }, 4100);
+}
+
+async function openSheet(kind: Sheet, event?: MouseEvent) {
   trigger = (event?.currentTarget as HTMLElement | null) ?? null;
   expanded.value = false;
-  sheet.value = kind;
   if (kind === "referrals") {
+    sheet.value = kind;
     void loadReferralOverview();
-  } else if (kind === "invite") {
-    void generateFreshInviteLink();
-    if (!referralData.value) {
-      void loadReferralOverview();
+    return;
+  }
+  if (kind === "invite") {
+    if (inviteLinkLoading.value) return;
+    inviteLinkLoading.value = true;
+    inviteLinkError.value = "";
+    inviteCannotInviteReason.value = null;
+    try {
+      const res = await userStore.createReferralInviteLink();
+      inviteLinkUrl.value = res.url;
+      sheet.value = "invite";
+      if (!referralData.value) {
+        void loadReferralOverview();
+      }
+    } catch (err: any) {
+      const code = err?.code;
+      if (code === "no_issued_order") {
+        showInviteNoOrderError();
+        return;
+      }
+      if (["program_disabled", "invite_banned", "customer_blocked"].includes(code)) {
+        inviteCannotInviteReason.value = code;
+      } else {
+        inviteLinkError.value = err?.message || "Не удалось создать ссылку";
+      }
+      sheet.value = "invite";
+      if (!referralData.value) {
+        void loadReferralOverview();
+      }
+    } finally {
+      inviteLinkLoading.value = false;
     }
   }
 }
@@ -448,13 +491,29 @@ useEventListener("pointercancel", (event) => {
         </div>
       </div>
 
-      <button type="button" class="invite-action" aria-haspopup="dialog" @click="openSheet('invite', $event)">
+      <button type="button" class="invite-action" aria-haspopup="dialog" :disabled="inviteLinkLoading" @click="openSheet('invite', $event)">
         <img :src="inviteArt" alt="" />
         <span><strong>Пригласить друга</strong><small>Получайте кэшбэк за друзей</small></span>
         <svg aria-hidden="true" class="invite-arrow" fill="none" viewBox="0 0 12 12">
           <path d="m4 2.5 3.5 3.5L4 9.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" />
         </svg>
       </button>
+      <div
+        v-if="inviteNoOrderErrorVisible"
+        :key="inviteNoOrderErrorKey"
+        class="invite-inline-error"
+        role="alert"
+        data-test="invite-no-order-error"
+      >
+        <svg aria-hidden="true" fill="none" focusable="false" viewBox="0 0 20 20">
+          <circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.5"></circle>
+          <path d="M10 5.8v4.7m0 3.2h.01" stroke="currentColor" stroke-linecap="round" stroke-width="1.7"></path>
+        </svg>
+        <div class="invite-inline-error__copy">
+          <strong>Вы ещё не сделали первый заказ, вы не можете приглашать</strong>
+          <div aria-hidden="true" class="invite-inline-error__timer"><i></i></div>
+        </div>
+      </div>
     </section>
 
     <section class="cashback-card" aria-label="Кэшбэк">
@@ -772,3 +831,59 @@ useEventListener("pointercancel", (event) => {
 </template>
 
 <style scoped src="./profileOverview.css"></style>
+<style scoped>
+.invite-inline-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 4px 2px;
+  text-align: left;
+  color: #c51414;
+  font: 500 11.5px/1.45 "Montserrat", Arial, sans-serif;
+}
+
+.invite-inline-error svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin-top: 1px;
+}
+
+.invite-inline-error__copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.invite-inline-error__copy strong {
+  display: block;
+  font-weight: 500;
+  font-size: inherit;
+}
+
+.invite-inline-error__timer {
+  height: 2px;
+  margin-top: 6px;
+  border-radius: 8px;
+  background: #e10b0b18;
+  overflow: hidden;
+}
+
+.invite-inline-error__timer i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #e10b0b;
+  border-radius: inherit;
+  transform-origin: left center;
+  animation: profile-invite-err-countdown 3.65s linear 0.35s both;
+}
+
+@keyframes profile-invite-err-countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+</style>
