@@ -386,7 +386,8 @@ export function validateReviewBodyText(bodyText) {
 
 function buildReviewPreferencesPayload(customer) {
   return {
-    reviews_opt_out: Number(customer?.reviews_opt_out || 0) === 1,
+    // Настройка отключения предложений отзывов убрана из UI — показываем всем всегда.
+    reviews_opt_out: false,
     reviews_prefer_anonymous: Number(customer?.reviews_prefer_anonymous || 0) === 1,
   };
 }
@@ -1145,9 +1146,7 @@ export function getReviewPromptForCustomer(customer, { devBypass = false } = {})
   const rewardProgress = getReviewRewardProgress(customer?.id ?? null);
   if (!customer) return { show: false, reason: 'no_customer', reward_progress: rewardProgress };
   const preferences = buildReviewPreferencesPayload(customer);
-  if (Number(customer.reviews_opt_out || 0) === 1) {
-    return { show: false, reason: 'opt_out', preferences, reward_progress: rewardProgress };
-  }
+  // Предложение оставить отзыв показывается всегда всем клиентам (включая ранее отключавших).
 
   const orders = findOwnedOrders({
     telegramId: customer.telegram_id,
