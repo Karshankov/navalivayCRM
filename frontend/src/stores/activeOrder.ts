@@ -68,7 +68,7 @@ export const useActiveOrderStore = defineStore('activeOrder', () => {
     signal?: AbortSignal
     maxAgeMs?: number
   }): Promise<CustomerActiveOrder | null> {
-    const maxAgeMs = options?.maxAgeMs ?? 10_000
+    const maxAgeMs = options?.maxAgeMs ?? 2_500
     if (
       !options?.force &&
       status.value === 'ready' &&

@@ -305,7 +305,8 @@ let pollTimer: number | undefined;
 let loadSequence = 0;
 let isFetching = false;
 let activeLoadController: AbortController | null = null;
-const LOAD_TIMEOUT_MS = 8000;
+const LOAD_TIMEOUT_MS = 4500;
+const POLL_INTERVAL_MS = 2500;
 
 const isReady = computed(() => order.value?.status === "in_progress");
 const orderQuantity = computed(() => order.value?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0);
@@ -527,7 +528,7 @@ function startPolling() {
   isPollingActive = true;
   pollTimer = window.setInterval(() => {
     if (!document.hidden) void loadOrder({ silent: true });
-  }, 12000);
+  }, POLL_INTERVAL_MS);
   document.addEventListener("visibilitychange", refreshOnWake);
 }
 
@@ -558,7 +559,12 @@ onPageActivated(() => {
   feedbackText.value = "";
   feedbackError.value = "";
   checkAcceptanceHistoryState();
-  if (activeOrderStore.order && !order.value) {
+  if (
+    activeOrderStore.order &&
+    (!order.value ||
+      activeOrderStore.order.id !== order.value.id ||
+      activeOrderStore.order.status !== order.value.status)
+  ) {
     order.value = activeOrderStore.order;
     isLoading.value = false;
   }
