@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useEventListener } from "@vueuse/core";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import inviteArt from "@/assets/profile/invite.png";
@@ -141,7 +141,16 @@ const inviteButtonTitle = computed(() =>
 const inviteButtonSubtitle = computed(() => {
   if (!isInviteDisabled.value) return "Получайте кэшбэк за друзей";
   if (effectiveCannotInviteReason.value === "no_issued_order") {
-    return "Сделайте первый заказ, чтобы приглашать";
+    return "Первый заказ, чтобы приглашать";
+  }
+  if (
+    effectiveCannotInviteReason.value === "invite_banned" ||
+    effectiveCannotInviteReason.value === "customer_blocked"
+  ) {
+    return "Администратор запретил вам приглашать";
+  }
+  if (effectiveCannotInviteReason.value === "program_disabled") {
+    return "Программа временно приостановлена";
   }
   return "Для вашего аккаунта приглашение невозможно";
 });
@@ -219,6 +228,10 @@ async function loadReferralOverview() {
     referralLoading.value = false;
   }
 }
+
+onMounted(() => {
+  void loadReferralOverview();
+});
 
 async function generateFreshInviteLink(options: { silent?: boolean } = {}) {
   if (!options.silent) {
