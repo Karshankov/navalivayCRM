@@ -79,6 +79,20 @@
               </div>
             </div>
           </div>
+          <div v-if="delivery" class="rz-delivery-address-wrap">
+            <input
+              :value="deliveryAddress || ''"
+              type="text"
+              autocomplete="street-address"
+              placeholder="Введите улицу и дом"
+              aria-label="Адрес доставки: улица и дом"
+              required
+              :disabled="busy"
+              data-test="delivery-address-input"
+              class="rz-delivery-address-input"
+              @input="emit('update:deliveryAddress', ($event.target as HTMLInputElement).value)"
+            />
+          </div>
         </fieldset>
         <fieldset>
           <legend>Как оплатите?</legend>
@@ -142,7 +156,13 @@
       </div>
       <slot name="agreement" />
       <p v-if="error" class="rz-error" role="alert">{{ error }}</p>
-      <button type="button" class="rz-action" :disabled="disabled" @click="$emit('submit')">
+      <button
+        type="button"
+        class="rz-action"
+        :disabled="disabled || (delivery && !String(deliveryAddress || '').trim())"
+        data-test="checkout-submit-btn"
+        @click="$emit('submit')"
+      >
         {{ submitLabel }} <ArrowRightIcon />
       </button>
     </section>
@@ -264,6 +284,7 @@ const props = defineProps<{
   itemTotal?: (item: CartItem) => number;
   payment: Payment;
   delivery: boolean;
+  deliveryAddress?: string;
   cardAvailable: boolean;
   cardUnavailableText?: string;
   busy: boolean;
@@ -283,6 +304,7 @@ const emit = defineEmits<{
   review: [];
   submit: [];
   delivery: [enabled: boolean];
+  "update:deliveryAddress": [value: string];
   payment: [method: Payment];
   increment: [item: CartItem];
   decrement: [item: CartItem];
@@ -408,3 +430,34 @@ function showConditions() {
 }
 
 </script>
+
+<style scoped>
+.rz-delivery-address-wrap {
+  margin-top: 10px;
+}
+
+.rz-delivery-address-input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 46px;
+  padding: 0 14px;
+  border-radius: 14px;
+  border: 1.5px solid #e2e6ef;
+  background: #ffffff;
+  color: #16181f;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  outline: none;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.rz-delivery-address-input::placeholder {
+  color: #8f96a8;
+}
+
+.rz-delivery-address-input:focus {
+  border-color: #bfc6d6;
+  box-shadow: none;
+}
+</style>

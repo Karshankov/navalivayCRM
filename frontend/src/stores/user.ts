@@ -96,8 +96,10 @@ export class CustomerProfileHttpError extends Error {
 export interface CustomerCardPaymentStatus {
   enabled: boolean
   max_order_minor: number
+  cooldown_hours?: number
   cooldown_days: number
   cooldown_until: string | null
+  has_active_card_order?: boolean
   request_cooldown_until: string | null
   card_available: boolean
   // Общие (магазинные) лимиты оплаты картой — внутренняя механика.

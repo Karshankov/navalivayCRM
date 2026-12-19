@@ -33,6 +33,60 @@
               </div>
               
               <div v-else class="space-y-6">
+                <!-- Тумблер переключения: Финансы / Клиенты -->
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                  <div
+                    class="inline-flex items-center rounded-2xl bg-white p-1.5 shadow-sm border border-[#eaf0f9]"
+                    role="tablist"
+                    aria-label="Режим обзора"
+                    data-test="overview-mode-toggle"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      :aria-selected="overviewMode === 'finance'"
+                      data-test="overview-mode-finance"
+                      class="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all duration-200 cursor-pointer"
+                      :class="overviewMode === 'finance'
+                        ? 'bg-gradient-to-r from-[#05b8ff] to-[#185dff] text-white shadow-md'
+                        : 'text-[#233e70] hover:bg-[#f2f6fd]'"
+                      @click="overviewMode = 'finance'"
+                    >
+                      <ChartBarIcon class="w-4 h-4" aria-hidden="true" />
+                      <span>Финансы</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      :aria-selected="overviewMode === 'customers'"
+                      data-test="overview-mode-customers"
+                      class="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all duration-200 cursor-pointer"
+                      :class="overviewMode === 'customers'
+                        ? 'bg-gradient-to-r from-[#05b8ff] to-[#185dff] text-white shadow-md'
+                        : 'text-[#233e70] hover:bg-[#f2f6fd]'"
+                      @click="overviewMode = 'customers'"
+                    >
+                      <UsersIcon class="w-4 h-4" aria-hidden="true" />
+                      <span>Клиенты</span>
+                    </button>
+                  </div>
+                </div>
+
+                <CrmCustomersOverview
+                  v-if="overviewMode === 'customers'"
+                  :data="customersOverview"
+                  :loading="loadingCustomersOverview"
+                  :period="overviewPeriod"
+                  :offset="overviewOffset"
+                  :custom-from="customRangeFrom"
+                  :custom-to="customRangeTo"
+                  @update:period="overviewPeriod = $event"
+                  @update:offset="overviewOffset = $event"
+                  @update:custom-from="customRangeFrom = $event"
+                  @update:custom-to="customRangeTo = $event"
+                />
+
+                <template v-else>
             <!-- Main Dashboard Card -->
             <section class="relative overflow-hidden rounded-3xl bg-gradient-to-r from-slate-900 via-blue-900 to-indigo-600 text-white shadow-2xl">
               <Transition name="dash-fade" mode="out-in">
@@ -456,6 +510,7 @@
                 Нет данных для выбранного периода.
               </div>
             </Transition>
+                </template>
 
           </div>
 
@@ -795,7 +850,7 @@
                 <div v-else-if="settingsSubTab === 'cashback'" class="rz-settings-embedded">
                   <CrmCashback />
                 </div>
-                <div v-else-if="settingsSubTab === 'bad_weather'" class="rz-settings-embedded">
+                <div v-else-if="BAD_WEATHER_FEATURE_ENABLED && settingsSubTab === 'bad_weather'" class="rz-settings-embedded">
                   <CrmBadWeather />
                 </div>
 
@@ -1317,6 +1372,7 @@ import AdminReferralSettingsSection from '@/components/admin/AdminReferralSettin
 const CrmDelivery = defineAsyncComponent(() => import('@/views/admin/crm/CrmDelivery.vue'))
 const CrmCashback = defineAsyncComponent(() => import('@/views/admin/crm/CrmCashback.vue'))
 const CrmBadWeather = defineAsyncComponent(() => import('@/views/admin/crm/CrmBadWeather.vue'))
+const CrmCustomersOverview = defineAsyncComponent(() => import('@/components/admin/crm/CrmCustomersOverview.vue'))
 import CashierLockScreen from '@/components/admin/CashierLockScreen.vue'
 import ProfitAccessGate from '@/components/admin/ProfitAccessGate.vue'
 import '@/styles/crm-reference-page.css'
@@ -1324,12 +1380,14 @@ import CountUp from '@/components/CountUp.vue'
 import CountUpCurrency from '@/components/CountUpCurrency.vue'
 import { adminTabs, crmLinks, adminTabOptions, type AdminTabId } from '@/constants/adminNavigation'
 import { formatBusinessDate, formatBusinessPeriodLabel, formatBusinessPeriodTitle, getBusinessYear } from '@/utils/businessTime'
+import { BAD_WEATHER_FEATURE_ENABLED } from '../../../shared/feature-flags.js'
 
 const router = useRouter()
 const route = useRoute()
 const adminStore = useAdminStore()
 const crmStore = useCrmStore()
-const { dashboardStats, loadingDashboard, profitUnlocked, verifyingProfitAccess, dashboardTimeseries, loadingTimeseries, dashboardToken, dashboardLocked } = storeToRefs(crmStore)
+const { dashboardStats, loadingDashboard, customersOverview, loadingCustomersOverview, profitUnlocked, verifyingProfitAccess, dashboardTimeseries, loadingTimeseries, dashboardToken, dashboardLocked } = storeToRefs(crmStore)
+const overviewMode = ref<'finance' | 'customers'>('finance')
 
 // Раздел «Обзор» закрыт отдельно: с 10:00 до 16:00 по Минску обычный ключ CRM
 // сюда не пускает, нужен пароль владельца. В остальное время всё как раньше.
@@ -1821,7 +1879,9 @@ const settingsTabs: Array<{ id: SettingsSubTabId; label: string; icon: any; titl
   { id: 'security', label: 'Пароли и ключи', icon: ShieldCheckIcon, title: 'Пароли и ключи', description: 'Пароль администратора и лицензионный ключ' },
   { id: 'delivery', label: 'Доставка', icon: TruckIcon, title: 'Настройки доставки', description: 'Сообщения и реквизиты для Яндекс Доставки' },
   { id: 'cashback', label: 'Кешбек', icon: BanknotesIcon, title: 'Настройки кешбека', description: 'Уровни начисления, лимиты и миграция' },
-  { id: 'bad_weather', label: 'Плохая погода', icon: CloudIcon, title: 'Плохая погода', description: 'Автоскидки, промо-экран и уведомления клиентам' },
+  ...(BAD_WEATHER_FEATURE_ENABLED
+    ? [{ id: 'bad_weather' as const, label: 'Плохая погода', icon: CloudIcon, title: 'Плохая погода', description: 'Автоскидки, промо-экран и уведомления клиентам' }]
+    : []),
   { id: 'referral', label: 'Реферальная программа', icon: UsersIcon, title: 'Реферальная программа', description: 'Условия приглашения друзей и вознаграждения' },
   { id: 'notifications', label: 'Уведомления', icon: ChatBubbleLeftRightIcon, title: 'Уведомления и бот', description: 'Telegram-уведомления клиентам и быстрые ответы' },
   { id: 'reminders', label: 'Напоминания', icon: BellIcon, title: 'Напоминания', description: 'Автосообщения по расписанию' },
@@ -2233,6 +2293,24 @@ watch([overviewPeriod, overviewOffset, profitUnlocked, customRangeFrom, customRa
     showToast('Не удалось обновить показатели дашборда', 'error', 4000)
   }
 })
+
+watch([overviewMode, overviewPeriod, overviewOffset, dashboardReady, customRangeFrom, customRangeTo], async ([mode, p, off, ready]) => {
+  if (!adminStore.isAuthenticated || !ready || mode !== 'customers') {
+    return
+  }
+  if (p === 'custom' && !isCustomRangeReady.value) {
+    return
+  }
+  try {
+    await crmStore.fetchCustomersOverview(p as any, off as number, {
+      from: p === 'custom' ? customRangeFrom.value : undefined,
+      to: p === 'custom' ? customRangeTo.value : undefined,
+    })
+  } catch (error) {
+    console.error('❌ Failed to load customers overview:', error)
+    showToast('Не удалось загрузить аналитику клиентов', 'error', 4000)
+  }
+}, { immediate: true })
 
 // Dashboard initialization moved to handleLogin and watch
 

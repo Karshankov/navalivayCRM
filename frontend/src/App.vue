@@ -4,6 +4,7 @@ import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, watch,
 import BetaBadge from "@/components/BetaBadge.vue";
 import RezonanceLaunch from "@/components/rezonance/RezonanceLaunch.vue";
 import RezonanceWeatherPromo from "@/components/rezonance/RezonanceWeatherPromo.vue";
+import RezonanceGesturesOnboarding from "@/components/rezonance/RezonanceGesturesOnboarding.vue";
 import PageStack from "@/components/navigation/PageStack.vue";
 
 const InviteFriendSheet = defineAsyncComponent(() => import("@/components/profile/InviteFriendSheet.vue"));
@@ -13,6 +14,7 @@ import { CustomerProfileHttpError, useUserStore } from "@/stores/user";
 import { useCatalogStore } from "@/stores/catalog";
 import { useSettingsStore } from "@/stores/settings";
 import { useActiveOrderStore } from "@/stores/activeOrder";
+import { BAD_WEATHER_FEATURE_ENABLED } from "../../shared/feature-flags.js";
 import { useCartStore } from "@/stores/cart";
 import { useWholesaleStore } from "@/stores/wholesale";
 import { useFavoritesStore } from "@/stores/favorites";
@@ -70,10 +72,44 @@ const entered = ref(false);
 const entering = ref(false);
 const readyToEnter = ref(false);
 const introSettled = ref(false);
-const weatherPromoDismissed = ref(false);
-const shouldShowWeatherPromo = computed(() =>
+const GESTURES_ONBOARDING_KEY = "gestures_v1";
+const GESTURES_ONBOARDING_STORAGE_KEY = "rezonance_gestures_onboarding_seen_v1";
+function readLocalGesturesOnboardingSeen(): boolean {
+  try {
+    return window.localStorage.getItem(GESTURES_ONBOARDING_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+function writeLocalGesturesOnboardingSeen() {
+  try {
+    window.localStorage.setItem(GESTURES_ONBOARDING_STORAGE_KEY, "1");
+  } catch {
+    // ignore storage quota / private mode errors
+  }
+}
+const gesturesOnboardingSeen = ref(readLocalGesturesOnboardingSeen());
+const shouldShowGesturesOnboarding = computed(() =>
   !isAdminRoute.value
   && entered.value
+  && !gesturesOnboardingSeen.value,
+);
+function onGesturesOnboardingDone() {
+  gesturesOnboardingSeen.value = true;
+  writeLocalGesturesOnboardingSeen();
+  void fetch("/api/onboarding/seen", {
+    method: "POST",
+    credentials: "include",
+    headers: withTelegramAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ key: GESTURES_ONBOARDING_KEY }),
+  }).catch(() => null);
+}
+const weatherPromoDismissed = ref(false);
+const shouldShowWeatherPromo = computed(() =>
+  BAD_WEATHER_FEATURE_ENABLED
+  && !isAdminRoute.value
+  && entered.value
+  && !shouldShowGesturesOnboarding.value
   && !weatherPromoDismissed.value
   && Boolean(settingsStore.settings.bad_weather?.enabled)
   && (settingsStore.settings.bad_weather?.tiers?.length ?? 0) > 0,
@@ -159,6 +195,11 @@ async function prepare(run: number, signal: AbortSignal, bootstrap?: BootstrapPa
       : false;
   if (!profileHydrated) {
     tasks.push(userStore.fetchProfile(undefined, { strict: true, signal }));
+  }
+
+  if (bootstrap?.onboarding?.gestures_seen === true) {
+    gesturesOnboardingSeen.value = true;
+    writeLocalGesturesOnboardingSeen();
   }
 
   const settingsHydrated =
@@ -587,6 +628,10 @@ onBeforeUnmount(() => {
       @check-referral="authorize"
       @check-username="refresh(true)"
       @retry="refresh()"
+    />
+    <RezonanceGesturesOnboarding
+      v-if="shouldShowGesturesOnboarding"
+      @done="onGesturesOnboardingDone"
     />
     <RezonanceWeatherPromo
       v-if="shouldShowWeatherPromo && settingsStore.settings.bad_weather"

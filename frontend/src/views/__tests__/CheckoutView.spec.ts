@@ -895,10 +895,14 @@ describe("CheckoutView order flows", () => {
     await wrapper.get(".rz-redeem").trigger("click");
     // Кэшбэк: списание ограничено 50% от 15 BYN → 7 целых рублей.
     expect(wrapper.get(".rz-total").text()).toContain("8 BYN");
+    expect(wrapper.get(".rz-method > .rz-action").attributes("disabled")).toBeDefined();
+    await wrapper.get('[data-test="delivery-address-input"]').setValue("ул. Советская, 12");
+    expect(wrapper.get(".rz-method > .rz-action").attributes("disabled")).toBeUndefined();
     await wrapper.get(".rz-method > .rz-action").trigger("click");
     await flushPromises();
     expect(submittedBody).toMatchObject({
       delivery_type: "delivery",
+      delivery_address: "ул. Советская, 12",
       payment_method: "bank_transfer",
     });
     expect(submittedBody).not.toHaveProperty("cashback");

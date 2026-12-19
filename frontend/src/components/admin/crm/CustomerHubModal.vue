@@ -237,16 +237,12 @@
                   <span>Максимум на заказ</span>
                   <strong>{{ formatByn(hub.card_profile.max_order_minor) }}</strong>
                 </span>
-                <span v-if="hub.card_profile.tariff_title" class="crm-hub-fact">
-                  <span>Тариф</span>
-                  <strong>{{ hub.card_profile.tariff_title }}</strong>
-                </span>
                 <span class="crm-hub-fact">
                   <span>Пауза после заказа</span>
                   <strong data-test="customer-hub-card-cooldown">{{ cooldownText }}</strong>
                 </span>
               </template>
-              <span v-else class="crm-hub-card-empty">Аккаунт не настроен — при разрешении возьмутся стандартные лимиты.</span>
+              <span v-else class="crm-hub-card-empty">По умолчанию оплата картой разрешена.</span>
               <span class="crm-hub-card-more">Лимиты и настройки<ChevronRightIcon aria-hidden="true" /></span>
             </button>
             <div v-if="confirmingCooldown" class="crm-hub-confirm" role="group" aria-label="Подтверждение снятия паузы" data-test="customer-hub-card-cooldown-confirm">
@@ -476,17 +472,17 @@ const discountBlockUntilLabel = computed(() => {
   return `${day}.${month}.${minsk.getUTCFullYear()}`
 })
 
-const cardPaymentAllowed = computed(() => Boolean(hub.value?.card_profile?.enabled))
+const cardPaymentAllowed = computed(() => hub.value?.card_profile ? Boolean(hub.value.card_profile.enabled) : true)
 
 const cardStatus = computed(() => {
-  if (!hub.value?.card_profile) return { label: 'Не настроена', class: '' }
-  if (hub.value.card_profile.enabled) return { label: 'Разрешена', class: 'crm-hub-plate--info' }
+  if (!hub.value?.card_profile || hub.value.card_profile.enabled) {
+    return { label: 'Разрешена', class: 'crm-hub-plate--info' }
+  }
   return { label: 'Запрещена', class: 'crm-hub-plate--danger' }
 })
 
 const toggleCardLabel = computed(() => {
-  if (!hub.value?.card_profile) return 'Разрешить оплату картой'
-  return hub.value.card_profile.enabled ? 'Запретить оплату картой' : 'Разрешить оплату картой'
+  return cardPaymentAllowed.value ? 'Запретить оплату картой' : 'Разрешить оплату картой'
 })
 
 /** Пауза после оплаты картой ещё идёт — её можно снять досрочно. */
@@ -510,7 +506,7 @@ const cooldownText = computed(() => {
   const date = Number.isNaN(until.getTime())
     ? profile.cooldown_until
     : until.toLocaleString('ru-RU', { timeZone: 'Europe/Minsk', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
-  return `до ${date} (осталось ${profile.cooldown_days_left} дн.)`
+  return `до ${date}`
 })
 
 function formatByn(minor: number | null | undefined) {

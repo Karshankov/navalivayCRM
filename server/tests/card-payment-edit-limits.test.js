@@ -143,7 +143,7 @@ try {
   assert.equal(overPersonal.response.status, 400, `ожидали 400: ${overPersonal.response.status} ${JSON.stringify(overPersonal.data)}`);
   assert.equal(overPersonal.data.error, "card_limit_exceeded_on_edit");
   assert.ok(
-    String(overPersonal.data.message || "").includes("лимит"),
+    String(overPersonal.data.message || "").toLowerCase().includes("лимит"),
     `сообщение должно объяснять про лимит: ${overPersonal.data.message}`,
   );
   console.log("OK: изменение сверх личного лимита отклонено —", overPersonal.data.message);

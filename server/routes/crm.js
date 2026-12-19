@@ -17,6 +17,7 @@ import {
   publishBadWeatherStory,
   deleteActiveBadWeatherStory,
 } from '../utils/bad-weather-service.js';
+import { BAD_WEATHER_FEATURE_ENABLED } from '../../shared/feature-flags.js';
 import {
   getCustomerCashbackSummary,
   getCustomerLoyaltyStamps,
@@ -46,6 +47,7 @@ import {
 } from '../utils/business-time.js';
 import { queryTopSalesGroups } from '../utils/top-sales-groups.js';
 import { queryCrmFinancialStats } from '../utils/crm-financial-stats.js';
+import { queryCrmCustomersAnalytics } from '../utils/crm-customers-analytics.js';
 import { getLatestPickupCellAssignment } from '../utils/pickup-cells.js';
 import {
   REVIEW_STATUSES,
@@ -131,9 +133,11 @@ import {
   fromMinorUnits,
   getCardAdminSnapshot,
   getCardCustomerSnapshot,
+  getCardGlobalSettings,
   normalizeTelegramUsername,
   setCardAccount,
   setCardAccountCooldownDays,
+  setCardGlobalSettings,
   setCardMonthlyLimit,
   toMinorUnits,
 } from '../utils/card-payment-service.js';
@@ -214,7 +218,7 @@ import { getGomelWeather } from '../utils/gomel-weather.js';
 export const crmRouter = express.Router();
 const staffManagerAccess = createStaffAccessMiddleware({ manager: true });
 
-crmRouter.get('/api/admin/crm/weather', authMiddleware, async (req, res) => {
+crmRouter.get('/api/admin/crm/weather', authMiddleware, requireBadWeatherFeature, async (req, res) => {
   try {
     const forceRefresh = req.query?.refresh === '1';
     const weather = await getGomelWeather({ forceRefresh });
@@ -225,7 +229,17 @@ crmRouter.get('/api/admin/crm/weather', authMiddleware, async (req, res) => {
   }
 });
 
-crmRouter.get('/api/admin/crm/bad-weather', authMiddleware, (_req, res) => {
+function requireBadWeatherFeature(_req, res, next) {
+  if (!BAD_WEATHER_FEATURE_ENABLED) {
+    return res.status(404).json({
+      error: 'feature_disabled',
+      message: 'Функция «Плохая погода» временно отключена',
+    });
+  }
+  return next();
+}
+
+crmRouter.get('/api/admin/crm/bad-weather', authMiddleware, requireBadWeatherFeature, (_req, res) => {
   try {
     const settings = getBadWeatherSettings();
     const preview = previewActiveOrdersForBadWeather(settings);
@@ -239,7 +253,7 @@ crmRouter.get('/api/admin/crm/bad-weather', authMiddleware, (_req, res) => {
   }
 });
 
-crmRouter.put('/api/admin/crm/bad-weather', authMiddleware, (req, res) => {
+crmRouter.put('/api/admin/crm/bad-weather', authMiddleware, requireBadWeatherFeature, (req, res) => {
   try {
     const updated = saveBadWeatherSettings(req.body || {});
     const preview = previewActiveOrdersForBadWeather(updated);
@@ -281,6 +295,7 @@ const badWeatherStoryUpload = multer({
 crmRouter.post(
   '/api/admin/crm/bad-weather/story-image',
   authMiddleware,
+  requireBadWeatherFeature,
   (req, res) => {
     badWeatherStoryUpload.single('image')(req, res, (err) => {
       if (err) {
@@ -295,7 +310,7 @@ crmRouter.post(
   },
 );
 
-crmRouter.get('/api/admin/crm/bad-weather/story-channels', authMiddleware, async (_req, res) => {
+crmRouter.get('/api/admin/crm/bad-weather/story-channels', authMiddleware, requireBadWeatherFeature, async (_req, res) => {
   try {
     const result = await listStoryChannelsViaUserbot();
     return res.json(result);
@@ -304,7 +319,7 @@ crmRouter.get('/api/admin/crm/bad-weather/story-channels', authMiddleware, async
   }
 });
 
-crmRouter.post('/api/admin/crm/bad-weather/story-check', authMiddleware, async (req, res) => {
+crmRouter.post('/api/admin/crm/bad-weather/story-check', authMiddleware, requireBadWeatherFeature, async (req, res) => {
   try {
     const channel = String(req.body?.channel || '').trim();
     if (!channel) {
@@ -317,7 +332,7 @@ crmRouter.post('/api/admin/crm/bad-weather/story-check', authMiddleware, async (
   }
 });
 
-crmRouter.post('/api/admin/crm/bad-weather/story-publish', authMiddleware, async (_req, res) => {
+crmRouter.post('/api/admin/crm/bad-weather/story-publish', authMiddleware, requireBadWeatherFeature, async (_req, res) => {
   try {
     const storyResult = await publishBadWeatherStory({ force: true });
     const settings = getBadWeatherSettings();
@@ -332,7 +347,7 @@ crmRouter.post('/api/admin/crm/bad-weather/story-publish', authMiddleware, async
   }
 });
 
-crmRouter.post('/api/admin/crm/bad-weather/toggle', authMiddleware, async (req, res) => {
+crmRouter.post('/api/admin/crm/bad-weather/toggle', authMiddleware, requireBadWeatherFeature, async (req, res) => {
   try {
     const nextEnabled = Boolean(req.body?.enabled);
     const prevEnabled = getBadWeatherSettings().enabled;
@@ -371,6 +386,30 @@ crmRouter.get('/api/admin/crm/card-payments', authMiddleware, (req, res) => {
   } catch (error) {
     console.error('[crm] Card payments snapshot error:', error);
     return res.status(500).json({ error: 'card_payment_snapshot_failed' });
+  }
+});
+
+crmRouter.put('/api/admin/crm/card-payments/settings', authMiddleware, (req, res) => {
+  try {
+    const payload = {};
+    if (req.body?.max_order !== undefined) {
+      const amountMinor = toMinorUnits(req.body.max_order);
+      if (amountMinor <= 0) {
+        return res.status(400).json({ error: 'invalid_max_order_limit' });
+      }
+      payload.maxOrderMinor = amountMinor;
+    }
+    if (req.body?.cooldown_hours !== undefined) {
+      const hours = Number(req.body.cooldown_hours);
+      if (!Number.isInteger(hours) || hours < 0 || hours > 720) {
+        return res.status(400).json({ error: 'invalid_cooldown_hours' });
+      }
+      payload.cooldownHours = hours;
+    }
+    setCardGlobalSettings(payload);
+    return res.json(getCardAdminSnapshot());
+  } catch (error) {
+    return res.status(400).json({ error: error.message || 'card_settings_update_failed' });
   }
 });
 
@@ -759,7 +798,7 @@ crmRouter.get('/api/admin/crm/customer-hub/:query', authMiddleware, (req, res) =
     `).get(customerRow.id) || null;
 
     const cardProfile = findCardAccountProfileByUsername(
-      customerRow.telegram_username || raw,
+      customerRow.telegram_username || (customerRow.telegram_id ? String(customerRow.telegram_id) : raw),
     );
 
     const activeWholesaleOrder = db.prepare(`
@@ -865,7 +904,9 @@ crmRouter.post('/api/admin/crm/card-payments/accounts', authMiddleware, (req, re
     const username = normalizeTelegramUsername(req.body?.telegram_username);
     const telegramId = String(req.body?.telegram_id || '').trim() || null;
     const enabled = req.body?.enabled !== false;
-    const maxOrderMinor = toMinorUnits(req.body?.max_order ?? 45);
+    const maxOrderMinor = req.body?.max_order === undefined
+      ? getCardGlobalSettings().max_order_minor
+      : toMinorUnits(req.body.max_order);
     if (!username && !telegramId) return res.status(400).json({ error: 'telegram_identity_required' });
     setCardAccount({
       telegramId,
@@ -916,7 +957,7 @@ crmRouter.put('/api/admin/crm/card-payments/accounts/by-telegram-id/:telegramId'
       telegramUsername: current?.telegram_username || customer?.telegram_username || req.body?.telegram_username,
       enabled,
       monthlyLimitMinor: Number(current?.monthly_limit_minor ?? 25000),
-      maxOrderMinor: Number(current?.max_order_minor ?? 4500),
+      maxOrderMinor: Number(current?.max_order_minor ?? getCardGlobalSettings().max_order_minor),
     });
     return res.json(getCardAdminSnapshot());
   } catch (error) {
@@ -1256,6 +1297,39 @@ crmRouter.get('/api/admin/crm/dashboard', authMiddleware, requireDashboardAccess
   } catch (error) {
     console.error('[crm] Dashboard error:', error);
     res.status(500).json({ error: 'failed', message: error.message });
+  }
+});
+
+// Аналитика новых клиентов и рефералов (вкладка «Обзор» → «Клиенты»)
+crmRouter.get('/api/admin/crm/dashboard-customers', authMiddleware, requireDashboardAccess, (req, res) => {
+  try {
+    const period = String(req.query.period || 'today');
+    const offset = Number(req.query.offset || 0) || 0;
+    let start;
+    let end;
+    const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+    if (period === 'custom') {
+      const m1 = ISO_DATE.exec(String(req.query.from || ''));
+      const m2 = ISO_DATE.exec(String(req.query.to || ''));
+      if (!m1 || !m2) {
+        return res.status(400).json({ error: 'invalid_custom_range', message: 'from/to must be YYYY-MM-DD' });
+      }
+      const fromRange = getBusinessCalendarDayRange(+m1[1], +m1[2], +m1[3]);
+      const toRange = getBusinessCalendarDayRange(+m2[1], +m2[2], +m2[3]);
+      if (fromRange.start.getTime() >= toRange.end.getTime()) {
+        return res.status(400).json({ error: 'invalid_custom_range', message: 'from must be earlier than to' });
+      }
+      start = fromRange.start;
+      end = toRange.end;
+    } else {
+      ({ start, end } = getBusinessPeriodRange(period, offset));
+    }
+
+    const payload = queryCrmCustomersAnalytics(db, { period, offset, start, end });
+    return res.json(payload);
+  } catch (error) {
+    console.error('[crm] Dashboard customers analytics error:', error);
+    return res.status(500).json({ error: 'failed', message: error.message });
   }
 });
 

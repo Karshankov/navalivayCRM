@@ -71,8 +71,9 @@
           <strong v-else>—/—</strong>
         </button>
 
-        <CrmWeatherWidget />
+        <CrmWeatherWidget v-if="BAD_WEATHER_FEATURE_ENABLED" />
         <CrmBadWeatherToggle
+          v-if="BAD_WEATHER_FEATURE_ENABLED"
           @toggled="onBadWeatherToggled"
           @error="(msg) => showOrderToast({ kind: 'error', message: msg })"
         />
@@ -793,36 +794,6 @@
                     </svg>
                     <span class="leading-snug">{{ order.customer_notes }}</span>
                   </div>
-                  <div
-                    v-if="
-                      order.delivery_type === 'delivery' &&
-                      order.delivery_address
-                    "
-                    class="flex items-start gap-1 text-xs font-medium text-rose-600"
-                  >
-                    <svg
-                      class="mt-0.5 h-4 w-4 flex-shrink-0"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M12 11c1.66 0 3-1.34 3-3S13.66 5 12 5s-3 1.34-3 3 1.34 3 3 3z"
-                      />
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M12 22s8-4.438 8-11a8 8 0 10-16 0c0 6.562 8 11 8 11z"
-                      />
-                    </svg>
-                    <span class="leading-snug">{{
-                      order.delivery_address
-                    }}</span>
-                  </div>
                   <p v-if="order.notes" class="text-xs text-gray-500">
                     {{ order.notes }}
                   </p>
@@ -945,9 +916,9 @@
                           <span v-if="getOrderTotalDiscount(order) > 0" class="order-card-original-total">{{ formatCurrency(order.total_amount) }}</span>
                           <span>{{ formatCurrency(order.final_amount) }}</span>
                         </button>
-                        <span v-if="order.payment_type === 'bank_transfer'" class="order-card-payment order-card-payment--card">Оплата: доставка</span>
-                        <span v-else-if="order.payment_type === 'card'" class="order-card-payment order-card-payment--card">Оплата картой</span>
-                        <span v-else-if="order.payment_type === 'cash'" class="order-card-payment order-card-payment--cash">Оплата наличными</span>
+                        <span v-if="order.delivery_type !== 'delivery' && order.payment_type === 'card'" class="order-card-payment order-card-payment--card">Оплата картой</span>
+                        <span v-else-if="order.delivery_type !== 'delivery' && order.payment_type === 'cash'" class="order-card-payment order-card-payment--cash">Оплата наличными</span>
+                        <span v-else-if="order.delivery_type !== 'delivery' && order.payment_type === 'bank_transfer'" class="order-card-payment order-card-payment--transfer">Оплата переводом</span>
                       </div>
                   <!-- Кнопки resolve для action_required -->
                   <div v-if="order.needs_manager_action" class="order-card-controls">
@@ -983,7 +954,17 @@
                       Подробнее
                     </button>
                     <button
-                      v-if="canAdvance(order)"
+                      v-if="order.delivery_type === 'delivery' && order.status === 'in_progress' && !order.delivery_paid_at"
+                      @click.stop="deferClick(() => { void handleMarkDeliveryPaid(order) })"
+                      :disabled="updatingOrderId === order.id"
+                      type="button"
+                      data-test="order-delivery-paid-btn"
+                      class="order-card-button order-card-button--delivery-paid"
+                    >
+                      {{ updatingOrderId === order.id ? 'Отмечаем…' : 'Оплатили' }}
+                    </button>
+                    <button
+                      v-else-if="canAdvance(order)"
                       @click.stop="deferClick(() => { void advanceOrder(order) })"
                       :disabled="updatingOrderId === order.id"
                       type="button" class="order-card-button admin-link-button admin-link-button--compact"
@@ -1035,6 +1016,58 @@
                     <div class="order-card-metadata" data-test="order-card-metadata">
                       <span data-test="order-number">#{{ order.order_number }}</span>
                       <span data-test="order-created-at">{{ formatDate(order.created_at) }}</span>
+                    </div>
+                    <!-- Блок Яндекс.Доставки и статус оплаты -->
+                    <div
+                      v-if="order.delivery_type === 'delivery'"
+                      class="order-card-delivery-stack"
+                      data-test="order-delivery-stack"
+                    >
+                      <div
+                        class="order-card-delivery-banner"
+                        data-test="order-delivery-banner"
+                        :title="order.delivery_address || 'Адрес не указан'"
+                      >
+                        <div class="order-card-delivery-pin" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 1 1 13 0c0 5.4-6.5 11-6.5 11z" />
+                            <circle cx="12" cy="10" r="2.4" />
+                          </svg>
+                        </div>
+                        <div class="order-card-delivery-info">
+                          <span class="order-card-delivery-service">Яндекс.Доставка</span>
+                          <span class="order-card-delivery-street" data-test="order-delivery-address">{{ order.delivery_address || 'Адрес не указан' }}</span>
+                        </div>
+                        <svg
+                          class="order-card-delivery-route"
+                          viewBox="0 0 160 54"
+                          fill="none"
+                          aria-hidden="true"
+                        >
+                          <defs>
+                            <linearGradient :id="'delivery-route-grad-' + order.id" x1="0" y1="0" x2="1" y2="0">
+                              <stop offset="0%" stop-color="#ffffff" stop-opacity="0.15" />
+                              <stop offset="45%" stop-color="#ffffff" stop-opacity="0.65" />
+                              <stop offset="100%" stop-color="#ffffff" stop-opacity="1" />
+                            </linearGradient>
+                          </defs>
+                          <path
+                            d="M4 46 C 24 30, 42 46, 62 34 C 82 22, 98 20, 114 28 C 128 35, 138 26, 146 15"
+                            :stroke="'url(#delivery-route-grad-' + order.id + ')'"
+                            stroke-width="1.8"
+                            stroke-dasharray="4 4.5"
+                            stroke-linecap="round"
+                          />
+                          <circle cx="149" cy="12" r="3.4" stroke="#ffffff" stroke-width="2" fill="none" />
+                        </svg>
+                      </div>
+                      <div
+                        class="order-card-delivery-status"
+                        :class="order.delivery_paid_at ? 'order-card-delivery-status--paid' : 'order-card-delivery-status--unpaid'"
+                        data-test="delivery-payment-status"
+                      >
+                        {{ order.delivery_paid_at ? 'Заказ оплачен' : 'Заказ не оплачен' }}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1650,6 +1683,7 @@ import CrmBadWeatherToggle from "@/components/admin/crm/CrmBadWeatherToggle.vue"
 import CardPaymentsModal from "@/components/admin/crm/CardPaymentsModal.vue";
 import BarcodeCameraScannerModal from "@/components/admin/crm/BarcodeCameraScannerModal.vue";
 import { getBusinessDateParts } from "@/utils/businessTime";
+import { BAD_WEATHER_FEATURE_ENABLED } from "../../../../../shared/feature-flags.js";
 
 /** Отдаёт клик браузеру сразу — меньше [Violation] 'click' handler took Nms */
 function deferClick(fn: () => void | Promise<void>) {
@@ -3050,11 +3084,88 @@ function canAdvance(order: Order) {
   return nextStatusMap[order.status] !== null;
 }
 
+async function handleMarkDeliveryPaid(order: Order) {
+  if (updatingOrderId.value) return;
+  updatingOrderId.value = order.id;
+  try {
+    const updated = await crmStore.markDeliveryOrderPaid(order.id);
+    markOrderSeen(order.id);
+    const toast = buildAutoNotifyToast(updated.auto_notification, {
+      actionDescription: `Заказ #${order.order_number} отмечен как оплаченный`,
+    });
+    showOrderToast(toast);
+  } catch (error: any) {
+    showOrderToast({
+      kind: "error",
+      message: error?.data?.message || error?.message || "Не удалось отметить оплату доставки",
+    });
+  } finally {
+    updatingOrderId.value = null;
+  }
+}
+
+async function issueDeliveryOrderDirectly(order: Order): Promise<boolean> {
+  if (updatingOrderId.value) return false;
+  const amount = Math.max(0, Number(order.final_amount ?? order.total_amount ?? 0));
+  if (amount > 0 && cashAccounts.value.length === 0) {
+    try {
+      await crmStore.fetchCashAccounts();
+    } catch {
+      /* handled below */
+    }
+  }
+  const defaultAccount =
+    cashAccounts.value.find((account) => account.is_default === 1) ||
+    cashAccounts.value[0] ||
+    null;
+  if (amount > 0 && !defaultAccount) {
+    showOrderToast({
+      kind: "error",
+      message: "Счёт кассы по умолчанию не найден. Проверьте раздел «Финансы».",
+    });
+    return false;
+  }
+
+  updatingOrderId.value = order.id;
+  try {
+    const result = await crmStore.issueOrder(order.id, {
+      payment_type: "bank_transfer",
+      payment_account_id: amount > 0 ? defaultAccount?.id : undefined,
+      amount,
+    });
+    markOrderSeen(order.id);
+    const toast = buildAutoNotifyToast(result.auto_notification, {
+      actionDescription: `Заказ #${order.order_number}: выдан`,
+    });
+    showOrderToast(toast);
+    void loadPickupCells();
+    return true;
+  } catch (error: any) {
+    if (error?.code === "shift_required") {
+      await staffShiftBarRef.value?.requestShiftRequired(
+        `Выдать заказ #${order.order_number}`,
+        () => issueDeliveryOrderDirectly(order),
+      );
+      return false;
+    }
+    showOrderToast({
+      kind: "error",
+      message: error?.data?.message || error?.message || `Не удалось выдать заказ #${order.order_number}`,
+    });
+    return false;
+  } finally {
+    updatingOrderId.value = null;
+  }
+}
+
 async function advanceOrder(order: Order) {
   const nextStatus = nextStatusMap[order.status];
   if (!nextStatus || updatingOrderId.value) return false;
 
   if (nextStatus === "delivered") {
+    if (order.delivery_type === "delivery") {
+      return issueDeliveryOrderDirectly(order);
+    }
     await openPaymentModal(order);
     return true;
   }
@@ -3875,4 +3986,129 @@ async function confirmCancelOrder() {
 </style>
 
 <style scoped>
+.order-card-delivery-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.order-card-delivery-banner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: linear-gradient(100deg, #003cff 0%, #0077ff 52%, #00b2ff 100%);
+  color: #ffffff;
+  overflow: hidden;
+  box-shadow: 0 6px 16px rgba(0, 96, 255, 0.22);
+}
+
+.order-card-delivery-pin {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+
+.order-card-delivery-pin svg {
+  width: 22px;
+  height: 22px;
+}
+
+.order-card-delivery-info {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.order-card-delivery-service {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.order-card-delivery-street {
+  margin-top: 2px;
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.order-card-delivery-route {
+  position: absolute;
+  right: 12px;
+  bottom: 8px;
+  width: 148px;
+  height: 50px;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.92;
+}
+
+.order-card-delivery-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 28px;
+  padding: 5px 12px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  color: #ffffff;
+  text-align: center;
+}
+
+.order-card-delivery-status--unpaid {
+  background: linear-gradient(90deg, #cf1729 0%, #ec1d34 100%);
+  box-shadow: 0 4px 10px rgba(220, 28, 46, 0.2);
+}
+
+.order-card-delivery-status--paid {
+  background: linear-gradient(90deg, #059669 0%, #10b981 100%);
+  box-shadow: 0 4px 10px rgba(16, 185, 129, 0.22);
+}
+
+.order-card-button--delivery-paid {
+  border: 0;
+  border-radius: 10px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 750;
+  color: #ffffff;
+  background: linear-gradient(100deg, #f59e0b, #ea580c);
+  box-shadow: 0 6px 14px rgba(234, 88, 12, 0.25);
+  cursor: pointer;
+  transition: filter 0.15s ease, transform 0.12s ease;
+}
+
+.order-card-button--delivery-paid:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.order-card-button--delivery-paid:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
 </style>

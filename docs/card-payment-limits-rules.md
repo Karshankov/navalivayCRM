@@ -30,29 +30,32 @@ not be treated as cash-register income.
   “Лимит оплаты по карте на сегодня уже занят другим заказом. Вы можете
   оформить этот заказ только за наличные.”
 
-## Per-Account Eligibility
+## Global Eligibility, Per-Order Limit, and Cooldown
 
-- Card payment is disabled by default. An authorized CRM user can enable it
-  for an account, including one that has not placed an order yet.
+- **Card payment is enabled by default for all accounts** (including new
+  customers without a row in `card_payment_accounts`). An authorized CRM user
+  can explicitly disable card payment for a specific account (`enabled = 0`) and
+  re-enable it later.
 - A manually entered Telegram username is a pending identity. Once the person
-  is verified, bind the permission and settings to their Telegram ID; changing
-  their username must not remove or transfer the permission.
-- **There is no per-account monthly limit.** An account has a configurable
-  maximum card amount for one order and a pause duration (default 10 days).
-  Using any positive card amount consumes the account's allowance for the full
-  cooldown; the pause starts when the order is issued, not when it is created.
-- A normal card order must fit within the account's per-order limit and must
-  not overlap the account's active pause. If it does not fit, return the actual
-  personal limit and order amount in the message. The only monthly/daily
-  constraints are the shared shop limits above.
-- If an already-created card order is edited to exceed the eligible personal
-  card amount, keep the allowed amount on card and make the excess payable in
-  cash. Do not increase the card reservation beyond the allowed amount.
-- Cancelling an unissued card order releases its reservation. Cancelling or
-  reversing an issued card payment restores its card allowance/cooldown.
-- The legacy `monthly_limit_minor` columns on
-  `card_payment_accounts`/`card_payment_tariffs` are kept only for backward
-  compatibility and are never enforced or shown anywhere.
+  is verified, bind the restriction to their Telegram ID; changing their
+  username must not remove or transfer the restriction.
+- **There are no per-account monthly limits, personal per-order limits,
+  tariffs, or limit-increase requests.**
+- A single global **per-order limit** (default **110 BYN**, stored in
+  `settings.card_payment_max_order_minor`) applies to all customers and is
+  configured in the CRM «Оплата картой и лимиты» modal.
+- A single global **cooldown duration in hours** (default **6 hours**, stored in
+  `settings.card_payment_cooldown_hours`; `0` = no cooldown after issue) applies
+  to all customers and is configured in the same modal.
+- The cooldown starts when a card order is issued. Additionally, while a
+  customer has an active **unissued** card order (`operation_status = 'reserved'`),
+  creating a second card order is blocked (`active_card_order_exists`). Editing
+  that same order is allowed.
+- An authorized CRM user can manually clear an active cooldown for a customer
+  from the modal or customer hub.
+- Legacy columns (`monthly_limit_minor`, `max_order_minor`, `cooldown_days`) and
+  tables (`card_payment_tariffs`, `card_payment_limit_requests`) remain in SQLite
+  for backward compatibility only and are not enforced or shown in UI.
 
 ## Order Lifecycle and Accounting
 

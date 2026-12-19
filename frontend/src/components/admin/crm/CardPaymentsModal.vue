@@ -160,6 +160,65 @@
                 </div>
               </div>
 
+              <!-- Правила для всех клиентов -->
+              <div class="cp-subsection" data-test="card-global-settings">
+                <span class="cp-sublabel">Правила для всех клиентов</span>
+                <form class="cp-control-group" @submit.prevent="saveGlobalMaxOrder">
+                  <label class="cp-sublabel" for="card-global-max-order">
+                    Лимит на 1 заказ, BYN · сейчас <b>{{ money(globalMaxOrderMinor) }}</b>
+                  </label>
+                  <div class="cp-inline-form">
+                    <input
+                      id="card-global-max-order"
+                      v-model.number="globalMaxOrderByn"
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      inputmode="decimal"
+                      class="cp-input"
+                      data-test="card-global-max-order-input"
+                      aria-label="Глобальный лимит на 1 заказ BYN"
+                    />
+                    <button
+                      type="submit"
+                      class="cp-btn cp-btn--secondary cp-btn--sm"
+                      :disabled="busyForm === 'global_max_order'"
+                      data-test="card-global-max-order-save"
+                    >
+                      {{ busyForm === 'global_max_order' ? 'Сохраняем…' : 'Сохранить' }}
+                    </button>
+                  </div>
+                </form>
+
+                <form class="cp-control-group" @submit.prevent="saveGlobalCooldownHours">
+                  <label class="cp-sublabel" for="card-global-cooldown-hours">
+                    Пауза после выдачи (часов · 0 = без паузы) · сейчас <b>{{ pluralHours(globalCooldownHoursCurrent) }}</b>
+                  </label>
+                  <div class="cp-inline-form">
+                    <input
+                      id="card-global-cooldown-hours"
+                      v-model.number="globalCooldownHours"
+                      type="number"
+                      min="0"
+                      max="720"
+                      step="1"
+                      inputmode="numeric"
+                      class="cp-input cp-input--days"
+                      data-test="card-global-cooldown-hours-input"
+                      aria-label="Пауза между заказами по карте в часах"
+                    />
+                    <button
+                      type="submit"
+                      class="cp-btn cp-btn--secondary cp-btn--sm"
+                      :disabled="busyForm === 'global_cooldown'"
+                      data-test="card-global-cooldown-hours-save"
+                    >
+                      {{ busyForm === 'global_cooldown' ? 'Сохраняем…' : 'Сохранить' }}
+                    </button>
+                  </div>
+                </form>
+              </div>
+
               <!-- Корректировка на сегодня -->
               <form class="cp-subsection" @submit.prevent="adjustDaily">
                 <label class="cp-sublabel" for="card-daily-input">
@@ -276,6 +335,10 @@
                 <span class="cp-pill cp-pill--soft">{{ snapshot.accounts.length }}</span>
               </div>
 
+              <p class="cp-sublabel" style="margin-top: -6px;">
+                По умолчанию оплата картой разрешена всем. Здесь можно запретить карту конкретному клиенту или снять паузу.
+              </p>
+
               <!-- Поиск клиента -->
               <form class="cp-inline-form" @submit.prevent="searchProfile">
                 <input
@@ -312,13 +375,16 @@
                     </div>
                     <div class="cp-profile-meta">
                       <template v-if="foundProfile.source === 'pending'">
-                        Ждёт первого входа: привяжется к Telegram ID при визите
+                        Ожидает первого входа — запрет применится по @username
                       </template>
                       <template v-else-if="foundProfile.source === 'new'">
-                        Разрешите оплату картой — лимиты применятся сразу
+                        Новый клиент — по умолчанию оплата картой разрешена
+                      </template>
+                      <template v-else-if="foundProfile.source === 'default'">
+                        TG ID {{ foundProfile.telegram_id || '—' }} · доступ по умолчанию<span v-if="foundProfile.last_issued_at"> · выдача {{ formatPauseDateTime(foundProfile.last_issued_at) }}</span>
                       </template>
                       <template v-else>
-                        TG ID {{ foundProfile.telegram_id }}<span v-if="foundProfile.last_issued_at"> · выдача {{ dateShort(foundProfile.last_issued_at) }}</span>
+                        TG ID {{ foundProfile.telegram_id }}<span v-if="foundProfile.last_issued_at"> · выдача {{ formatPauseDateTime(foundProfile.last_issued_at) }}</span>
                       </template>
                     </div>
                   </div>
@@ -338,91 +404,32 @@
                   <div class="cp-cooldown-text">
                     <ClockIcon class="cp-cooldown-icon" aria-hidden="true" />
                     <span>
-                      Пауза — <b>{{ pluralDays(foundProfile.cooldown_days_left) }}</b> до {{ dateShort(foundProfile.cooldown_until) }}
+                      Пауза до <b>{{ formatPauseDateTime(foundProfile.cooldown_until) }}</b>
                     </span>
                   </div>
                   <button
                     type="button"
                     class="cp-btn cp-btn--secondary cp-btn--xs"
                     :disabled="profileToggling"
-                    title="Снять паузу, как будто срок уже прошёл. После следующей выдачи пауза вернётся."
+                    title="Снять паузу досрочно. После следующей выдачи пауза вернётся."
                     @click="confirmCooldownClear = true"
                   >
                     Снять паузу
                   </button>
                 </div>
 
-                <!-- Ручные настройки клиента: лимит на заказ и пауза -->
-                <div class="cp-profile-controls">
-                  <form class="cp-control-group" @submit.prevent="saveProfileOrderLimit">
-                    <label class="cp-sublabel" :for="`cp-order-limit-${foundProfile.telegram_username}`">
-                      Лимит на заказ, BYN · сейчас <b>{{ money(foundProfile.max_order_minor) }}</b>
-                    </label>
-                    <div class="cp-inline-form">
-                      <input
-                        :id="`cp-order-limit-${foundProfile.telegram_username}`"
-                        v-model.number="profileOrderLimit"
-                        type="number"
-                        min="0.01"
-                        step="0.01"
-                        inputmode="decimal"
-                        class="cp-input"
-                        :aria-label="`Лимит заказа для ${foundProfile.telegram_username}`"
-                      />
-                      <button
-                        type="submit"
-                        class="cp-btn cp-btn--secondary cp-btn--sm"
-                        :disabled="profileToggling"
-                      >
-                        Сохранить
-                      </button>
-                    </div>
-                  </form>
-
-                  <div class="cp-control-group">
-                    <label class="cp-sublabel" :for="`cp-cooldown-${foundProfile.telegram_username}`">
-                      Пауза после выдачи (дней · 0 = без паузы)
-                    </label>
-                    <div class="cp-inline-form">
-                      <input
-                        :id="`cp-cooldown-${foundProfile.telegram_username}`"
-                        v-model.number="profileCooldownDays"
-                        type="number"
-                        min="0"
-                        max="365"
-                        step="1"
-                        inputmode="numeric"
-                        class="cp-input cp-input--days"
-                        :aria-label="`Длительность паузы в днях для ${foundProfile.telegram_username}, 0 — без паузы`"
-                      />
-                      <template v-if="cooldownDaysChanged">
-                        <button
-                          type="button"
-                          class="cp-btn cp-btn--primary cp-btn--sm"
-                          :disabled="profileToggling"
-                          @click="saveCooldownDays"
-                        >
-                          Сохранить
-                        </button>
-                        <button
-                          type="button"
-                          class="cp-btn cp-btn--secondary cp-btn--sm"
-                          @click="resetCooldownDays"
-                        >
-                          Отмена
-                        </button>
-                      </template>
-                      <span v-else class="cp-hint-inline">
-                        {{ foundProfile.cooldown_days === 0 ? 'Пауза отключена' : `Сейчас ${pluralDays(foundProfile.cooldown_days)}` }}
-                      </span>
-                    </div>
+                <!-- Активный невыданный заказ по карте -->
+                <div v-if="foundProfile.has_active_card_order" class="cp-cooldown-banner">
+                  <div class="cp-cooldown-text">
+                    <ClockIcon class="cp-cooldown-icon" aria-hidden="true" />
+                    <span>Есть активный невыданный заказ по карте — второй заказ картой недоступен.</span>
                   </div>
                 </div>
               </div>
 
-              <!-- Последние разрешения -->
+              <!-- Ограничения и изменения -->
               <div class="cp-subsection">
-                <span class="cp-sublabel">Последние разрешения</span>
+                <span class="cp-sublabel">Последние изменения</span>
                 <div v-if="snapshot.accounts.length" class="cp-accounts-list">
                   <button
                     v-for="account in snapshot.accounts"
@@ -450,7 +457,7 @@
                   </button>
                 </div>
                 <p v-else class="cp-empty">
-                  Пока никого. Найдите клиента выше, чтобы разрешить оплату картой.
+                  Пока нет ограничений. По умолчанию карта разрешена всем.
                 </p>
               </div>
             </section>
@@ -509,9 +516,8 @@
         <div class="cp-confirm-panel">
           <h4>Снять паузу принудительно?</h4>
           <p>
-            @{{ foundProfile.telegram_username }} сможет платить картой сразу, как будто
-            {{ pluralDays(foundProfile.cooldown_days_left || 0) }} уже прошли.
-            После следующей выдачи пауза вернётся на установленное время.
+            @{{ foundProfile.telegram_username }} сможет платить картой сразу.
+            После следующей выдачи пауза вернётся на {{ pluralHours(globalCooldownHoursCurrent) }}.
           </p>
           <div class="cp-confirm-actions">
             <button type="button" class="cp-btn cp-btn--secondary cp-btn--sm" @click="confirmCooldownClear = false">
@@ -566,6 +572,10 @@ const busyForm = ref("");
 const editingMonthKey = ref("");
 const editingMonthLimit = ref(0);
 const dailyDelta = ref<number | null>(null);
+const globalMaxOrderByn = ref(110);
+const globalCooldownHours = ref(6);
+const globalMaxOrderMinor = computed(() => Number(snapshot.value?.global_settings?.max_order_minor ?? 11000));
+const globalCooldownHoursCurrent = computed(() => Number(snapshot.value?.global_settings?.cooldown_hours ?? 6));
 const foundProfile = ref<CardAccountProfile | null>(null);
 const profileSearching = ref(false);
 const profileToggling = ref(false);
@@ -636,9 +646,59 @@ function operationTime(value: string) {
 function dateShort(value: string | number | Date) {
   return new Intl.DateTimeFormat("ru-BY", { day: "numeric", month: "short", timeZone: "Europe/Minsk" }).format(new Date(value));
 }
+watch(
+  () => snapshot.value?.global_settings,
+  (settings) => {
+    if (!settings) return;
+    globalMaxOrderByn.value = Number(settings.max_order_minor ?? 11000) / 100;
+    globalCooldownHours.value = Number(settings.cooldown_hours ?? 6);
+  },
+  { immediate: true },
+);
+
+function formatPauseDateTime(value: string | number | Date) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  const timeFmt = new Intl.DateTimeFormat("ru-BY", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Europe/Minsk",
+  });
+  const dayKeyFmt = new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    timeZone: "Europe/Minsk",
+  });
+  if (dayKeyFmt.format(date) === dayKeyFmt.format(new Date())) {
+    return timeFmt.format(date);
+  }
+  const dateFmt = new Intl.DateTimeFormat("ru-BY", {
+    day: "numeric",
+    month: "short",
+    timeZone: "Europe/Minsk",
+  });
+  return `${dateFmt.format(date)}, ${timeFmt.format(date)}`;
+}
+
+function pluralHours(hours: number) {
+  if (hours === 0) return "без паузы";
+  const mod10 = hours % 10;
+  const mod100 = hours % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${hours} час`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${hours} часа`;
+  return `${hours} часов`;
+}
+
 function cooldownUntil(account: Snapshot["accounts"][number]): number | null {
+  if (account.cooldown_until) {
+    const until = new Date(account.cooldown_until).getTime();
+    return !Number.isNaN(until) && until > Date.now() ? until : null;
+  }
   if (!account.cooldown_started_at) return null;
-  const until = new Date(account.cooldown_started_at).getTime() + COOLDOWN_DAYS * DAY_MS;
+  const pauseHours = Number(globalCooldownHoursCurrent.value ?? 6);
+  if (pauseHours <= 0) return null;
+  const until = new Date(account.cooldown_started_at).getTime() + pauseHours * 60 * 60 * 1000;
   return until > Date.now() ? until : null;
 }
 
@@ -692,6 +752,24 @@ async function adjustDaily() {
   if (ok) dailyDelta.value = null;
 }
 
+async function saveGlobalMaxOrder() {
+  const val = Number(globalMaxOrderByn.value);
+  if (!Number.isFinite(val) || val <= 0) {
+    errorText.value = "Лимит на 1 заказ должен быть больше нуля";
+    return;
+  }
+  await run(() => crm.updateCardGlobalSettings({ max_order: val }), "global_max_order");
+}
+
+async function saveGlobalCooldownHours() {
+  const hours = Number(globalCooldownHours.value);
+  if (!Number.isInteger(hours) || hours < 0 || hours > 720) {
+    errorText.value = "Пауза: целое число часов от 0 до 720";
+    return;
+  }
+  await run(() => crm.updateCardGlobalSettings({ cooldown_hours: hours }), "global_cooldown");
+}
+
 function pluralDays(days: number) {
   const mod10 = days % 10;
   const mod100 = days % 100;
@@ -720,19 +798,20 @@ async function searchProfile() {
         source: "new",
         telegram_id: null,
         telegram_username: username,
-        enabled: false,
-        monthly_limit_minor: 25000,
-        max_order_minor: 4500,
+        enabled: true,
+        monthly_limit_minor: 0,
+        max_order_minor: globalMaxOrderMinor.value,
         tariff_id: null,
         tariff_title: null,
         cooldown_started_at: null,
         cooldown_until: null,
+        cooldown_minutes_left: 0,
         cooldown_days_left: 0,
-        cooldown_days: 10,
+        cooldown_hours: globalCooldownHoursCurrent.value,
+        cooldown_days: Math.ceil(globalCooldownHoursCurrent.value / 24),
+        has_active_card_order: false,
         last_issued_at: null,
       };
-      profileOrderLimit.value = 45;
-      profileCooldownDays.value = 10;
     } else {
       accountError.value = error?.message || "Не удалось загрузить профиль";
     }
@@ -753,6 +832,12 @@ async function toggleProfileEnabled() {
   try {
     if (foundProfile.value.source === "linked" && foundProfile.value.telegram_id) {
       await crm.updateCardAccount(foundProfile.value.telegram_id, {
+        enabled: !foundProfile.value.enabled,
+      });
+    } else if (foundProfile.value.telegram_id) {
+      await crm.saveCardAccount({
+        telegram_id: foundProfile.value.telegram_id,
+        telegram_username: foundProfile.value.telegram_username || "",
         enabled: !foundProfile.value.enabled,
       });
     } else {

@@ -153,7 +153,11 @@
             </span>
           </button>
           <dl class="order-facts">
-            <div><dt>Получение</dt><dd>{{ order.delivery_type === "delivery" ? "Доставка" : "Самовывоз" }}</dd></div>
+            <div><dt>Получение</dt><dd>{{ order.delivery_type === "delivery" ? "Яндекс доставка" : "Самовывоз" }}</dd></div>
+            <div v-if="order.delivery_type === 'delivery' && order.delivery_address" data-test="my-order-delivery-address">
+              <dt>Адрес получения</dt>
+              <dd>{{ order.delivery_address }}</dd>
+            </div>
             <div><dt>Оплата</dt><dd>{{ paymentLabel }}</dd></div>
             <div v-if="Number(order.bad_weather_discount_amount || 0) > 0" data-test="my-order-bad-weather-discount">
               <dt>Плохая погода</dt>

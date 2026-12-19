@@ -4,6 +4,7 @@ import {
   getPublicBadWeatherConfig,
   calculateBadWeatherDiscount,
 } from "../utils/bad-weather-service.js";
+import { BAD_WEATHER_FEATURE_ENABLED } from "../../shared/feature-flags.js";
 import express from "express";
 import rateLimit from "express-rate-limit";
 import { db } from "../db.js";
@@ -126,6 +127,7 @@ function cashbackErrorPayload(code, payload) {
 }
 import {
   getCardCustomerSnapshot,
+  getCardGlobalSettings,
   getCardLimitSnapshot,
   normalizeTelegramUsername as normalizeCardTelegramUsername,
   checkCardOrder,
@@ -135,6 +137,31 @@ import {
   fromMinorUnits,
   toMinorUnits,
 } from "../utils/card-payment-service.js";
+
+function formatCardCooldownMinsk(isoValue) {
+  if (!isoValue) return "";
+  const date = new Date(isoValue);
+  if (Number.isNaN(date.getTime())) return String(isoValue);
+  const timeFmt = new Intl.DateTimeFormat("ru-BY", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Europe/Minsk",
+  });
+  const dayKeyFmt = new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    timeZone: "Europe/Minsk",
+  });
+  const isToday = dayKeyFmt.format(date) === dayKeyFmt.format(new Date());
+  if (isToday) return timeFmt.format(date);
+  const dateFmt = new Intl.DateTimeFormat("ru-BY", {
+    day: "numeric",
+    month: "long",
+    timeZone: "Europe/Minsk",
+  });
+  return `${dateFmt.format(date)}, ${timeFmt.format(date)}`;
+}
 import {
   createProductReview,
   findCustomerByTelegram,
@@ -2430,7 +2457,15 @@ function buildPublicSettings() {
       "order_redirect_text_template",
       "Здравствуйте, хочу уточнить по покупке",
     ),
-    bad_weather: getPublicBadWeatherConfig(),
+    bad_weather: BAD_WEATHER_FEATURE_ENABLED
+      ? getPublicBadWeatherConfig()
+      : {
+          enabled: false,
+          tiers: [],
+          screen_title: "",
+          screen_subtitle: "",
+          read_seconds: 0,
+        },
   };
 }
 
@@ -2503,100 +2538,14 @@ publicRouter.get(
   "/api/card-payment/tariffs",
   publicMiniAppReadLimiter,
   requireMiniAppAccess,
-  (req, res) => {
-    try {
-      const telegramId = String(req.telegramAuth?.telegramId || "").trim();
-      const account = resolveCardAccount(
-        telegramId,
-        normalizeCardTelegramUsername(req.telegramAuth?.telegramUsername),
-      );
-      if (!account?.enabled) {
-        return res.status(403).json({ error: "card_payment_not_allowed" });
-      }
-      const tariffs = db.prepare(`
-        SELECT id, title, limit_minor, per_order_limit_minor, cooldown_days,
-          transition_cost_text, position
-        FROM card_payment_tariffs
-        WHERE active = 1
-        ORDER BY position, id
-      `).all();
-      return res.json({
-        current_limit_minor: Number(account.max_order_minor || 0),
-        tariffs,
-      });
-    } catch (error) {
-      console.error("[public] Card payment tariffs error:", error);
-      return res.status(500).json({ error: "card_payment_tariffs_failed" });
-    }
-  },
+  (_req, res) => res.status(404).json({ error: "card_tariffs_disabled" }),
 );
 
 publicRouter.post(
   "/api/card-payment/requests",
   publicMiniAppMutationLimiter,
   requireMiniAppAccess,
-  (req, res) => {
-    try {
-      const telegramId = String(req.telegramAuth?.telegramId || "").trim();
-      const username = normalizeCardTelegramUsername(req.telegramAuth?.telegramUsername);
-      const tariffId = String(req.body?.tariff_id || "").trim();
-      if (!telegramId || !tariffId) {
-        return res.status(400).json({ error: "invalid_request" });
-      }
-
-      const result = db.transaction(() => {
-        const account = resolveCardAccount(telegramId, username);
-        if (!account?.enabled) return { error: "card_payment_not_allowed" };
-        const lastRequest = db.prepare(`
-          SELECT created_at
-          FROM card_payment_limit_requests
-          WHERE telegram_id = ?
-          ORDER BY created_at DESC
-          LIMIT 1
-        `).get(telegramId);
-        if (lastRequest) {
-          const lastRequestTime = new Date(`${lastRequest.created_at.replace(" ", "T")}Z`).getTime();
-          if (Date.now() - lastRequestTime < 60 * 60 * 1000) {
-            return { error: "card_request_cooldown" };
-          }
-        }
-        const tariff = db.prepare(`
-          SELECT id, title, limit_minor, per_order_limit_minor, cooldown_days
-          FROM card_payment_tariffs
-          WHERE id = ? AND active = 1
-        `).get(tariffId);
-        if (!tariff) return { error: "card_tariff_not_found" };
-        const requestId = generateId("card_request");
-        db.prepare(`
-          INSERT INTO card_payment_limit_requests (
-            id, telegram_id, telegram_username, tariff_id, tariff_title,
-            current_limit_minor, requested_limit_minor, status
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, 'new')
-        `).run(
-          requestId,
-          telegramId,
-          username || null,
-          tariff.id,
-          tariff.title,
-          account.max_order_minor,
-          tariff.per_order_limit_minor ?? tariff.limit_minor,
-        );
-        return { request_id: requestId };
-      }).immediate();
-
-      if (result.error === "card_payment_not_allowed") {
-        return res.status(403).json({ error: result.error });
-      }
-      if (result.error === "card_request_cooldown") {
-        return res.status(429).json({ error: result.error });
-      }
-      if (result.error) return res.status(404).json({ error: result.error });
-      return res.status(201).json({ success: true, request_id: result.request_id });
-    } catch (error) {
-      console.error("[public] Submit card payment request error:", error);
-      return res.status(500).json({ error: "card_request_failed" });
-    }
-  },
+  (_req, res) => res.status(404).json({ error: "card_tariffs_disabled" }),
 );
 
 publicRouter.post(
@@ -3002,6 +2951,9 @@ publicRouter.get(
         favorites: favoriteRows,
         reviewsFeed,
         reviewPrompt,
+        onboarding: {
+          gestures_seen: hasSeenOnboardingFlag(telegramId, "gestures_v1"),
+        },
       });
     } catch (error) {
       console.error("[public] Failed to bootstrap mini app:", error);
@@ -3009,6 +2961,54 @@ publicRouter.get(
         error: "bootstrap_failed",
         message: "Не удалось загрузить стартовые данные",
       });
+    }
+  },
+);
+
+const ALLOWED_ONBOARDING_FLAGS = new Set(["gestures_v1"]);
+
+function hasSeenOnboardingFlag(telegramId, flagKey) {
+  const id = String(telegramId || "").trim();
+  if (!id || !ALLOWED_ONBOARDING_FLAGS.has(flagKey)) return false;
+  try {
+    const row = db
+      .prepare("SELECT 1 FROM onboarding_flags WHERE telegram_id = ? AND flag_key = ?")
+      .get(id, flagKey);
+    return Boolean(row);
+  } catch {
+    return false;
+  }
+}
+
+function markOnboardingFlagSeen(telegramId, flagKey) {
+  const id = String(telegramId || "").trim();
+  if (!id || !ALLOWED_ONBOARDING_FLAGS.has(flagKey)) return false;
+  db.prepare(`
+    INSERT OR IGNORE INTO onboarding_flags (telegram_id, flag_key, seen_at)
+    VALUES (?, ?, DATETIME('now'))
+  `).run(id, flagKey);
+  return true;
+}
+
+publicRouter.post(
+  "/api/onboarding/seen",
+  publicMiniAppMutationLimiter,
+  requireMiniAppAccess,
+  (req, res) => {
+    try {
+      const telegramId = String(req.telegramAuth?.telegramId || "").trim();
+      const key = String(req.body?.key || "").trim();
+      if (!telegramId) {
+        return res.status(401).json({ error: "telegram_identity_required" });
+      }
+      if (!ALLOWED_ONBOARDING_FLAGS.has(key)) {
+        return res.status(400).json({ error: "invalid_onboarding_key" });
+      }
+      markOnboardingFlagSeen(telegramId, key);
+      return res.json({ ok: true, key, seen: true });
+    } catch (error) {
+      console.error("[public] Mark onboarding seen failed:", error);
+      return res.status(500).json({ error: "onboarding_seen_failed" });
     }
   },
 );
@@ -4206,7 +4206,7 @@ publicRouter.put(
         const badWeatherSettingsOnEdit = getBadWeatherSettings();
         const existingBadWeatherDiscount = Math.max(0, Number(order.bad_weather_discount_amount || 0));
         const nextBadWeatherDiscount = !wholesaleContext
-          ? (badWeatherSettingsOnEdit.enabled
+          ? (BAD_WEATHER_FEATURE_ENABLED && badWeatherSettingsOnEdit.enabled
             ? calculateBadWeatherDiscount(orderBuild.totalAmount, badWeatherSettingsOnEdit.tiers)
             : (existingBadWeatherDiscount > 0
               ? roundMoney(Math.min(orderBuild.totalAmount, existingBadWeatherDiscount))
@@ -4290,11 +4290,7 @@ publicRouter.put(
           // Проверки лимитов действуют только на РОСТ суммы: уменьшение
           // заказа свободно проходит всегда (резерв уменьшается тоже).
           const isOrderGrowing = nextOrderMinor > previousCardAmountMinor;
-          const editAccount = resolveCardAccount(
-            telegramId,
-            normalizeCardTelegramUsername(authTelegramUsername),
-          );
-          const personalLimitMinor = Number(editAccount?.max_order_minor || 0);
+          const personalLimitMinor = getCardGlobalSettings().max_order_minor;
           const editLimits = getCardLimitSnapshot();
           const shopRemainingMinor = Math.max(
             0,
@@ -4306,7 +4302,7 @@ publicRouter.put(
           let failureMessage = null;
           if (isOrderGrowing && nextOrderMinor > personalLimitMinor) {
             failureMessage =
-              `Заказ больше вашего лимита на оплату картой (${fromMinorUnits(personalLimitMinor).toFixed(2)} BYN). Уберите лишние товары или оплатите наличными.`;
+              `Лимит оплаты картой на один заказ — ${fromMinorUnits(personalLimitMinor).toFixed(2)} BYN. Уберите лишние товары или оплатите наличными.`;
           } else if (isOrderGrowing && nextOrderMinor > shopRemainingMinor) {
             failureMessage =
               "Дневной лимит оплаты картой исчерпан. Уберите лишние товары или оплатите наличными.";
@@ -4588,6 +4584,12 @@ publicRouter.post(
       if ((delivery_type === "delivery") !== (payment_method === "bank_transfer")) {
         return res.status(400).json({ error: "invalid_payment_method" });
       }
+      if (delivery_type === "delivery" && !String(delivery_address || "").trim()) {
+        return res.status(400).json({
+          error: "delivery_address_required",
+          message: "Введите улицу и дом для доставки",
+        });
+      }
       if (!Array.isArray(items) || items.length === 0) {
         return res
           .status(400)
@@ -4855,7 +4857,7 @@ publicRouter.post(
         }
 
         const badWeatherSettingsOnCreate = getBadWeatherSettings();
-        const createdBadWeatherDiscount = !wholesaleContext && badWeatherSettingsOnCreate.enabled
+        const createdBadWeatherDiscount = BAD_WEATHER_FEATURE_ENABLED && !wholesaleContext && badWeatherSettingsOnCreate.enabled
           ? calculateBadWeatherDiscount(orderBuild.totalAmount, badWeatherSettingsOnCreate.tiers)
           : 0;
         const createdFinalAmount = Math.max(
@@ -5097,18 +5099,33 @@ publicRouter.post(
     } catch (error) {
       if (error.cardPaymentError) {
         const denied = error.cardPaymentError;
+        if (denied.reason === "card_payment_not_allowed") {
+          return res.status(403).json({
+            error: denied.reason,
+            message: "Оплата картой недоступна для вашего аккаунта. Вы можете оформить этот заказ за наличные.",
+          });
+        }
+        if (denied.reason === "active_card_order_exists") {
+          return res.status(409).json({
+            error: denied.reason,
+            message: "У вас уже есть активный заказ с оплатой картой. Дождитесь его выдачи или оформите новый за наличные.",
+          });
+        }
         if (denied.reason === "personal_limit_exceeded") {
           return res.status(409).json({
             error: denied.reason,
-            message: `Лимит оплаты картой для вашего аккаунта — ${(denied.personalLimitMinor / 100).toFixed(2)} BYN. Сумма заказа — ${(denied.orderAmountMinor / 100).toFixed(2)} BYN.`,
+            message: `Лимит оплаты картой на один заказ — ${(denied.personalLimitMinor / 100).toFixed(2)} BYN. Сумма заказа — ${(denied.orderAmountMinor / 100).toFixed(2)} BYN.`,
             personal_limit_minor: denied.personalLimitMinor,
             order_amount_minor: denied.orderAmountMinor,
           });
         }
         if (denied.reason === "personal_cooldown") {
+          const untilFormatted = formatCardCooldownMinsk(denied.cooldownUntil);
           return res.status(409).json({
             error: denied.reason,
-            message: `Оплата картой для вашего аккаунта будет доступна после ${denied.cooldownUntil}.`,
+            message: untilFormatted
+              ? `Оплата картой будет доступна после ${untilFormatted}.`
+              : "Оплата картой временно на паузе.",
             cooldown_until: denied.cooldownUntil,
           });
         }

@@ -39,6 +39,7 @@ import {
 import { renderBarcodePhoto } from './barcode-image.js';
 
 export const ORDER_ACCEPTED_EVENT = 'order_accepted';
+export const DELIVERY_PAID_EVENT = 'delivery_paid';
 
 function getNotificationPickupCell(orderId, event) {
   if ([ORDER_ACCEPTED_EVENT, 'order_assembled'].includes(event)) {
@@ -53,6 +54,7 @@ function isNotificationContextCurrent(orderId, event, assignmentId = null) {
   const allowedStatuses = {
     [ORDER_ACCEPTED_EVENT]: new Set(['new', 'in_progress']),
     order_assembled: new Set(['in_progress']),
+    [DELIVERY_PAID_EVENT]: new Set(['in_progress']),
     order_issued: new Set(['completed', 'delivered']),
     order_cancelled: new Set(['cancelled']),
   };
@@ -555,4 +557,14 @@ export async function autoNotifyOrderAccepted({ orderId } = {}) {
  */
 export async function autoNotifyOrderAcceptedAfterRecipientWarmup({ orderId } = {}) {
   return autoNotifyOrderAccepted({ orderId });
+}
+
+/**
+ * Сообщение 3 для доставки: менеджер нажал «Оплатили» в колонке Доставка.
+ */
+export async function autoNotifyDeliveryPaid({ orderId } = {}) {
+  if (!orderId) {
+    return { sent: false, skipped: true, reason: 'order_id_required' };
+  }
+  return executeAutoNotify({ orderId, event: DELIVERY_PAID_EVENT });
 }

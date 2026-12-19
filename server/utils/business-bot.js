@@ -42,6 +42,7 @@ import {
 export const BOT_STATUS_EVENTS = Object.freeze([
   'order_accepted',
   'order_assembled',
+  'delivery_paid',
   'order_issued',
   'order_cancelled',
   'price_list',
@@ -741,6 +742,7 @@ export function buildOrderVariables(orderOrId, { storeName, pickupCell = null } 
     customer_telegram_id: customer?.telegram_id || '',
     verification_code: customer?.bot_verification_code || '',
     payment_method: paymentMethod,
+    delivery_address: String(order.delivery_address || '').trim(),
     pickup_cell_number: resolvedPickupCell?.cell_number ?? '',
     store_name: storeName || 'НАВАЛИВАЙ',
     referral_username: '',
@@ -1115,14 +1117,23 @@ export function prepareStatusNotification({ orderId, event, storeName, pickupCel
   }
   let template = getStatusTemplate(event);
   let deliveryDetails = null;
-  if (order.delivery_type === 'delivery' && (event === 'order_accepted' || event === 'order_assembled')) {
+  if (
+    order.delivery_type === 'delivery' &&
+    ['order_accepted', 'order_assembled', 'delivery_paid', 'order_issued'].includes(event)
+  ) {
     const settings = getDeliverySettings();
-    const assembled = event === 'order_assembled';
-    if (!(assembled ? settings.assembled_enabled : settings.accepted_enabled)) return { ok: false, reason: 'template_inactive_or_missing' };
-    const body = assembled ? settings.assembled_text : settings.accepted_text;
-    if (!body || (assembled && !settings.payment_details)) return { ok: false, reason: 'template_inactive_or_missing' };
-    template = { id: null, event, body, is_active: 1 };
-    deliveryDetails = assembled ? settings.payment_details : null;
+    const deliveryMap = {
+      order_accepted: { enabled: settings.accepted_enabled, body: settings.accepted_text, details: null },
+      order_assembled: { enabled: settings.assembled_enabled, body: settings.assembled_text, details: settings.payment_details || null },
+      delivery_paid: { enabled: settings.paid_enabled, body: settings.paid_text, details: null },
+      order_issued: { enabled: settings.issued_enabled, body: settings.issued_text, details: null },
+    };
+    const cfg = deliveryMap[event];
+    if (!cfg || !cfg.enabled || !cfg.body) {
+      return { ok: false, reason: 'template_inactive_or_missing' };
+    }
+    template = { id: null, event, body: cfg.body, is_active: 1 };
+    deliveryDetails = cfg.details;
   }
   if (!template || !template.is_active) {
     return { ok: false, reason: 'template_inactive_or_missing' };

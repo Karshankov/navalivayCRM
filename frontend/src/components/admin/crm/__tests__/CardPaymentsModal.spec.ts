@@ -294,9 +294,9 @@ describe("CardPaymentsModal — аккаунты (без тарифов)", () =>
     return input.element.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   }
 
-  it("показывает недавние разрешения как быстрые ссылки, клик открывает карточку", async () => {
+  it("показывает последние изменения как быстрые ссылки, клик открывает карточку", async () => {
     const wrapper = mountModal();
-    expect(wrapper.text()).toContain("Последние разрешения");
+    expect(wrapper.text()).toContain("Последние изменения");
     const recent = wrapper
       .findAll("button")
       .find((b) => b.attributes("aria-label") === "Открыть карточку @alice");
@@ -305,7 +305,7 @@ describe("CardPaymentsModal — аккаунты (без тарифов)", () =>
     expect(crmStoreMock.searchCardProfile).toHaveBeenCalledWith("alice");
   });
 
-  it("новый клиент: 404 от поиска превращается в карточку создания разрешения", async () => {
+  it("новый клиент: 404 от поиска превращается в карточку с доступом по умолчанию и кнопкой запрета", async () => {
     crmStoreMock.searchCardProfile = vi.fn(async () => {
       const error = new Error("not found") as Error & { status?: number };
       error.status = 404;
@@ -315,13 +315,14 @@ describe("CardPaymentsModal — аккаунты (без тарифов)", () =>
     await wrapper.find('input[aria-label="Telegram username без собаки"]').setValue("@newbie");
     submitAccountSearch(wrapper);
     await flushPromises();
-    expect(wrapper.text()).toContain("новый клиент");
-    const allow = wrapper.findAll("button").find((b) => b.text() === "Разрешить карту");
-    expect(allow).toBeTruthy();
-    await allow!.trigger("click");
+    expect(wrapper.text()).toContain("Новый клиент");
+    expect(wrapper.text()).toContain("карта разрешена");
+    const forbid = wrapper.findAll("button").find((b) => b.text() === "Запретить карту");
+    expect(forbid).toBeTruthy();
+    await forbid!.trigger("click");
     expect(crmStoreMock.saveCardAccount).toHaveBeenCalledWith({
       telegram_username: "newbie",
-      enabled: true,
+      enabled: false,
     });
     wrapper.unmount();
     crmStoreMock.searchCardProfile = defaultSearchProfile;
@@ -342,7 +343,7 @@ describe("CardPaymentsModal — аккаунты (без тарифов)", () =>
     wrapper.unmount();
   });
 
-  it("поиск по @username загружает карточку, переключает доступ и позволяет вручную менять лимит заказа", async () => {
+  it("поиск по @username загружает карточку и переключает доступ без личных лимитов", async () => {
     const wrapper = mountModal();
     submitAccountSearch(wrapper);
     await flushPromises();
@@ -359,11 +360,9 @@ describe("CardPaymentsModal — аккаунты (без тарифов)", () =>
     await toggle!.trigger("click");
     expect(crmStoreMock.updateCardAccount).toHaveBeenCalledWith("100001", { enabled: false });
 
-    const limitInput = wrapper.find('input[aria-label="Лимит заказа для alice"]');
-    await limitInput.setValue(80);
-    limitInput.element.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    await flushPromises();
-    expect(crmStoreMock.updateCardAccount).toHaveBeenCalledWith("100001", { max_order: 80 });
+    expect(wrapper.find('input[aria-label="Лимит заказа для alice"]').exists()).toBe(false);
+    expect(wrapper.find('input[data-test="card-global-max-order-input"]').exists()).toBe(true);
+    expect(wrapper.find('input[data-test="card-global-cooldown-hours-input"]').exists()).toBe(true);
   });
 
   it("серверная ошибка поиска показывает понятное сообщение", async () => {

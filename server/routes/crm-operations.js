@@ -3,6 +3,7 @@ import {
   getBadWeatherSettings,
   calculateBadWeatherDiscount,
 } from "../utils/bad-weather-service.js";
+import { BAD_WEATHER_FEATURE_ENABLED } from "../../shared/feature-flags.js";
 import {
   handleOrderDeliveredForReferral,
   handleOrderRevertedForReferral,
@@ -25,6 +26,7 @@ import {
 } from "../utils/business-time.js";
 import {
   autoNotifyForStatusChange,
+  autoNotifyDeliveryPaid,
   autoNotifyOrderAcceptedAfterRecipientWarmup,
 } from "../utils/auto-notify.js";
 import {
@@ -1196,7 +1198,7 @@ crmOperationsRouter.post(
       );
 
       const badWeatherSettingsOnCrmCreate = getBadWeatherSettings();
-      const badWeatherDiscount = badWeatherSettingsOnCrmCreate.enabled
+      const badWeatherDiscount = BAD_WEATHER_FEATURE_ENABLED && badWeatherSettingsOnCrmCreate.enabled
         ? calculateBadWeatherDiscount(totalAmount, badWeatherSettingsOnCrmCreate.tiers)
         : 0;
       const finalAmount = Math.max(
@@ -2144,6 +2146,56 @@ crmOperationsRouter.patch(
         return res.status(400).json({ error: error.message });
       }
       res.status(500).json({ error: "failed", message: error.message });
+    }
+  },
+);
+
+// Доставка: отметка «Оплатили» (переводит статус оплаты доставки в «Оплачен» и шлёт Сообщение 3)
+crmOperationsRouter.post(
+  "/api/admin/crm/orders/:id/delivery-paid",
+  authMiddleware,
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+      const order = db.prepare("SELECT * FROM orders WHERE id = ?").get(id);
+      if (!order) {
+        return res.status(404).json({ error: "order_not_found" });
+      }
+      if (order.delivery_type !== "delivery") {
+        return res.status(400).json({ error: "not_delivery_order", message: "Заказ не является доставкой" });
+      }
+      if (order.status !== "in_progress") {
+        return res.status(409).json({ error: "invalid_order_status", message: "Заказ должен находиться в колонке Доставка" });
+      }
+
+      const alreadyPaid = Boolean(order.delivery_paid_at);
+      if (!alreadyPaid) {
+        db.prepare(
+          "UPDATE orders SET delivery_paid_at = DATETIME('now'), updated_at = DATETIME('now') WHERE id = ?",
+        ).run(id);
+      }
+
+      const updated = db.prepare("SELECT * FROM orders WHERE id = ?").get(id);
+      const activePickupCell = getActivePickupCellAssignment(id);
+      let autoNotification = null;
+      if (!alreadyPaid) {
+        try {
+          autoNotification = await autoNotifyDeliveryPaid({ orderId: id });
+        } catch (notifyErr) {
+          console.error("[crm] delivery-paid auto-notify error:", notifyErr);
+          autoNotification = { sent: false, reason: "notify_error" };
+        }
+      }
+
+      return res.json({
+        ...updated,
+        pickup_cell_number: activePickupCell?.cell_number ?? null,
+        pickup_cell_assignment_id: activePickupCell?.id ?? null,
+        auto_notification: autoNotification,
+      });
+    } catch (error) {
+      console.error("[crm] Mark delivery paid error:", error);
+      return res.status(500).json({ error: "failed", message: error.message });
     }
   },
 );

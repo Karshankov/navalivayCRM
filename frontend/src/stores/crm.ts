@@ -432,6 +432,7 @@ export interface Order {
   status: "new" | "in_progress" | "completed" | "delivered" | "cancelled";
   delivery_type: "pickup" | "delivery";
   delivery_address: string | null;
+  delivery_paid_at?: string | null;
   total_amount: number;
   discount_amount: number;
   discount_percent: number;
@@ -757,8 +758,103 @@ export interface CashTransaction {
   created_at: string;
 }
 
+export interface CustomersOverviewQuickBucket {
+  newCustomers: number;
+  referrals: number;
+  buyers: number;
+  revenue: number;
+  profit: number;
+  deltaNewPct?: number | null;
+  deltaRevenuePct?: number | null;
+}
+
+export interface CustomersOverviewComparison {
+  label: string;
+  previousNewCustomers: number;
+  previousReferrals: number;
+  previousRevenue: number;
+  previousProfit: number;
+  newCustomersDeltaPct: number | null;
+  referralsDeltaPct: number | null;
+  revenueDeltaPct: number | null;
+  profitDeltaPct: number | null;
+}
+
+export interface CustomersOverviewPayload {
+  period: string;
+  quickSummary: {
+    today: CustomersOverviewQuickBucket;
+    month: CustomersOverviewQuickBucket;
+  };
+  comparison?: CustomersOverviewComparison;
+  summary: {
+    newCustomers: number;
+    directCustomers: number;
+    referralCustomers: number;
+    referralByLink: number;
+    referralByUsername: number;
+    buyers: number;
+    conversionRate: number;
+    repeatBuyers: number;
+    repeatRate: number;
+    ordersCount: number;
+    revenue: number;
+    profit: number;
+    averageCheck: number;
+    marginPercent: number;
+    totalShopRevenue: number;
+    totalShopProfit: number;
+    revenueSharePercent: number;
+  };
+  referrals: {
+    count: number;
+    byLink: number;
+    byUsername: number;
+    buyers: number;
+    conversionRate: number;
+    ordersCount: number;
+    revenue: number;
+    profit: number;
+    rewardsPaidByn: number;
+    netProfitAfterRewards: number;
+    allReferralsRevenue: number;
+    allReferralsProfit: number;
+    allReferralsOrdersCount: number;
+  };
+  timeseries: Array<{
+    key: string;
+    label: string;
+    newCustomers: number;
+    referrals: number;
+    revenue: number;
+    profit: number;
+  }>;
+  topInviters: Array<{
+    inviterId: string | null;
+    username: string | null;
+    name: string;
+    invitedCount: number;
+    buyersCount: number;
+    revenue: number;
+    profit: number;
+    rewardsByn: number;
+  }>;
+  recentCustomers: Array<{
+    id: string;
+    telegramId: string | null;
+    username: string | null;
+    name: string;
+    joinedAt: string;
+    source: "referral_link" | "referral_username" | "staff" | "direct";
+    inviterUsername: string | null;
+    ordersCount: number;
+    revenue: number;
+    profit: number;
+  }>;
+}
+
 export interface CardAccountProfile {
-  source: "linked" | "pending" | "new";
+  source: "linked" | "pending" | "new" | "default";
   telegram_id: string | null;
   telegram_username: string | null;
   enabled: boolean;
@@ -768,12 +864,19 @@ export interface CardAccountProfile {
   tariff_title: string | null;
   cooldown_started_at: string | null;
   cooldown_until: string | null;
+  cooldown_minutes_left?: number;
   cooldown_days_left: number;
+  cooldown_hours?: number;
   cooldown_days: number;
+  has_active_card_order?: boolean;
   last_issued_at: string | null;
 }
 
 export interface CardPaymentAdminSnapshot {
+  global_settings?: {
+    max_order_minor: number;
+    cooldown_hours: number;
+  };
   limits: {
     business_date: string;
     month_key: string;
@@ -803,6 +906,8 @@ export interface CardPaymentAdminSnapshot {
     max_order_minor: number;
     monthly_limit_minor: number;
     cooldown_started_at: string | null;
+    cooldown_until?: string | null;
+    cooldown_hours?: number;
     last_issued_at: string | null;
     tariff_id: string | null;
     tariff_title: string | null;
@@ -2535,6 +2640,41 @@ export const useCrmStore = defineStore("crm", () => {
   // Dashboard
   const dashboardStats = ref<DashboardStats | null>(null);
   const loadingDashboard = ref(false);
+  const customersOverview = ref<CustomersOverviewPayload | null>(null);
+  const loadingCustomersOverview = ref(false);
+
+  async function fetchCustomersOverview(
+    period: "today" | "week" | "month" | "year" | "custom" = "today",
+    offset: number = 0,
+    options: { from?: string; to?: string } = {},
+  ) {
+    if (period === "custom" && (!options.from || !options.to)) {
+      return;
+    }
+    loadingCustomersOverview.value = true;
+    try {
+      const params = new URLSearchParams({
+        period,
+        offset: String(offset),
+      });
+      if (period === "custom") {
+        params.append("from", options.from!);
+        params.append("to", options.to!);
+      }
+      customersOverview.value = await fetchAPI<CustomersOverviewPayload>(
+        `${API_BASE}/dashboard-customers?${params.toString()}`,
+        { headers: dashboardHeaders() },
+      );
+    } catch (error: any) {
+      if (error?.data?.error === "dashboard_locked") {
+        dashboardToken.value = "";
+        dashboardLocked.value = true;
+      }
+      throw error;
+    } finally {
+      loadingCustomersOverview.value = false;
+    }
+  }
 
   async function fetchDashboard(
     period: "today" | "week" | "month" | "year" | "custom" = "today",
@@ -4613,6 +4753,18 @@ export const useCrmStore = defineStore("crm", () => {
     orders.value = orders.value.map((item, i) => (i === index ? order : item));
   }
 
+  async function markDeliveryOrderPaid(orderId: string) {
+    const response = await fetchAPI<Order & { auto_notification?: any }>(
+      `${API_BASE}/orders/${encodeURIComponent(orderId)}/delivery-paid`,
+      { method: "POST" },
+    );
+    const idx = orders.value.findIndex((o) => o.id === orderId);
+    if (idx !== -1) {
+      orders.value[idx] = { ...orders.value[idx], ...response };
+    }
+    return response;
+  }
+
   async function updateOrder(
     id: string,
     data: {
@@ -5187,6 +5339,14 @@ export const useCrmStore = defineStore("crm", () => {
     cardPaymentAdminSnapshot.value = await fetchAPI<CardPaymentAdminSnapshot>(
       `${API_BASE}/card-payments/monthly-limit`,
       { method: "PUT", body: JSON.stringify({ month_key: monthKey, amount }) },
+    );
+    return cardPaymentAdminSnapshot.value;
+  }
+
+  async function updateCardGlobalSettings(payload: { max_order?: number; cooldown_hours?: number }) {
+    cardPaymentAdminSnapshot.value = await fetchAPI<CardPaymentAdminSnapshot>(
+      `${API_BASE}/card-payments/settings`,
+      { method: "PUT", body: JSON.stringify(payload) },
     );
     return cardPaymentAdminSnapshot.value;
   }
@@ -6288,6 +6448,9 @@ export const useCrmStore = defineStore("crm", () => {
     dashboardStats,
     loadingDashboard,
     fetchDashboard,
+    customersOverview,
+    loadingCustomersOverview,
+    fetchCustomersOverview,
     dashboardTimeseries,
     loadingTimeseries,
     fetchDashboardTimeseries,
@@ -6454,6 +6617,7 @@ export const useCrmStore = defineStore("crm", () => {
     fetchDeliveredOrders,
     createOrder,
     updateOrder,
+    markDeliveryOrderPaid,
     resolveManagerAction,
     issueOrder,
     lookupClientCode,
@@ -6505,6 +6669,7 @@ export const useCrmStore = defineStore("crm", () => {
     loadingCardPaymentAdmin,
     fetchCardPaymentAdmin,
     setCardMonthlyLimit,
+    updateCardGlobalSettings,
     adjustCardDailyLimit,
     searchCardProfile,
     setCardAccountCooldownDays,

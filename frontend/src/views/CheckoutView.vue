@@ -91,6 +91,7 @@
       :cart-total="cartStore.totalAmount"
       :item-total="cartStore.itemTotal"
       :delivery="rezonancePreview ? rezonancePreviewDelivery : form.deliveryType === 'delivery'"
+      :delivery-address="form.address"
       :payment="rezonancePreview ? rezonancePreviewPayment : effectivePaymentMethod"
       :card-available="rezonancePreview ? rezonancePreviewDelivery : rezonanceCardAvailable"
       :preview="rezonancePreview"
@@ -108,6 +109,7 @@
       @next="rezonanceStage = 'method'"
       @review="rezonanceStage = 'review'"
       @delivery="rezonancePreview ? (rezonancePreviewDelivery = $event, rezonancePreviewPayment = $event ? 'card' : 'cash') : chooseRezonanceDelivery($event)"
+      @update:delivery-address="form.address = $event"
       @payment="rezonancePreview ? rezonancePreviewPayment = $event : chooseRezonancePayment($event)"
       @increment="incrementQuantity($event.productId, $event.variantId)"
       @decrement="decrementQuantity($event.productId, $event.variantId)"
@@ -636,6 +638,7 @@
     />
 
     <CardTariffSheet
+      v-if="false"
       v-model="selectedCardTariff"
       :open="showCardTariffsModal"
       :tariffs="cardTariffs"
@@ -758,6 +761,7 @@ import { useWholesaleStore } from "@/stores/wholesale";
 import { useCustomerBlock } from "@/composables/useCustomerBlock";
 import MinDeliveryBanner from "@/components/MinDeliveryBanner.vue";
 import DeliveryConditionsBanner from "@/components/DeliveryConditionsBanner.vue";
+import { BAD_WEATHER_FEATURE_ENABLED } from "../../../shared/feature-flags.js";
 import CustomerModalShell from "@/components/CustomerModalShell.vue";
 import CardTariffSheet, { type CardTariffPlan } from "@/components/CardTariffSheet.vue";
 import LottiePlayer from "@/components/LottiePlayer.vue";
@@ -1136,10 +1140,14 @@ const isCardPaused = computed(
     && Boolean(cardPaymentStatus.value?.cooldown_until)
     && new Date(cardPaymentStatus.value.cooldown_until).getTime() > Date.now(),
 );
-// Кнопка «Оформить заказ» неактивна, пока карта на паузе, дневной лимит
-// магазина исчерпан или заказ больше личного лимита.
+const hasActiveCardOrder = computed(
+  () => Boolean(cardPaymentStatus.value?.has_active_card_order) && !isEditingOrder.value,
+);
+// Кнопка «Оформить заказ» неактивна, пока карта на паузе, есть активный
+// невыданный заказ картой, дневной лимит магазина исчерпан или заказ больше лимита.
 const isCardBlockedForOrder = computed(
-  () => isCardPaused.value
+  () => hasActiveCardOrder.value
+    || isCardPaused.value
     || isSharedCardLimitExhausted.value
     || cardOrderExceedsDailyMinor.value
     || cardOrderExceedsPersonalLimitMinor.value > 0,
@@ -1156,15 +1164,33 @@ function formatCardPauseDate(value: unknown) {
   if (!value) return "";
   const date = new Date(String(value));
   if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat("ru-BY", {
+  const timeFmt = new Intl.DateTimeFormat("ru-BY", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Europe/Minsk",
+  });
+  const dayKeyFmt = new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    timeZone: "Europe/Minsk",
+  });
+  if (dayKeyFmt.format(date) === dayKeyFmt.format(new Date())) {
+    return timeFmt.format(date);
+  }
+  const dateFmt = new Intl.DateTimeFormat("ru-BY", {
     day: "numeric",
     month: "long",
     timeZone: "Europe/Minsk",
-  }).format(date);
+  });
+  return `${dateFmt.format(date)}, ${timeFmt.format(date)}`;
 }
 
 /** Точное сообщение при клике на заблокированную карту. */
 const cardBlockToast = computed(() => {
+  if (hasActiveCardOrder.value) {
+    return "У вас уже есть активный заказ с оплатой картой. Дождитесь его выдачи или оплатите новый наличными.";
+  }
   if (isCardPaused.value) {
     const until = formatCardPauseDate(cardPaymentStatus.value?.cooldown_until);
     return until
@@ -1172,7 +1198,7 @@ const cardBlockToast = computed(() => {
       : "Оплата картой на паузе. Выберите наличные.";
   }
   if (cardOrderExceedsPersonalLimitMinor.value > 0) {
-    return `Ваш лимит на заказ — ${formatCardMoney(cardPersonalLimitMinor.value)} BYN, заказ — ${formatPrice(displayedFinalTotal.value)} BYN. Уберите товары или оплатите наличными.`;
+    return `Лимит оплаты картой на один заказ — ${formatCardMoney(cardPersonalLimitMinor.value)} BYN, сумма заказа — ${formatPrice(displayedFinalTotal.value)} BYN. Уберите товары или оплатите наличными.`;
   }
   if (isSharedCardLimitExhausted.value) {
     return "Дневной лимит оплаты картой в магазине исчерпан. Оплатите наличными.";
@@ -1452,7 +1478,7 @@ const badWeatherDiscountByn = computed(() => {
   const subtotal = Math.round((Number(cartStore.totalAmount || 0) + Number.EPSILON) * 100) / 100;
   if (subtotal <= 0) return 0;
   const bw = settingsStore.settings.bad_weather;
-  if (bw?.enabled && Array.isArray(bw.tiers) && bw.tiers.length > 0) {
+  if (BAD_WEATHER_FEATURE_ENABLED && bw?.enabled && Array.isArray(bw.tiers) && bw.tiers.length > 0) {
     const sorted = [...bw.tiers]
       .filter((t) => Number.isFinite(Number(t.min_order_byn)) && Number(t.discount_byn) > 0)
       .sort((a, b) => Number(a.min_order_byn) - Number(b.min_order_byn));
@@ -2206,6 +2232,7 @@ async function submitOrder(paymentMethod: "cash" | "card" = "cash") {
       first_name: user?.first_name || undefined,
       last_name: user?.last_name || undefined,
       delivery_type: form.deliveryType,
+      delivery_address: form.deliveryType === "delivery" ? form.address.trim() || undefined : undefined,
       notes: form.notes || undefined,
       items: cartStore.items.map((item) => ({
         product_id: item.productId,
@@ -2305,15 +2332,18 @@ async function submitOrder(paymentMethod: "cash" | "card" = "cash") {
       if (
         result?.error === "personal_limit_exceeded" ||
         result?.error === "personal_monthly_limit_exceeded" ||
-        result?.error === "personal_cooldown"
+        result?.error === "personal_cooldown" ||
+        result?.error === "active_card_order_exists"
       ) {
         selectedPaymentMethod.value = "cash";
         confirmationPaymentMethod.value = "cash";
-        submitError.value = result?.error === "personal_limit_exceeded"
-          ? (result?.message || "Заказ больше вашего лимита на оплату картой. Уберите лишние товары, оплатите наличными или увеличьте лимиты.")
-          : result?.error === "personal_monthly_limit_exceeded"
-            ? (result?.message || "Личный лимит оплаты картой исчерпан. Оплатите заказ наличными.")
-            : "Оплата картой на паузе для вашего аккаунта. Вы можете оформить этот заказ наличными.";
+        submitError.value = result?.error === "active_card_order_exists"
+          ? (result?.message || "У вас уже есть активный заказ с оплатой картой. Дождитесь его выдачи или оформите новый за наличные.")
+          : result?.error === "personal_limit_exceeded"
+            ? (result?.message || "Заказ больше лимита на оплату картой. Уберите лишние товары или оплатите наличными.")
+            : result?.error === "personal_monthly_limit_exceeded"
+              ? (result?.message || "Лимит оплаты картой исчерпан. Оплатите заказ наличными.")
+              : (result?.message || "Оплата картой на паузе. Выберите наличные.");
         await loadCardPaymentStatus();
         return;
       }
