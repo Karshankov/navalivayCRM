@@ -28,7 +28,14 @@ import {
   autoNotifyForStatusChange,
   autoNotifyDeliveryPaid,
   autoNotifyOrderAcceptedAfterRecipientWarmup,
+  autoNotifyPickupPostponed,
 } from "../utils/auto-notify.js";
+import {
+  formatMinskDateKey,
+  getPickupScheduleSettings,
+  savePickupScheduleSettings,
+  shiftMinskDateKey,
+} from "../utils/pickup-schedule-worker.js";
 import {
   scheduleSignificanceNotifications,
   cancelPendingSignificanceNotifications,
@@ -2193,9 +2200,114 @@ crmOperationsRouter.post(
         pickup_cell_assignment_id: activePickupCell?.id ?? null,
         auto_notification: autoNotification,
       });
+    } catch (err) {
+      console.error("[crm] delivery-paid error:", err);
+      return res.status(500).json({ error: "delivery_paid_failed" });
+    }
+  },
+);
+
+// Настройки времени напоминания и автоотмены самовывоза (Europe/Minsk)
+crmOperationsRouter.get(
+  "/api/admin/crm/bot/pickup-schedule",
+  authMiddleware,
+  (_req, res) => {
+    try {
+      return res.json(getPickupScheduleSettings());
+    } catch (err) {
+      console.error("[crm] get pickup-schedule error:", err);
+      return res.status(500).json({ error: "pickup_schedule_load_failed" });
+    }
+  },
+);
+
+crmOperationsRouter.put(
+  "/api/admin/crm/bot/pickup-schedule",
+  authMiddleware,
+  (req, res) => {
+    try {
+      const saved = savePickupScheduleSettings({
+        reminder_time: req.body?.reminder_time,
+        auto_cancel_time: req.body?.auto_cancel_time,
+      });
+      return res.json(saved);
+    } catch (err) {
+      if (err?.code === "invalid_time_format") {
+        return res.status(400).json({
+          error: "invalid_time_format",
+          message: "Укажите время в формате ЧЧ:ММ",
+        });
+      }
+      console.error("[crm] save pickup-schedule error:", err);
+      return res.status(500).json({ error: "pickup_schedule_save_failed" });
+    }
+  },
+);
+
+// Односторонний перенос собранного заказа на самовывоз на завтра
+crmOperationsRouter.post(
+  "/api/admin/crm/orders/:id/postpone-tomorrow",
+  authMiddleware,
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+      const order = db.prepare("SELECT * FROM orders WHERE id = ?").get(id);
+      if (!order) {
+        return res.status(404).json({ error: "order_not_found" });
+      }
+      if ((order.delivery_type || "pickup") === "delivery") {
+        return res.status(400).json({
+          error: "delivery_order_not_supported",
+          message: "Перенос на завтра доступен только для самовывоза",
+        });
+      }
+      if (order.status !== "in_progress") {
+        return res.status(409).json({
+          error: "invalid_order_status",
+          message: "Перенести на завтра можно только собранный заказ",
+        });
+      }
+      if (order.postponed_for_date) {
+        return res.status(409).json({
+          error: "already_postponed",
+          message: "Заказ уже перенесён на завтра",
+        });
+      }
+
+      const now = new Date();
+      const todayKey = formatMinskDateKey(now);
+      const tomorrowKey = shiftMinskDateKey(now, 1);
+      const employeeId = req.staffActor?.id || req.user?.id || null;
+
+      db.prepare(
+        `UPDATE orders
+            SET postponed_at = DATETIME('now'),
+                postponed_from_date = ?,
+                postponed_for_date = ?,
+                postponed_by_employee_id = ?,
+                updated_at = DATETIME('now')
+          WHERE id = ? AND postponed_for_date IS NULL`,
+      ).run(todayKey, tomorrowKey, employeeId, id);
+
+      const updated = db.prepare("SELECT * FROM orders WHERE id = ?").get(id);
+      const activePickupCell = getActivePickupCellAssignment(id);
+      let autoNotification = null;
+      try {
+        autoNotification = await autoNotifyPickupPostponed({ orderId: id });
+      } catch (notifyErr) {
+        console.error("[crm] postpone-tomorrow auto-notify error:", notifyErr);
+        autoNotification = { sent: false, reason: "notify_error" };
+      }
+
+      return res.json({
+        ...updated,
+        pickup_cell_number: activePickupCell?.cell_number ?? null,
+        pickup_cell_assignment_id: activePickupCell?.id ?? null,
+        auto_notification: autoNotification,
+      });
     } catch (error) {
-      console.error("[crm] Mark delivery paid error:", error);
-      return res.status(500).json({ error: "failed", message: error.message });
+      console.error("[crm] postpone-tomorrow error:", error);
+      return res.status(500).json({ error: "postpone_tomorrow_failed", message: error.message });
     }
   },
 );

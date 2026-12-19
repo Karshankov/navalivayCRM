@@ -948,6 +948,23 @@
                   <!-- Обычные кнопки -->
                   <div v-else class="order-card-controls">
                     <button
+                      v-if="order.delivery_type !== 'delivery' && order.status === 'in_progress' && !order.postponed_for_date"
+                      type="button"
+                      class="order-card-button order-card-button--postpone"
+                      data-test="order-postpone-btn"
+                      :disabled="updatingOrderId === order.id"
+                      aria-label="Перенести заказ на завтрашний день"
+                      @click.stop="deferClick(() => { void handlePostponeOrder(order) })"
+                    >
+                      <span class="order-card-postpone-tooltip" role="tooltip">Перенести заказ на завтрашний день</span>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="3" y="4" width="16" height="15" rx="2.5" />
+                        <path d="M8 2v4M14 2v4M3 9h16" />
+                        <circle cx="17.5" cy="17.5" r="4.5" fill="#eef1f6" />
+                        <path d="M17.5 15.5v2.2l1.5.9" />
+                      </svg>
+                    </button>
+                    <button
                       @click.stop="viewOrder(order.id)"
                       type="button" class="order-card-button order-card-button--details"
                     >
@@ -1016,6 +1033,15 @@
                     <div class="order-card-metadata" data-test="order-card-metadata">
                       <span data-test="order-number">#{{ order.order_number }}</span>
                       <span data-test="order-created-at">{{ formatDate(order.created_at) }}</span>
+                    </div>
+                    <!-- Плашка переноса самовывоза на завтра / сегодня -->
+                    <div
+                      v-if="order.delivery_type !== 'delivery' && order.postponed_for_date"
+                      class="order-card-postponed-banner"
+                      :class="{ 'order-card-postponed-banner--today': order.postponed_for_date <= minskTodayKey }"
+                      data-test="order-postponed-banner"
+                    >
+                      {{ formatPostponedBannerText(order.postponed_for_date) }}
                     </div>
                     <!-- Блок Яндекс.Доставки и статус оплаты -->
                     <div
@@ -1835,7 +1861,11 @@ async function runLookupInviterAction() {
     maybeReopenCustomerHub();
   }
 }
-onUnmounted(() => { lookupActionRevision += 1; pendingLookupAction.value = null; });
+onUnmounted(() => {
+  if (minskTodayTimer) {
+    clearInterval(minskTodayTimer);
+    minskTodayTimer = null;
+  } lookupActionRevision += 1; pendingLookupAction.value = null; });
 
 // Единый хаб действий с клиентом: тулбар и карточка заказа открывают одну
 // модалку (из карточки заказа — с предзаполнением клиента).
@@ -3084,6 +3114,57 @@ function canAdvance(order: Order) {
   return nextStatusMap[order.status] !== null;
 }
 
+const minskTodayKey = ref(computeMinskTodayKey());
+let minskTodayTimer: ReturnType<typeof setInterval> | null = null;
+
+function computeMinskTodayKey(): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Europe/Minsk",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date());
+    const map: Record<string, string> = {};
+    for (const part of parts) {
+      if (part.type !== "literal") map[part.type] = part.value;
+    }
+    return `${map.year}-${map.month}-${map.day}`;
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+function formatPostponedBannerText(forDate: string): string {
+  if (!forDate) return "";
+  if (forDate <= minskTodayKey.value) {
+    return "Заказ должны забрать сегодня";
+  }
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(forDate).trim());
+  const shortDate = match ? `${match[3]}.${match[2]}` : forDate;
+  return `Заказ перенесён на завтра, ${shortDate}`;
+}
+
+async function handlePostponeOrder(order: Order) {
+  if (updatingOrderId.value || order.postponed_for_date) return;
+  updatingOrderId.value = order.id;
+  try {
+    const updated = await crmStore.postponeOrderToTomorrow(order.id);
+    markOrderSeen(order.id);
+    const toast = buildAutoNotifyToast(updated.auto_notification, {
+      actionDescription: `Заказ #${order.order_number} перенесён на завтра`,
+    });
+    showOrderToast(toast);
+  } catch (error: any) {
+    showOrderToast({
+      kind: "error",
+      message: error?.data?.message || error?.message || "Не удалось перенести заказ на завтра",
+    });
+  } finally {
+    updatingOrderId.value = null;
+  }
+}
+
 async function handleMarkDeliveryPaid(order: Order) {
   if (updatingOrderId.value) return;
   updatingOrderId.value = order.id;
@@ -3483,6 +3564,7 @@ onMounted(async () => {
   await nextTick(() => clientCodeInputRef.value?.focus());
   void refreshToolbarCardLimit();
   cardLimitTimer = setInterval(() => { void refreshToolbarCardLimit(); }, 30_000);
+  minskTodayTimer = setInterval(() => { minskTodayKey.value = computeMinskTodayKey(); }, 60_000);
   void refreshUserbotStatus();
   userbotStatusTimer = setInterval(() => {
     void refreshUserbotStatus();
@@ -3519,6 +3601,10 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  if (minskTodayTimer) {
+    clearInterval(minskTodayTimer);
+    minskTodayTimer = null;
+  }
   cardLimitDisposed = true;
   if (cardLimitTimer) {
     clearInterval(cardLimitTimer);
@@ -3986,6 +4072,91 @@ async function confirmCancelOrder() {
 </style>
 
 <style scoped>
+.order-card-button--postpone {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  min-width: 34px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: #eef1f6;
+  color: #182230;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.order-card-button--postpone:hover:not(:disabled) {
+  background: #e2e7f0;
+}
+
+.order-card-button--postpone svg {
+  width: 18px;
+  height: 18px;
+}
+
+.order-card-postpone-tooltip {
+  position: absolute;
+  bottom: calc(100% + 9px);
+  left: 50%;
+  transform: translateX(-50%) translateY(4px);
+  padding: 6px 11px;
+  border-radius: 9px;
+  background: #2f333a;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.24);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+  z-index: 30;
+}
+
+.order-card-postpone-tooltip::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 5px solid transparent;
+  border-top-color: #2f333a;
+}
+
+.order-card-button--postpone:hover .order-card-postpone-tooltip,
+.order-card-button--postpone:focus-visible .order-card-postpone-tooltip {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.order-card-postponed-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 30px;
+  margin-top: 10px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, #ff3447 0%, #f0283d 100%);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  box-shadow: 0 4px 12px rgba(240, 40, 61, 0.22);
+}
+
+.order-card-postponed-banner--today {
+  background: linear-gradient(100deg, #003cff 0%, #0077ff 52%, #00b2ff 100%);
+  box-shadow: 0 4px 12px rgba(0, 96, 255, 0.24);
+}
+
 .order-card-delivery-stack {
   display: flex;
   flex-direction: column;

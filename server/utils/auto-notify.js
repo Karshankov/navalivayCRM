@@ -55,6 +55,9 @@ function isNotificationContextCurrent(orderId, event, assignmentId = null) {
     [ORDER_ACCEPTED_EVENT]: new Set(['new', 'in_progress']),
     order_assembled: new Set(['in_progress']),
     [DELIVERY_PAID_EVENT]: new Set(['in_progress']),
+    pickup_reminder_2045: new Set(['in_progress']),
+    pickup_postponed_tomorrow: new Set(['in_progress']),
+    pickup_postponed_cancelled: new Set(['cancelled']),
     order_issued: new Set(['completed', 'delivered']),
     order_cancelled: new Set(['cancelled']),
   };
@@ -567,4 +570,25 @@ export async function autoNotifyDeliveryPaid({ orderId } = {}) {
     return { sent: false, skipped: true, reason: 'order_id_required' };
   }
   return executeAutoNotify({ orderId, event: DELIVERY_PAID_EVENT });
+}
+
+export async function autoNotifyPickupReminder2045({ orderId } = {}) {
+  if (!orderId) {
+    return { sent: false, skipped: true, reason: 'order_id_required' };
+  }
+  return executeAutoNotify({ orderId, event: 'pickup_reminder_2045' });
+}
+
+export async function autoNotifyPickupPostponed({ orderId } = {}) {
+  if (!orderId) {
+    return { sent: false, skipped: true, reason: 'order_id_required' };
+  }
+  return executeAutoNotify({ orderId, event: 'pickup_postponed_tomorrow' });
+}
+
+export async function autoNotifyPickupPostponedCancelled({ orderId } = {}) {
+  if (!orderId) {
+    return { sent: false, skipped: true, reason: 'order_id_required' };
+  }
+  return executeAutoNotify({ orderId, event: 'pickup_postponed_cancelled' });
 }

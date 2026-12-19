@@ -155,6 +155,47 @@
 
       <!-- Tab: Status templates ---------------------------------------------->
       <div v-if="activeTab === 'status'" class="mt-4 space-y-3">
+        <!-- Расписание напоминания и автоотмены самовывоза -->
+        <div class="rounded-xl border border-blue-200 bg-blue-50/60 p-3.5 text-sm text-gray-700" data-test="pickup-schedule-card">
+          <p class="font-semibold text-gray-900">
+            Автоматическое расписание самовывоза (Europe/Minsk)
+          </p>
+          <p class="mt-1 text-xs text-gray-600">
+            Напоминание отправляется собранным самовывозам (кроме перенесённых на завтра). Автоотмена отменяет только те заказы, которые были перенесены вчера на сегодня и не забраны.
+          </p>
+          <div class="mt-3 flex flex-wrap items-end gap-3">
+            <label class="flex flex-col gap-1 text-xs font-medium text-gray-700">
+              Время напоминания
+              <input
+                v-model="pickupSchedule.reminder_time"
+                type="time"
+                data-test="pickup-reminder-time-input"
+                class="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-sm text-gray-900"
+              />
+            </label>
+            <label class="flex flex-col gap-1 text-xs font-medium text-gray-700">
+              Время автоотмены
+              <input
+                v-model="pickupSchedule.auto_cancel_time"
+                type="time"
+                data-test="pickup-auto-cancel-time-input"
+                class="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-sm text-gray-900"
+              />
+            </label>
+            <button
+              type="button"
+              data-test="pickup-schedule-save-btn"
+              class="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:opacity-60"
+              :disabled="pickupScheduleSaving"
+              @click="savePickupSchedule"
+            >
+              {{ pickupScheduleSaving ? "Сохраняем…" : "Сохранить время" }}
+            </button>
+            <span v-if="pickupScheduleSaved" class="text-xs font-semibold text-emerald-700">Сохранено</span>
+          </div>
+          <p v-if="pickupScheduleError" class="mt-2 text-xs text-red-600">{{ pickupScheduleError }}</p>
+        </div>
+
         <div class="rounded-xl border border-gray-200 bg-gray-50/70 p-3.5 text-sm text-gray-700">
           <p class="font-medium text-gray-900">
             Переменные для вставки в тексты сообщений клиенту (нажмите, чтобы скопировать):
@@ -607,6 +648,9 @@ const STATUS_EVENT_LABELS: Record<string, string> = {
   order_assembled: "Заказ собран",
   order_issued: "Заказ выдан",
   order_cancelled: "Заказ отменён",
+  pickup_reminder_2045: "Напоминание о самовывозе (вечер)",
+  pickup_postponed_tomorrow: "Заказ перенесён на завтра",
+  pickup_postponed_cancelled: "Автоотмена перенесённого заказа",
   price_list: "Выдача прайса (с кодом)",
   welcome: "Приветствие новому клиенту",
   referral_joined: "Реферал пришёл",
@@ -945,7 +989,60 @@ const STATUS_TEMPLATE_VARIABLES = [
   { token: "{balance_link}", description: "ссылка «Посмотреть свой баланс» (откроет профиль и подсветит кэшбэк)" },
   { token: "{referrals_link}", description: "ссылка «Посмотреть моих рефералов» (откроет приложение сразу в окне рефералов)" },
   { token: "{app_link}", description: "прямая ссылка на мини-приложение (кэшбэк)" },
+  { token: "{postponed_date}", description: "дата переноса заказа (ДД.ММ)" },
 ];
+
+const pickupSchedule = reactive({
+  reminder_time: "20:45",
+  auto_cancel_time: "21:00",
+});
+const pickupScheduleSaving = ref(false);
+const pickupScheduleSaved = ref(false);
+const pickupScheduleError = ref("");
+
+async function fetchPickupSchedule() {
+  try {
+    const response = await fetch("/api/admin/crm/bot/pickup-schedule", {
+      credentials: "include",
+    });
+    if (!response.ok) return;
+    const data = await response.json();
+    if (data?.reminder_time) pickupSchedule.reminder_time = data.reminder_time;
+    if (data?.auto_cancel_time) pickupSchedule.auto_cancel_time = data.auto_cancel_time;
+  } catch {
+    // ignore load failures silently
+  }
+}
+
+async function savePickupSchedule() {
+  pickupScheduleSaving.value = true;
+  pickupScheduleSaved.value = false;
+  pickupScheduleError.value = "";
+  try {
+    const response = await fetch("/api/admin/crm/bot/pickup-schedule", {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        reminder_time: pickupSchedule.reminder_time,
+        auto_cancel_time: pickupSchedule.auto_cancel_time,
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      pickupScheduleError.value = data?.message || "Не удалось сохранить расписание";
+      return;
+    }
+    pickupScheduleSaved.value = true;
+    setTimeout(() => {
+      pickupScheduleSaved.value = false;
+    }, 2500);
+  } catch {
+    pickupScheduleError.value = "Ошибка сети при сохранении расписания";
+  } finally {
+    pickupScheduleSaving.value = false;
+  }
+}
 
 const STATUS_FORMAT_SNIPPETS = [
   { token: "<b>жирный</b>", description: "жирный текст" },
@@ -1187,5 +1284,6 @@ async function deleteQuickReply(reply: QuickReply) {
 
 onMounted(() => {
   refreshAll();
+  void fetchPickupSchedule();
 });
 </script>

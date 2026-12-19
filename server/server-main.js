@@ -29,6 +29,7 @@ import { startSalaryReminderScheduler } from './utils/salary-reminder-scheduler.
 import { startCustomReminderScheduler } from './utils/custom-reminder-scheduler.js';
 import { startRevenueTriggerScheduler } from './utils/revenue-trigger-scheduler.js';
 import { startStaffShiftScheduler } from './utils/staff-service.js';
+import { startPickupScheduleWorker } from './utils/pickup-schedule-worker.js';
 import { DEV_BACKEND_PORT, PROD_BACKEND_PORT } from '../shared/runtime-ports.js';
 import { resolveUploadsDir } from './utils/uploads-dir.js';
 import { warmupAllCoverThumbnails } from './services/image-thumbnail-service.js';
@@ -132,6 +133,7 @@ startSalaryReminderScheduler(db);
 startCustomReminderScheduler(db);
 startRevenueTriggerScheduler(db);
 startStaffShiftScheduler();
+startPickupScheduleWorker();
 
 // Middlewares
 app.use(morgan(':method :safe-url :status :response-time ms - :res[content-length]'));

@@ -45,6 +45,9 @@ export const BOT_STATUS_EVENTS = Object.freeze([
   'delivery_paid',
   'order_issued',
   'order_cancelled',
+  'pickup_reminder_2045',
+  'pickup_postponed_tomorrow',
+  'pickup_postponed_cancelled',
   'price_list',
   'welcome',
   'referral_joined',
@@ -743,6 +746,11 @@ export function buildOrderVariables(orderOrId, { storeName, pickupCell = null } 
     verification_code: customer?.bot_verification_code || '',
     payment_method: paymentMethod,
     delivery_address: String(order.delivery_address || '').trim(),
+    postponed_date: (() => {
+      const raw = String(order.postponed_for_date || '').trim();
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+      return match ? `${match[3]}.${match[2]}` : raw;
+    })(),
     pickup_cell_number: resolvedPickupCell?.cell_number ?? '',
     store_name: storeName || 'НАВАЛИВАЙ',
     referral_username: '',

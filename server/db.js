@@ -85,6 +85,7 @@ import { migrateOrderCashbackRedeemedMinor } from './migrations/add_cashback_red
 import { migrateBadWeatherPromo } from './migrations/add_bad_weather_promo.js';
 import { migrateOnboardingFlags } from './migrations/add_onboarding_flags.js';
 import { migrateDeliveryPaidStatus } from './migrations/add_delivery_paid_status.js';
+import { migratePickupPostponeFields } from './migrations/add_pickup_postpone_fields.js';
 import { migrateOrderCancellationReason } from './migrations/add_order_cancellation_reason.js';
 import { migrateRoundMoneyColumns } from './migrations/round_money_columns.js';
 import { migrateOrderAdditionalCost } from './migrations/add_order_additional_cost.js';
@@ -261,6 +262,7 @@ export function initDb() {
   migrateBadWeatherPromo();
   migrateOnboardingFlags();
   migrateDeliveryPaidStatus();
+  migratePickupPostponeFields();
   migrateOrderCancellationReason();
   migrateCardPaymentLimits();
   migrateCardPaymentTariffLimits();

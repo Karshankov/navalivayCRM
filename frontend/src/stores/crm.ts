@@ -433,6 +433,10 @@ export interface Order {
   delivery_type: "pickup" | "delivery";
   delivery_address: string | null;
   delivery_paid_at?: string | null;
+  postponed_at?: string | null;
+  postponed_from_date?: string | null;
+  postponed_for_date?: string | null;
+  postponed_by_employee_id?: string | null;
   total_amount: number;
   discount_amount: number;
   discount_percent: number;
@@ -4765,6 +4769,18 @@ export const useCrmStore = defineStore("crm", () => {
     return response;
   }
 
+  async function postponeOrderToTomorrow(orderId: string) {
+    const response = await fetchAPI<Order & { auto_notification?: any }>(
+      `${API_BASE}/orders/${encodeURIComponent(orderId)}/postpone-tomorrow`,
+      { method: "POST" },
+    );
+    const idx = orders.value.findIndex((o) => o.id === orderId);
+    if (idx !== -1) {
+      orders.value[idx] = { ...orders.value[idx], ...response };
+    }
+    return response;
+  }
+
   async function updateOrder(
     id: string,
     data: {
@@ -6618,6 +6634,7 @@ export const useCrmStore = defineStore("crm", () => {
     createOrder,
     updateOrder,
     markDeliveryOrderPaid,
+    postponeOrderToTomorrow,
     resolveManagerAction,
     issueOrder,
     lookupClientCode,
