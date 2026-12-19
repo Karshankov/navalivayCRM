@@ -1101,7 +1101,7 @@ export async function notifyCustomerReviewMilestone({
     template: settings.notify_message,
     target: rewardProgress?.target ?? settings.target,
     rewardMinor: rewardProgress?.reward_minor ?? settings.reward_minor,
-    cashbackBalanceMinor: summary?.balance_minor ?? 0,
+    cashbackBalanceMinor: summary?.balanceMinor ?? summary?.balance_minor ?? 0,
     appLink,
     customerName: fullName || customer.telegram_username || 'клиент',
     customerUsername: customer.telegram_username || '',
