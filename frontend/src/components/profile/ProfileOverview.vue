@@ -677,13 +677,6 @@ useEventListener("pointercancel", (event) => {
                       </div>
                     </template>
                     <template v-else>
-                      <div class="rf-meta">
-                        <span>
-                          Цель: <b>{{ formatByn(friend.required_amount_minor) }} BYN</b>
-                        </span>
-                        <b v-if="friend.reward_status === 'rewarded'" class="rf-paid">Начислено</b>
-                        <span v-else class="rf-pending">Бонус {{ formatByn(friend.reward_minor) }} BYN</span>
-                      </div>
                       <div class="rf-bar" aria-hidden="true">
                         <i :style="{ '--stage-fill': friendProgressPct(friend) + '%' }"></i>
                       </div>
@@ -701,7 +694,6 @@ useEventListener("pointercancel", (event) => {
                   <div v-for="payout in referralData.payout_history" :key="payout.id" class="rf-history-row">
                     <div>
                       <strong>+{{ formatByn(payout.amount_minor) }} BYN</strong>
-                      <small>{{ payout.note }}</small>
                     </div>
                     <span>{{ formatShortDate(payout.created_at) }}</span>
                   </div>
