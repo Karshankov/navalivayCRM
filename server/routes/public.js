@@ -399,6 +399,46 @@ async function resolveTelegramUsernameStatus(
 
     return result;
   } catch (telegramError) {
+    const errorMsg = String(telegramError?.message || "");
+    const hasExpected = expectedUsername !== null && expectedUsername !== undefined;
+    const expectedNormalized = hasExpected ? normalizeTelegramUsername(expectedUsername) : "";
+
+    // Если клиент открыл Mini App по прямой/реферальной ссылке без /start в боте,
+    // Bot API getChat возвращает "chat not found". При этом initData уже
+    // криптографически подписан Telegram (verified=true) — доверяем username из initData.
+    if (hasExpected && expectedNormalized) {
+      if (dbCustomer) {
+        db.prepare(`
+          UPDATE customers
+          SET telegram_username = ?,
+              last_visit_at = DATETIME('now'),
+              updated_at = DATETIME('now')
+          WHERE telegram_id = ?
+        `).run(expectedNormalized, telegramId);
+      }
+      return {
+        ok: true,
+        status: "confirmed",
+        hasUsername: true,
+        username: expectedNormalized,
+        source: "initData",
+        canRetryLive: true,
+        message: "Username подтвержден",
+      };
+    }
+
+    if (hasExpected && !expectedNormalized && /chat not found|user not found|bot was blocked/i.test(errorMsg)) {
+      return {
+        ok: true,
+        status: "missing",
+        hasUsername: false,
+        username: null,
+        source: "initData",
+        canRetryLive: true,
+        message: "Telegram пока не передал ваш username. Установите @username в настройках Telegram, закройте магазин и откройте заново.",
+      };
+    }
+
     return {
       ok: true,
       status: "retry",
@@ -2595,7 +2635,9 @@ publicRouter.get(
       res.set("Cache-Control", "no-store, max-age=0");
       res.set("Pragma", "no-cache");
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
-      const status = await resolveTelegramUsernameStatus(telegramId);
+      const status = await resolveTelegramUsernameStatus(telegramId, {
+        expectedUsername: req.telegramAuth?.verified ? (req.telegramAuth.telegramUsername || "") : null,
+      });
       const identity = { ...req.telegramAuth, telegramUsername: status.username };
       const block = resolveMiniAppBlock(identity);
       if (block) return res.status(403).json({ error: "customer_blocked", block });
