@@ -525,9 +525,16 @@ export async function notifyCustomerManualCashbackAdjust({
 /** Откат начисления при отмене/откате выдачи. */
 export function revertAccrualForOrder(orderId) {
   const row = db
-    .prepare("SELECT customer_id, delta_minor FROM cashback_ledger WHERE order_id = ? AND reason = 'order_issue' ORDER BY created_at DESC LIMIT 1")
+    .prepare(
+      `SELECT customer_id, reason, delta_minor
+       FROM cashback_ledger
+       WHERE order_id = ? AND reason IN ('order_issue', 'order_issue_revert')
+       ORDER BY rowid DESC LIMIT 1`,
+    )
     .get(orderId);
-  if (!row) return null;
+  if (!row || row.reason !== "order_issue" || Number(row.delta_minor || 0) <= 0) {
+    return null;
+  }
   addCashbackMinor({
     customerId: row.customer_id,
     deltaMinor: -Number(row.delta_minor),

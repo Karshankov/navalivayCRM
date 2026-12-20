@@ -727,12 +727,15 @@ export function buildOrderVariables(orderOrId, { storeName, pickupCell = null } 
   try {
     const cashbackRow = db
       .prepare(
-        `SELECT COALESCE(SUM(delta_minor), 0) AS total_minor
+        `SELECT reason, delta_minor
          FROM cashback_ledger
-         WHERE order_id = ? AND reason IN ('order_issue', 'order_issue_revert')`,
+         WHERE order_id = ? AND reason IN ('order_issue', 'order_issue_revert')
+         ORDER BY rowid DESC LIMIT 1`,
       )
       .get(String(order.id));
-    cashbackMinor = Math.max(0, Number(cashbackRow?.total_minor || 0));
+    cashbackMinor = cashbackRow?.reason === 'order_issue'
+      ? Math.max(0, Number(cashbackRow.delta_minor || 0))
+      : 0;
   } catch {
     cashbackMinor = 0;
   }
