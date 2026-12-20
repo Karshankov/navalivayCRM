@@ -208,12 +208,18 @@ export function useImageFadeGeometry(overrides: Ref<ImageFadeOverrides | undefin
     return { scale, offsetX, offsetY };
   });
 
-  /** Стиль для тега img: масштаб и сдвиг через transform.
-   *  Влево — минус по X, вниз — плюс по Y. */
+  /** Стиль для тега img: реальные габариты вместо CSS scale(), чтобы iOS WebKit
+   *  не растеризовал 88×104px текстуру перед увеличением на 200%+.
+   *  Математически эквивалентно translate(-offsetX%, offsetY%) scale(scale) от центра. */
   const imageStyle = computed(() => {
     const g = geometry.value;
+    const sizePercent = `${Math.round(g.scale * 10000) / 100}%`;
     return {
-      transform: `translate(${-g.offsetX}%, ${g.offsetY}%) scale(${g.scale})`,
+      width: sizePercent,
+      height: sizePercent,
+      left: `${50 - g.offsetX}%`,
+      top: `${50 + g.offsetY}%`,
+      transform: "translate(-50%, -50%)",
     };
   });
 

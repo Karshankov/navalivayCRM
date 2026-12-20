@@ -196,9 +196,12 @@ defineExpose({ loaded, failed });
 /* Геометрия фото считается по исходной области, до обрезки. */
 .image-fade__img {
   position: absolute;
-  inset: 0;
+  top: 50%;
+  left: 50%;
   width: 100%;
   height: 100%;
+  max-width: none;
+  max-height: none;
   object-fit: contain;
   transform-origin: center center;
   /* Пока не загрузилось — не мигаем: размер области уже задан. */

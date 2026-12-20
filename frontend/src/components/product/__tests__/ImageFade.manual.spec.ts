@@ -42,9 +42,16 @@ async function mountArea(
 
 function transformOf(wrapper: ReturnType<typeof mountArea>): { scale: number; x: number; y: number } {
   const style = wrapper.find(".image-fade__img").attributes("style") ?? "";
-  const m = style.match(/translate\((-?[\d.]+)%,\s*(-?[\d.]+)%\)\s*scale\(([\d.]+)\)/);
-  if (!m) throw new Error("transform не найден: " + style);
-  return { x: Number(m[1]), y: Number(m[2]), scale: Number(m[3]) };
+  const wMatch = style.match(/width:\s*([\d.]+)%/);
+  const hMatch = style.match(/height:\s*([\d.]+)%/);
+  const lMatch = style.match(/left:\s*(-?[\d.]+)%/);
+  const tMatch = style.match(/top:\s*(-?[\d.]+)%/);
+  if (!wMatch || !hMatch || !lMatch || !tMatch) throw new Error("геометрия не найдена: " + style);
+  return {
+    x: Math.round((Number(lMatch[1]) - 50) * 100) / 100,
+    y: Math.round((Number(tMatch[1]) - 50) * 100) / 100,
+    scale: Number(wMatch[1]) / 100,
+  };
 }
 
 describe("ImageFade: ручной кадр из CRM", () => {
@@ -129,10 +136,12 @@ describe("ImageFade: ручной кадр из CRM", () => {
 
   it("пропорции держатся: масштаб один по обеим осям", async () => {
     const w = await mountArea({ w: 500, h: 500 }, { manual: true, zoom: 2.5 });
-    const matches = (w.find(".image-fade__img").attributes("style") ?? "").match(/scale/g) ?? [];
-    console.log("количество scale:", matches.length);
-
-    expect(matches).toHaveLength(1);
+    const styleAttr = w.find(".image-fade__img").attributes("style") ?? "";
+    const wMatch = styleAttr.match(/width:\s*([\d.]+)%/);
+    const hMatch = styleAttr.match(/height:\s*([\d.]+)%/);
+    expect(wMatch?.[1]).toBe("250");
+    expect(hMatch?.[1]).toBe("250");
+    expect(styleAttr).not.toMatch(/scale\(/);
     w.unmount();
   });
 
