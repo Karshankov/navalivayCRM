@@ -392,7 +392,7 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="c in filteredCustomers" :key="c.id" data-test="recent-customer-row">
+              <tr v-for="c in visibleCustomers" :key="c.id" data-test="recent-customer-row">
                 <td>
                   <div class="font-semibold text-[#081b4b]">{{ c.name }}</div>
                   <div class="text-[11px] text-[#7584a7] flex items-center gap-2">
@@ -425,6 +425,20 @@
               </tr>
             </tbody>
           </table>
+          <div
+            v-if="remainingCustomersCount > 0"
+            class="flex items-center justify-between gap-3 border-t border-[#e8eef7] bg-[#f8fbff] px-4 py-2.5 text-xs text-[#64748b]"
+          >
+            <span>Показано {{ visibleCustomers.length }} из {{ filteredCustomers.length }}</span>
+            <button
+              type="button"
+              data-test="customers-load-more"
+              class="rounded-lg border border-[#d6e2f5] bg-white px-3.5 py-1.5 font-semibold text-[#185dff] transition hover:border-[#185dff] hover:bg-[#eef4ff]"
+              @click="visibleCustomersLimit += CUSTOMERS_PAGE_SIZE"
+            >
+              Загрузить ещё ({{ Math.min(CUSTOMERS_PAGE_SIZE, remainingCustomersCount) }})
+            </button>
+          </div>
         </div>
         <p v-else class="crm-co-empty">По выбранному фильтру клиентов нет.</p>
       </div>
@@ -474,7 +488,7 @@
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="(inv, idx) in data.topInviters" :key="`${inv.inviterId || inv.username || idx}`">
+                <tr v-for="(inv, idx) in visibleTopInviters" :key="`${inv.inviterId || inv.username || idx}`">
                   <td>
                     <div class="flex items-center gap-2.5">
                       <span class="crm-co-rank">{{ idx + 1 }}</span>
@@ -500,6 +514,20 @@
                 </tr>
               </tbody>
             </table>
+            <div
+              v-if="remainingTopInvitersCount > 0"
+              class="flex items-center justify-between gap-3 border-t border-[#e8eef7] bg-[#f8fbff] px-4 py-2.5 text-xs text-[#64748b]"
+            >
+              <span>Показано {{ visibleTopInviters.length }} из {{ data.topInviters.length }}</span>
+              <button
+                type="button"
+                data-test="inviters-load-more"
+                class="rounded-lg border border-[#d6e2f5] bg-white px-3.5 py-1.5 font-semibold text-[#185dff] transition hover:border-[#185dff] hover:bg-[#eef4ff]"
+                @click="visibleInvitersLimit += CUSTOMERS_PAGE_SIZE"
+              >
+                Загрузить ещё ({{ Math.min(CUSTOMERS_PAGE_SIZE, remainingTopInvitersCount) }})
+              </button>
+            </div>
           </div>
           <p v-else class="crm-co-empty">За выбранный период приглашений ещё не было.</p>
         </div>
@@ -557,7 +585,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import CountUp from "@/components/CountUp.vue";
 import CountUpCurrency from "@/components/CountUpCurrency.vue";
 import type { CustomersOverviewPayload } from "@/stores/crm";
@@ -594,9 +622,12 @@ const periodOptions: Array<{ value: PeriodType; label: string }> = [
 
 const selectedMetric = ref<MetricKey>("newCustomers");
 const detailTab = ref<DetailTab>("customers");
+const CUSTOMERS_PAGE_SIZE = 10;
 const customerFilter = ref<CustomerFilter>("all");
 const customerSort = ref<CustomerSort>("newest");
 const customerSearch = ref("");
+const visibleCustomersLimit = ref(CUSTOMERS_PAGE_SIZE);
+const visibleInvitersLimit = ref(CUSTOMERS_PAGE_SIZE);
 const pinnedBarKey = ref<string | null>(null);
 const copiedKey = ref<string | null>(null);
 
@@ -713,6 +744,30 @@ const filteredCustomers = computed(() => {
     list.sort((a, b) => b.profit - a.profit || b.revenue - a.revenue);
   }
   return list;
+});
+
+const visibleCustomers = computed(() =>
+  filteredCustomers.value.slice(0, visibleCustomersLimit.value),
+);
+
+const remainingCustomersCount = computed(() =>
+  Math.max(0, filteredCustomers.value.length - visibleCustomers.value.length),
+);
+
+const visibleTopInviters = computed(() =>
+  (props.data?.topInviters ?? []).slice(0, visibleInvitersLimit.value),
+);
+
+const remainingTopInvitersCount = computed(() =>
+  Math.max(0, (props.data?.topInviters?.length ?? 0) - visibleTopInviters.value.length),
+);
+
+watch([customerFilter, customerSort, customerSearch, () => props.data], () => {
+  visibleCustomersLimit.value = CUSTOMERS_PAGE_SIZE;
+});
+
+watch(() => props.data, () => {
+  visibleInvitersLimit.value = CUSTOMERS_PAGE_SIZE;
 });
 
 function copyUsername(username: string) {
