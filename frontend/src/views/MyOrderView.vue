@@ -438,12 +438,20 @@ async function handleEditOrder() {
       options: { deliveryType: order.value.delivery_type, paymentMethod: order.value.payment_type === "card" ? "card" : "cash", redeem: Number(order.value.cashback_redeemed_minor || 0) > 0 },
       reservedItems: order.value.stock_deducted ? order.value.items : [],
     });
-    await catalogStore.fetchAllProducts({ force: true, strict: true });
+    try {
+      await catalogStore.fetchAllProducts({ force: true, strict: true });
+    } catch (catalogError) {
+      console.warn("[MyOrder] Failed to refresh current catalog", catalogError);
+      if (!catalogStore.allProducts.length) {
+        errorMessage.value = "Не удалось загрузить актуальные цены. Попробуйте ещё раз.";
+        return;
+      }
+    }
     cartStore.syncItemPricesFromCatalog();
     await router.push({ name: "category", params: { slug: "zhidkosti" } });
   } catch (error) {
-    console.warn("[MyOrder] Failed to load current catalog", error);
-    errorMessage.value = "Не удалось загрузить актуальные цены. Попробуйте ещё раз.";
+    console.warn("[MyOrder] Failed to open order editor", error);
+    errorMessage.value = "Не удалось открыть редактирование заказа. Попробуйте ещё раз.";
   } finally {
     isEditingOrder.value = false;
   }

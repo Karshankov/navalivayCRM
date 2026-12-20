@@ -633,7 +633,10 @@ export const useCatalogStore = defineStore('catalog', () => {
         const processed = await processProductImages(data.products)
         options?.signal?.throwIfAborted()
         if (myGen !== fetchAllProductsLatestGen) {
-          if (options?.strict) throw new Error('Catalog product load was superseded')
+          const newer = fetchAllProductsInFlight.get(key)
+          if (newer && newer !== inFlightRef.current) {
+            await newer
+          }
           return
         }
         allProducts.value = processed
