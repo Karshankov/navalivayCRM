@@ -5,6 +5,7 @@
         <div v-if="referenceDesign" class="crm-reference-brand">
           <span class="crm-reference-brand-icon" aria-hidden="true"><ClipboardDocumentCheckIcon /></span>
           <span>{{ title || 'НАВАЛИВАЙ' }}</span>
+          <BetaBadge />
         </div>
         <div class="flex h-full flex-col gap-[clamp(0.5rem,1.2vh,0.9rem)]">
           <div class="sidebar-stack">
@@ -111,6 +112,7 @@ import { LockClosedIcon, ClipboardDocumentCheckIcon } from '@heroicons/vue/24/ou
 import { useCrmStore } from '@/stores/crm'
 import { useAdminStore } from '@/stores/admin'
 import { storeToRefs } from 'pinia'
+import BetaBadge from '@/components/BetaBadge.vue'
 
 interface Tab { id: string; name: string; icon: any; description?: string }
 interface SidebarLink { id: string; name: string; description: string; icon: any; to: string }

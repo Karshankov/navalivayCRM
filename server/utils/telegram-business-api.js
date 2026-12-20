@@ -23,6 +23,8 @@
 
 import { ProxyAgent } from 'undici';
 import { normalizeTelegramParseMode } from './telegram-message-format.js';
+import { db } from '../db.js';
+import { assertOutgoingRecipientAllowed } from './beta-guard.js';
 
 const TELEGRAM_API_BASE = 'https://api.telegram.org';
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -181,6 +183,14 @@ export async function sendBusinessMessage({
 } = {}) {
   if (!businessConnectionId || !chatId || !text) {
     return { ok: false, error: 'invalid_payload' };
+  }
+  const outgoingGuard = assertOutgoingRecipientAllowed(chatId, {
+    db,
+    channel: 'business_api',
+    context: 'sendBusinessMessage',
+  });
+  if (!outgoingGuard.allowed) {
+    return { ok: false, error: outgoingGuard.reason, blocked: true };
   }
   const token = getBotToken();
   if (!token) {

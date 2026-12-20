@@ -23,6 +23,8 @@
  */
 
 import { normalizeTelegramParseMode } from './telegram-message-format.js';
+import { db } from '../db.js';
+import { assertOutgoingRecipientAllowed } from './beta-guard.js';
 
 const USERBOT_BASE = `http://127.0.0.1:${process.env.USERBOT_HTTP_PORT || 8083}`;
 const SHARED_SECRET = (process.env.USERBOT_SECRET || '').trim();
@@ -156,6 +158,14 @@ export async function sendViaUserbot({
   if (!chatId || (!text && !hasShortcut)) {
     return { ok: false, outcome: 'rejected', error: 'invalid_payload' };
   }
+  const outgoingGuard = assertOutgoingRecipientAllowed(chatId, {
+    db,
+    channel: 'userbot_client',
+    context: orderId ? `order:${orderId}` : 'sendViaUserbot',
+  });
+  if (!outgoingGuard.allowed) {
+    return { ok: false, outcome: 'rejected', error: outgoingGuard.reason, blocked: true };
+  }
   let normalizedParseMode;
   try {
     normalizedParseMode = normalizeTelegramParseMode(parseMode);
@@ -268,6 +278,101 @@ export async function sendViaUserbot({
 }
 
 /**
+ * Отправить фото (например, PNG со штрихкодом клиента) через userbot.
+ *
+ * Контракт идентичен sendViaUserbot: caller различает `outcome`, чтобы
+ * безопасно решать про fallback/повтор.
+ *   { ok: true, telegram_message_id }
+ *   { ok: false, outcome: 'rejected' | 'unreachable' | 'ambiguous', error }
+ *
+ * @param {object} args
+ * @param {string|number} args.chatId — Telegram ID получателя
+ * @param {Buffer|string} args.photo — PNG-буфер или base64-строка
+ * @param {string} [args.caption] — подпись к фото (до 1024 символов)
+ * @param {string|number|null} [args.orderId]
+ * @param {boolean} [args.auto=false]
+ */
+export async function sendPhotoViaUserbot({
+  chatId,
+  photo,
+  caption = '',
+  parseMode = null,
+  orderId = null,
+  auto = false,
+} = {}) {
+  if (!chatId || !photo) {
+    return { ok: false, outcome: 'rejected', error: 'invalid_payload' };
+  }
+  const outgoingGuard = assertOutgoingRecipientAllowed(chatId, {
+    db,
+    channel: 'userbot_client',
+    context: orderId ? `photo_order:${orderId}` : 'sendPhotoViaUserbot',
+  });
+  if (!outgoingGuard.allowed) {
+    return { ok: false, outcome: 'rejected', error: outgoingGuard.reason, blocked: true };
+  }
+  const photoBase64 = Buffer.isBuffer(photo)
+    ? photo.toString('base64')
+    : String(photo).replace(/^data:[^;]+;base64,/, '');
+  if (!photoBase64) {
+    return { ok: false, outcome: 'rejected', error: 'invalid_photo' };
+  }
+  let response;
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (SHARED_SECRET) headers['X-Userbot-Secret'] = SHARED_SECRET;
+    response = await fetch(`${USERBOT_BASE}/send-photo`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        chat_id: String(chatId),
+        photo: photoBase64,
+        caption: caption ? String(caption).slice(0, 1024) : '',
+        parse_mode: parseMode || undefined,
+        order_id: orderId,
+        auto: auto === true,
+      }),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    });
+  } catch (err) {
+    healthCache = null;
+    return classifyFetchError(err);
+  }
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    healthCache = null;
+    return { ok: false, outcome: 'ambiguous', error: `http_${response.status}_bad_json` };
+  }
+  if (!response.ok) {
+    healthCache = null;
+    const status = response.status;
+    const errorCode = String(data?.error || '');
+    if (
+      (status === 429 && errorCode === 'flood_wait')
+      || (status === 503 && ['disconnected', 'session_dead'].includes(errorCode))
+    ) {
+      return {
+        ok: false,
+        outcome: 'unreachable',
+        error: errorCode || `http_${status}`,
+        retry_after_seconds: data?.retry_after_seconds,
+      };
+    }
+    if (status >= 500) {
+      return { ok: false, outcome: 'ambiguous', error: errorCode || `http_${status}` };
+    }
+    return { ok: false, outcome: 'rejected', error: errorCode || `http_${status}` };
+  }
+  if (data?.ok === false) {
+    healthCache = null;
+    return { ok: false, outcome: 'rejected', error: data?.error || `http_${response.status}` };
+  }
+  return { ok: true, telegram_message_id: data?.telegram_message_id ?? null };
+}
+
+/**
  * Заготовки из Telegram («Избранное» → Быстрые ответы, например «/график»).
  *
  * withText=true добавляет текст каждой заготовки: userbot читает его отдельным
@@ -331,6 +436,14 @@ export async function sendQuickReplyViaUserbot({
 } = {}) {
   if (!chatId || !shortcut || !idempotencyKey) {
     return { ok: false, outcome: 'rejected', error: 'invalid_payload' };
+  }
+  const outgoingGuard = assertOutgoingRecipientAllowed(chatId, {
+    db,
+    channel: 'userbot_client',
+    context: `quick_reply:${shortcut}`,
+  });
+  if (!outgoingGuard.allowed) {
+    return { ok: false, outcome: 'rejected', error: outgoingGuard.reason, blocked: true };
   }
   try {
     const headers = { 'Content-Type': 'application/json' };
@@ -425,5 +538,139 @@ export async function resolveUsernameViaUserbot({ username, expectedTelegramId =
     const cause = err?.cause?.code || err?.code || '';
     const msg = err instanceof Error ? err.message : String(err);
     return { ok: false, error: `${msg}${cause ? ` (${cause})` : ''}` };
+  }
+}
+
+export async function getUserbotHealth() {
+  try {
+    const r = await fetch(`${USERBOT_BASE}/health`, {
+      signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+    });
+    if (!r.ok) return null;
+    return await r.json().catch(() => null);
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchUserbotCustomEmojis({ set = '' } = {}) {
+  const headers = {};
+  if (SHARED_SECRET) headers['X-Userbot-Secret'] = SHARED_SECRET;
+  const qs = set ? `?set=${encodeURIComponent(String(set).trim())}` : '';
+  const response = await fetch(`${USERBOT_BASE}/custom-emojis${qs}`, {
+    headers,
+    signal: AbortSignal.timeout(10_000),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data?.ok) {
+    throw new Error(data?.error || `http_${response.status}`);
+  }
+  return data;
+}
+
+export async function fetchUserbotCustomEmojiThumb(id) {
+  const headers = {};
+  if (SHARED_SECRET) headers['X-Userbot-Secret'] = SHARED_SECRET;
+  const response = await fetch(`${USERBOT_BASE}/custom-emoji-thumb/${encodeURIComponent(String(id))}`, {
+    headers,
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) return null;
+  const contentType = response.headers.get('content-type') || 'image/webp';
+  const buf = Buffer.from(await response.arrayBuffer());
+  return { buffer: buf, contentType };
+}
+
+export async function listStoryChannelsViaUserbot() {
+  const headers = {};
+  if (SHARED_SECRET) headers['X-Userbot-Secret'] = SHARED_SECRET;
+  try {
+    const response = await fetch(`${USERBOT_BASE}/story-channels`, {
+      headers,
+      signal: AbortSignal.timeout(15_000),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.ok && data?.ok) {
+      return { ok: true, channels: Array.isArray(data.channels) ? data.channels : [] };
+    }
+    return { ok: false, error: data?.error || `http_${response.status}`, channels: [] };
+  } catch (err) {
+    return { ok: false, error: classifyFetchError(err).error || 'userbot_unreachable', channels: [] };
+  }
+}
+
+export async function checkStoryChannelViaUserbot(channel) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (SHARED_SECRET) headers['X-Userbot-Secret'] = SHARED_SECRET;
+  try {
+    const response = await fetch(`${USERBOT_BASE}/check-story-channel`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ channel }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.ok && data?.ok) {
+      return data;
+    }
+    return { ok: false, error: data?.error || `http_${response.status}` };
+  } catch (err) {
+    return { ok: false, error: classifyFetchError(err).error || 'userbot_unreachable' };
+  }
+}
+
+export async function sendStoryViaUserbot({
+  channel,
+  photoBase64,
+  filename = 'story.jpg',
+  caption = '',
+  parseMode = 'HTML',
+  periodHours = 24,
+  linkUrl = '',
+}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (SHARED_SECRET) headers['X-Userbot-Secret'] = SHARED_SECRET;
+  try {
+    const response = await fetch(`${USERBOT_BASE}/send-story`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        channel,
+        photo_base64: photoBase64,
+        filename,
+        caption,
+        parse_mode: normalizeTelegramParseMode(parseMode) || 'HTML',
+        period_hours: periodHours,
+        link_url: linkUrl || undefined,
+      }),
+      signal: AbortSignal.timeout(45_000),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.ok && data?.ok) {
+      return data;
+    }
+    return { ok: false, error: data?.error || `http_${response.status}` };
+  } catch (err) {
+    return { ok: false, error: classifyFetchError(err).error || 'userbot_unreachable' };
+  }
+}
+
+export async function deleteStoryViaUserbot({ channel, storyId }) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (SHARED_SECRET) headers['X-Userbot-Secret'] = SHARED_SECRET;
+  try {
+    const response = await fetch(`${USERBOT_BASE}/delete-story`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ channel, story_id: storyId }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.ok && data?.ok) {
+      return data;
+    }
+    return { ok: false, error: data?.error || `http_${response.status}` };
+  } catch (err) {
+    return { ok: false, error: classifyFetchError(err).error || 'userbot_unreachable' };
   }
 }

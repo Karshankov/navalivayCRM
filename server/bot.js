@@ -21,6 +21,11 @@ import {
 import { assignLowestAvailablePickupCell } from './utils/pickup-cells.js';
 import { applyDiscountToPrice, resolveDiscountPrice } from './utils/catalog-discounts.js';
 import { roundMoney } from './utils/money.js';
+import { ensureCustomerClientNumber } from './utils/client-number.js';
+import { assertEnvironmentIsolation, isBetaEnv, resolveBaseUrl } from './utils/env-config.js';
+import { assertOutgoingRecipientAllowed, isBetaTesterAllowed } from './utils/beta-guard.js';
+
+assertEnvironmentIsolation({ requireBotToken: true });
 
 /**
  * Бета-доступ к новой мини-аппе (ops/deploy-beta.sh, /beta/).
@@ -113,7 +118,7 @@ function extractProductId(link) {
  * без процесса.
  */
 function getStoreWebAppUrl() {
-  return (process.env.BASE_URL || "https://navalivay.store").replace(/\/$/, "");
+  return resolveBaseUrl();
 }
 
 function ensureCustomer(telegramUser) {
@@ -144,6 +149,10 @@ function ensureCustomer(telegramUser) {
         expectedTelegramId: telegramId,
       }).catch(() => {});
     }
+
+    // Постоянный номер клиента для штрихкода — выдаём при создании
+    // клиента, чтобы штрихкод был доступен в любой момент. Идемпотентно.
+    ensureCustomerClientNumber(customer.id, db);
   } else {
     db.prepare(`
       UPDATE customers
@@ -266,6 +275,10 @@ export function createOrderFromBot({ customerId, product, quantity, telegramMess
             updated_at = DATETIME('now')
         WHERE id = ?
       `).run(finalAmount, customerId);
+
+      // Постоянный номер клиента (для штрихкода): выдаётся при первом
+      // заказе, дальше не меняется никогда. Идемпотентно.
+      ensureCustomerClientNumber(customerId, db);
     }
 
     const pickupCell = assignLowestAvailablePickupCell(orderId);
@@ -312,12 +325,36 @@ if (!BOT_TOKEN) {
   }
   const bot = new Telegraf(BOT_TOKEN, { telegram: telegramOptions });
 
+  if (isBetaEnv()) {
+    bot.use(async (ctx, next) => {
+      const fromId = ctx.from?.id ? String(ctx.from.id) : '';
+      if (!fromId || !isBetaTesterAllowed(fromId, { db })) {
+        console.warn(`[BETA-GUARD] Blocked bot update from unauthorized user: ${fromId || 'unknown'}`);
+        if (ctx.chat?.type === 'private' && ctx.message) {
+          try {
+            await ctx.reply('Доступ к BETA-боту ограничен списком тестировщиков.');
+          } catch {
+            // ignore reply errors
+          }
+        }
+        return;
+      }
+      return next();
+    });
+  }
+
   // Бета-команда регистрируется до остальных обработчиков.
   registerBetaCommand(bot);
 
   bot.start(async (ctx) => {
     try {
-      const webAppUrl = getStoreWebAppUrl();
+      const payload = typeof ctx.startPayload === 'string' ? ctx.startPayload.trim() : '';
+      let webAppUrl = getStoreWebAppUrl();
+      if (payload && /^ref_[A-Za-z0-9_-]{12,64}$/.test(payload)) {
+        const parsedUrl = new URL(webAppUrl);
+        parsedUrl.searchParams.set('startapp', payload);
+        webAppUrl = parsedUrl.toString();
+      }
       await ctx.reply('Добро пожаловать в НАВАЛИВАЙ!', Markup.removeKeyboard());
 
       const kb = Markup.inlineKeyboard([
@@ -581,6 +618,15 @@ if (!BOT_TOKEN) {
         text,
       });
       if (!reply) return;
+
+      const outgoingGuard = assertOutgoingRecipientAllowed(fromUserId, {
+        db,
+        channel: 'bot_business_reply',
+        context: 'business_message',
+      });
+      if (!outgoingGuard.allowed) {
+        return;
+      }
 
       // Блокировка на время отправки: проверка паузы читает журнал, а запись
       // идёт только после отправки, которая может занять до 20 секунд. Без

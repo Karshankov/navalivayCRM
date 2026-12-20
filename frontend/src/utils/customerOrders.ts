@@ -12,7 +12,6 @@ export interface CustomerOrderCartItem {
   variantName?: string | null;
   groupId?: string | null;
   categoryId?: string | null;
-  loyaltyUnitsApplied?: number;
   /** Товар не считается в оптовом минимуме (прямые товары — всегда). */
   excludedFromWholesaleMin?: boolean;
 }
@@ -30,9 +29,8 @@ export interface CustomerOrderItem {
   quantity: number;
   price_per_unit: number;
   manual_discount_amount?: number;
-  loyalty_discount_amount?: number;
-  loyalty_units_applied?: number;
   discount_amount: number;
+  bad_weather_discount_amount?: number;
   total_price: number;
   total_cost: number;
   image?: string | null;
@@ -44,6 +42,11 @@ export interface CustomerActiveOrder {
   id: string;
   order_number: number;
   status: "new" | "in_progress" | "completed" | "delivered" | "cancelled";
+  audit_revision: number;
+  payment_type: string | null;
+  card_amount_minor: number;
+  cash_due_minor?: number;
+  stock_deducted?: number;
   pickup_cell_number: number | null;
   delivery_type: "pickup" | "delivery";
   delivery_address: string | null;
@@ -51,8 +54,13 @@ export interface CustomerActiveOrder {
   notes: string | null;
   total_amount: number;
   discount_amount: number;
+  bad_weather_discount_amount?: number;
+  /** Списание кэшбэка на заказе, копейки (0 — не списывали). */
+  cashback_redeemed_minor?: number;
   final_amount: number;
-  promo_code_text: string | null;
+  additional_cost?: number;
+  manual_order_discount_amount?: number;
+  manual_order_discount_percent?: number;
   is_wholesale: number;
   wholesale_tier_id: string | null;
   wholesale_code: string | null;
@@ -62,6 +70,10 @@ export interface CustomerActiveOrder {
   /** Снапшот применённого минимума в позициях (null для старых заказов). */
   wholesale_min_quantity: number | null;
   telegram_username: string | null;
+  /** Постоянный номер клиента (штрихкод для выдачи). null у старых записей. */
+  client_number: string | null;
+  pickup_barcode?: string | null;
+  expected_cashback_minor?: number;
   created_at: string;
   updated_at: string;
   needs_manager_action: number;
@@ -110,6 +122,7 @@ export function buildCustomerIdentityQuery(identity: CustomerIdentity) {
 
 export async function fetchMyActiveOrder(
   identity: CustomerIdentity = getTelegramIdentity(),
+  signal?: AbortSignal,
 ): Promise<CustomerActiveOrder | null> {
   const query = buildCustomerIdentityQuery(identity);
   const hasTelegramAuth = Boolean(window.Telegram?.WebApp?.initData);
@@ -120,6 +133,7 @@ export async function fetchMyActiveOrder(
   const suffix = query.toString() ? `?${query.toString()}` : "";
   const response = await fetch(`/api/orders/my-active${suffix}`, {
     headers: withTelegramAuthHeaders(),
+    signal,
   });
   if (!response.ok) {
     throw new Error("Не удалось загрузить активный заказ");

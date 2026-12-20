@@ -1,3 +1,34 @@
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import multer from 'multer';
+import { resolveUploadsSubdir } from '../utils/uploads-dir.js';
+import {
+  listStoryChannelsViaUserbot,
+  checkStoryChannelViaUserbot,
+} from '../utils/userbot-client.js';
+import { getDeliverySettings, saveDeliverySettings } from '../utils/delivery-settings.js';
+import {
+  getBadWeatherSettings,
+  saveBadWeatherSettings,
+  setBadWeatherEnabledFlag,
+  previewActiveOrdersForBadWeather,
+  applyBadWeatherToActiveOrders,
+  publishBadWeatherStory,
+  deleteActiveBadWeatherStory,
+} from '../utils/bad-weather-service.js';
+import { BAD_WEATHER_FEATURE_ENABLED } from '../../shared/feature-flags.js';
+import {
+  getCustomerCashbackSummary,
+  getCustomerLoyaltyStamps,
+  adjustCashbackManual,
+  migrateStampsToCashback,
+  migrateCustomerStampsToCashback,
+  previewStampsMigration,
+  getCashbackSettings,
+  setCashbackSettings,
+  notifyCustomerManualCashbackAdjust,
+} from '../utils/cashback-service.js';
 import express from 'express';
 import { db } from '../db.js';
 import { findCrmInviter } from '../utils/crm-inviter-lookup.js';
@@ -17,22 +48,19 @@ import {
 } from '../utils/business-time.js';
 import { queryTopSalesGroups } from '../utils/top-sales-groups.js';
 import { queryCrmFinancialStats } from '../utils/crm-financial-stats.js';
+import { queryCrmCustomersAnalytics } from '../utils/crm-customers-analytics.js';
 import { getLatestPickupCellAssignment } from '../utils/pickup-cells.js';
 import {
   REVIEW_STATUSES,
   disableReviewQaModes,
+  getReviewRewardSettings,
   getReviewSetting,
   getReviewSettingsResponse,
   setQaUsernames,
   setReviewSetting,
+  updateReviewRewardSettings,
 } from '../utils/product-reviews.js';
 import { runReviewQaSeed } from '../utils/review-qa-seed.js';
-import {
-  getDrawById,
-  getReviewPeriodKey,
-  rerollDrawSeat,
-  runMonthlyReviewDraw,
-} from '../utils/review-monthly-draw.js';
 import {
   PENDING_ACTIVE_PREDICATE,
   computeBlockUntil,
@@ -61,6 +89,18 @@ import {
   softDeleteCustomer,
 } from '../utils/pos-customers.js';
 import {
+  CLIENT_CODE_LOOKUP_RESULT,
+  lookupClientCode,
+} from '../utils/client-code-lookup.js';
+import { normalizePickupBarcode } from '../utils/pickup-barcode.js';
+import { createPermissionAccessMiddleware } from '../utils/staff-service.js';
+import {
+  getCrmCustomerReferralDetails,
+  getReferralProgramSettings,
+  setCustomerCustomReferralTerms,
+  updateReferralProgramSettings,
+} from '../utils/referral-program-service.js';
+import {
   PAUSE_REASONS,
   computeLowStockGroups,
   getGroupStockItems,
@@ -78,6 +118,7 @@ import { createStaffAccessMiddleware } from '../utils/staff-service.js';
 import {
   addCardDailyIncrease,
   addManualCardOperation,
+  deleteManualCardOperation,
   adjustCardDailyLimit,
   applyCardTariffToAccount,
   approveCardLimitRequest,
@@ -86,9 +127,11 @@ import {
   fromMinorUnits,
   getCardAdminSnapshot,
   getCardCustomerSnapshot,
+  getCardGlobalSettings,
   normalizeTelegramUsername,
   setCardAccount,
   setCardAccountCooldownDays,
+  setCardGlobalSettings,
   setCardMonthlyLimit,
   toMinorUnits,
 } from '../utils/card-payment-service.js';
@@ -132,6 +175,9 @@ import {
 import {
   sendViaUserbot,
   isUserbotAvailable,
+  getUserbotHealth,
+  fetchUserbotCustomEmojis,
+  fetchUserbotCustomEmojiThumb,
   listUserbotQuickReplies,
 } from '../utils/userbot-client.js';
 import {
@@ -170,9 +216,169 @@ import {
 
 import { parseListPaging } from '../utils/list-paging.js';
 import { listBlocksPage } from '../utils/customer-blocks.js';
+import { getGomelWeather } from '../utils/gomel-weather.js';
 
 export const crmRouter = express.Router();
 const staffManagerAccess = createStaffAccessMiddleware({ manager: true });
+
+crmRouter.get('/api/admin/crm/weather', authMiddleware, requireBadWeatherFeature, async (req, res) => {
+  try {
+    const forceRefresh = req.query?.refresh === '1';
+    const weather = await getGomelWeather({ forceRefresh });
+    return res.json(weather);
+  } catch (error) {
+    console.error('[crm] Weather fetch error:', error?.message || error);
+    return res.status(502).json({ error: 'weather_unavailable' });
+  }
+});
+
+function requireBadWeatherFeature(_req, res, next) {
+  if (!BAD_WEATHER_FEATURE_ENABLED) {
+    return res.status(404).json({
+      error: 'feature_disabled',
+      message: 'Функция «Плохая погода» временно отключена',
+    });
+  }
+  return next();
+}
+
+crmRouter.get('/api/admin/crm/bad-weather', authMiddleware, requireBadWeatherFeature, (_req, res) => {
+  try {
+    const settings = getBadWeatherSettings();
+    const preview = previewActiveOrdersForBadWeather(settings);
+    return res.json({
+      ...settings,
+      preview,
+    });
+  } catch (error) {
+    console.error('[crm] Get bad weather settings error:', error);
+    return res.status(500).json({ error: 'failed', message: error.message });
+  }
+});
+
+crmRouter.put('/api/admin/crm/bad-weather', authMiddleware, requireBadWeatherFeature, (req, res) => {
+  try {
+    const updated = saveBadWeatherSettings(req.body || {});
+    const preview = previewActiveOrdersForBadWeather(updated);
+    return res.json({
+      ...updated,
+      preview,
+    });
+  } catch (error) {
+    const status = error?.status || 500;
+    return res.status(status).json({ error: error?.code || 'failed', message: error.message });
+  }
+});
+
+const badWeatherStoryStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => {
+    const dir = resolveUploadsSubdir('bad-weather');
+    fs.mkdirSync(dir, { recursive: true });
+    cb(null, dir);
+  },
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const safeExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(ext) ? ext : '.jpg';
+    cb(null, `story_${Date.now()}_${randomUUID().slice(0, 8)}${safeExt}`);
+  },
+});
+
+const badWeatherStoryUpload = multer({
+  storage: badWeatherStoryStorage,
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (/^image\/(jpeg|jpg|png|webp)$/i.test(file.mimetype || '')) {
+      cb(null, true);
+    } else {
+      cb(new Error('Поддерживаются только изображения JPG, PNG или WEBP'));
+    }
+  },
+});
+
+crmRouter.post(
+  '/api/admin/crm/bad-weather/story-image',
+  authMiddleware,
+  requireBadWeatherFeature,
+  (req, res) => {
+    badWeatherStoryUpload.single('image')(req, res, (err) => {
+      if (err) {
+        return res.status(400).json({ error: 'upload_failed', message: err.message });
+      }
+      if (!req.file) {
+        return res.status(400).json({ error: 'file_required', message: 'Выберите файл изображения' });
+      }
+      const url = `/uploads/bad-weather/${req.file.filename}`;
+      return res.json({ ok: true, url });
+    });
+  },
+);
+
+crmRouter.get('/api/admin/crm/bad-weather/story-channels', authMiddleware, requireBadWeatherFeature, async (_req, res) => {
+  try {
+    const result = await listStoryChannelsViaUserbot();
+    return res.json(result);
+  } catch (error) {
+    return res.status(502).json({ ok: false, error: error.message, channels: [] });
+  }
+});
+
+crmRouter.post('/api/admin/crm/bad-weather/story-check', authMiddleware, requireBadWeatherFeature, async (req, res) => {
+  try {
+    const channel = String(req.body?.channel || '').trim();
+    if (!channel) {
+      return res.status(400).json({ ok: false, error: 'channel_required' });
+    }
+    const result = await checkStoryChannelViaUserbot(channel);
+    return res.json(result);
+  } catch (error) {
+    return res.status(502).json({ ok: false, error: error.message });
+  }
+});
+
+crmRouter.post('/api/admin/crm/bad-weather/story-publish', authMiddleware, requireBadWeatherFeature, async (_req, res) => {
+  try {
+    const storyResult = await publishBadWeatherStory({ force: true });
+    const settings = getBadWeatherSettings();
+    return res.json({
+      ok: Boolean(storyResult.published),
+      story_result: storyResult,
+      story: settings.story,
+    });
+  } catch (error) {
+    console.error('[crm] Manual bad weather story publish error:', error);
+    return res.status(500).json({ ok: false, error: 'failed', message: error.message });
+  }
+});
+
+crmRouter.post('/api/admin/crm/bad-weather/toggle', authMiddleware, requireBadWeatherFeature, async (req, res) => {
+  try {
+    const nextEnabled = Boolean(req.body?.enabled);
+    const prevEnabled = getBadWeatherSettings().enabled;
+    setBadWeatherEnabledFlag(nextEnabled);
+
+    let applied = null;
+    let storyResult = null;
+    if (nextEnabled) {
+      applied = await applyBadWeatherToActiveOrders();
+      storyResult = await publishBadWeatherStory({ force: false });
+    } else {
+      storyResult = await deleteActiveBadWeatherStory();
+    }
+
+    const settings = getBadWeatherSettings();
+    const preview = previewActiveOrdersForBadWeather(settings);
+    return res.json({
+      ...settings,
+      prev_enabled: prevEnabled,
+      applied,
+      story_result: storyResult,
+      preview,
+    });
+  } catch (error) {
+    console.error('[crm] Toggle bad weather error:', error);
+    return res.status(500).json({ error: 'failed', message: error.message });
+  }
+});
 
 // Card payments are intentionally available to every authenticated CRM user
 // who is on the orders page. These routes do not use shift middleware and do
@@ -183,6 +389,30 @@ crmRouter.get('/api/admin/crm/card-payments', authMiddleware, (req, res) => {
   } catch (error) {
     console.error('[crm] Card payments snapshot error:', error);
     return res.status(500).json({ error: 'card_payment_snapshot_failed' });
+  }
+});
+
+crmRouter.put('/api/admin/crm/card-payments/settings', authMiddleware, (req, res) => {
+  try {
+    const payload = {};
+    if (req.body?.max_order !== undefined) {
+      const amountMinor = toMinorUnits(req.body.max_order);
+      if (amountMinor <= 0) {
+        return res.status(400).json({ error: 'invalid_max_order_limit' });
+      }
+      payload.maxOrderMinor = amountMinor;
+    }
+    if (req.body?.cooldown_hours !== undefined) {
+      const hours = Number(req.body.cooldown_hours);
+      if (!Number.isInteger(hours) || hours < 0 || hours > 720) {
+        return res.status(400).json({ error: 'invalid_cooldown_hours' });
+      }
+      payload.cooldownHours = hours;
+    }
+    setCardGlobalSettings(payload);
+    return res.json(getCardAdminSnapshot());
+  } catch (error) {
+    return res.status(400).json({ error: error.message || 'card_settings_update_failed' });
   }
 });
 
@@ -571,7 +801,7 @@ crmRouter.get('/api/admin/crm/customer-hub/:query', authMiddleware, (req, res) =
     `).get(customerRow.id) || null;
 
     const cardProfile = findCardAccountProfileByUsername(
-      customerRow.telegram_username || raw,
+      customerRow.telegram_username || (customerRow.telegram_id ? String(customerRow.telegram_id) : raw),
     );
 
     const activeWholesaleOrder = db.prepare(`
@@ -593,6 +823,8 @@ crmRouter.get('/api/admin/crm/customer-hub/:query', authMiddleware, (req, res) =
         total_orders: Number(customerRow.total_orders || 0),
         notes: customerRow.notes ?? null,
       },
+      cashback: getCustomerCashbackSummary(customerRow.id),
+      loyalty_stamps: getCustomerLoyaltyStamps(customerRow.id),
       block: activeBlock
         ? serializeBlock(activeBlock)
         : (pendingBlock ? serializeBlock(pendingBlock, 'pending') : null),
@@ -626,6 +858,7 @@ crmRouter.get('/api/admin/crm/customer-hub/:query', authMiddleware, (req, res) =
       recent_orders: recentOrders,
       last_order_at: recentOrders[0]?.created_at ?? null,
       stats,
+      referral_program: getCrmCustomerReferralDetails(customerRow.id),
     });
   } catch (error) {
     console.error('[crm] Failed to load customer hub:', error);
@@ -659,12 +892,24 @@ crmRouter.post('/api/admin/crm/card-payments/manual', authMiddleware, (req, res)
   }
 });
 
+crmRouter.delete('/api/admin/crm/card-payments/manual/:id', authMiddleware, (req, res) => {
+  try {
+    const deleted = deleteManualCardOperation(req.params.id);
+    if (!deleted) return res.status(404).json({ error: 'manual_card_operation_not_found' });
+    return res.json(getCardAdminSnapshot());
+  } catch (error) {
+    return res.status(400).json({ error: error.message || 'manual_card_operation_delete_failed' });
+  }
+});
+
 crmRouter.post('/api/admin/crm/card-payments/accounts', authMiddleware, (req, res) => {
   try {
     const username = normalizeTelegramUsername(req.body?.telegram_username);
     const telegramId = String(req.body?.telegram_id || '').trim() || null;
     const enabled = req.body?.enabled !== false;
-    const maxOrderMinor = toMinorUnits(req.body?.max_order ?? 45);
+    const maxOrderMinor = req.body?.max_order === undefined
+      ? getCardGlobalSettings().max_order_minor
+      : toMinorUnits(req.body.max_order);
     if (!username && !telegramId) return res.status(400).json({ error: 'telegram_identity_required' });
     setCardAccount({
       telegramId,
@@ -715,7 +960,7 @@ crmRouter.put('/api/admin/crm/card-payments/accounts/by-telegram-id/:telegramId'
       telegramUsername: current?.telegram_username || customer?.telegram_username || req.body?.telegram_username,
       enabled,
       monthlyLimitMinor: Number(current?.monthly_limit_minor ?? 25000),
-      maxOrderMinor: Number(current?.max_order_minor ?? 4500),
+      maxOrderMinor: Number(current?.max_order_minor ?? getCardGlobalSettings().max_order_minor),
     });
     return res.json(getCardAdminSnapshot());
   } catch (error) {
@@ -1006,7 +1251,8 @@ crmRouter.get('/api/admin/crm/dashboard', authMiddleware, requireDashboardAccess
       GROUP BY status
     `).all();
 
-    // Доставки - по дате ОПЛАТЫ
+    // Доставки - по дате выдачи/оплаты
+    const deliveryDateExpr = `COALESCE(paid_at, completed_at, updated_at)`;
     const deliveryStats = db.prepare(`
       SELECT 
         COUNT(*) as deliveries,
@@ -1014,8 +1260,8 @@ crmRouter.get('/api/admin/crm/dashboard', authMiddleware, requireDashboardAccess
       FROM orders
       WHERE delivery_type = 'delivery'
         AND status IN ('completed', 'delivered')
-        AND paid_at IS NOT NULL
-        AND ${paidAtFilter}
+        AND ${deliveryDateExpr} >= '${toSqliteDate(start)}'
+        AND ${deliveryDateExpr} < '${toSqliteDate(end)}'
     `).get();
 
     // Самовывозы - по дате ОПЛАТЫ
@@ -1054,6 +1300,39 @@ crmRouter.get('/api/admin/crm/dashboard', authMiddleware, requireDashboardAccess
   } catch (error) {
     console.error('[crm] Dashboard error:', error);
     res.status(500).json({ error: 'failed', message: error.message });
+  }
+});
+
+// Аналитика новых клиентов и рефералов (вкладка «Обзор» → «Клиенты»)
+crmRouter.get('/api/admin/crm/dashboard-customers', authMiddleware, requireDashboardAccess, (req, res) => {
+  try {
+    const period = String(req.query.period || 'today');
+    const offset = Number(req.query.offset || 0) || 0;
+    let start;
+    let end;
+    const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+    if (period === 'custom') {
+      const m1 = ISO_DATE.exec(String(req.query.from || ''));
+      const m2 = ISO_DATE.exec(String(req.query.to || ''));
+      if (!m1 || !m2) {
+        return res.status(400).json({ error: 'invalid_custom_range', message: 'from/to must be YYYY-MM-DD' });
+      }
+      const fromRange = getBusinessCalendarDayRange(+m1[1], +m1[2], +m1[3]);
+      const toRange = getBusinessCalendarDayRange(+m2[1], +m2[2], +m2[3]);
+      if (fromRange.start.getTime() >= toRange.end.getTime()) {
+        return res.status(400).json({ error: 'invalid_custom_range', message: 'from must be earlier than to' });
+      }
+      start = fromRange.start;
+      end = toRange.end;
+    } else {
+      ({ start, end } = getBusinessPeriodRange(period, offset));
+    }
+
+    const payload = queryCrmCustomersAnalytics(db, { period, offset, start, end });
+    return res.json(payload);
+  } catch (error) {
+    console.error('[crm] Dashboard customers analytics error:', error);
+    return res.status(500).json({ error: 'failed', message: error.message });
   }
 });
 
@@ -1110,17 +1389,19 @@ crmRouter.get('/api/admin/crm/dashboard-timeseries', authMiddleware, requireDash
     }
 
     if (period === 'today') {
-      // По часам только в рабочее время магазина (10:00–21:00, Минск).
-      // Вне этих часов продаж нет — столбики-нули только мешали чтению.
+      // Исторический график сохраняет рабочие часы. Новые кассовые продажи
+      // вне этого окна добавляем отдельными точками, не меняя прошлые дни.
       const WORK_DAY_START_HOUR = 10;
       const WORK_DAY_END_HOUR = 21; // последний отображаемый час включительно
-      for (let h = WORK_DAY_START_HOUR; h <= WORK_DAY_END_HOUR; h++) {
+      const POS_OUTSIDE_HOURS_FROM = '2026-12-09 23:32:56'; // UTC, граница внедрения исправления
+      for (let h = 0; h < 24; h++) {
+        const workingHour = h >= WORK_DAY_START_HOUR && h <= WORK_DAY_END_HOUR;
         // start - это начало календарного дня в UTC (например 21:00 UTC предыдущего дня). 
         // В Минске это 00:00 местного времени. Прибавляем h часов + 3 часа (для перехода к локальному времени Минска в UTC объекте Date для точного toSqliteUtcString).
         const hourStart = new Date(start.getTime() + h * 3600 * 1000);
         const hourEnd = new Date(hourStart.getTime() + 3600 * 1000);
 
-        const stats = db.prepare(`
+        const stats = workingHour ? db.prepare(`
           SELECT 
             COALESCE(COUNT(o.id), 0)                              AS orders,
             COALESCE(SUM(COALESCE(o.final_amount, o.total_amount)), 0) AS revenue,
@@ -1130,7 +1411,7 @@ crmRouter.get('/api/admin/crm/dashboard-timeseries', authMiddleware, requireDash
             AND o.paid_at IS NOT NULL
             AND o.paid_at >= ?
             AND o.paid_at < ?
-        `).get(toSqliteDate(hourStart), toSqliteDate(hourEnd));
+        `).get(toSqliteDate(hourStart), toSqliteDate(hourEnd)) : { orders: 0, revenue: 0, profit: 0 };
 
         const posStats = db.prepare(`
           SELECT 
@@ -1141,7 +1422,10 @@ crmRouter.get('/api/admin/crm/dashboard-timeseries', authMiddleware, requireDash
           WHERE status = 'completed'
             AND datetime(completed_at) >= ?
             AND datetime(completed_at) < ?
-        `).get(toSqliteDate(hourStart), toSqliteDate(hourEnd));
+            AND (? = 1 OR datetime(completed_at) >= ?)
+        `).get(toSqliteDate(hourStart), toSqliteDate(hourEnd), workingHour ? 1 : 0, POS_OUTSIDE_HOURS_FROM);
+
+        if (!workingHour && !posStats.orders) continue;
 
         data.push({
           label: `${String(h).padStart(2, '0')}:00`,
@@ -1530,7 +1814,10 @@ crmRouter.get('/api/admin/crm/bot/status', authMiddleware, async (req, res) => {
     // userbot_available = MTProto-клиент от лица аккаунта менеджера живой
     // (см. server/userbot/index.js + utils/userbot-client.js). Это сейчас
     // основной канал отправки, без 24-часового окна Telegram Business.
-    const userbotConnected = await isUserbotAvailable();
+    const [userbotConnected, userbotHealth] = await Promise.all([
+      isUserbotAvailable(),
+      getUserbotHealth(),
+    ]);
     res.json({
       auto_replies_enabled: isAutoReplyEnabled(),
       bot_token_configured: Boolean((process.env.BOT_TOKEN || '').trim()),
@@ -1542,6 +1829,7 @@ crmRouter.get('/api/admin/crm/bot/status', authMiddleware, async (req, res) => {
       // Userbot: основной канал отправки. true = шлёт от лица менеджера
       // через MTProto, без 24-часового окна Business mode.
       userbot_connected: userbotConnected,
+      userbot_premium: userbotHealth?.premium ?? null,
       // delivery_ready: хотя бы один канал доставки рабочий (userbot ИЛИ
       // Business mode). UI ориентируется на это для общей доступности
       // отправки клиентам — менеджеру не важен конкретный канал.
@@ -1563,6 +1851,40 @@ crmRouter.get('/api/admin/crm/bot/status', authMiddleware, async (req, res) => {
   } catch (err) {
     console.error('[crm] Bot status error:', err);
     res.status(500).json({ error: 'failed', message: err.message });
+  }
+});
+
+crmRouter.get('/api/admin/crm/bot/custom-emojis', authMiddleware, async (req, res) => {
+  try {
+    const setParam = String(req.query?.set || '').trim();
+    const data = await fetchUserbotCustomEmojis({ set: setParam });
+    return res.json(data);
+  } catch (err) {
+    return res.status(502).json({ ok: false, error: err?.message || 'failed' });
+  }
+});
+
+crmRouter.get('/api/admin/crm/bot/custom-emoji-thumb/:id', authMiddleware, async (req, res) => {
+  try {
+    const result = await fetchUserbotCustomEmojiThumb(req.params.id);
+    if (!result) return res.status(404).end();
+    res.setHeader('Content-Type', result.contentType);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.send(result.buffer);
+  } catch {
+    return res.status(404).end();
+  }
+});
+
+crmRouter.get('/api/admin/crm/delivery-settings', authMiddleware, (_req, res) => {
+  res.json(getDeliverySettings());
+});
+crmRouter.put('/api/admin/crm/delivery-settings', authMiddleware, (req, res) => {
+  try { res.json(saveDeliverySettings(req.body)); }
+  catch (error) {
+    if (['invalid_delivery_settings', 'delivery_settings_incomplete', 'delivery_settings_too_long'].includes(error.message)) return res.status(400).json({ error: error.message });
+    console.error('[crm] Delivery settings error:', error);
+    res.status(500).json({ error: 'failed' });
   }
 });
 
@@ -1702,6 +2024,76 @@ crmRouter.put('/api/admin/crm/referral-authorization/settings', authMiddleware, 
   return res.json({ enabled });
 });
 
+const requireReferralManageAccess = createPermissionAccessMiddleware('manage_referrals');
+
+crmRouter.get('/api/admin/crm/referral-program/settings', authMiddleware, (_req, res) => {
+  res.json(getReferralProgramSettings());
+});
+
+crmRouter.put(
+  '/api/admin/crm/referral-program/settings',
+  authMiddleware,
+  (req, res) => {
+    try {
+      const result = updateReferralProgramSettings({
+        status: req.body?.status,
+        required_amount_minor: req.body?.required_amount_minor,
+        reward_minor: req.body?.reward_minor,
+        apply_to_existing: Boolean(req.body?.apply_to_existing),
+      });
+      return res.json(result);
+    } catch (error) {
+      if (error?.status) {
+        return res.status(error.status).json({ error: error.code || 'invalid_settings', message: error.message });
+      }
+      console.error('[crm] Update referral program settings error:', error);
+      return res.status(500).json({ error: 'referral_settings_update_failed' });
+    }
+  },
+);
+
+crmRouter.get('/api/admin/crm/referral-program/review-reward-settings', authMiddleware, (_req, res) => {
+  res.json(getReviewRewardSettings());
+});
+
+crmRouter.put('/api/admin/crm/referral-program/review-reward-settings', authMiddleware, (req, res) => {
+  try {
+    const settings = updateReviewRewardSettings({
+      target: req.body?.target,
+      reward_minor: req.body?.reward_minor,
+      notify_enabled: req.body?.notify_enabled,
+      notify_message: req.body?.notify_message,
+    });
+    return res.json({ ok: true, settings });
+  } catch (error) {
+    if (error?.status) {
+      return res.status(error.status).json({ error: error.code || 'invalid_settings', message: error.message });
+    }
+    console.error('[crm] Update review reward settings error:', error);
+    return res.status(500).json({ error: 'review_reward_settings_update_failed' });
+  }
+});
+
+crmRouter.put(
+  '/api/admin/crm/customers/:id/referral-terms',
+  authMiddleware,
+  requireReferralManageAccess,
+  (req, res) => {
+    try {
+      const terms = setCustomerCustomReferralTerms(req.params.id, {
+        required_amount_minor: req.body?.required_amount_minor,
+        reward_minor: req.body?.reward_minor,
+      });
+      return res.json({ ok: true, ...terms });
+    } catch (error) {
+      if (error?.status) {
+        return res.status(error.status).json({ error: error.code || 'invalid_terms', message: error.message });
+      }
+      console.error('[crm] Update customer referral terms error:', error);
+      return res.status(500).json({ error: 'customer_referral_terms_failed' });
+    }
+  },
+);
 crmRouter.get('/api/admin/crm/referral-authorization/disallowed-usernames', authMiddleware, (req, res) => {
   const paging = parseListPaging(req.query);
   if (paging.paged) return res.json(listDisallowedInviterUsernamesPage(paging));
@@ -2341,6 +2733,29 @@ crmRouter.get('/api/admin/crm/customers/search', authMiddleware, (req, res) => {
   } catch (error) {
     console.error('[crm] Search customers error:', error);
     res.status(500).json({ error: 'failed', message: error.message });
+  }
+});
+
+// Поиск заказа по постоянному номеру клиента (штрихкод).
+// Продавец сканирует штрихкод → получаем клиента и его собранный заказ.
+// Не 404: ответ всегда 200 с полем `result`, чтобы фронт мог озвучить
+// «Заказ не найден» и не путать с ошибкой сервера.
+crmRouter.post('/api/admin/crm/client-code', authMiddleware, (req, res) => {
+  try {
+    const rawCode = String(req.body?.code ?? '').trim();
+    const code = normalizePickupBarcode(rawCode);
+    if (!code) {
+      return res.json({ result: CLIENT_CODE_LOOKUP_RESULT.INVALID_CODE, reason: 'code_required' });
+    }
+    const lookup = lookupClientCode(code, db);
+    return res.json(lookup);
+  } catch (error) {
+    console.error('[crm] Client code lookup error:', error);
+    return res.status(500).json({
+      result: CLIENT_CODE_LOOKUP_RESULT.ORDER_NOT_FOUND,
+      error: 'client_code_lookup_failed',
+      message: 'Не удалось найти заказ по коду. Повторите попытку.',
+    });
   }
 });
 
@@ -3039,11 +3454,19 @@ crmRouter.get('/api/admin/crm/product-reviews', authMiddleware, (req, res) => {
         c.first_name,
         c.last_name,
         g.name AS group_name,
-        o.order_number
+        o.order_number,
+        /* Обложка товара для карточки модерации: своя картинка, иначе
+           обложка группы — так же, как в публичном списке отзывов. */
+        (SELECT url FROM product_images
+          WHERE productId = COALESCE(oi.base_product_id, oi.product_id)
+          ORDER BY position LIMIT 1) AS product_image_url,
+        CASE WHEN g.cover_image IS NOT NULL AND g.cover_image != ''
+          THEN 1 ELSE 0 END AS has_group_cover
       FROM product_reviews pr
       LEFT JOIN customers c ON c.id = pr.customer_id
       LEFT JOIN category_groups g ON g.id = pr.group_id
       LEFT JOIN orders o ON o.id = pr.order_id
+      LEFT JOIN order_items oi ON oi.id = pr.order_item_id
     `;
     const params = [];
     if (status) {
@@ -3051,7 +3474,18 @@ crmRouter.get('/api/admin/crm/product-reviews', authMiddleware, (req, res) => {
       params.push(status);
     }
     sql += ' ORDER BY pr.created_at DESC LIMIT 200';
-    const items = db.prepare(sql).all(...params);
+    const rows = db.prepare(sql).all(...params);
+
+    // Картинку не тащим в JSON как base64: отдаём адрес обложки группы.
+    const items = rows.map((row) => ({
+      ...row,
+      product_image_url:
+        row.product_image_url
+        || (Number(row.has_group_cover) === 1
+          ? `/api/category-groups/${encodeURIComponent(row.group_id)}/cover`
+          : null),
+    }));
+
     res.json({ items });
   } catch (error) {
     console.error('[crm] List product reviews error:', error);
@@ -3349,53 +3783,246 @@ crmRouter.post('/api/admin/crm/review-qa/disable', authMiddleware, (_req, res) =
   }
 });
 
-crmRouter.get('/api/admin/crm/review-monthly-draws', authMiddleware, (_req, res) => {
-  try {
-    const draws = db.prepare(`
-      SELECT * FROM review_monthly_draws
-      ORDER BY drawn_at DESC
-      LIMIT 24
-    `).all();
+/* Эндпоинты розыгрыша призов убраны: розыгрышей больше не будет,
+   вместо них планируется кэшбэк (логику напишем позже). */
 
-    const items = draws.map((draw) => getDrawById(draw.id));
-    res.json({ items });
+crmRouter.get('/api/admin/crm/cashback/settings', authMiddleware, (_req, res) => {
+  res.json(getCashbackSettings());
+});
+
+crmRouter.put('/api/admin/crm/cashback/settings', authMiddleware, (req, res) => {
+  try {
+    const {
+      min_redemption_byn,
+      max_redemption_percent,
+      wholesale_rate,
+      stamp_conversion_byn,
+      levels,
+      order_tiers,
+      level2_notify_enabled,
+      level2_tier_prefix,
+      level2_notify_message,
+      manual_notify_enabled,
+      manual_credit_notify_message,
+      manual_debit_notify_message,
+    } = req.body;
+    if (min_redemption_byn != null && (!Number.isFinite(Number(min_redemption_byn)) || min_redemption_byn < 0)) {
+      return res.status(400).json({ error: 'invalid_min_redemption' });
+    }
+    if (max_redemption_percent != null && (!Number.isFinite(Number(max_redemption_percent)) || max_redemption_percent < 0 || max_redemption_percent > 100)) {
+      return res.status(400).json({ error: 'invalid_max_redemption_percent' });
+    }
+    if (wholesale_rate != null && (!Number.isFinite(Number(wholesale_rate)) || wholesale_rate < 0 || wholesale_rate > 50)) {
+      return res.status(400).json({ error: 'invalid_wholesale_rate' });
+    }
+    if (stamp_conversion_byn != null && (!Number.isFinite(Number(stamp_conversion_byn)) || stamp_conversion_byn <= 0)) {
+      return res.status(400).json({ error: 'invalid_stamp_conversion' });
+    }
+    if (levels != null) {
+      if (!Array.isArray(levels) || levels.length !== 2) {
+        return res.status(400).json({ error: 'invalid_levels' });
+      }
+      for (const l of levels) {
+        if (![1, 2].includes(Number(l.level))) {
+          return res.status(400).json({ error: 'invalid_levels' });
+        }
+        if (!Number.isFinite(Number(l.rate)) || Number(l.rate) < 0 || Number(l.rate) > 50) {
+          return res.status(400).json({ error: 'invalid_level_rate' });
+        }
+        if (!Number.isFinite(Number(l.min_byn)) || Number(l.min_byn) < 0 || (Number(l.level) === 2 && Number(l.min_byn) <= 0)) {
+          return res.status(400).json({ error: 'invalid_level_min' });
+        }
+      }
+    }
+    if (order_tiers != null) {
+      if (!Array.isArray(order_tiers) || order_tiers.length === 0 || order_tiers.length > 10) {
+        return res.status(400).json({ error: 'invalid_order_tiers' });
+      }
+      const seenThresholds = new Set();
+      let hasZeroTier = false;
+      for (const tier of order_tiers) {
+        const minOrderByn = Number(tier?.min_order_byn);
+        const rate = Number(tier?.rate);
+        if (!Number.isFinite(minOrderByn) || minOrderByn < 0) {
+          return res.status(400).json({ error: 'invalid_order_tier_min' });
+        }
+        if (!Number.isFinite(rate) || rate < 0 || rate > 50) {
+          return res.status(400).json({ error: 'invalid_order_tier_rate' });
+        }
+        const minorKey = Math.round(minOrderByn * 100);
+        if (seenThresholds.has(minorKey)) {
+          return res.status(400).json({ error: 'duplicate_order_tier_min' });
+        }
+        seenThresholds.add(minorKey);
+        if (minorKey === 0) hasZeroTier = true;
+      }
+      if (!hasZeroTier) {
+        return res.status(400).json({ error: 'missing_base_order_tier' });
+      }
+    }
+    const settings = setCashbackSettings({
+      ...(min_redemption_byn != null ? { min_redemption_minor: Math.round(Number(min_redemption_byn) * 100) } : {}),
+      ...(max_redemption_percent != null ? { max_redemption_percent: Number(max_redemption_percent) } : {}),
+      ...(wholesale_rate != null ? { wholesale_rate: Number(wholesale_rate) } : {}),
+      ...(stamp_conversion_byn != null ? { stamp_conversion_minor: Math.round(Number(stamp_conversion_byn) * 100) } : {}),
+      ...(level2_notify_enabled != null ? { level2_notify_enabled: Boolean(level2_notify_enabled) } : {}),
+      ...(level2_tier_prefix != null ? { level2_tier_prefix: String(level2_tier_prefix).slice(0, 200) } : {}),
+      ...(level2_notify_message != null ? { level2_notify_message: String(level2_notify_message).slice(0, 4000) } : {}),
+      ...(manual_notify_enabled != null ? { manual_notify_enabled: Boolean(manual_notify_enabled) } : {}),
+      ...(manual_credit_notify_message != null ? { manual_credit_notify_message: String(manual_credit_notify_message).slice(0, 4000) } : {}),
+      ...(manual_debit_notify_message != null ? { manual_debit_notify_message: String(manual_debit_notify_message).slice(0, 4000) } : {}),
+      ...(levels != null ? { levels: levels.map((l) => ({ level: Number(l.level), min_byn: Number(l.level) === 1 ? 0 : Number(l.min_byn), rate: Number(l.rate) })) } : {}),
+      ...(order_tiers != null ? { order_tiers: order_tiers.map((t) => ({ min_order_byn: Number(t.min_order_byn), rate: Number(t.rate) })) } : {}),
+    });
+    res.json(settings);
+  } catch (e) {
+    console.error('[crm] cashback settings PUT error:', e);
+    res.status(500).json({ error: 'failed' });
+  }
+});
+
+
+// ---------- Кэшбэк: ручные операции и перенос штампов ----------
+
+crmRouter.get('/api/admin/crm/customers/:id/cashback', authMiddleware, (req, res) => {
+  try {
+    const customer = db.prepare("SELECT id FROM customers WHERE id = ?").get(req.params.id);
+    if (!customer) return res.status(404).json({ error: 'customer_not_found' });
+    const rawLimit = Number(req.query.limit ?? 50);
+    const rawOffset = Number(req.query.offset ?? 0);
+    if (!Number.isSafeInteger(rawLimit) || rawLimit < 1 || !Number.isSafeInteger(rawOffset) || rawOffset < 0) {
+      return res.status(400).json({ error: 'invalid_pagination' });
+    }
+    const limit = Math.min(rawLimit, 100);
+    const offset = rawOffset;
+    let before = null;
+    if (req.query.before !== undefined) {
+      try {
+        const encoded = req.query.before;
+        if (typeof encoded !== 'string' || encoded.length > 1024 || !/^[A-Za-z0-9_-]+$/.test(encoded)) throw new Error('invalid cursor');
+        before = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+        if (typeof before?.createdAt !== 'string' || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(before.createdAt) || typeof before.id !== 'string' || !before.id || before.id.length > 512) throw new Error('invalid cursor');
+      } catch {
+        return res.status(400).json({ error: 'invalid_cursor' });
+      }
+    }
+    const total = Number(db.prepare('SELECT COUNT(*) AS n FROM cashback_ledger WHERE customer_id = ?').get(customer.id).n);
+    const cursorClause = before ? 'AND (created_at < @createdAt OR (created_at = @createdAt AND id < @id))' : '';
+    const params = before
+      ? { customerId: customer.id, createdAt: before.createdAt, id: before.id, limit: limit + 1, offset: 0 }
+      : { customerId: customer.id, limit: limit + 1, offset };
+    const rows = db.prepare(
+      `SELECT id, order_id, reason, delta_minor, balance_after_minor, note, created_at
+       FROM cashback_ledger WHERE customer_id = @customerId ${cursorClause}
+       ORDER BY created_at DESC, id DESC LIMIT @limit OFFSET @offset`
+    ).all(params);
+    const hasMore = rows.length > limit;
+    const ledger = rows.slice(0, limit);
+    const last = ledger.at(-1);
+    const nextCursor = hasMore && last ? Buffer.from(JSON.stringify({ createdAt: last.created_at, id: last.id })).toString('base64url') : null;
+    return res.json({ summary: getCustomerCashbackSummary(customer.id), ledger, total, limit, offset: before ? 0 : offset, hasMore, nextCursor });
   } catch (error) {
-    console.error('[crm] List review draws error:', error);
+    console.error('[crm] cashback GET error:', error);
+    res.status(500).json({ error: 'failed' });
+  }
+});
+
+crmRouter.post('/api/admin/crm/customers/:id/cashback/adjust', authMiddleware, (req, res) => {
+  try {
+    const customer = db.prepare("SELECT id FROM customers WHERE id = ?").get(req.params.id);
+    if (!customer) return res.status(404).json({ error: 'customer_not_found' });
+    const rawAmount = req.body?.amount_byn;
+    const amountByn = typeof rawAmount === 'number' || (typeof rawAmount === 'string' && rawAmount.trim()) ? Number(rawAmount) : NaN;
+    const deltaMinor = Math.round(amountByn * 100);
+    if (!Number.isFinite(amountByn) || !Number.isSafeInteger(deltaMinor) || deltaMinor === 0 || Math.abs(amountByn * 100 - deltaMinor) > 1e-6) {
+      return res.status(400).json({ error: 'invalid_amount', message: 'Укажите ненулевую сумму с точностью до копейки' });
+    }
+    const requestId = req.body?.request_id ?? randomUUID();
+    if (typeof requestId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId)) {
+      return res.status(400).json({ error: 'invalid_request_id' });
+    }
+    const note = String(req.body?.note || '').slice(0, 200);
+    const result = adjustCashbackManual({ customerId: customer.id, deltaMinor, note, actor: req.user?.u || 'crm.manual', requestId });
+    if (result.error === 'insufficient_balance') return res.status(400).json({ error: result.error, message: 'Недостаточно кэшбэка на балансе' });
+    if (result.error === 'invalid_amount') return res.status(400).json({ error: result.error, message: 'Недопустимая сумма' });
+    if (result.error === 'request_id_conflict') return res.status(409).json({ error: result.error, message: 'Идентификатор операции уже использован' });
+    const summary = getCustomerCashbackSummary(customer.id);
+    if (!result.duplicate) {
+      notifyCustomerManualCashbackAdjust({
+        customerId: customer.id,
+        deltaMinor,
+        balanceAfterMinor: summary.balanceMinor,
+        note,
+      }).catch((err) => {
+        console.error('[cashback] manual adjust notify failed:', err);
+      });
+    }
+    return res.json({ summary });
+  } catch (error) {
+    console.error('[crm] cashback adjust error:', error);
     res.status(500).json({ error: 'failed', message: error.message });
   }
 });
 
-crmRouter.post('/api/admin/crm/review-monthly-draws/run', authMiddleware, (req, res) => {
+crmRouter.put('/api/admin/crm/customers/:id/cashback/level', authMiddleware, (req, res) => {
   try {
-    const periodKey = req.body?.period_key || getReviewPeriodKey(0);
-    const draw = runMonthlyReviewDraw({ periodKey });
-    res.json({ ok: true, draw });
-  } catch (error) {
-    if (error?.code === 'draw_already_exists') {
-      return res.status(409).json({ error: error.code, draw_id: error.drawId });
+    const customer = db.prepare("SELECT id FROM customers WHERE id = ?").get(req.params.id);
+    if (!customer) return res.status(404).json({ error: 'customer_not_found' });
+    const raw = req.body?.level;
+    if (!['auto', 1, 2, '1', '2'].includes(raw)) {
+      return res.status(400).json({ error: 'invalid_level', message: 'Уровень 1–2 или auto' });
     }
-    console.error('[crm] Run review draw error:', error);
+    const level = raw === 'auto' ? null : Number(raw);
+    db.prepare(
+      `INSERT INTO cashback_balances (customer_id, manual_level_override) VALUES (?, ?)
+       ON CONFLICT(customer_id) DO UPDATE SET manual_level_override = excluded.manual_level_override, updated_at = DATETIME('now')`
+    ).run(customer.id, level);
+    return res.json({ summary: getCustomerCashbackSummary(customer.id) });
+  } catch (error) {
+    console.error('[crm] cashback level error:', error);
     res.status(500).json({ error: 'failed', message: error.message });
   }
 });
 
-crmRouter.post('/api/admin/crm/review-monthly-draws/:drawId/reroll', authMiddleware, (req, res) => {
+crmRouter.post('/api/admin/crm/customers/:id/cashback/migrate-stamps', authMiddleware, (req, res) => {
   try {
-    const seatNumber = Number(req.body?.seat_number || 0);
-    if (!Number.isInteger(seatNumber) || seatNumber < 1 || seatNumber > 5) {
-      return res.status(400).json({ error: 'invalid_seat_number' });
+    const customer = db.prepare('SELECT id FROM customers WHERE id = ? AND deleted_at IS NULL').get(String(req.params.id || ''));
+    if (!customer) return res.status(404).json({ error: 'customer_not_found' });
+    const rateByn = req.body?.rate_byn == null ? 1 : Number(req.body.rate_byn);
+    const result = migrateCustomerStampsToCashback({
+      customerId: customer.id,
+      rateByn,
+      actor: req.adminUser?.username || 'crm.customer-hub',
+    });
+    if (!result.ok) {
+      const status = result.error === 'invalid_rate' ? 400 : 409;
+      return res.status(status).json(result);
     }
-
-    const draw = rerollDrawSeat(req.params.drawId, seatNumber);
-    res.json({ ok: true, draw });
+    return res.json({
+      ok: true,
+      stamps: result.stamps,
+      amount_minor: result.amountMinor,
+      rate_byn: result.rateByn,
+      cashback: result.summary,
+      loyalty_stamps: 0,
+    });
   } catch (error) {
-    const code = error?.code || 'failed';
-    const status =
-      code === 'draw_not_found' || code === 'seat_not_found' ? 404 :
-      code === 'no_eligible_tickets' ? 409 : 500;
-    if (status === 500) {
-      console.error('[crm] Reroll review draw error:', error);
-    }
-    res.status(status).json({ error: code, message: error.message });
+    console.error('[crm] customer stamps migration error:', error);
+    return res.status(500).json({ error: 'failed', message: error.message });
   }
+});
+
+crmRouter.post('/api/admin/crm/cashback/migrate-stamps', authMiddleware, (req, res) => {
+  try {
+    const result = migrateStampsToCashback({ actor: 'crm.migrate-stamps' });
+    return res.json(result);
+  } catch (error) {
+    console.error('[crm] stamps migration error:', error);
+    res.status(500).json({ error: 'failed', message: error.message });
+  }
+});
+
+crmRouter.get('/api/admin/crm/cashback/migration-status', authMiddleware, (_req, res) => {
+  const row = db.prepare("SELECT value FROM cashback_meta WHERE key = 'stamps_migrated_at'").get();
+  return res.json({ migrated_at: row?.value || null, preview: previewStampsMigration() });
 });

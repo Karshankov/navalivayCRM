@@ -25,7 +25,7 @@ const ALLOWED_TAGS = new Set([
 const ALLOWED_ATTRS = {
   a: new Set(['href', 'title']),
   img: new Set(['src', 'alt', 'width', 'height', 'style']),
-  div: new Set(['data-promo', 'style', 'align']),
+  div: new Set(['style', 'align']),
   span: new Set(['style']),
   p: new Set(['style', 'align']),
   h2: new Set(['style', 'align']),
@@ -139,11 +139,6 @@ export async function sanitizeDetailHtml(html) {
           if (!attrs.some((a) => a.startsWith('style="') && a.includes('text-align'))) {
             attrs.push(`style="text-align: ${align}"`);
           }
-          continue;
-        }
-        if (name === 'data-promo' && tag === 'div') {
-          const promo = String(value).replace(/[^a-zA-Z0-9а-яА-ЯёЁ._-]/g, '').slice(0, 60);
-          if (promo) attrs.push(`data-promo="${promo}"`);
           continue;
         }
         if ((tag === 'a' && name === 'href') || (tag === 'img' && name === 'src')) {

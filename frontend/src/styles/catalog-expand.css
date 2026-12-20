@@ -1,0 +1,8 @@
+.catalog-expand-panel {
+  overflow: clip;
+}
+
+.catalog-expand-content {
+  padding-top: var(--catalog-expand-gap, 0px);
+  contain: layout style;
+}

@@ -1,5 +1,5 @@
 <template>
-  <div class="product-page min-h-screen bg-white">
+  <div class="product-page min-h-[calc(100dvh-var(--app-safe-top,0px))] bg-white">
     <!-- Loading State -->
     <Transition
       enter-active-class="transition-opacity duration-300"
@@ -29,7 +29,7 @@
       leave-from-class="opacity-100 translate-y-0"
       leave-to-class="opacity-0 translate-y-4"
     >
-      <div v-if="!loading && error" class="flex flex-col items-center justify-center min-h-screen px-6">
+      <div v-if="!loading && error" class="flex flex-col items-center justify-center min-h-[calc(100dvh-var(--app-safe-top,0px))] px-6">
         <div class="text-center">
           <div class="w-24 h-24 mx-auto mb-6 bg-red-100 rounded-full flex items-center justify-center">
             <ExclamationTriangleIcon class="w-12 h-12 text-red-500" />
@@ -341,7 +341,7 @@
                   <!-- Action Buttons -->
                   <div class="space-y-3">
                     <button
-                      @click="addToCart"
+                      @click="addToCart($event)"
                       class="w-full py-4 bg-gray-900 text-white rounded-xl font-bold text-lg uppercase tracking-wide shadow-lg hover:shadow-xl hover:-translate-y-1 active:scale-98 transition-all duration-300"
                     >
                       <span class="flex items-center justify-center gap-3">
@@ -413,7 +413,7 @@
           <!-- Action Buttons -->
           <div class="space-y-2">
             <button
-              @click="addToCart"
+              @click="addToCart($event)"
               class="w-full py-3 bg-gray-900 text-white rounded-xl font-bold text-base uppercase tracking-wide shadow-md hover:shadow-lg hover:-translate-y-0.5 active:scale-[0.98] transition-all duration-200"
             >
               <span class="flex items-center justify-center gap-2">
@@ -453,9 +453,11 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, nextTick, watch } from 'vue'
+import { onPageActivated } from '@/composables/usePage'
 import { useRouter, onBeforeRouteUpdate } from 'vue-router'
 import { useCatalogStore } from '@/stores/catalog'
 import { useCartStore } from '@/stores/cart'
+import { useCartFlight } from '@/composables/useCartFlight'
 import { useWholesaleStore } from '@/stores/wholesale'
 
 // Import new components
@@ -480,7 +482,7 @@ import {
 // Props and stores
 const props = defineProps<{ id: string }>()
 const catalogStore = useCatalogStore()
-const cartStore = useCartStore()
+const { addItemWithFlight, eventSource } = useCartFlight()
 const wholesaleStore = useWholesaleStore()
 const router = useRouter()
 
@@ -498,7 +500,11 @@ const selectedVariantId = ref<string | null>(null)
 const product = computed(() => {
   const cp = catalogStore.currentProduct
   if (cp && cp.id === props.id) return cp
-  return catalogStore.products.find(p => p.id === props.id) || null
+  return (
+    catalogStore.allProducts.find(p => p.id === props.id) ||
+    catalogStore.products.find(p => p.id === props.id) ||
+    null
+  )
 })
 
 const category = computed(() => {
@@ -603,18 +609,20 @@ function selectVariant(variantId: string) {
 }
 
 // Actions
-function addToCart() {
+function addToCart(event?: MouseEvent) {
   if (!product.value) return
+
+  const sourceButton = eventSource(event)
 
   // Для товаров с вариантами передаем выбранный вариант
   if (hasVariants.value && selectedVariant.value) {
-    cartStore.addItem(product.value, 1, selectedVariant.value.id)
+    addItemWithFlight(product.value, 1, selectedVariant.value.id, sourceButton)
   } else {
-    cartStore.addItem(product.value, 1)
+    addItemWithFlight(product.value, 1, null, sourceButton)
   }
-  
+
   hapticFeedback('success')
-  
+
   // Show notification
   if (window.Telegram?.WebApp) {
     window.Telegram.WebApp.showAlert('Товар добавлен в корзину')
@@ -684,53 +692,75 @@ function updateBottomBarHeight() {
   })
 }
 
+function initSelectedVariant(prod: typeof product.value) {
+  if (prod?.hasVariants && prod.variants && prod.variants.length > 0) {
+    if (selectedVariantId.value && prod.variants.some(v => v.id === selectedVariantId.value)) {
+      return
+    }
+    const firstAvailable = prod.variants.find(v => {
+      if (v.isAvailable === false) return false
+      if (typeof v.stock === 'number') return v.stock > 0
+      return true
+    })
+    selectedVariantId.value = firstAvailable?.id || null
+  } else {
+    selectedVariantId.value = null
+  }
+}
+
 // Data loading
-const loadProduct = async (id: string) => {
-  loading.value = true
+const loadProduct = async (id: string, { silent = false } = {}) => {
+  const cached =
+    (catalogStore.currentProduct?.id === id ? catalogStore.currentProduct : null) ||
+    catalogStore.allProducts.find(p => p.id === id) ||
+    catalogStore.products.find(p => p.id === id) ||
+    null
+
   error.value = ''
-  
+
+  if (cached) {
+    // Мгновенный рендер из памяти без скелетона; сервер дополняет поля в фоне.
+    loading.value = false
+    initSelectedVariant(cached)
+  } else if (!silent) {
+    loading.value = true
+  }
+
   try {
-    // Load categories if needed
     if (!catalogStore.categories.length) {
       await catalogStore.fetchCategories()
     }
-    
-    // Clear old product if ID doesn't match
+
     if (catalogStore.currentProduct && catalogStore.currentProduct.id !== id) {
       catalogStore.clearCurrentProduct()
     }
-    
-    // Load product
+
     await catalogStore.fetchProduct(id)
-    
+
+    if (props.id !== id) return
+
     if (!catalogStore.currentProduct || catalogStore.currentProduct.id !== id) {
-      error.value = 'Товар не найден'
-    } else {
-      // Инициализируем первый доступный вариант (stock > 0), если есть варианты
-      if (catalogStore.currentProduct.hasVariants && catalogStore.currentProduct.variants && catalogStore.currentProduct.variants.length > 0) {
-        const firstAvailable = catalogStore.currentProduct.variants.find(v => {
-          if (v.isAvailable === false) return false
-          if (typeof v.stock === 'number') return v.stock > 0
-          return true
-        })
-        selectedVariantId.value = firstAvailable?.id || null
-      } else {
-        selectedVariantId.value = null
+      if (!cached) {
+        error.value = 'Товар не найден'
       }
+    } else {
+      initSelectedVariant(catalogStore.currentProduct)
     }
-    
-    // Scroll to top smoothly
-    window.scrollTo({ top: 0, behavior: 'smooth' })
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Не удалось загрузить товар'
+    if (!cached) {
+      error.value = err instanceof Error ? err.message : 'Не удалось загрузить товар'
+    }
   } finally {
-    loading.value = false
+    if (props.id === id) {
+      loading.value = false
+    }
   }
 }
 
 // Lifecycle
+
 onMounted(async () => {
-  await loadProduct(props.id)
+  void loadProduct(props.id)
 
   // Update bottom bar height
   updateBottomBarHeight()
@@ -738,6 +768,11 @@ onMounted(async () => {
   // Add animation after mount
   await nextTick()
   document.querySelector('.product-page')?.classList.add('mounted')
+})
+
+onPageActivated(() => {
+  void loadProduct(props.id, { silent: true })
+  updateBottomBarHeight()
 })
 
 // Watch for route changes

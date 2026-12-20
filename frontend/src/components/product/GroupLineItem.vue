@@ -1,124 +1,141 @@
 <template>
-  <div class="group-line-card" :class="{ expanded: isExpanded }">
-    <NewLineupBadge v-if="node.isNew" />
-    <button
-      :id="headerId"
-      type="button"
-      class="group-line-header"
-      :aria-expanded="isExpanded"
-      :aria-controls="panelId"
-      @click="toggle"
-    >
-      <span class="group-line-main">
-        <span class="group-line-image-wrapper">
-          <span v-if="topRank" class="group-line-top-rank">#{{ topRank }}</span>
-          <span class="group-line-image-box">
-            <span v-if="coverImage" class="group-line-image">
-              <img :src="coverImage" :alt="node.name" loading="lazy" decoding="async" />
-            </span>
-            <span v-else class="group-line-image group-line-image-placeholder">
-              <svg
-                width="40"
-                height="40"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="#E6E9ED"
-                stroke-width="1.5"
-              >
-                <rect x="3" y="3" width="18" height="18" rx="2" />
-                <circle cx="8.5" cy="8.5" r="1.5" />
-                <path d="M21 15l-5-5L5 21" />
-              </svg>
-            </span>
+  <div
+    ref="rootRef"
+    class="group-line-item"
+    :class="{
+      'group-line-item--leaf': !node.children.length,
+      'group-line-item--parent': node.children.length > 0,
+      'is-expanded': isExpanded,
+      'is-collapsing': isCollapsing,
+      'is-just-collapsed': justCollapsed,
+    }"
+  >
+    <div class="group-line-card" :class="{ 'has-new-ribbon': node.isNew }">
+      <span v-if="node.isNew" class="new-ribbon">НОВИНКА</span>
+      <span v-if="topRank" class="group-line-top-rank">#{{ topRank }}</span>
+      <div class="group-line-header" @pointerdown="onHeaderPointerDown" @click="toggle">
+        <div class="group-line-main">
+          <div class="group-line-art">
+            <div class="group-line-crop">
+              <ImageFade
+                :key="coverImage ?? undefined"
+                :src="coverImage"
+                :alt="node.name"
+                :slot-width="88"
+                :slot-height="104"
+                :defer-offscreen="deferCover"
+                :zoom="node.coverZoom != null ? node.coverZoom / 100 : undefined"
+                :shift-x="node.coverShift ?? undefined"
+                :shift-y="node.coverOffsetY ?? undefined"
+                :manual="node.coverManual === true"
+              />
+            </div>
             <DiscountBadge v-if="hasDiscount" class="group-line-discount" />
-          </span>
-          <span v-if="firstProductPrice" class="group-line-image-price">
-            <span class="group-line-image-price-amount">{{ formatPrice(firstProductPrice) }}</span>
-            <span class="group-line-image-price-currency">BYN</span>
-          </span>
-        </span>
+          </div>
 
-        <span class="group-line-info">
-          <span class="group-line-title">{{ node.name }}</span>
-          <span v-if="metaText" class="group-line-meta">{{ metaText }}</span>
-          <ReviewRatingLink
-            v-if="showReviewSummary"
-            :ready="reviewsLoaded"
-            :count="reviewCount"
-            :average-rating="averageRating"
-            :mode="reviewDisplayMode"
-            @click="openReviewsModal"
-          />
-          <!-- Кнопка «Избранное» — в общем вертикальном контейнере,
-              центрируемом по высоте карточки. -->
-          <span v-if="hasTelegramContext" class="group-line-favorite" @click.stop>
-            <FavoriteGroupHeart :group-id="node.id" />
+          <div class="group-line-info">
+            <h3 class="group-line-title">
+              <button
+                :id="headerId"
+                type="button"
+                class="group-line-title-button"
+                :aria-expanded="isExpanded"
+                :aria-controls="isExpanded ? panelId : undefined"
+              >
+                {{ node.name }}
+              </button>
+            </h3>
+            <p v-if="childrenCountLabel" class="group-line-meta group-line-count">{{ childrenCountLabel }}</p>
+            <p v-if="metaText" class="group-line-meta">{{ metaText }}</p>
+            <div class="group-line-actions">
+              <ReviewRatingLink
+                v-if="showReviewSummary"
+                :ready="reviewsLoaded"
+                :count="reviewCount"
+                :average-rating="averageRating"
+                :mode="reviewDisplayMode"
+                compact
+                @click="openReviewsModal"
+              />
+              <FavoriteGroupHeart v-if="!isParentGroupLine(node)" :group-id="node.id" />
+            </div>
+          </div>
+        </div>
+
+        <div class="group-line-side">
+          <span v-if="firstProductPrice != null" class="group-line-price">
+            <b class="group-line-price__amount">{{ formatPrice(firstProductPrice) }}</b>
+            <small class="group-line-price__currency">BYN</small>
           </span>
-        </span>
-      </span>
+          <ChevronDownIcon class="group-line-chevron group-line-toggle" :class="{ expanded: isExpanded }" aria-hidden="true" />
+        </div>
+      </div>
 
-      <span class="group-line-side">
-        <span class="group-line-toggle" :class="{ expanded: isExpanded }" aria-hidden="true">
-          <ChevronDownIcon class="group-line-toggle-icon" />
-        </span>
-      </span>
-    </button>
-
-    <!-- Пометка значимости: под шапкой линейки, вне кнопки-заголовка —
-        своя кнопка «Подробнее» не сворачивает линейку. -->
-    <div v-if="node.mark" class="group-line-mark-wrapper">
-      <SignificanceMark :mark="node.mark" />
+      <!-- Пометка значимости: под шапкой линейки, вне кнопки-заголовка —
+          своя кнопка «Подробнее» не сворачивает линейку. -->
+      <div v-if="node.mark" class="group-line-mark-wrapper">
+        <SignificanceMark :mark="node.mark" />
+      </div>
     </div>
 
+    <!-- Как в LiquidLineTree: дочерние карточки раскрываются под карточкой родителя. -->
     <Transition
-      :css="false"
-      @before-enter="onBeforeEnter"
-      @enter="onEnter"
-      @after-enter="onAfterEnter"
-      @before-leave="onBeforeLeave"
-      @leave="onLeave"
-      @after-leave="onAfterLeave"
-      @enter-cancelled="onCancelled"
-      @leave-cancelled="onCancelled"
+      v-if="hasMountedBody"
+      v-bind="node.children.length > 0 ? parentExpandTransition : catalogExpandTransition"
+      appear
     >
       <div
-        v-if="isExpanded"
+        v-show="isExpanded"
         :id="panelId"
-        ref="bodyWrapper"
-        class="group-line-body-wrapper"
+        class="group-line-body-wrapper catalog-expand-panel"
         role="region"
         :aria-labelledby="headerId"
       >
-        <div class="group-line-body">
-          <GroupLineItemContent
-            :node="node"
-            :category-image="categoryImage"
-            @showToast="forwardToast"
-          />
+        <div class="group-line-body catalog-expand-content">
+          <div v-if="node.products.length" class="group-line-products">
+            <GroupLineItemContent
+              :node="node"
+              :category-image="categoryImage"
+              @showToast="forwardToast"
+            />
+          </div>
 
           <div v-if="node.children.length" class="group-line-children">
             <GroupLineItem
-              v-for="child in node.children"
+              v-for="(child, childIdx) in node.children"
               :key="child.id"
               :node="child"
+              :style="{ '--i': Math.min(childIdx, 8) }"
               :top-rank="resolveChildTopRank(child.id)"
               :top-rank-by-group-id="topRankByGroupId"
               :category-image="categoryImage"
               :expanded-groups="expandedGroups"
+              :hide-children-count="hideChildrenCount"
               @toggle="$emit('toggle', $event)"
               @productClick="$emit('productClick', $event)"
-              @heightChanged="handleNestedHeightChanged"
               @showToast="forwardToast"
             />
+            <button
+              type="button"
+              class="group-line-collapse"
+              @click="collapseAndScroll"
+            >
+              <span>Свернуть {{ node.name }}</span>
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="m6 12 4-4 4 4" />
+              </svg>
+            </button>
           </div>
         </div>
       </div>
     </Transition>
 
-    <GroupReviewsModal
+    <!-- Панель отзывов монтируется только по первому открытию -->
+    <ReviewsFeedPanel
+      v-if="hasOpenedReviewsModal || showReviewsModal"
       :open="showReviewsModal"
       :group-id="node.id"
-      :group-name="node.name"
+      :heading="`О линейке «${node.name}»`"
       @close="showReviewsModal = false"
     />
   </div>
@@ -128,25 +145,31 @@
 import {
   computed,
   defineAsyncComponent,
-  nextTick,
   onBeforeUnmount,
   onMounted,
   ref,
+  watch,
 } from "vue";
-import GroupReviewsModal from "@/components/reviews/GroupReviewsModal.vue";
+import ReviewsFeedPanel from "@/components/reviews/ReviewsFeedPanel.vue";
 import ReviewRatingLink from "@/components/reviews/ReviewRatingLink.vue";
+import ImageFade from "@/components/product/ImageFade.vue";
 import SignificanceMark from "@/components/product/SignificanceMark.vue";
 import {
   isParentGroupLine,
   shouldShowGroupReviewSummary,
 } from "@/utils/groupReviewDisplay";
 import { useCustomerOrders } from "@/composables/useCustomerOrders";
+import { warmGroupImages } from "@/utils/prefetchStorefront";
 import { ChevronDownIcon } from "@heroicons/vue/24/outline";
 import { useCatalogStore, type Product } from "@/stores/catalog";
 import GroupLineItemContent from "@/components/product/GroupLineItemContent.vue";
-import { hasTelegramMiniAppUserContext } from "@/utils/telegramMiniAppContext";
 import FavoriteGroupHeart from "@/components/product/FavoriteGroupHeart.vue";
-import NewLineupBadge from "@/components/product/NewLineupBadge.vue";
+import {
+  catalogExpandTransition,
+  createParentGroupExpandTransition,
+} from "@/composables/useCatalogExpandTransition";
+import { usePageScroller } from "@/composables/usePage";
+
 import DiscountBadge from "@/components/product/DiscountBadge.vue";
 import { getMinBasePriceForProducts, hasDiscountInTree } from "@/components/product/groupPrice";
 
@@ -160,6 +183,10 @@ interface GroupNode {
   slug: string;
   order: number;
   coverImage?: string | null;
+  coverZoom?: number | null;
+  coverShift?: number | null;
+  coverOffsetY?: number | null;
+  coverManual?: boolean | null;
   productCount: number;
   totalProductCount?: number;
   depth: number;
@@ -179,26 +206,26 @@ const props = defineProps<{
   expandedGroups: Record<string, boolean>;
   topRank?: number | null;
   topRankByGroupId?: Record<string, number>;
+  deferCover?: boolean;
+  hideChildrenCount?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: "toggle", groupId: string): void;
   (e: "productClick", product: Product): void;
   (e: "showToast", message: string, type: "error" | "success" | "info"): void;
-  (e: "heightChanged"): void;
 }>();
 
 const catalogStore = useCatalogStore();
 
-// Кнопка «Избранное» видна только в реальном Mini App / dev-моке.
-const hasTelegramContext = hasTelegramMiniAppUserContext();
-const { fetchGroupReviewSummary } = useCustomerOrders();
+const { fetchGroupReviewSummary, getCachedGroupReviewSummary } = useCustomerOrders();
 
-const bodyWrapper = ref<HTMLElement | null>(null);
-const reviewCount = ref(0);
-const averageRating = ref<number | null>(null);
-const reviewsLoaded = ref(false);
+const initialReviewSummary = getCachedGroupReviewSummary?.(props.node.id) ?? null;
+const reviewCount = ref(initialReviewSummary?.review_count ?? 0);
+const averageRating = ref<number | null>(initialReviewSummary?.average_rating ?? null);
+const reviewsLoaded = ref(initialReviewSummary !== null);
 const showReviewsModal = ref(false);
+const hasOpenedReviewsModal = ref(false);
 const showReviewSummary = computed(() => shouldShowGroupReviewSummary(props.node));
 const reviewDisplayMode = computed(() =>
   isParentGroupLine(props.node) ? "parent" : "leaf",
@@ -206,6 +233,59 @@ const reviewDisplayMode = computed(() =>
 const headerId = computed(() => `group-line-header-${props.node.id}`);
 const panelId = computed(() => `group-line-panel-${props.node.id}`);
 const isExpanded = computed(() => props.expandedGroups[props.node.id] ?? false);
+
+const rootRef = ref<HTMLElement | null>(null);
+const pageScroller = usePageScroller();
+const isCollapsing = ref(false);
+const justCollapsed = ref(false);
+let pendingScrollToParent = false;
+let pendingHighlightAfterCollapse = false;
+let collapseHighlightTimer: ReturnType<typeof setTimeout> | null = null;
+
+function triggerCollapseHighlight() {
+  if (collapseHighlightTimer) clearTimeout(collapseHighlightTimer);
+  justCollapsed.value = true;
+  collapseHighlightTimer = setTimeout(() => {
+    justCollapsed.value = false;
+    collapseHighlightTimer = null;
+  }, 1150);
+}
+
+const parentExpandTransition = createParentGroupExpandTransition({
+  getRootEl: () => rootRef.value,
+  getScroller: () => pageScroller.value,
+  consumeScrollToParent: () => {
+    const should = pendingScrollToParent;
+    pendingScrollToParent = false;
+    return should;
+  },
+  onLeaveStart: () => {
+    isCollapsing.value = true;
+  },
+  onLeaveEnd: () => {
+    isCollapsing.value = false;
+    if (pendingHighlightAfterCollapse) {
+      pendingHighlightAfterCollapse = false;
+      triggerCollapseHighlight();
+    }
+  },
+});
+
+function collapseAndScroll() {
+  if (collapseHighlightTimer) clearTimeout(collapseHighlightTimer);
+  justCollapsed.value = false;
+  pendingScrollToParent = true;
+  pendingHighlightAfterCollapse = true;
+  toggle();
+}
+
+onBeforeUnmount(() => {
+  if (collapseHighlightTimer) clearTimeout(collapseHighlightTimer);
+});
+const hasMountedBody = ref(isExpanded.value);
+watch(isExpanded, (val) => {
+  if (val) hasMountedBody.value = true;
+});
 const coverImage = computed(
   () => props.node.coverImage || catalogStore.getGroupImage(props.node.id) || null,
 );
@@ -214,7 +294,34 @@ function resolveChildTopRank(groupId: string): number | null {
   return props.topRankByGroupId?.[groupId] ?? null;
 }
 
-let transitionTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * «Доступно 5 линеек» — сколько вложенных линеек у родительской.
+ *
+ * Родительская сама товаров не продаёт, поэтому её блок справа занят не
+ * ценой, а этим счётчиком. Склонение по правилам русского: 1 линейка,
+ * 2 линейки, 5 линеек.
+ */
+const childrenCountLabel = computed(() => {
+  if (props.hideChildrenCount) return null;
+  const count = props.node.children.length;
+  if (!count) return null;
+
+  const lastTwo = count % 100;
+  const last = count % 10;
+
+  let word = "линеек";
+  if (lastTwo < 11 || lastTwo > 14) {
+    if (last === 1) word = "линейка";
+    else if (last >= 2 && last <= 4) word = "линейки";
+  }
+
+  /* Заголовок согласуется с числом: «доступна 1 линейка» — единственное
+     число и женский род, «доступно 2 линейки» — множественное. */
+  const head = word === "линейка" ? "Доступна" : "Доступно";
+
+  return `${head} ${count} ${word}`;
+});
 
 const totalProductCount = computed(() => {
   return props.node.products.length + props.node.children.reduce((count, child) => {
@@ -241,134 +348,13 @@ const metaText = computed(() => {
   return label || value;
 });
 
-function clearTransitionTimer() {
-  if (transitionTimer === null) return;
-  clearTimeout(transitionTimer);
-  transitionTimer = null;
-}
-
-function queueNextFrame(callback: () => void) {
-  requestAnimationFrame(() => {
-    requestAnimationFrame(callback);
-  });
-}
-
-function getBodyHeight(element: HTMLElement) {
-  return Math.max(Math.ceil(element.scrollHeight), 1);
-}
-
-function applyTransitionStyles(element: HTMLElement) {
-  element.style.overflow = "hidden";
-  element.style.willChange = "height, opacity";
-  element.style.transition =
-    "height 360ms cubic-bezier(0.4, 0, 0.2, 1), opacity 220ms ease";
-}
-
-function resetTransitionStyles(element: HTMLElement) {
-  element.style.transition = "";
-  element.style.willChange = "";
-}
-
-function waitForHeightTransition(element: HTMLElement, done: () => void) {
-  clearTransitionTimer();
-
-  const finish = () => {
-    element.removeEventListener("transitionend", handleTransitionEnd);
-    clearTransitionTimer();
-    done();
-  };
-
-  const handleTransitionEnd = (event: TransitionEvent) => {
-    if (event.target !== element || event.propertyName !== "height") return;
-    finish();
-  };
-
-  element.addEventListener("transitionend", handleTransitionEnd);
-  transitionTimer = setTimeout(finish, 520);
-}
-
-function onBeforeEnter(element: Element) {
-  const panel = element as HTMLElement;
-  clearTransitionTimer();
-  panel.style.height = "0px";
-  panel.style.opacity = "0";
-  panel.style.overflow = "hidden";
-}
-
-function onEnter(element: Element, done: () => void) {
-  const panel = element as HTMLElement;
-  applyTransitionStyles(panel);
-
-  queueNextFrame(() => {
-    panel.style.height = `${getBodyHeight(panel)}px`;
-    panel.style.opacity = "1";
-  });
-
-  waitForHeightTransition(panel, done);
-}
-
-function onAfterEnter(element: Element) {
-  const panel = element as HTMLElement;
-  clearTransitionTimer();
-  resetTransitionStyles(panel);
-  panel.style.height = "auto";
-  panel.style.opacity = "1";
-  panel.style.overflow = "visible";
-  emit("heightChanged");
-}
-
-function onBeforeLeave(element: Element) {
-  const panel = element as HTMLElement;
-  clearTransitionTimer();
-  panel.style.height = `${getBodyHeight(panel)}px`;
-  panel.style.opacity = "1";
-  panel.style.overflow = "hidden";
-}
-
-function onLeave(element: Element, done: () => void) {
-  const panel = element as HTMLElement;
-  applyTransitionStyles(panel);
-
-  queueNextFrame(() => {
-    panel.style.height = "0px";
-    panel.style.opacity = "0";
-  });
-
-  waitForHeightTransition(panel, done);
-}
-
-function onAfterLeave(element: Element) {
-  const panel = element as HTMLElement;
-  clearTransitionTimer();
-  resetTransitionStyles(panel);
-  panel.style.height = "0px";
-  panel.style.opacity = "0";
-  panel.style.overflow = "hidden";
-  emit("heightChanged");
-}
-
-function onCancelled(element: Element) {
-  const panel = element as HTMLElement;
-  clearTransitionTimer();
-  resetTransitionStyles(panel);
-
-  if (isExpanded.value) {
-    panel.style.height = "auto";
-    panel.style.opacity = "1";
-    panel.style.overflow = "visible";
-  } else {
-    panel.style.height = "0px";
-    panel.style.opacity = "0";
-    panel.style.overflow = "hidden";
+function onHeaderPointerDown() {
+  if (!isExpanded.value) {
+    hasMountedBody.value = true;
+    if (props.node.products.some((p) => p?.hasVariants)) {
+      warmGroupImages(props.node.products);
+    }
   }
-}
-
-async function handleNestedHeightChanged() {
-  await nextTick();
-  if (bodyWrapper.value && bodyWrapper.value.style.height !== "auto") {
-    bodyWrapper.value.style.height = `${getBodyHeight(bodyWrapper.value)}px`;
-  }
-  emit("heightChanged");
 }
 
 function toggle() {
@@ -376,10 +362,12 @@ function toggle() {
 }
 
 function openReviewsModal() {
+  hasOpenedReviewsModal.value = true;
   showReviewsModal.value = true;
 }
 
 onMounted(async () => {
+  if (reviewsLoaded.value) return;
   try {
     const summary = await fetchGroupReviewSummary(props.node.id);
     reviewCount.value = summary.review_count;
@@ -399,38 +387,67 @@ function forwardToast(
   emit("showToast", message, type);
 }
 
+const RU_PRICE_FORMATTER = new Intl.NumberFormat("ru-RU");
+
 function formatPrice(value?: number | null) {
   if (value === null || value === undefined) return "-";
-  return value.toLocaleString("ru-RU");
+  return RU_PRICE_FORMATTER.format(value);
 }
 
-onBeforeUnmount(() => {
-  clearTransitionTimer();
-});
 </script>
 
 <style scoped>
-.group-line-card {
-  box-sizing: border-box;
-  background: #ffffff;
-  border-radius: 20px;
-  padding: 16px;
-  margin-bottom: 0;
-  /* Пропуск рендера карточек вне вьюпорта — плавный скролл длинных категорий. */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 120px;
+.group-line-item {
+  --group-card-padding-left: 12px;
+  --group-card-padding: 16px 16px 16px var(--group-card-padding-left);
+  --group-card-radius: 20px;
 }
 
-.group-line-card:last-of-type {
-  margin-bottom: 0;
+.group-line-item--leaf,
+.group-line-card,
+.group-line-products {
+  box-sizing: border-box;
+  background: #ffffff;
+  border-radius: var(--group-card-radius);
+}
+
+.group-line-card,
+.group-line-products {
+  padding: var(--group-card-padding);
+}
+
+/* Карточка обрезает фото и ленту по своему скруглению. */
+.group-line-card {
+  position: relative;
+  overflow: clip;
+  contain: layout style paint;
+}
+
+/* Угловая лента «Новинка»: свешивается из правого верхнего угла.
+   Нажатия не перехватывает — под ней кнопки карточки. */
+.new-ribbon {
+  position: absolute;
+  top: 15px;
+  right: -41px;
+  z-index: 2;
+  width: 128px;
+  padding: 4px 0;
+  background: linear-gradient(100deg, #ff0500 0%, #b40008 100%);
+  color: #ffffff;
+  font-family: "Montserrat", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: normal;
+  letter-spacing: 0.05em;
+  text-align: center;
+  transform: rotate(45deg);
+  transform-origin: center center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+  pointer-events: none;
+  user-select: none;
 }
 
 /* Плашка лежит на обложке линейки, ровно как на карточке категории. */
-.group-line-image-box {
-  position: relative;
-  display: flex;
-}
-
 .group-line-discount {
   position: absolute;
   left: 50%;
@@ -443,46 +460,54 @@ onBeforeUnmount(() => {
 }
 
 .group-line-header {
-  width: 100%;
   display: flex;
+  min-height: 87px;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  text-align: left;
   cursor: pointer;
-}
-
-.group-line-header:focus-visible {
-  outline: 2px solid rgba(25, 25, 25, 0.18);
-  outline-offset: 4px;
-  border-radius: 20px;
 }
 
 .group-line-main {
   display: flex;
+  align-self: stretch;
   align-items: center;
-  gap: 12px;
+  gap: 7px;
   flex: 1;
+  cursor: pointer;
+  outline: none;
   min-width: 0;
 }
 
-.group-line-image-wrapper {
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
+.group-line-art {
   position: relative;
+  flex: 0 0 auto;
+  width: 64px;
+  align-self: stretch;
+  min-height: 92px;
+  margin-left: -3px;
+  margin-top: -16px;
+  margin-bottom: -16px;
+}
+
+.group-line-crop {
+  position: absolute;
+  inset: 0;
+  --image-fade-overflow: visible;
+  --image-fade-crop-left: calc(3px - var(--group-card-padding-left));
+  --image-fade-crop-right: 12px;
+}
+
+.group-line-crop :deep(.image-fade) {
+  width: 118.75%;
 }
 
 .group-line-top-rank {
   position: absolute;
-  top: -4px;
-  left: -4px;
+  top: 5px;
+  right: 7px;
   z-index: 2;
+  pointer-events: none;
   min-width: 28px;
   height: 28px;
   padding: 0 6px;
@@ -499,50 +524,8 @@ onBeforeUnmount(() => {
   box-shadow: 0 4px 10px rgba(230, 0, 0, 0.35);
 }
 
-.group-line-image {
-  width: 88px;
-  height: 104px;
-  background: #ffffff;
-  border: 1px solid #e6e9ed;
-  border-radius: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  box-sizing: border-box;
-  padding: 6px;
-}
-
-.group-line-image img {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-}
-
-.group-line-image-placeholder {
-  background: #fafafa;
-}
-
-.group-line-image-price {
-  display: inline-flex;
-  align-items: baseline;
-  justify-content: center;
-  gap: 4px;
-  margin: 0;
-  font-family: "Montserrat", sans-serif;
-  font-style: normal;
-  font-weight: 700;
-  font-size: 16px;
-  line-height: 20px;
-  white-space: nowrap;
-}
-
-.group-line-image-price-amount {
-  color: var(--navalivay-red, #d32f2f);
-}
-
-.group-line-image-price-currency {
-  color: #191919;
+.group-line-card.has-new-ribbon > .group-line-top-rank {
+  right: 60px;
 }
 
 .group-line-info {
@@ -554,57 +537,69 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
-  gap: 6px;
+  /* Между строками мало воздуха ещё и внутри line-height, поэтому
+     зазор небольшой: название и крепость читаются парой. */
+  gap: 2px;
   min-width: 0;
   flex: 1;
 }
 
-.group-line-title,
-.group-line-meta {
-  display: block;
-  margin: 0;
-}
-
 .group-line-title {
+  max-width: 100%;
+  margin: 0;
   font-family: "Montserrat", sans-serif;
-  font-style: normal;
-  font-weight: 700;
+  font-weight: 650;
   font-size: 16px;
   line-height: 20px;
-  color: #191919;
-  /* Длинные названия линеек переносятся по словам целиком — без обрезки
-     многоточием и без уменьшения шрифта. max-width: 100% нужен, потому что
-     info-колонка с align-items: flex-start не растягивает заголовок. */
-  display: block;
-  max-width: 100%;
+  color: #3a3a3a;
   overflow-wrap: break-word;
 }
 
-.group-line-meta {
-  font-family:
-    "SF Pro Display",
-    -apple-system,
-    BlinkMacSystemFont,
-    sans-serif;
-  font-style: normal;
-  font-weight: 500;
-  font-size: 14.4px;
-  line-height: 17.3px;
-  color: #aab2bd;
+.group-line-title-button {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  max-width: 100%;
+  overflow-wrap: inherit;
+  cursor: pointer;
 }
 
-.group-reviews-link {
-  margin-top: 4px;
-  padding: 0;
-  border: none;
-  background: none;
-  font-family: -apple-system, "SF Pro Display", sans-serif;
-  font-size: 13px;
-  line-height: 16px;
-  color: #5c6470;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  cursor: pointer;
+.group-line-meta {
+  margin: 0;
+  font-family: "Montserrat", sans-serif;
+  font-weight: 500;
+  font-size: 13.2px;
+  line-height: 17px;
+  color: #535b68;
+}
+
+.group-line-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 4px;
+  width: 100%;
+}
+
+.group-line-actions:has(.favorite-button) {
+  width: calc(100% + 28px);
+}
+
+.group-line-actions:empty {
+  display: none;
+}
+
+.group-line-actions :deep(.review-rating-row__score) {
+  gap: 2px;
+  font-size: 11px;
 }
 
 .group-line-side {
@@ -615,273 +610,138 @@ onBeforeUnmount(() => {
   gap: 4px;
 }
 
-.group-line-favorite {
-  /* Кнопка «Избранное» из макета: пилюля с сердцем и подписью.
-     Позиция — просто следующий элемент info-колонки. */
+.group-line-price {
   display: inline-flex;
-  align-items: center;
-  margin-top: 2px;
+  align-items: baseline;
+  gap: 3px;
+  font-family: "Montserrat", sans-serif;
+  white-space: nowrap;
 }
 
-.group-line-toggle {
-  width: 40px;
-  height: 40px;
-  border-radius: 512px;
-  background: #f5f7fa;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition:
-    background-color 0.2s ease,
-    transform 0.2s ease;
-  flex-shrink: 0;
+.group-line-price__amount {
+  font-size: 16.2px;
+  font-weight: 700;
+  /* Красный, как звезда в отзывах: цена — акцент, а не часть описания. */
+  color: var(--customer-red-start, #f50302);
+  line-height: 1.1;
 }
 
-.group-line-header:hover .group-line-toggle {
-  background: #e6e9ed;
+.group-line-price__currency {
+  font-size: 10.8px;
+  font-weight: 700;
+  /* Валюта остаётся цветом названия: акцент только на числе.
+     Прозрачность ниже: подпись не спорит с ценой. */
+  color: #3a3a3a;
+  opacity: 0.8;
+  line-height: 1.1;
 }
 
-.group-line-toggle.expanded .group-line-toggle-icon {
-  transform: rotate(0deg);
-}
-
-.group-line-toggle-icon {
+.group-line-chevron {
   width: 12px;
   height: 12px;
+  flex-shrink: 0;
   color: #191919;
-  transition: transform 0.3s ease;
-  transform: rotate(-90deg);
+  /* Тусклее, чем был: рядом с ценой стрелка — служебная.
+     Сдвиг вниз выравнивает её центр по строке валюты. */
+  opacity: 0.8;
+  transition: transform 180ms cubic-bezier(0.22, 1.3, 0.36, 1);
+  transform: translateY(2px) rotate(-90deg);
 }
 
-.group-line-body-wrapper {
-  overflow: hidden;
+.group-line-chevron.expanded {
+  transform: translateY(2px) rotate(-90deg) rotate(90deg);
 }
 
-.group-line-body {
-  margin-top: 0;
-  padding: 0;
+.group-line-item:has(> .group-line-body-wrapper > .group-line-body > .group-line-products) > .group-line-card {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.group-line-products {
+  padding-top: 0;
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+
+.group-line-item {
+  scroll-margin-top: calc(var(--app-safe-top, 0px) + 64px);
+}
+
+.group-line-item--parent.is-expanded,
+.group-line-item--parent.is-collapsing {
+  border-radius: 22px;
+  background: #eef1f6;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.05);
+}
+
+.group-line-item--parent.is-expanded > .group-line-card,
+.group-line-item--parent.is-collapsing > .group-line-card {
+  border-radius: 20px;
 }
 
 .group-line-children {
-  margin-top: 12px;
+  padding: 8px 8px 6px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  contain: style;
 }
 
-@media (max-width: 1024px) {
-  .group-line-card {
-    padding: 16px;
-  }
-
-  .group-line-image {
-    width: 88px;
-    height: 104px;
-    border-radius: 16px;
-    padding: 6px;
-  }
-
-  .group-line-image img {
-    max-width: 100%;
-    max-height: 100%;
-  }
-
-  .group-line-title {
-    font-size: 16px;
-    line-height: 20px;
-  }
-
-  .group-line-image-price {
-    font-size: 16px;
-    line-height: 20px;
-  }
-
-  .group-line-header {
-    gap: 10px;
-  }
-
-  .group-line-main {
-    gap: 12px;
-  }
-
-  .group-line-toggle {
-    width: 40px;
-    height: 40px;
-  }
-
-  .group-line-toggle-icon {
-    width: 12px;
-    height: 12px;
-  }
+.group-line-children > .group-line-item > .group-line-card {
+  border-radius: 16px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
 }
 
-@media (max-width: 768px) {
-  .group-line-card {
-    padding: 16px;
-    border-radius: 20px;
-    margin-bottom: 0;
-  }
-
-  .group-line-header {
-    gap: 10px;
-  }
-
-  .group-line-main {
-    gap: 12px;
-  }
-
-  .group-line-image {
-    width: 88px;
-    height: 104px;
-    border-radius: 16px;
-    padding: 6px;
-  }
-
-  .group-line-image img {
-    max-width: 100%;
-    max-height: 100%;
-  }
-
-  .group-line-info {
-    gap: 6px;
-  }
-
-  .group-line-title {
-    font-size: 16px;
-    line-height: 20px;
-  }
-
-  .group-line-image-price {
-    font-size: 15px;
-    line-height: 19px;
-  }
-
-  .group-line-toggle {
-    width: 40px;
-    height: 40px;
-  }
-
-  .group-line-toggle-icon {
-    width: 12px;
-    height: 12px;
-  }
+.group-line-collapse {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  height: 34px;
+  margin-top: 2px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: #535b68;
+  font-family: "Montserrat", sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
-@media (max-width: 480px) {
-  .group-line-card {
-    padding: 16px;
-    border-radius: 20px;
-  }
+.group-line-collapse:active {
+  background: rgba(15, 23, 42, 0.06);
+  color: #191919;
+}
 
-  .group-line-header {
-    gap: 10px;
-  }
-
-  .group-line-main {
-    gap: 12px;
-  }
-
-  .group-line-image {
-    width: 88px;
-    height: 104px;
-    border-radius: 16px;
-    padding: 6px;
-  }
-
-  .group-line-image img {
-    max-width: 100%;
-    max-height: 100%;
-  }
-
-  .group-line-info {
-    gap: 6px;
-  }
-
-  .group-line-title {
-    font-size: 16px;
-    line-height: 20px;
-  }
-
-  .group-line-image-price {
-    font-size: 14px;
-    line-height: 18px;
-  }
-
-  .group-line-toggle {
-    width: 40px;
-    height: 40px;
-  }
-
-  .group-line-toggle-icon {
-    width: 12px;
-    height: 12px;
-  }
+.group-line-collapse svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
 }
 
 @media (max-width: 360px) {
-  .group-line-card {
-    padding: 14px;
-    border-radius: 18px;
+  .group-line-item {
+    --group-card-padding-left: 14px;
+    --group-card-padding: 14px;
+    --group-card-radius: 18px;
   }
 
   .group-line-header {
     gap: 8px;
   }
 
-  .group-line-main {
-    gap: 10px;
-  }
-
-  .group-line-image {
-    width: 80px;
-    height: 96px;
-    border-radius: 14px;
-    padding: 4px;
-  }
-
-  .group-line-image img {
-    max-width: 100%;
-    max-height: 100%;
-  }
-
-  .group-line-info {
-    gap: 5px;
+  .group-line-art {
+    margin-block: -14px;
   }
 
   .group-line-title {
     font-size: 15px;
     line-height: 19px;
-  }
-
-  .group-line-image-price {
-    font-size: 13px;
-    line-height: 17px;
-  }
-
-  .group-line-toggle {
-    width: 36px;
-    height: 36px;
-  }
-
-  /* Сердце уменьшается вместе с шевроном. */
-  .group-line-favorite {
-    width: 36px;
-    height: 36px;
-  }
-
-  .group-line-favorite :deep(.favorite-heart) {
-    width: 36px;
-    height: 36px;
-  }
-
-  .group-line-favorite :deep(.favorite-heart svg) {
-    width: 20px;
-    height: 20px;
-  }
-
-  .group-line-toggle-icon {
-    width: 11px;
-    height: 11px;
   }
 }
 
@@ -889,5 +749,34 @@ onBeforeUnmount(() => {
    отступ 16px — добавляем только вертикальный, чтобы блок не слипался. */
 .group-line-mark-wrapper {
   margin-top: 10px;
+}
+
+.group-line-item.is-just-collapsed > .group-line-card {
+  animation: groupCollapseFocus 1.1s ease-in-out both;
+}
+
+@keyframes groupCollapseFocus {
+  0% {
+    box-shadow: 0 0 0 0 rgba(225, 11, 11, 0);
+  }
+  22% {
+    box-shadow: 0 0 0 2px rgba(225, 11, 11, 0.55), 0 4px 14px -4px rgba(225, 11, 11, 0.22);
+  }
+  46% {
+    box-shadow: 0 0 0 0 rgba(225, 11, 11, 0);
+  }
+  70% {
+    box-shadow: 0 0 0 2px rgba(225, 11, 11, 0.5), 0 4px 14px -4px rgba(225, 11, 11, 0.18);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(225, 11, 11, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .group-line-item.is-just-collapsed > .group-line-card {
+    animation: none;
+    box-shadow: 0 0 0 2px rgba(225, 11, 11, 0.5);
+  }
 }
 </style>

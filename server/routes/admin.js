@@ -81,10 +81,23 @@ import {
 // pos-модуле: там же её читает каталог кассы. Цена и наценка считаются по
 // одному правилу — не двумя копиями.
 import { attachPosPublications, savePosPublication } from './pos.js';
+import { resolveUploadsDir } from '../utils/uploads-dir.js';
+import {
+  isBetaEnv,
+  readBuildInfo,
+  resolveAppEnv,
+  resolveCookieNames,
+} from '../utils/env-config.js';
+import {
+  addBetaTester,
+  getEnvAllowedTesterIds,
+  isBetaOutgoingEnabled,
+  listBetaTesters,
+  listRecentBlockedBetaSends,
+  removeBetaTester,
+} from '../utils/beta-guard.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const baseUploads = path.resolve(__dirname, '../../uploads');
+const baseUploads = resolveUploadsDir();
 
 function ensureDir(p) {
   if (!fs.existsSync(p)) fs.mkdirSync(p, { recursive: true });
@@ -297,6 +310,17 @@ function enrichAdminCategoryGroup(group) {
     waive_wholesale: Number(group.waive_wholesale ?? 0),
     strength_tier: group.strength_tier ?? null,
     waive_strength_tier: Number(group.waive_strength_tier ?? 0),
+    /* Расположение обложки: фронт читает camelCase, база хранит snake_case. */
+    cover_zoom: group.cover_zoom ?? null,
+    cover_shift: group.cover_shift ?? null,
+    cover_offset_y: group.cover_offset_y ?? null,
+    /* Признак ручного кадра: база хранит 0/1, наружу отдаём булево.
+       NULL у старых линеек значит «работает автоподбор». */
+    cover_manual: group.cover_manual == null ? null : Boolean(group.cover_manual),
+    coverZoom: group.cover_zoom ?? null,
+    coverShift: group.cover_shift ?? null,
+    coverOffsetY: group.cover_offset_y ?? null,
+    coverManual: group.cover_manual == null ? null : Boolean(group.cover_manual),
     // Цена линейки и разнобой по товарам: форма показывает, сколько разных
     // цен сейчас и сколько товаров затронет выравнивание.
     line_price: getGroupLinePrice(group.id),
@@ -379,7 +403,7 @@ adminRouter.post('/api/admin/login', async (req, res) => {
     }
     const token = issueToken(username);
     console.log('[login] Token issued');
-    res.cookie('navalivay', token, adminCookieOptions());
+    res.cookie(resolveCookieNames().admin, token, adminCookieOptions());
     res.json({ ok: true, token });
   } catch (error) {
     console.error('[login] Login error:', error);
@@ -2766,6 +2790,10 @@ adminRouter.get('/api/admin/category-groups', authMiddleware, (req, res) => {
       g.categoryId,
       g.slug,
       g.name,
+      g.cover_zoom,
+      g.cover_shift,
+      g.cover_offset_y,
+      g.cover_manual,
       CASE WHEN g.cover_image IS NOT NULL AND g.cover_image != '' THEN 1 ELSE 0 END as has_cover_image,
       g.[order],
       g.hide_empty,
@@ -2967,6 +2995,10 @@ adminRouter.get('/api/admin/category-groups/:id', authMiddleware, (req, res) => 
       g.slug,
       g.name,
       g.cover_image,
+      g.cover_zoom,
+      g.cover_shift,
+      g.cover_offset_y,
+      g.cover_manual,
       g.[order],
       g.hide_empty,
       g.parent_group_id,
@@ -3337,6 +3369,15 @@ adminRouter.put('/api/admin/category-groups/:id', authMiddleware, async (req, re
     name,
     slug,
     coverImage,
+    /* Расположение обложки: читаем оба написания, как и остальные поля. */
+    coverZoom,
+    cover_zoom,
+    coverShift,
+    cover_shift,
+    coverOffsetY,
+    cover_offset_y,
+    coverManual,
+    cover_manual,
     hide_empty,
     order,
     parentId,
@@ -3477,6 +3518,53 @@ adminRouter.put('/api/admin/category-groups/:id', authMiddleware, async (req, re
       nextCover = null;
     }
   }
+  /* Расположение обложки в карточке: масштаб, сдвиг по обеим осям и
+     признак ручного кадра. Как и с coverImage, ключа нет в теле —
+     значение не трогаем. Иначе старое сохранение формы затрёт
+     подобранные настройки. */
+  const coverZoomProvided = 'coverZoom' in (req.body || {}) || 'cover_zoom' in (req.body || {});
+  const coverShiftProvided = 'coverShift' in (req.body || {}) || 'cover_shift' in (req.body || {});
+  const coverOffsetYProvided = 'coverOffsetY' in (req.body || {}) || 'cover_offset_y' in (req.body || {});
+  const coverManualProvided = 'coverManual' in (req.body || {}) || 'cover_manual' in (req.body || {});
+
+  const normalizeCoverNumber = (raw, min, max) => {
+    if (raw === null || raw === '' || raw === undefined) return null;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return null;
+    return Math.max(min, Math.min(max, Math.round(parsed)));
+  };
+
+  /* Верхняя граница зума поднята до 400%: у части линеек объект на фото
+     мелкий и много белого фона — при прежних 200% его не приблизить.
+     Нижние границы оставлены как были. */
+  let nextCoverZoom = current.cover_zoom ?? null;
+  if (coverZoomProvided) {
+    nextCoverZoom = normalizeCoverNumber(coverZoom ?? cover_zoom, 60, 400);
+  }
+
+  let nextCoverShift = current.cover_shift ?? null;
+  if (coverShiftProvided) {
+    nextCoverShift = normalizeCoverNumber(coverShift ?? cover_shift, -100, 100);
+  }
+
+  let nextCoverOffsetY = current.cover_offset_y ?? null;
+  if (coverOffsetYProvided) {
+    nextCoverOffsetY = normalizeCoverNumber(coverOffsetY ?? cover_offset_y, -100, 100);
+  }
+
+  /* Признак ручного кадра храним как 0/1. null значит «правок нет»:
+     отличаем «сотрудник не трогал» от «сотрудник вернул автоподбор». */
+  let nextCoverManual = current.cover_manual ?? null;
+  if (coverManualProvided) {
+    const rawManual = coverManual ?? cover_manual;
+    nextCoverManual =
+      rawManual === null || rawManual === '' || rawManual === undefined
+        ? null
+        : rawManual
+          ? 1
+          : 0;
+  }
+
   const nextHideEmpty = hide_empty !== undefined ? (hide_empty ? 1 : 0) : current.hide_empty;
   const nextOrder = Number.isFinite(Number(order)) ? Number(order) : current.order;
   // Проверяем, было ли поле явно передано в запросе (включая null для очистки)
@@ -3574,6 +3662,7 @@ adminRouter.put('/api/admin/category-groups/:id', authMiddleware, async (req, re
       db.prepare(`
         UPDATE category_groups
         SET name = ?, slug = ?, cover_image = ?, hide_empty = ?, [order] = ?,
+            cover_zoom = ?, cover_shift = ?, cover_offset_y = ?, cover_manual = ?,
             meta_label = ?, meta_value = ?, parent_group_id = ?, min_stock_threshold = ?,
             total_control = ?,
             waive_description = ?, waive_min_stock = ?, waive_wholesale = ?,
@@ -3587,6 +3676,10 @@ adminRouter.put('/api/admin/category-groups/:id', authMiddleware, async (req, re
         nextCover,
         nextHideEmpty,
         nextOrder,
+        nextCoverZoom,
+        nextCoverShift,
+        nextCoverOffsetY,
+        nextCoverManual,
         nextMetaLabel,
         nextMetaValue,
         nextParentId,
@@ -4333,5 +4426,58 @@ adminRouter.delete('/api/admin/significance-marks/:id', authMiddleware, (req, re
   } catch (error) {
     console.error('[admin] Significance mark delete error:', error);
     res.status(500).json({ error: 'failed', message: error.message });
+  }
+});
+
+// =========================
+// BETA / System Info & Testers
+// =========================
+
+adminRouter.get('/api/admin/system/build-info', authMiddleware, (req, res) => {
+  res.json({
+    appEnv: resolveAppEnv(),
+    isBeta: isBetaEnv(),
+    outgoingEnabled: isBetaOutgoingEnabled(),
+    build: readBuildInfo(),
+  });
+});
+
+adminRouter.get('/api/admin/beta/testers', authMiddleware, (req, res) => {
+  const envIds = Array.from(getEnvAllowedTesterIds());
+  res.json({
+    isBeta: isBetaEnv(),
+    outgoingEnabled: isBetaOutgoingEnabled(),
+    envAllowedIds: envIds,
+    testers: listBetaTesters(db),
+    blockedSends: listRecentBlockedBetaSends(db, 30),
+  });
+});
+
+adminRouter.post('/api/admin/beta/testers', authMiddleware, (req, res) => {
+  try {
+    const { telegram_id, label, role, allow_outgoing } = req.body || {};
+    const tester = addBetaTester(db, {
+      telegramId: telegram_id,
+      label,
+      role,
+      allowOutgoing: allow_outgoing !== false,
+      addedBy: req.user?.u || 'admin',
+    });
+    res.status(201).json({ ok: true, tester });
+  } catch (error) {
+    res.status(Number(error.status || 400)).json({
+      error: error.message || 'failed',
+    });
+  }
+});
+
+adminRouter.delete('/api/admin/beta/testers/:telegramId', authMiddleware, (req, res) => {
+  try {
+    const result = removeBetaTester(db, req.params.telegramId);
+    res.json({ ok: true, ...result });
+  } catch (error) {
+    res.status(Number(error.status || 400)).json({
+      error: error.message || 'failed',
+    });
   }
 });

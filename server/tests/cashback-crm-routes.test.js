@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import express from 'express';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cashback-crm-test-'));
+process.env.DATABASE_FILE = path.join(dir, 'test.db');
+process.env.NODE_ENV = 'test';
+process.env.BOT_TOKEN = '';
+const { db, initDb } = await import('../db.js');
+const { issueToken } = await import('../auth.js');
+const { crmRouter } = await import('../routes/crm.js');
+initDb();
+db.prepare("INSERT INTO customers (id, telegram_username) VALUES ('cashback-test', 'cashback_test')").run();
+const app = express(); app.use(express.json()); app.use(crmRouter);
+const server = await new Promise(resolve => { const instance = app.listen(0, () => resolve(instance)); });
+const base = `http://127.0.0.1:${server.address().port}/api/admin/crm/customers/cashback-test/cashback`;
+const headers = { Authorization: `Bearer ${issueToken('test-admin')}`, 'Content-Type': 'application/json' };
+async function call(url, options = {}) { const response = await fetch(url, options); return { status: response.status, data: await response.json() }; }
+const adjust = (body) => call(`${base}/adjust`, { method: 'POST', headers, body: JSON.stringify(body) });
+try {
+  assert.equal((await call(base)).status, 401);
+  assert.equal((await adjust({ amount_byn: 0.001 })).status, 400);
+  assert.equal((await adjust({ amount_byn: true })).status, 400);
+  assert.equal((await adjust({ amount_byn: -0.01 })).data.error, 'insufficient_balance');
+  const requestId = 'c0d845a8-7156-48e1-a07c-9477e0e9784f';
+  assert.equal((await adjust({ amount_byn: 10.25, note: 'проверка', request_id: requestId })).data.summary.balanceMinor, 1025);
+  assert.equal((await adjust({ amount_byn: 10.25, note: 'проверка', request_id: requestId })).data.summary.balanceMinor, 1025);
+  assert.equal((await adjust({ amount_byn: 2, note: 'проверка', request_id: requestId })).status, 409);
+  assert.equal((await adjust({ amount_byn: -0.25 })).data.summary.balanceMinor, 1000);
+  const [a, b] = await Promise.all([adjust({ amount_byn: -8 }), adjust({ amount_byn: -8 })]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 400]);
+  const first = await call(`${base}?limit=2&offset=0`, { headers });
+  const second = await call(`${base}?limit=2&offset=2`, { headers });
+  assert.equal(first.data.total, 3); assert.equal(first.data.hasMore, true); assert.equal(second.data.hasMore, false);
+  assert.equal(new Set([...first.data.ledger, ...second.data.ledger].map(x => x.id)).size, 3);
+  assert.equal((await call(`${base}?limit=-1`, { headers })).status, 400);
+  assert.equal(db.prepare("SELECT balance_minor FROM cashback_balances WHERE customer_id = 'cashback-test'").get().balance_minor, 200);
+  db.exec("CREATE TRIGGER cashback_test_failure BEFORE INSERT ON cashback_ledger BEGIN SELECT RAISE(ABORT, 'test failure'); END");
+  assert.equal((await adjust({ amount_byn: 1 })).status, 500);
+  assert.equal(db.prepare("SELECT balance_minor FROM cashback_balances WHERE customer_id = 'cashback-test'").get().balance_minor, 200);
+  db.exec('DROP TRIGGER cashback_test_failure');
+  const insert = db.prepare("INSERT INTO cashback_ledger (id, customer_id, reason, delta_minor, balance_after_minor) VALUES (?, 'cashback-test', 'manual_credit', 1, 200)");
+  for (let i = 0; i < 55; i++) insert.run(`fixture-${i}`);
+  const pageOne = await call(`${base}?limit=50&offset=0`, { headers });
+  const pageTwo = await call(`${base}?limit=50&offset=50`, { headers });
+  assert.equal(pageOne.data.ledger.length, 50); assert.equal(pageOne.data.hasMore, true);
+  assert.equal(pageTwo.data.ledger.length, 8); assert.equal(pageTwo.data.hasMore, false);
+  const originalIds = new Set([...pageOne.data.ledger, ...pageTwo.data.ledger].map(x => x.id));
+  assert.equal(originalIds.size, 58);
+  db.prepare("INSERT INTO cashback_ledger (id, customer_id, reason, delta_minor, balance_after_minor, created_at) VALUES ('newly-inserted', 'cashback-test', 'manual_credit', 1, 200, DATETIME('now', '+1 day'))").run();
+  const cursorPage = await call(`${base}?limit=50&before=${encodeURIComponent(pageOne.data.nextCursor)}`, { headers });
+  const pagedIds = [...pageOne.data.ledger, ...cursorPage.data.ledger].map(x => x.id);
+  assert.equal(cursorPage.data.hasMore, false); assert.equal(cursorPage.data.nextCursor, null);
+  assert.equal(pagedIds.length, 58); assert.equal(new Set(pagedIds).size, 58);
+  assert.deepEqual(new Set(pagedIds), originalIds);
+  assert.equal((await call(`${base}?before=bad`, { headers })).status, 400);
+  console.log('cashback-crm-routes: ok');
+} finally {
+  await new Promise(resolve => server.close(resolve)); db.close(); fs.rmSync(dir, { recursive: true, force: true });
+}

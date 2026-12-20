@@ -25,7 +25,7 @@ export function migrateReferralAuthorization() {
     CREATE TABLE IF NOT EXISTS referral_auth_states (
       telegram_id TEXT PRIMARY KEY,
       customer_id TEXT REFERENCES customers(id) ON DELETE SET NULL,
-      attempts_used INTEGER NOT NULL DEFAULT 0 CHECK(attempts_used BETWEEN 0 AND 3),
+      attempts_used INTEGER NOT NULL DEFAULT 0 CHECK(attempts_used BETWEEN 0 AND 15),
       status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'authorized', 'blocked')),
       last_error_code TEXT,
       last_username TEXT,
@@ -93,6 +93,36 @@ export function migrateReferralAuthorization() {
       created_at TEXT NOT NULL DEFAULT (DATETIME('now'))
     );
     `);
+
+    const referralStatesTable = db.prepare(`
+      SELECT sql FROM sqlite_master
+      WHERE type = 'table' AND name = 'referral_auth_states'
+    `).get();
+    if (referralStatesTable?.sql && /BETWEEN\s+0\s+AND\s+3\b/i.test(referralStatesTable.sql)) {
+      db.exec(`
+        CREATE TABLE referral_auth_states_new (
+          telegram_id TEXT PRIMARY KEY,
+          customer_id TEXT REFERENCES customers(id) ON DELETE SET NULL,
+          attempts_used INTEGER NOT NULL DEFAULT 0 CHECK(attempts_used BETWEEN 0 AND 15),
+          status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'authorized', 'blocked')),
+          last_error_code TEXT,
+          last_username TEXT,
+          blocked_at TEXT,
+          created_at TEXT NOT NULL DEFAULT (DATETIME('now')),
+          updated_at TEXT NOT NULL DEFAULT (DATETIME('now'))
+        );
+        INSERT INTO referral_auth_states_new (
+          telegram_id, customer_id, attempts_used, status, last_error_code,
+          last_username, blocked_at, created_at, updated_at
+        )
+        SELECT
+          telegram_id, customer_id, attempts_used, status, last_error_code,
+          last_username, blocked_at, created_at, updated_at
+        FROM referral_auth_states;
+        DROP TABLE referral_auth_states;
+        ALTER TABLE referral_auth_states_new RENAME TO referral_auth_states;
+      `);
+    }
 
     const eventColumns = new Set(
       db.prepare('PRAGMA table_info(referral_auth_events)').all().map((column) => column.name),

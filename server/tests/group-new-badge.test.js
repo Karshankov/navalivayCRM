@@ -211,8 +211,19 @@ try {
   );
 
   console.log('\n--- админская выдача ---');
+  const coverFrame = { coverZoom: 155, coverShift: -13, coverOffsetY: 0, coverManual: true };
+  const coverSaved = await fetch(`${baseUrl}/api/admin/category-groups/g_fresh`, {
+    method: 'PUT', headers: auth, body: JSON.stringify(coverFrame),
+  });
+  equal(coverSaved.status, 200, 'кадр обложки сохраняется');
+
   const adminList = await (await fetch(`${baseUrl}/api/admin/category-groups`, { headers: auth })).json();
   const adminFresh = adminList.find((row) => row.id === 'g_fresh');
+  equal(
+    [adminFresh?.cover_zoom, adminFresh?.cover_shift, adminFresh?.cover_offset_y, adminFresh?.cover_manual],
+    [155, -13, 0, 1],
+    'список CRM возвращает сохранённый кадр при повторном открытии',
+  );
   equal(adminFresh?.is_new, 1, 'список админки знает про новинку');
   equal(adminFresh?.new_days_total, 30, 'список отдаёт заданный срок');
   equal(typeof adminFresh?.new_days_left, 'number', 'список отдаёт остаток дней');

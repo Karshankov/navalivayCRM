@@ -1882,6 +1882,14 @@
             <option value="manager">Руководитель</option>
           </select>
         </label>
+        <label v-if="employeeForm.role === 'employee'" class="flex items-center gap-2.5 sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
+          <input
+            type="checkbox"
+            :checked="employeeForm.permissions.includes('manage_referrals')"
+            @change="toggleReferralPermission(($event.target as HTMLInputElement).checked)"
+          />
+          <span class="text-sm font-medium text-slate-700">Управление реферальной программой и индивидуальными условиями</span>
+        </label>
         <label class="block">
           <span class="mb-1 block text-sm font-medium text-slate-700">Цвет метки</span>
           <input v-model="employeeForm.color" type="color" class="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white p-1" />
@@ -4535,9 +4543,16 @@ function resetEmployeeForm() {
     color: "#2563eb",
     avatar_url: "",
     role: "employee",
+    permissions: [] as string[],
     pin: "",
     telegram_username: "",
   });
+}
+function toggleReferralPermission(checked: boolean) {
+  const next = new Set(employeeForm.permissions);
+  if (checked) next.add("manage_referrals");
+  else next.delete("manage_referrals");
+  employeeForm.permissions = Array.from(next);
 }
 function openEmployeeEditor(employee?: Employee) {
   editingEmployee.value = employee || null;
@@ -4551,6 +4566,7 @@ function openEmployeeEditor(employee?: Employee) {
       color: safeColor(employee.color),
       avatar_url: employee.avatar_url || "",
       role: employee.role || "employee",
+      permissions: Array.isArray((employee as any).permissions) ? [...(employee as any).permissions] : [],
       pin: "",
       telegram_username: employee.telegram_username || "",
     });
@@ -4599,6 +4615,7 @@ async function saveEmployee() {
       color: employeeForm.color,
       avatar_url: employeeForm.avatar_url || null,
       role: employeeForm.role,
+      permissions: employeeForm.role === "manager" ? [] : employeeForm.permissions,
     };
     if (editingEmployee.value) {
       await crmStore.updateStaffEmployee(editingEmployee.value.id, payload);

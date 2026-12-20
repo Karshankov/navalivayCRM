@@ -1,6 +1,10 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { useWholesaleStore } from './wholesale'
+import { withTelegramAuthHeaders } from '@/utils/telegramAuth'
+import { readCatalogIdb, writeCatalogIdb } from '@/utils/catalogCacheIdb'
+
+type CatalogLoadOptions = { strict?: boolean; signal?: AbortSignal; knownRevision?: string | null }
 
 /** Пометка значимости линейки: блок в карточке товара + сообщение после выдачи. */
 export interface ProductMark {
@@ -24,6 +28,14 @@ export interface CategoryGroup {
   order: number
   mark?: ProductMark | null
   coverImage?: string | null
+  /** Расположение обложки из CRM: множитель масштаба в процентах. */
+  coverZoom?: number | null
+  /** Сдвиг обложки вбок в процентах. */
+  coverShift?: number | null
+  /** Сдвиг обложки по вертикали в процентах. */
+  coverOffsetY?: number | null
+  /** Кадр настроен руками: автоподбор для линейки не применяется. */
+  coverManual?: boolean | null
   hasCoverImage?: boolean
   productCount: number
   totalProductCount?: number
@@ -35,6 +47,9 @@ export interface CategoryGroup {
   strengthTier?: string | null
   isNew?: boolean
   newSince?: string | null
+  reviewCount?: number
+  reviewAverageRating?: number | null
+  children?: CategoryGroup[]
 }
 
 export interface Category {
@@ -75,6 +90,7 @@ export interface ProductVariant {
   stock?: number
   position?: number
   images: string[]
+  thumb?: string | null
   isAvailable?: boolean
 }
 
@@ -91,6 +107,7 @@ export interface Product {
   hasDiscount?: boolean
   description: string
   images: string[]
+  thumb?: string | null
   links?: ProductLink[]
   createdAt: string
   color?: string
@@ -115,19 +132,6 @@ export interface Product {
   mark?: ProductMark | null
 }
 
-export interface Banner {
-  id: string
-  image: string
-  href: string | null
-  active: number
-  order: number
-  openInNewTab?: number // 0 or 1 from API
-  title?: string
-  description?: string
-  ctaText?: string | null
-}
-
-
 export type SortOption = 'price_asc' | 'price_desc' // | 'newest' | 'oldest'
 
 export const useCatalogStore = defineStore('catalog', () => {
@@ -135,7 +139,6 @@ export const useCatalogStore = defineStore('catalog', () => {
   const categories = ref<Category[]>([])
   const products = ref<Product[]>([])
   const allProducts = ref<Product[]>([]) // Store all products for category counts
-  const banners = ref<Banner[]>([])
   const currentProduct = ref<Product | null>(null)
   
   const activeCategory = ref<string | null>(null)
@@ -175,7 +178,13 @@ export const useCatalogStore = defineStore('catalog', () => {
 
   function getWholesaleHeaders(): Record<string, string> {
     const wholesaleStore = useWholesaleStore()
-    return wholesaleStore.buildHeaders()
+    return withTelegramAuthHeaders(wholesaleStore.buildHeaders()) as Record<string, string>
+  }
+
+  function createHttpError(message: string, status: number) {
+    const err = new Error(message) as Error & { status?: number }
+    err.status = status
+    return err
   }
 
   function getAllProductsFetchKey(): string {
@@ -260,7 +269,10 @@ export const useCatalogStore = defineStore('catalog', () => {
     
     try {
       loadingCategoryImages.value.add(categoryId)
-      const response = await fetch(`/api/categories/${categoryId}/image`)
+      const response = await fetch(`/api/categories/${categoryId}/image`, {
+        headers: withTelegramAuthHeaders(),
+        credentials: 'include',
+      })
       if (!response.ok) return null
       const data = await response.json()
       if (data.image) {
@@ -290,7 +302,10 @@ export const useCatalogStore = defineStore('catalog', () => {
     
     try {
       loadingGroupImages.value.add(groupId)
-      const response = await fetch(`/api/category-groups/${groupId}/image`)
+      const response = await fetch(`/api/category-groups/${groupId}/image`, {
+        headers: withTelegramAuthHeaders(),
+        credentials: 'include',
+      })
       if (!response.ok) return null
       const data = await response.json()
       if (data.image) {
@@ -360,12 +375,14 @@ export const useCatalogStore = defineStore('catalog', () => {
   }
 
   // Actions
-  async function fetchCategories() {
+  async function fetchCategories(options?: CatalogLoadOptions) {
     try {
       const response = await fetch('/api/categories', {
         headers: getWholesaleHeaders(),
+        credentials: 'include',
+        ...(options?.signal && { signal: options.signal }),
       })
-      if (!response.ok) throw new Error('Failed to fetch categories')
+      if (!response.ok) throw createHttpError('Failed to fetch categories', response.status)
       const data = await response.json()
       const mapped: Category[] = (data as any[]).map((cat) => ({
         id: String(cat.id),
@@ -386,6 +403,12 @@ export const useCatalogStore = defineStore('catalog', () => {
               name: group.name,
               order: group.order ?? 0,
               coverImage: group.coverImage ?? groupImageCache.value.get(String(group.id)) ?? null,
+              // Расположение обложки, подобранное в CRM. Без этих строк
+              // поля терялись при нормализации ответа.
+              coverZoom: group.coverZoom ?? group.cover_zoom ?? null,
+              coverShift: group.coverShift ?? group.cover_shift ?? null,
+              coverOffsetY: group.coverOffsetY ?? group.cover_offset_y ?? null,
+              coverManual: group.coverManual ?? group.cover_manual ?? null,
               hasCoverImage: group.hasCoverImage ?? false,
               productCount: group.productCount ?? 0,
               totalProductCount: group.totalProductCount ?? group.productCount ?? 0,
@@ -398,15 +421,19 @@ export const useCatalogStore = defineStore('catalog', () => {
               isNew: Boolean(group.isNew),
               newSince: group.newSince ?? null,
               // Пометка значимости линейки: блок в каталоге и карточке товара.
-              mark: group.mark ?? null
+              mark: group.mark ?? null,
+              reviewCount: typeof group.reviewCount === 'number' ? group.reviewCount : undefined,
+              reviewAverageRating: group.reviewAverageRating ?? null,
             }))
           : []
       }))
+      options?.signal?.throwIfAborted()
       categories.value = mapped.sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
       
       // Асинхронно загружаем изображения для категорий с hasCoverImage
       loadCategoryImages()
     } catch (err) {
+      if (options?.strict) throw err
       error.value = err instanceof Error ? err.message : 'Unknown error'
       console.error('Error fetching categories:', err)
     }
@@ -492,8 +519,13 @@ export const useCatalogStore = defineStore('catalog', () => {
     return loadGroupImages(targetGroupIds)
   }
 
-  async function fetchProducts(loadMore = false) {
-    if (isLoading.value) return
+  async function fetchProducts(loadMore = false, options?: CatalogLoadOptions) {
+    if (isLoading.value) {
+      if (!options?.strict) return
+      await waitForIdle()
+      options.signal?.throwIfAborted()
+      if (isLoading.value) throw new Error('Catalog product load is busy')
+    }
     
     try {
       isLoading.value = true
@@ -516,13 +548,16 @@ export const useCatalogStore = defineStore('catalog', () => {
       
       const response = await fetch(`/api/products?${params}`, {
         headers: getWholesaleHeaders(),
+        credentials: 'include',
+        ...(options?.signal && { signal: options.signal }),
       })
-      if (!response.ok) throw new Error('Failed to fetch products')
+      if (!response.ok) throw createHttpError('Failed to fetch products', response.status)
       
       const data = await response.json()
       
       // Обрабатываем товары, которым нужна обложка категории
       const processedProducts = await processProductImages(data.products)
+      options?.signal?.throwIfAborted()
       
       if (loadMore) {
         products.value.push(...processedProducts)
@@ -536,6 +571,7 @@ export const useCatalogStore = defineStore('catalog', () => {
       hasMore.value = data.hasMore
       
     } catch (err) {
+      if (options?.strict) throw err
       error.value = err instanceof Error ? err.message : 'Unknown error'
       console.error('Error fetching products:', err)
     } finally {
@@ -570,12 +606,12 @@ export const useCatalogStore = defineStore('catalog', () => {
     })
   }
 
-  async function fetchAllProducts(options?: { force?: boolean }) {
+  async function fetchAllProducts(options?: CatalogLoadOptions & { force?: boolean }) {
     const key = getAllProductsFetchKey()
-    if (!options?.force) {
+    if (!options?.force && !options?.strict) {
       const existing = fetchAllProductsInFlight.get(key)
       if (existing) {
-        await existing
+        await existing.catch(err => console.error('Error fetching all products for counts:', err))
         return
       }
     } else {
@@ -589,22 +625,31 @@ export const useCatalogStore = defineStore('catalog', () => {
       try {
         const response = await fetch('/api/products?limit=1000&offset=0', {
           headers: getWholesaleHeaders(),
+          credentials: 'include',
+          ...(options?.signal && { signal: options.signal }),
         })
-        if (!response.ok) throw new Error('Failed to fetch all products')
+        if (!response.ok) throw createHttpError('Failed to fetch all products', response.status)
         const data = await response.json()
         const processed = await processProductImages(data.products)
-        if (myGen !== fetchAllProductsLatestGen) return
+        options?.signal?.throwIfAborted()
+        if (myGen !== fetchAllProductsLatestGen) {
+          if (options?.strict) throw new Error('Catalog product load was superseded')
+          return
+        }
         allProducts.value = processed
+        applyLocalProductsFilter()
         if (allProducts.value.length) {
           const { useCartStore } = await import('./cart')
+          options?.signal?.throwIfAborted()
           useCartStore().syncItemPricesFromCatalog()
           // Товары только что перезагружены по сети — обновляем кэш каталога,
           // если он есть (снимаем снапшот актуальных refs).
-          if (readCatalogCache()) {
+          if (!options?.strict && readCatalogCache()) {
             writeCatalogCache(null)
           }
         }
       } catch (err) {
+        if (options?.strict) throw err
         console.error('Error fetching all products for counts:', err)
       } finally {
         if (fetchAllProductsInFlight.get(key) === inFlightRef.current) {
@@ -618,21 +663,27 @@ export const useCatalogStore = defineStore('catalog', () => {
     await promise
   }
 
+  let fetchProductLatestGen = 0
+
   async function fetchProduct(id: string) {
+    const myGen = ++fetchProductLatestGen
     try {
       isLoading.value = true
       error.value = null
       
       const response = await fetch(`/api/product/${id}`, {
         headers: getWholesaleHeaders(),
+        credentials: 'include',
       })
-      if (!response.ok) throw new Error('Product not found')
+      if (!response.ok) throw createHttpError('Product not found', response.status)
       
       let product = await response.json()
+      if (myGen !== fetchProductLatestGen) return
       
       // Если нужна обложка категории
       if (product.needsCategoryImage && product.categoryId) {
         const categoryImage = await fetchCategoryImage(product.categoryId)
+        if (myGen !== fetchProductLatestGen) return
         if (categoryImage) {
           product = { ...product, images: [categoryImage] }
         }
@@ -641,55 +692,86 @@ export const useCatalogStore = defineStore('catalog', () => {
       currentProduct.value = product
       
     } catch (err) {
+      if (myGen !== fetchProductLatestGen) return
       error.value = err instanceof Error ? err.message : 'Unknown error'
       console.error('Error fetching product:', err)
     } finally {
-      isLoading.value = false
+      if (myGen === fetchProductLatestGen) {
+        isLoading.value = false
+      }
     }
   }
 
-  async function fetchBanners() {
-    try {
-      const wholesaleStore = useWholesaleStore()
-      if (wholesaleStore.isWholesale) {
-        banners.value = []
-        return []
+  const productsByCategoryId = computed(() => {
+    const map = new Map<string, Product[]>()
+    for (const p of allProducts.value) {
+      if (!p.categoryId) continue
+      let arr = map.get(p.categoryId)
+      if (!arr) {
+        arr = []
+        map.set(p.categoryId, arr)
       }
-
-      const response = await fetch('/api/banners', {
-        headers: getWholesaleHeaders(),
-      })
-      if (!response.ok) throw new Error('Failed to fetch banners')
-      const raw = await response.json()
-      // Normalize shape to { id, image, href, active:number, order, openInNewTab }
-      const data: Banner[] = (raw as any[]).map((b: any) => ({
-        id: String(b.id),
-        image: b.image || b.imageUrl || '',
-        href: b.href ?? b.linkUrl ?? null,
-        active: typeof b.active === 'boolean' ? (b.active ? 1 : 0) : (b.active ?? (b.isActive ? 1 : 0)),
-        order: b.order ?? 0,
-        openInNewTab: b.openInNewTab ?? 0, // API returns 0/1, default to 0
-        title: b.title ?? b.name ?? undefined,
-        description: b.description ?? undefined,
-        ctaText: b.ctaText ?? b.buttonText ?? null,
-      }))
-      // show only active banners sorted by order asc
-      banners.value = data
-        .filter(b => b.active === 1)
-        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Unknown error'
-      console.error('Error fetching banners:', err)
+      arr.push(p)
     }
+    return map
+  })
+
+  function applyLocalProductsFilter() {
+    let list: Product[]
+
+    if (activeCategory.value) {
+      const cat = categories.value.find(c => c.slug === activeCategory.value)
+      list = cat ? (productsByCategoryId.value.get(cat.id) ?? []).slice() : allProducts.value.slice()
+    } else {
+      list = allProducts.value.slice()
+    }
+
+    if (activeGroup.value) {
+      const targetGroup = activeGroup.value
+      list = list.filter(p => p.groupSlug === targetGroup || p.groupId === targetGroup)
+    }
+
+    const q = searchQuery.value.trim().toLowerCase()
+    if (q) {
+      list = list.filter(p => {
+        const title = (p.title || '').toLowerCase()
+        const groupName = (p.groupName || '').toLowerCase()
+        const desc = (p.description || '').toLowerCase()
+        const variant = (p.variant || '').toLowerCase()
+        return title.includes(q) || groupName.includes(q) || desc.includes(q) || variant.includes(q)
+      })
+    }
+
+    if (sortBy.value === 'price_desc') {
+      list.sort((a, b) => (b.priceRub ?? 0) - (a.priceRub ?? 0))
+    } else {
+      list.sort((a, b) => (a.priceRub ?? 0) - (b.priceRub ?? 0))
+    }
+
+    products.value = list
+    totalProducts.value = list.length
+    hasMore.value = false
+    error.value = null
   }
 
   async function searchProducts(query: string) {
-    if (!query.trim()) {
+    const trimmed = query.trim()
+    if (!trimmed) {
       searchQuery.value = ''
+      if (allProducts.value.length > 0) {
+        applyLocalProductsFilter()
+        return
+      }
       await fetchProducts()
       return
     }
-    
+
+    if (allProducts.value.length > 0) {
+      searchQuery.value = query
+      applyLocalProductsFilter()
+      return
+    }
+
     try {
       isLoading.value = true
       error.value = null
@@ -697,8 +779,9 @@ export const useCatalogStore = defineStore('catalog', () => {
       
       const response = await fetch(`/api/search?q=${encodeURIComponent(query)}&limit=50`, {
         headers: getWholesaleHeaders(),
+        credentials: 'include',
       })
-      if (!response.ok) throw new Error('Search failed')
+      if (!response.ok) throw createHttpError('Search failed', response.status)
       
       const data = await response.json()
       products.value = data.results
@@ -716,6 +799,10 @@ export const useCatalogStore = defineStore('catalog', () => {
     activeCategory.value = categorySlug
     activeGroup.value = null
     currentPage.value = 0
+    if (allProducts.value.length > 0) {
+      applyLocalProductsFilter()
+      return
+    }
     await waitForIdle()
     return fetchProducts()
   }
@@ -723,6 +810,10 @@ export const useCatalogStore = defineStore('catalog', () => {
   async function setActiveGroup(groupSlug: string | null) {
     activeGroup.value = groupSlug
     currentPage.value = 0
+    if (allProducts.value.length > 0) {
+      applyLocalProductsFilter()
+      return
+    }
     await waitForIdle()
     return fetchProducts()
   }
@@ -730,6 +821,10 @@ export const useCatalogStore = defineStore('catalog', () => {
   async function setSortBy(sort: SortOption) {
     sortBy.value = sort
     currentPage.value = 0
+    if (allProducts.value.length > 0) {
+      applyLocalProductsFilter()
+      return
+    }
     await waitForIdle()
     return fetchProducts()
   }
@@ -742,6 +837,10 @@ export const useCatalogStore = defineStore('catalog', () => {
 
   function clearSearch() {
     searchQuery.value = ''
+    if (allProducts.value.length > 0) {
+      applyLocalProductsFilter()
+      return
+    }
     fetchProducts()
   }
 
@@ -749,8 +848,9 @@ export const useCatalogStore = defineStore('catalog', () => {
     try {
       const response = await fetch(`/api/cross-sells?category=${encodeURIComponent(categorySlug)}`, {
         headers: getWholesaleHeaders(),
+        credentials: 'include',
       })
-      if (!response.ok) throw new Error('Failed to fetch cross sell items')
+      if (!response.ok) throw createHttpError('Failed to fetch cross sell items', response.status)
       const data = await response.json()
       // Обрабатываем изображения
       const processed = await processProductImages(data)
@@ -788,7 +888,6 @@ export const useCatalogStore = defineStore('catalog', () => {
     savedAt: number
     categories: Category[]
     allProducts: Product[]
-    banners: Banner[]
   }
 
   function getCatalogCacheKey(): string {
@@ -805,7 +904,6 @@ export const useCatalogStore = defineStore('catalog', () => {
         || typeof parsed.revision !== 'string'
         || !Array.isArray(parsed.categories)
         || !Array.isArray(parsed.allProducts)
-        || !Array.isArray(parsed.banners)
       ) {
         return null
       }
@@ -815,24 +913,33 @@ export const useCatalogStore = defineStore('catalog', () => {
     }
   }
 
+  async function readCatalogCacheAsync(): Promise<CatalogCache | null> {
+    const lsCached = readCatalogCache()
+    if (lsCached) return lsCached
+    const idbCached = await readCatalogIdb<Category, Product>(getCatalogCacheKey())
+    return idbCached
+  }
+
   function writeCatalogCache(revision: string | null) {
+    const resolvedRevision = revision || lastKnownRevision || readCatalogCache()?.revision || ''
+    if (!resolvedRevision) return
+
+    const snapshot: CatalogCache = {
+      revision: resolvedRevision,
+      savedAt: Date.now(),
+      categories: categories.value,
+      allProducts: allProducts.value,
+    }
+    const currentKey = getCatalogCacheKey()
+    const retailKey = CATALOG_CACHE_PREFIX + '__retail__'
+
+    // Основное хранилище для больших каталогов (3000+ товаров) — IndexedDB.
+    void writeCatalogIdb(currentKey, JSON.parse(JSON.stringify(snapshot)), [retailKey])
+
     try {
-      const resolvedRevision = revision || readCatalogCache()?.revision || ''
-      if (!resolvedRevision) return
-      localStorage.setItem(
-        getCatalogCacheKey(),
-        JSON.stringify({
-          revision: resolvedRevision,
-          savedAt: Date.now(),
-          categories: categories.value,
-          allProducts: allProducts.value,
-          banners: banners.value,
-        } satisfies CatalogCache),
-      )
+      localStorage.setItem(currentKey, JSON.stringify(snapshot))
       // Гигиена: не копим чужие wholesale-ключи (розничный ключ не трогаем).
       try {
-        const currentKey = getCatalogCacheKey()
-        const retailKey = CATALOG_CACHE_PREFIX + '__retail__'
         for (let i = localStorage.length - 1; i >= 0; i--) {
           const key = localStorage.key(i)
           if (
@@ -848,15 +955,17 @@ export const useCatalogStore = defineStore('catalog', () => {
         /* очистка — best-effort */
       }
     } catch {
-      // QuotaExceededError или недоступный localStorage: кэш не критичен.
+      // QuotaExceededError на большом каталоге в localStorage — ожидаемо, данные уже в IndexedDB.
     }
   }
 
   /** Ревизия витрины с сервера; null — сервер недоступен/ответ невалиден. */
-  async function fetchCatalogRevision(): Promise<string | null> {
+  async function fetchCatalogRevision(signal?: AbortSignal): Promise<string | null> {
     try {
       const response = await fetch('/api/catalog/version', {
         headers: getWholesaleHeaders(),
+        credentials: 'include',
+        ...(signal && { signal }),
       })
       if (!response.ok) return null
       const data = await response.json()
@@ -866,23 +975,68 @@ export const useCatalogStore = defineStore('catalog', () => {
     }
   }
 
-  // Initialize
-  async function initialize() {
-    const wholesaleStore = useWholesaleStore()
+  let lastKnownRevision = ''
+  let revisionCheckInFlight: Promise<boolean> | null = null
 
-    // 1) Мгновенная гидрация из кэша, если он есть.
-    const cached = readCatalogCache()
+  /**
+   * Лёгкая фоновая ревалидация каталога: проверяет /api/catalog/version и
+   * перетягивает каталог только если ревизия реально изменилась.
+   */
+  async function revalidateIfChanged(): Promise<boolean> {
+    if (revisionCheckInFlight) return revisionCheckInFlight
+    const promise = (async () => {
+      try {
+        const serverRevision = await fetchCatalogRevision()
+        if (!serverRevision) return false
+        const currentRevision = lastKnownRevision || readCatalogCache()?.revision || ''
+        if (currentRevision && serverRevision === currentRevision) {
+          return false
+        }
+        lastKnownRevision = serverRevision
+        await Promise.all([
+          fetchCategories(),
+          fetchAllProducts({ force: true }),
+        ])
+        if (categories.value.length || allProducts.value.length) {
+          writeCatalogCache(serverRevision)
+        }
+        return true
+      } catch {
+        return false
+      } finally {
+        revisionCheckInFlight = null
+      }
+    })()
+    revisionCheckInFlight = promise
+    return promise
+  }
+
+  // Initialize
+  async function initialize(options?: CatalogLoadOptions) {
+    options?.signal?.throwIfAborted()
+    // 1) Мгновенная гидрация из кэша (localStorage или IndexedDB для больших каталогов).
+    const cached = await readCatalogCacheAsync()
+    options?.signal?.throwIfAborted()
     let cacheIsFresh = false
     if (cached) {
       categories.value = cached.categories
       allProducts.value = cached.allProducts
-      banners.value = wholesaleStore.isWholesale ? [] : cached.banners
+      lastKnownRevision = cached.revision
     }
 
     // 2) Проверка ревизии: без изменений — каталог по сети не тянем вовсе.
-    // Запрашиваем всегда: без ответа нечем пометить свежезаписанный кэш.
-    const serverRevision = await fetchCatalogRevision()
+    // Если ревизия уже пришла из GET /api/bootstrap (knownRevision), лишний запрос не делаем.
+    const serverRevision =
+      typeof options?.knownRevision === 'string' && options.knownRevision
+        ? options.knownRevision
+        : await fetchCatalogRevision(options?.signal)
+    options?.signal?.throwIfAborted()
+    if (options?.strict && serverRevision === null) {
+      offline.value = true
+      throw new Error('Catalog revision unavailable')
+    }
     if (cached && serverRevision !== null) {
+      lastKnownRevision = serverRevision
       if (serverRevision === cached.revision) {
         offline.value = false
         cacheIsFresh = true
@@ -896,38 +1050,44 @@ export const useCatalogStore = defineStore('catalog', () => {
     }
 
     if (cacheIsFresh) {
-      // Продуктовая пагинация и счётчики не «протухают»: products — только
-      // первая страница, категории/счётчики уже из кэша.
-      if (!products.value.length && cached) {
+      if (allProducts.value.length) {
+        applyLocalProductsFilter()
+      } else if (!products.value.length && cached) {
         products.value = cached.allProducts.slice(0, itemsPerPage.value)
       }
       const { useCartStore } = await import('./cart')
+      options?.signal?.throwIfAborted()
       useCartStore().syncItemPricesFromCatalog()
       return
     }
 
     const loaders: Array<Promise<unknown>> = [
-      fetchCategories(),
-      fetchProducts(),
-      fetchAllProducts(),
+      fetchCategories(options),
+      fetchAllProducts(options),
     ]
 
-    if (!wholesaleStore.isWholesale) {
-      loaders.push(fetchBanners())
-    } else {
-      banners.value = []
-    }
-
     try {
-      await Promise.all(loaders)
+      if (options?.strict) {
+        const results = await Promise.allSettled(loaders)
+        const failure = results.find(result => result.status === 'rejected')
+        if (failure) throw failure.reason
+      } else {
+        await Promise.all(loaders)
+      }
+      options?.signal?.throwIfAborted()
+      if (allProducts.value.length > 0) {
+        applyLocalProductsFilter()
+      }
       // Каталог загрузился: оффлайн-заглушка больше не нужна.
       offline.value = false
       // Фетчеры ловят ошибки сами и не бросают, поэтому записи кэша
       // предшествует проверка: были ли данные.
-      if (categories.value.length || allProducts.value.length) {
+      if (options?.strict || categories.value.length || allProducts.value.length) {
+        if (serverRevision) lastKnownRevision = serverRevision
         writeCatalogCache(serverRevision)
       }
     } catch (err) {
+      if (options?.signal?.aborted) throw err
       console.error('[catalog] initialize failed:', err)
       // Сервер недоступен: App.vue заменит контент оффлайн-заглушкой.
       offline.value = true
@@ -940,7 +1100,6 @@ export const useCatalogStore = defineStore('catalog', () => {
     categories,
     products,
     allProducts,
-    banners,
     currentProduct,
     activeCategory,
     activeGroup,
@@ -967,7 +1126,6 @@ export const useCatalogStore = defineStore('catalog', () => {
     fetchProducts,
     fetchAllProducts,
     fetchProduct,
-    fetchBanners,
     searchProducts,
     setActiveCategory,
     setActiveGroup,
@@ -978,6 +1136,7 @@ export const useCatalogStore = defineStore('catalog', () => {
     clearCurrentProduct,
     fetchCrossSell,
     initialize,
+    revalidateIfChanged,
     // Новые функции для работы с изображениями
     fetchCategoryImage,
     fetchGroupImage,

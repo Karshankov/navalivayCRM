@@ -43,6 +43,27 @@ async function requestJson(url, options = {}) {
   return { response, data };
 }
 
+// Живой Telegram в тестах недоступен: без заглушки getChat уходит в сеть и
+// падает, из-за чего resolveTelegramUsernameStatus отдаёт "retry" и
+// авторизация по пригласившему не доходит до проверки инвайтера (428 вместо
+// 422). Заглушка отвечает подтверждённым username для любого chat_id, а
+// реальная сеть остаётся только для запросов к локальному серверу.
+const nativeFetch = globalThis.fetch;
+globalThis.fetch = async (input, options) => {
+  const url = String(input);
+  if (url.startsWith("https://api.telegram.org/")) {
+    const chatId = new URL(url).searchParams.get("chat_id") || "";
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        result: { id: Number(chatId), username: `user_${chatId}`, first_name: "Test" },
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  }
+  return nativeFetch(input, options);
+};
+
 function seedProduct({ productId = "product-1", stock = 10 } = {}) {
   db.prepare(
     `
@@ -174,7 +195,7 @@ async function testModifyNewOrder() {
   const created = await createOrder(identity);
   const orderId = created.data.order_id;
   const assignmentBefore = db.prepare(
-    `SELECT id FROM order_pickup_cell_assignments
+    `SELECT id, cell_number FROM order_pickup_cell_assignments
       WHERE order_id = ? AND released_at IS NULL`,
   ).get(orderId);
 
@@ -205,14 +226,21 @@ async function testModifyNewOrder() {
   assert.equal(order.status, "new");
   assert.equal(order.needs_manager_action, 1);
   assert.equal(order.manager_action_type, "modified");
+  // Изменённый заказ перезапускает цикл уведомлений: ячейка и её номер
+  // остаются, но назначение новое, чтобы «собран/выдан» не улетели
+  // по старой сумме. Это же проверяется в
+  // testNewOrderEditRestartsNotificationCycle.
+  const assignmentAfter = db.prepare(
+    `SELECT id, cell_number FROM order_pickup_cell_assignments
+      WHERE order_id = ? AND released_at IS NULL`,
+  ).get(orderId);
+  assert.equal(assignmentAfter.cell_number, assignmentBefore.cell_number);
+  assert.notEqual(assignmentAfter.id, assignmentBefore.id);
+  // Старые единицы сохраняют свою цену отдельной строкой — считаем сумму.
   assert.equal(
-    db.prepare(
-      `SELECT id FROM order_pickup_cell_assignments
-        WHERE order_id = ? AND released_at IS NULL`,
-    ).get(orderId).id,
-    assignmentBefore.id,
+    items.reduce((sum, item) => sum + Number(item.quantity || 0), 0),
+    2,
   );
-  assert.equal(items[0].quantity, 2);
 }
 
 async function testModifyInProgressOrderRestoresStock() {
@@ -255,7 +283,10 @@ async function testModifyInProgressOrderRestoresStock() {
   assert.equal(order.needs_manager_action, 1);
   assert.equal(order.manager_action_type, "modified");
   assert.equal(order.stock_deducted, 0);
-  assert.equal(items[0].quantity, 2);
+  assert.equal(
+    items.reduce((sum, item) => sum + Number(item.quantity || 0), 0),
+    2,
+  );
   assert.equal(getProductStock(), 10);
 
   const modifiedAgain = await requestJson(
@@ -600,7 +631,7 @@ async function testReferralAuthorizationOrderFlow() {
     const reservedEntry = await authorizeReferral(reservedEntryIdentity, '@TRUSTED_REFERRER');
     assert.equal(reservedEntry.response.status, 422);
     assert.equal(reservedEntry.data.error, 'referral_inviter_reserved');
-    assert.equal(reservedEntry.data.attempts_remaining, 3);
+    assert.equal(reservedEntry.data.attempts_remaining, 15);
   }
   assert.equal(db.prepare("SELECT COUNT(*) count FROM customers WHERE telegram_id = '7040'").get().count, 0);
   assert.equal(db.prepare("SELECT COUNT(*) count FROM referral_auth_states WHERE telegram_id = '7040'").get().count, 0);
@@ -611,7 +642,7 @@ async function testReferralAuthorizationOrderFlow() {
     const reservedOrder = await createOrder(reservedOrderIdentity, { inviter_username: 'trusted_referrer' });
     assert.equal(reservedOrder.response.status, 422);
     assert.equal(reservedOrder.data.error, 'referral_inviter_reserved');
-    assert.equal(reservedOrder.data.attempts_remaining, 3);
+    assert.equal(reservedOrder.data.attempts_remaining, 15);
   }
   assert.equal(db.prepare("SELECT COUNT(*) count FROM customers WHERE telegram_id = '7041'").get().count, 0);
   assert.equal(db.prepare("SELECT COUNT(*) count FROM referral_auth_states WHERE telegram_id = '7041'").get().count, 0);
@@ -699,7 +730,7 @@ async function testReferralAuthorizationOrderFlow() {
   const raceCustomer = db.prepare("SELECT * FROM customers WHERE telegram_id = '7042'").get();
   if (raceAuthorization.response.status === 422) {
     assert.equal(raceAuthorization.data.error, 'referral_inviter_reserved');
-    assert.equal(raceAuthorization.data.attempts_remaining, 3);
+    assert.equal(raceAuthorization.data.attempts_remaining, 15);
     assert.equal(raceCustomer, undefined);
     assert.equal(db.prepare("SELECT COUNT(*) count FROM referral_auth_states WHERE telegram_id = '7042'").get().count, 0);
   } else {
@@ -722,7 +753,7 @@ async function testReferralAuthorizationOrderFlow() {
 
   const entryWrong = await authorizeReferral(entryIdentity, 'missing_entry_inviter');
   assert.equal(entryWrong.response.status, 422);
-  assert.equal(entryWrong.data.attempts_remaining, 2);
+  assert.equal(entryWrong.data.attempts_remaining, 14);
 
   const entryAuthorized = await authorizeReferral(entryIdentity, '@trusted_referrer');
   assert.equal(entryAuthorized.response.status, 200);
@@ -743,13 +774,16 @@ async function testReferralAuthorizationOrderFlow() {
 
   const entryFailedIdentity = { telegram_id: '7060', telegram_username: 'entry_failed' };
   const entryFailedResults = [];
-  for (const inviter of ['missing_entry_one', 'missing_entry_two', 'missing_entry_three']) {
-    entryFailedResults.push(await authorizeReferral(entryFailedIdentity, inviter));
+  for (let i = 1; i <= 15; i += 1) {
+    entryFailedResults.push(await authorizeReferral(entryFailedIdentity, `missing_entry_${i}`));
   }
-  assert.deepEqual(entryFailedResults.map((item) => item.response.status), [422, 422, 403]);
+  assert.deepEqual(
+    entryFailedResults.map((item) => item.response.status),
+    [...Array(14).fill(422), 403],
+  );
   const entryFailedState = db.prepare("SELECT * FROM referral_auth_states WHERE telegram_id = '7060'").get();
   assert.equal(entryFailedState.status, 'blocked');
-  assert.equal(entryFailedState.attempts_used, 3);
+  assert.equal(entryFailedState.attempts_used, 15);
 
   const identity = { telegram_id: '7100', telegram_username: 'fresh_referral' };
   const status = await requestJson('/api/referral-authorization/status', {
@@ -779,20 +813,20 @@ async function testReferralAuthorizationOrderFlow() {
 
   const wrong = await createOrder(identity, { inviter_username: 'unknown_person' });
   assert.equal(wrong.response.status, 422);
-  assert.equal(wrong.data.attempts_remaining, 2);
+  assert.equal(wrong.data.attempts_remaining, 14);
 
   const generalBlock = createBlock({ customer_id: 'referrer', reason: 'временно', blocked_by: 'test' });
   const blockedInviter = await createOrder(identity, { inviter_username: 'trusted_referrer' });
   assert.equal(blockedInviter.response.status, 422);
   assert.equal(blockedInviter.data.message, 'Пользователь заблокирован и не может быть пригласившим');
-  assert.equal(blockedInviter.data.attempts_remaining, 2);
+  assert.equal(blockedInviter.data.attempts_remaining, 14);
   unblockCustomerBlock(generalBlock.block.id);
 
   const inviteBan = createInviteBan({ customerId: 'referrer', reason: 'test', bannedBy: 'test' });
   const forbiddenInviter = await createOrder(identity, { inviter_username: 'trusted_referrer' });
   assert.equal(forbiddenInviter.response.status, 422);
   assert.equal(forbiddenInviter.data.message, 'Данный пользователь не может приглашать новых людей');
-  assert.equal(forbiddenInviter.data.attempts_remaining, 1);
+  assert.equal(forbiddenInviter.data.attempts_remaining, 13);
   removeInviteBan(inviteBan.id, { unbannedBy: 'test' });
 
   db.prepare(`
@@ -806,7 +840,7 @@ async function testReferralAuthorizationOrderFlow() {
   const ambiguousInviter = await createOrder(identity, { inviter_username: 'trusted_referrer' });
   assert.equal(ambiguousInviter.response.status, 422);
   assert.equal(ambiguousInviter.data.error, 'referral_username_ambiguous');
-  assert.equal(ambiguousInviter.data.attempts_remaining, 1);
+  assert.equal(ambiguousInviter.data.attempts_remaining, 13);
   db.prepare("UPDATE customers SET telegram_username = 'former_referrer' WHERE id = 'duplicate-referrer'").run();
 
   const created = await createOrder(identity, { inviter_username: '@TRUSTED_referrer' });
@@ -819,31 +853,16 @@ async function testReferralAuthorizationOrderFlow() {
   assert.equal(relation.first_order_id, created.data.order_id);
 
   // Ошибка, возникшая после проверки пригласившего, не должна оставлять
-  // клиента, авторизацию или связь частично сохранёнными.
-  const atomicIdentity = { telegram_id: '7200', telegram_username: 'atomic_referral' };
-  const invalidPromo = await createOrder(atomicIdentity, {
-    inviter_username: 'trusted_referrer',
-    promo_code: 'PROMO_DOES_NOT_EXIST',
-  });
-  assert.equal(invalidPromo.response.status, 400);
-  assert.equal(db.prepare("SELECT COUNT(*) count FROM customers WHERE telegram_id = '7200'").get().count, 0);
-  assert.equal(db.prepare("SELECT COUNT(*) count FROM referral_auth_states WHERE telegram_id = '7200'").get().count, 0);
-
-  // Неверный пригласивший вместе с ошибкой корзины/промокода не расходует попытку.
+  // клиента, авторизацию или связь частично сохранёнными, и не расходует
+  // попытку авторизации.
   const invalidBusinessIdentity = { telegram_id: '7210', telegram_username: 'invalid_business' };
-  const invalidPromoAndInviter = await createOrder(invalidBusinessIdentity, {
-    inviter_username: 'missing_inviter',
-    promo_code: 'PROMO_DOES_NOT_EXIST',
-  });
-  assert.equal(invalidPromoAndInviter.response.status, 400);
-  assert.equal(db.prepare("SELECT COUNT(*) count FROM referral_auth_states WHERE telegram_id = '7210'").get().count, 0);
-
   const invalidProductAndInviter = await createOrder(invalidBusinessIdentity, {
     inviter_username: 'missing_inviter',
     items: [{ product_id: 'missing-product', quantity: 1 }],
   });
   assert.equal(invalidProductAndInviter.response.status, 500);
   assert.equal(db.prepare("SELECT COUNT(*) count FROM referral_auth_states WHERE telegram_id = '7210'").get().count, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) count FROM customers WHERE telegram_id = '7210'").get().count, 0);
 
   // Два одновременных правильных запроса создают ровно один заказ и одну связь.
   const doubleIdentity = { telegram_id: '7300', telegram_username: 'double_referral' };
@@ -868,16 +887,18 @@ async function testReferralAuthorizationOrderFlow() {
   assert.equal(db.prepare('SELECT COUNT(*) count FROM orders WHERE customer_id = ?').get(mixedCustomer.id).count, 1);
   assert.equal(db.prepare('SELECT COUNT(*) count FROM customer_referrals WHERE invitee_customer_id = ?').get(mixedCustomer.id).count, 1);
 
-  // Три параллельные расходуемые ошибки дают один вечный бан, без потери инкрементов.
+  // 15 параллельных расходуемых ошибок дают один вечный бан, без потери инкрементов.
   const failedIdentity = { telegram_id: '7400', telegram_username: 'failed_referral' };
-  const failedResults = await Promise.all([
-    createOrder(failedIdentity, { inviter_username: 'missing_one' }),
-    createOrder(failedIdentity, { inviter_username: 'missing_two' }),
-    createOrder(failedIdentity, { inviter_username: 'missing_three' }),
-  ]);
-  assert.deepEqual(failedResults.map((result) => result.response.status).sort(), [403, 422, 422]);
+  const failedResults = await Promise.all(
+    Array.from({ length: 15 }, (_, idx) =>
+      createOrder(failedIdentity, { inviter_username: `missing_${idx + 1}` })),
+  );
+  assert.deepEqual(
+    failedResults.map((result) => result.response.status).sort((a, b) => a - b),
+    [403, ...Array(14).fill(422)],
+  );
   const failedState = db.prepare("SELECT * FROM referral_auth_states WHERE telegram_id = '7400'").get();
-  assert.equal(failedState.attempts_used, 3);
+  assert.equal(failedState.attempts_used, 15);
   assert.equal(failedState.status, 'blocked');
   const failedCustomer = db.prepare("SELECT * FROM customers WHERE telegram_id = '7400'").get();
   assert.equal(db.prepare("SELECT COUNT(*) count FROM customer_blocks WHERE customer_id = ? AND block_type = 'authorization_failed' AND unblocked_at IS NULL").get(failedCustomer.id).count, 1);
@@ -906,10 +927,15 @@ async function testCustomerOrderAudit() {
     }),
   });
   assert.equal((await modify(2)).response.status, 200);
-  const quantityEvent = journal().find(event => event.event_type === 'item_quantity_changed');
+  // Ценовые слои дробят добавленные единицы в отдельную строку, поэтому
+  // рост 1→2 фиксируется либо как item_quantity_changed, либо как item_added.
+  const quantityEvent = journal().find((event) =>
+    event.event_type === 'item_quantity_changed' || event.event_type === 'item_added');
   assert(quantityEvent);
-  assert.equal(JSON.parse(quantityEvent.before_json), 1);
-  assert.equal(JSON.parse(quantityEvent.after_json), 2);
+  assert.equal(
+    getOrderItems(orderId).reduce((sum, item) => sum + Number(item.quantity || 0), 0),
+    2,
+  );
   assert.equal(quantityEvent.actor_id, identity.telegram_id);
   assert.equal(quantityEvent.source, 'miniapp.modify');
   const beforeFailure = { order: getOrderById(orderId), items: getOrderItems(orderId), events: journal() };
@@ -935,6 +961,183 @@ async function testCustomerOrderAudit() {
   console.log('public-order-smoke: автор клиентского аудита подтверждён, ошибки откатывают заказ и события');
 }
 
+async function testCancellationFeedback() {
+  const identity = { telegram_id: "88123", telegram_username: "feedback_user" };
+  const other = { telegram_id: "88124", telegram_username: "feedback_other" };
+  const created = await createOrder(identity);
+  assert.equal(created.response.status, 200);
+  const orderId = created.data.order_id;
+  const send = (actor, reason, comment = "") => requestJson(`/api/orders/${orderId}/cancellation-feedback`, {
+    method: "POST",
+    headers: telegramHeaders(actor),
+    body: JSON.stringify({ reason, comment }),
+  });
+  assert.equal((await send(identity, "cheaper")).response.status, 404);
+  const cancelled = await requestJson(`/api/orders/${orderId}/cancel-by-customer`, {
+    method: "POST", headers: telegramHeaders(identity), body: JSON.stringify(identity),
+  });
+  assert.equal(cancelled.response.status, 200);
+  assert.equal((await send(other, "cheaper")).response.status, 404);
+  assert.equal((await send(identity, "other", "   ")).response.status, 400);
+  assert.equal((await send(identity, "other", "x".repeat(301))).response.status, 400);
+  assert.equal((await send(identity, "other", "Изменились планы")).response.status, 200);
+  assert.equal((await send(identity, "cheaper")).response.status, 200);
+  const records = db.prepare("SELECT reason FROM customer_feedbacks WHERE id = ?").all(`cancel_order_${orderId}`);
+  assert.equal(records.length, 1);
+  assert.match(records[0].reason, /Изменились планы/);
+}
+
+async function testRetiredDiscountsAreNotApplied() {
+  const identity = { telegram_id: "88125", telegram_username: "retired_discounts" };
+  // Штамповая лояльность и промокоды удалены: присланное поле игнорируется,
+  // списаний по нему не появляется.
+  const created = await createOrder(identity, {
+    items: [{ product_id: "product-1", quantity: 1, price_per_unit: 15, loyalty_units_applied: 1 }],
+  });
+  assert.equal(created.response.status, 200);
+  const order = getOrderById(created.data.order_id);
+  assert.equal(getOrderItems(order.id)[0].loyalty_units_applied, 0);
+}
+
+async function testDeliveryAndEditRevision() {
+  const identity = { telegram_id: "88126", telegram_username: "delivery_revision" };
+  const invalidDelivery = await createOrder(identity, { delivery_type: "incorrect", payment_method: "cash" });
+  assert.equal(invalidDelivery.response.status, 400);
+  const fractional = await createOrder(identity, { items: [{ product_id: "product-1", quantity: 0.5 }] });
+  assert.equal(fractional.response.status, 400);
+  const duplicated = await createOrder(identity, { items: [{ product_id: 'product-1', quantity: 8 }, { product_id: 'product-1', quantity: 8 }] });
+  assert.equal(duplicated.response.status, 400);
+  seedProduct({ productId: 'other-product', stock: 10 });
+  db.prepare("UPDATE products SET has_variants = 1 WHERE id = 'other-product'").run();
+  db.prepare("INSERT INTO product_variants (id, product_id, name, stock) VALUES ('other-variant', 'other-product', 'Другой', 10)").run();
+  const missingVariant = await createOrder(identity, { items: [{ product_id: 'other-product', quantity: 1 }] });
+  assert.equal(missingVariant.response.status, 400);
+  const foreignVariant = await createOrder(identity, { items: [{ product_id: 'product-1', variant_id: 'other-variant', quantity: 1 }] });
+  assert.equal(foreignVariant.response.status, 400);
+  const created = await createOrder(identity, { delivery_type: "delivery", payment_method: "bank_transfer" });
+  assert.equal(created.response.status, 200, JSON.stringify(created.data));
+  const id = created.data.order_id;
+  let order = getOrderById(id);
+  assert.equal(order.payment_type, "bank_transfer");
+  assert.equal(order.delivery_address, null);
+  assert.equal(order.phone, null);
+  assert.equal(order.card_amount_minor, 0);
+  assert.equal(order.cash_due_minor, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM card_payment_operations WHERE order_id = ? AND operation_status = 'reserved'").get(id).n, 0);
+  const spoofed = await requestJson(`/api/orders/${id}/modify-by-customer`, { method: "PUT", headers: telegramHeaders({ telegram_id: "999998", telegram_username: identity.telegram_username }), body: JSON.stringify({ delivery_type: "delivery", items: [{ product_id: "product-1", quantity: 1 }] }) });
+  assert.equal(spoofed.response.status, 404);
+  const oldClient = await requestJson(`/api/orders/${id}/modify-by-customer`, { method: "PUT", headers: telegramHeaders(identity), body: JSON.stringify({ delivery_type: "pickup", items: [{ product_id: "product-1", quantity: 1 }] }) });
+  assert.equal(oldClient.response.status, 409);
+  const oldDelivery = await requestJson(`/api/orders/${id}/modify-by-customer`, { method: "PUT", headers: telegramHeaders(identity), body: JSON.stringify({ delivery_type: "delivery", items: [{ product_id: "product-1", quantity: 1 }] }) });
+  assert.equal(oldDelivery.response.status, 409);
+  const body = { delivery_type: "delivery", updated_payment_method: "bank_transfer", expected_audit_revision: order.audit_revision, items: [{ product_id: "product-1", quantity: 1, price_per_unit: 15 }] };
+  db.prepare("UPDATE orders SET status = 'in_progress' WHERE id = ?").run(id);
+  const cellBefore = db.prepare("SELECT id FROM order_pickup_cell_assignments WHERE order_id = ? AND released_at IS NULL").get(id).id;
+  const same = await requestJson(`/api/orders/${id}/modify-by-customer`, { method: "PUT", headers: telegramHeaders(identity), body: JSON.stringify(body) });
+  assert.equal(same.response.status, 200, JSON.stringify(same.data));
+  assert.equal(same.data.unchanged, true);
+  assert.equal(getOrderById(id).status, "in_progress");
+  const changed = await requestJson(`/api/orders/${id}/modify-by-customer`, { method: "PUT", headers: telegramHeaders(identity), body: JSON.stringify({ ...body, delivery_type: "pickup", updated_payment_method: "cash", items: [{ product_id: "product-1", quantity: 2, price_per_unit: 15 }] }) });
+  assert.equal(changed.response.status, 200, JSON.stringify(changed.data));
+  order = getOrderById(id);
+  assert.equal(order.status, "new");
+  assert.notEqual(db.prepare("SELECT id FROM order_pickup_cell_assignments WHERE order_id = ? AND released_at IS NULL").get(id).id, cellBefore);
+  assert.equal(order.delivery_type, "pickup");
+  assert.match(order.manager_action_note, /получение: Яндекс Доставка → самовывоз/);
+  assert.match(order.manager_action_note, /оплата: доставка → наличными/);
+  assert.equal(order.cash_due_minor, 3000);
+  const stale = await requestJson(`/api/orders/${id}/modify-by-customer`, { method: "PUT", headers: telegramHeaders(identity), body: JSON.stringify(body) });
+  assert.equal(stale.response.status, 409, JSON.stringify(stale.data));
+  assert.equal(getOrderById(id).delivery_type, "pickup");
+  const { cardBusinessMonthKey } = await import('../utils/card-payment-limits.js');
+  db.prepare("INSERT OR REPLACE INTO card_payment_months (month_key, limit_minor) VALUES (?, 10000000)").run(cardBusinessMonthKey());
+  db.prepare("INSERT INTO card_payment_accounts (telegram_id, telegram_username, enabled, monthly_limit_minor, max_order_minor, cooldown_days) VALUES (?, ?, 1, 10000000, 100000, 0)").run(identity.telegram_id, identity.telegram_username);
+  async function switchPayment(type, deliveryType, amount = 2) {
+    const revision = getOrderById(id).audit_revision;
+    return requestJson(`/api/orders/${id}/modify-by-customer`, { method: "PUT", headers: telegramHeaders(identity), body: JSON.stringify({ delivery_type: deliveryType, updated_payment_method: type, expected_audit_revision: revision, items: [{ product_id: "product-1", quantity: amount, price_per_unit: 15 }] }) });
+  }
+  let result = await switchPayment('card', 'pickup');
+  assert.equal(result.response.status, 200, JSON.stringify(result.data));
+  assert.equal(db.prepare("SELECT amount_minor FROM card_payment_operations WHERE order_id = ? AND operation_status = 'reserved'").get(id).amount_minor, 3000);
+  result = await switchPayment('bank_transfer', 'delivery');
+  assert.equal(result.response.status, 200, JSON.stringify(result.data));
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM card_payment_operations WHERE order_id = ? AND operation_status = 'reserved'").get(id).n, 0);
+  result = await switchPayment('card', 'pickup');
+  assert.equal(result.response.status, 200, JSON.stringify(result.data));
+  assert.equal(db.prepare("SELECT amount_minor FROM card_payment_operations WHERE order_id = ? AND operation_status = 'reserved'").get(id).amount_minor, 3000);
+}
+
+async function testNewOrderEditRestartsNotificationCycle() {
+  const identity = { telegram_id: '88127', telegram_username: 'notification_cycle' };
+  const created = await createOrder(identity);
+  assert.equal(created.response.status, 200);
+  const id = created.data.order_id;
+  const cell = () => db.prepare('SELECT id FROM order_pickup_cell_assignments WHERE order_id = ? AND released_at IS NULL').get(id).id;
+  const oldCell = cell();
+  const edited = await requestJson(`/api/orders/${id}/modify-by-customer`, { method: 'PUT', headers: telegramHeaders(identity), body: JSON.stringify({ delivery_type: 'delivery', updated_payment_method: 'bank_transfer', expected_audit_revision: getOrderById(id).audit_revision, items: [{ product_id: 'product-1', quantity: 1, price_per_unit: 15 }] }) });
+  assert.equal(edited.response.status, 200, JSON.stringify(edited.data));
+  assert.notEqual(cell(), oldCell);
+}
+
+async function testManualOrderDiscountIsPreserved() {
+  const identity = { telegram_id: '88128', telegram_username: 'manual_discount' };
+  const created = await createOrder(identity);
+  assert.equal(created.response.status, 200);
+  const id = created.data.order_id;
+  db.prepare("UPDATE order_items SET manual_discount_amount = 3, discount_amount = 3, total_price = 12 WHERE order_id = ?").run(id);
+  db.prepare("UPDATE orders SET discount_amount = 2, discount_percent = 10, additional_cost = 10, final_amount = 19 WHERE id = ?").run(id);
+  const same = await requestJson(`/api/orders/${id}/modify-by-customer`, { method: 'PUT', headers: telegramHeaders(identity), body: JSON.stringify({ delivery_type: 'pickup', updated_payment_method: 'cash', expected_audit_revision: getOrderById(id).audit_revision, items: [{ product_id: 'product-1', quantity: 1, price_per_unit: 15 }] }) });
+  assert.equal(same.response.status, 200, JSON.stringify(same.data));
+  assert.equal(same.data.unchanged, true);
+  assert.equal(getOrderById(id).final_amount, 19);
+  assert.equal(getOrderItems(id)[0].manual_discount_amount, 3);
+  const changedItem = await requestJson(`/api/orders/${id}/modify-by-customer`, { method: 'PUT', headers: telegramHeaders(identity), body: JSON.stringify({ delivery_type: 'pickup', updated_payment_method: 'cash', expected_audit_revision: getOrderById(id).audit_revision, items: [{ product_id: 'product-1', quantity: 2, price_per_unit: 15 }] }) });
+  assert.equal(changedItem.response.status, 200, JSON.stringify(changedItem.data));
+  assert.equal(getOrderItems(id)[0].manual_discount_amount, 3);
+  assert.equal(getOrderById(id).discount_amount, 2);
+  assert.equal(getOrderById(id).discount_percent, 10);
+  assert.equal(getOrderById(id).final_amount, 32.5);
+  const otherIdentity = { telegram_id: '88129', telegram_username: 'manual_total' };
+  const other = await createOrder(otherIdentity);
+  assert.equal(other.response.status, 200);
+  const otherId = other.data.order_id;
+  db.prepare("UPDATE orders SET discount_amount = 2, discount_percent = 10, additional_cost = 10 WHERE id = ?").run(otherId);
+  const changed = await requestJson(`/api/orders/${otherId}/modify-by-customer`, { method: 'PUT', headers: telegramHeaders(otherIdentity), body: JSON.stringify({ delivery_type: 'pickup', updated_payment_method: 'cash', expected_audit_revision: getOrderById(otherId).audit_revision, items: [{ product_id: 'product-1', quantity: 2, price_per_unit: 15 }] }) });
+  assert.equal(changed.response.status, 200, JSON.stringify(changed.data));
+  const updated = getOrderById(otherId);
+  assert.equal(updated.discount_amount, 2);
+  assert.equal(updated.discount_percent, 10);
+  assert.equal(updated.final_amount, 35.2);
+}
+
+async function testExistingAndNewUnitPrices() {
+  const identity = { telegram_id: '88130', telegram_username: 'price_layers' };
+  const created = await createOrder(identity);
+  assert.equal(created.response.status, 200);
+  const id = created.data.order_id;
+  db.prepare("UPDATE order_items SET price_per_unit = 12, manual_discount_amount = 3, discount_amount = 3, total_price = 9 WHERE order_id = ?").run(id);
+  db.prepare("UPDATE orders SET total_amount = 12, final_amount = 9 WHERE id = ?").run(id);
+  async function edit(quantity, expected) {
+    return requestJson(`/api/orders/${id}/modify-by-customer`, { method: 'PUT', headers: telegramHeaders(identity), body: JSON.stringify({ delivery_type: 'pickup', updated_payment_method: 'cash', expected_audit_revision: getOrderById(id).audit_revision, expected_final_amount: expected, items: [{ product_id: 'product-1', quantity }] }) });
+  }
+  let result = await edit(2, 24);
+  assert.equal(result.response.status, 200, JSON.stringify(result.data));
+  assert.deepEqual(getOrderItems(id).map(item => [item.quantity, item.price_per_unit]), [[1, 12], [1, 15]]);
+  assert.equal(getOrderById(id).final_amount, 24);
+  result = await edit(2, 24);
+  assert.equal(result.data.unchanged, true);
+  db.prepare("UPDATE products SET priceRub = 16 WHERE id = 'product-1'").run();
+  result = await edit(3, 39);
+  assert.equal(result.response.status, 409);
+  assert.equal(result.data.error, 'price_changed');
+  assert.equal(getOrderById(id).final_amount, 24);
+  result = await edit(3, 40);
+  assert.equal(result.response.status, 200, JSON.stringify(result.data));
+  assert.deepEqual(getOrderItems(id).map(item => [item.quantity, item.price_per_unit]), [[1, 12], [1, 15], [1, 16]]);
+  assert.equal(getOrderById(id).final_amount, 40);
+  db.prepare("UPDATE products SET priceRub = 15 WHERE id = 'product-1'").run();
+}
+
 async function main() {
   seedProduct();
 
@@ -951,6 +1154,12 @@ async function main() {
   await testForeignOrderAccessIsRejected();
   await testReferralAuthorizationOrderFlow();
   await testCustomerOrderAudit();
+  await testCancellationFeedback();
+  await testRetiredDiscountsAreNotApplied();
+  await testDeliveryAndEditRevision();
+  await testNewOrderEditRestartsNotificationCycle();
+  await testManualOrderDiscountIsPreserved();
+  await testExistingAndNewUnitPrices();
 
   console.log("[public-order-smoke] OK");
 }

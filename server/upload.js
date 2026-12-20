@@ -5,16 +5,9 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { authMiddleware } from './auth.js';
 import { optimizeUploadedImage } from './utils/upload-image-optimize.js';
+import { resolveUploadsDir } from './utils/uploads-dir.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-// Путь к загрузкам здесь задан жёстко, переменная окружения UPLOADS_DIR на него
-// не влияет. Её читают только services/image-thumbnail-service.js и
-// utils/customer-photo-disk.js. Поэтому задавать UPLOADS_DIR частично нельзя:
-// multer будет писать сюда, express.static раздавать отсюда же, а миниатюры и
-// фото клиентов уедут в другой каталог, и на витрине появятся битые картинки.
-const baseUploads = path.resolve(__dirname, '../uploads');
+const baseUploads = resolveUploadsDir();
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg',

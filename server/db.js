@@ -51,18 +51,19 @@ import { migrateSignificanceMarks } from './migrations/add_significance_marks.js
 import { migrateManagerActionFields } from './migrations/add_manager_action_fields.js';
 import { migrateCustomerPhoto } from './migrations/add_customer_photo.js';
 import { migrateCustomerFavorites } from './migrations/add_customer_favorites.js';
-import { migratePromoCodes } from './migrations/add_promo_codes.js';
 import { migrateOrderItemDisplayFields } from './migrations/add_order_item_display_fields.js';
 import { migrateOrderItemCatalogPrice } from './migrations/add_order_item_catalog_price.js';
 import { migrateLoyaltyTables, seedDefaultLoyaltyData } from './migrations/add_loyalty_tables.js';
 import { migrateCashPacingTables } from './migrations/add_cash_pacing_tables.js';
+import { migrateCashbackTables } from './migrations/add_cashback_tables.js';
 import { migrateCardPaymentLimits } from './migrations/add_card_payment_limits.js';
 import { migrateCardPaymentTariffLimits } from './migrations/add_card_payment_tariff_limits.js';
+import { migrateBetaAccess } from './migrations/add_beta_access.js';
+import { seedBetaTestersFromEnv } from './utils/beta-guard.js';
 import { migrateWholesalePricing } from './migrations/add_wholesale_pricing.js';
 import { migrateWholesaleQuantityTiers } from './migrations/add_wholesale_quantity_tiers.js';
 import { migrateCrmPerformanceIndexes } from './migrations/add_crm_performance_indexes.js';
 import { migrateOrderNumberSearch } from './migrations/add_order_number_search.js';
-import { migrateWheelPrizes, seedDefaultWheelData } from './migrations/add_wheel_prizes.js';
 import { migrateProductSearchIndex } from './migrations/add_product_search_index.js';
 import { migrateImageThumbnailCache } from './migrations/add_image_thumbnail_cache.js';
 import { migrateOrderAcceptedTemplate } from './migrations/add_order_accepted_template.js';
@@ -77,7 +78,15 @@ import { migrateCatalogDiscounts } from './migrations/add_catalog_discounts.js';
 import { migrateInventoryLocations } from './migrations/add_inventory_locations.js';
 import { migrateReferralAuthorization } from './migrations/add_referral_authorization.js';
 import { migrateReferralWelcomeNotifications } from './migrations/add_referral_welcome_notifications.js';
+import { migrateReferralProgram } from './migrations/add_referral_program.js';
 import { migratePickupCells } from './migrations/add_pickup_cells.js';
+import { migrateClientNumber } from './migrations/add_client_number.js';
+import { migrateOrderCashbackRedeemedMinor } from './migrations/add_cashback_redeemed_minor.js';
+import { migrateBadWeatherPromo } from './migrations/add_bad_weather_promo.js';
+import { migrateOnboardingFlags } from './migrations/add_onboarding_flags.js';
+import { migrateDeliveryPaidStatus } from './migrations/add_delivery_paid_status.js';
+import { migratePickupPostponeFields } from './migrations/add_pickup_postpone_fields.js';
+import { migrateOrderCancellationReason } from './migrations/add_order_cancellation_reason.js';
 import { migrateRoundMoneyColumns } from './migrations/round_money_columns.js';
 import { migrateOrderAdditionalCost } from './migrations/add_order_additional_cost.js';
 import { migrateOrderAudit } from './migrations/add_order_audit.js';
@@ -86,6 +95,9 @@ import { migrateInternalNotifications } from './migrations/add_internal_notifica
 import { migrateFinancialDayClosures } from './migrations/add_financial_day_closures.js';
 import { migrateCustomReminders } from './migrations/add_custom_reminders.js';
 import { migrateRevenueTriggers } from './migrations/add_revenue_triggers.js';
+import { migrateCategoryGroupCoverLayout } from './migrations/add_cover_layout_to_category_groups.js';
+import { migrateCategoryGroupCoverOffset } from './migrations/add_cover_offset_y_to_category_groups.js';
+import { migrateRemovePromoAndWheel } from './migrations/remove_promo_and_wheel.js';
 import { assertFinancialCloseDatabaseReady } from './utils/financial-close-activation.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -234,13 +246,24 @@ export function initDb() {
   migrateBusinessBot();
   migrateUserbotEntities();
   migrateCustomerDeletedAt();
+  migrateClientNumber();
+  db.exec(`CREATE TABLE IF NOT EXISTS pickup_barcodes (
+    customer_id TEXT PRIMARY KEY NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+    code TEXT NOT NULL UNIQUE CHECK(length(code) = 12 AND code NOT GLOB '*[^0-9]*')
+  )`);
   migratePosSaleTransactionLink();
   migrateManagerActionFields();
   migrateCustomerPhoto();
   migrateCustomerFavorites();
-  migratePromoCodes();
   migrateLoyaltyTables();
   migrateCashPacingTables();
+  migrateCashbackTables();
+  migrateOrderCashbackRedeemedMinor();
+  migrateBadWeatherPromo();
+  migrateOnboardingFlags();
+  migrateDeliveryPaidStatus();
+  migratePickupPostponeFields();
+  migrateOrderCancellationReason();
   migrateCardPaymentLimits();
   migrateCardPaymentTariffLimits();
   // Касса добавляет card_payment_operations.pos_sale_id, поэтому идёт после
@@ -256,7 +279,6 @@ export function initDb() {
   migrateWholesaleQuantityTiers();
   migrateCrmPerformanceIndexes();
   migrateOrderNumberSearch();
-  migrateWheelPrizes();
   migrateProductSearchIndex();
   migrateImageThumbnailCache();
   migrateOrderAcceptedTemplate();
@@ -273,6 +295,7 @@ export function initDb() {
   migrateInternalNotifications(db);
   migrateReferralAuthorization();
   migrateReferralWelcomeNotifications();
+  migrateReferralProgram();
   migratePickupCells();
   migrateRoundMoneyColumns();
   migrateOrderAdditionalCost();
@@ -280,10 +303,15 @@ export function initDb() {
   if (financialCloseEnabled) migrateFinancialDayClosures(db);
   migrateCustomReminders(db);
   migrateRevenueTriggers(db);
+  migrateCategoryGroupCoverLayout();
+  migrateCategoryGroupCoverOffset();
+  // Промокоды и рулетка удалены из проекта — сносим их таблицы и колонки.
+  migrateRemovePromoAndWheel();
+  migrateBetaAccess(db);
+  seedBetaTestersFromEnv(db);
 
   seedIfEmpty();
   seedDefaultLoyaltyData();
-  seedDefaultWheelData();
 }
 
 function seedIfEmpty() {
@@ -388,28 +416,4 @@ function seedIfEmpty() {
     }
   }
 
-  // Seed banners
-  const countBanners = db.prepare('SELECT COUNT(*) as c FROM banners').get().c;
-  if (countBanners === 0) {
-    const bannersPath = path.resolve(__dirname, './seed/banners.json');
-    if (fs.existsSync(bannersPath)) {
-      const banners = JSON.parse(fs.readFileSync(bannersPath, 'utf8'));
-      const stmt = db.prepare('INSERT INTO banners (id, image, href, active, [order], title, openInNewTab) VALUES (?, ?, ?, ?, ?, ?, ?)');
-      const tx = db.transaction((rows) => {
-        for (const b of rows) {
-          stmt.run(
-            b.id,
-            b.image,
-            b.href || null,
-            b.active ? 1 : 0,
-            b.order || 0,
-            b.title || null,
-            b.openInNewTab ? 1 : 0
-          );
-        }
-      });
-      tx(banners);
-      console.log(`[navalivay:db] Seeded banners: ${banners.length}`);
-    }
-  }
 }

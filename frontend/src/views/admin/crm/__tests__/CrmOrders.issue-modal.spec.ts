@@ -180,4 +180,29 @@ describe('CrmOrders — окно выдачи заказа', () => {
     await buttonByText('По карте').trigger('click');
     expect(wrapper!.find('[data-test="change-calculator"]').exists()).toBe(false);
   });
+
+  it('пишет в заголовке номер ячейки без номера заказа и показывает компактный список позиций с раскрытием', async () => {
+    const items: OrderItem[] = [1, 2, 3, 4].map((n) => ({
+      id: `item-${n}`, order_id: 'order-1', product_id: `product-${n}`,
+      group_name: `Линейка ${n}`, product_title: `Вкус ${n}`, variant_name: null,
+      quantity: n, price_per_unit: 8, cost_per_unit: 5,
+      discount_amount: 0, total_price: 8 * n, total_cost: 5 * n,
+    }));
+    await openIssueModal(makeOrder({ order_number: 18651, pickup_cell_number: 5, items }));
+    const modal = wrapper!.get('[data-test="issue-modal"]');
+    expect(modal.get('h2').text()).toBe('Ячейка 5');
+    expect(modal.get('h2').text()).not.toContain('18651');
+
+    const list = modal.get('[data-test="issue-payment-items"]');
+    expect(list.findAll('li')).toHaveLength(3);
+    expect(list.text()).toContain('Линейка 1 — Вкус 1');
+    expect(list.text()).not.toContain('Вкус 4');
+
+    const toggle = modal.get('[data-test="issue-payment-items-toggle"]');
+    expect(toggle.text()).toContain('Показать все (4)');
+    await toggle.trigger('click');
+    expect(list.findAll('li')).toHaveLength(4);
+    expect(list.text()).toContain('Линейка 4 — Вкус 4');
+    expect(toggle.text()).toContain('Свернуть');
+  });
 });

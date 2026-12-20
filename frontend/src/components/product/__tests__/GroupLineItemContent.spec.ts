@@ -24,7 +24,7 @@ describe("GroupLineItemContent", () => {
     localStorage.clear();
   });
 
-  it("renders only in-stock variants", () => {
+  it("renders in-stock variants and animates a persistent counter up to the stock limit", async () => {
     const product = makeProduct({
       hasVariants: true,
       variants: [
@@ -63,6 +63,26 @@ describe("GroupLineItemContent", () => {
     expect(wrapper.text()).toContain("Variant 1");
     expect(wrapper.text()).toContain("Variant 3");
     expect(wrapper.text()).not.toContain("Variant 2");
+
+    const row = rows[0]!;
+    const plus = row.get<HTMLButtonElement>(".group-qty-btn-plus");
+    const minus = row.get<HTMLButtonElement>(".group-qty-btn-minus");
+    const reveal = row.get(".group-qty-reveal");
+    expect(reveal.attributes("inert")).toBeDefined();
+
+    await plus.trigger("click");
+    expect(reveal.attributes("inert")).toBeUndefined();
+    expect(row.get(".group-qty-field").text()).toBe("1");
+
+    await plus.trigger("click");
+    expect(row.get(".group-qty-field").text()).toBe("2");
+    expect(plus.element.disabled).toBe(true);
+
+    await minus.trigger("click");
+    expect(plus.element.disabled).toBe(false);
+    await minus.trigger("click");
+    expect(reveal.attributes("inert")).toBeDefined();
+    expect(row.get(".group-qty-btn-plus").element).toBe(plus.element);
   });
 
   it("hides the minimum direct product price instead of the first one", () => {

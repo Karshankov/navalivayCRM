@@ -8,7 +8,7 @@ import {
 } from './customer-blocks.js';
 import { runPagedQuery } from './list-paging.js';
 
-export const REFERRAL_MAX_ATTEMPTS = 3;
+export const REFERRAL_MAX_ATTEMPTS = 15;
 export const AUTHORIZATION_FAILED_REASON = 'Авторизация не пройдена';
 const USERNAME_RE = /^[a-zA-Z0-9_]{5,32}$/;
 
@@ -78,7 +78,7 @@ export function isCustomerAccessAuthorized(customerOrId) {
 export function getReferralAuthorizationStatus(telegramId) {
   const enabled = isReferralAuthorizationEnabled();
   if (!telegramId) {
-    return { enabled, required: enabled, attempts_used: 0, attempts_remaining: 3 };
+    return { enabled, required: enabled, attempts_used: 0, attempts_remaining: REFERRAL_MAX_ATTEMPTS };
   }
   const customer = db
     .prepare(`
@@ -89,7 +89,7 @@ export function getReferralAuthorizationStatus(telegramId) {
   const state = db
     .prepare('SELECT * FROM referral_auth_states WHERE telegram_id = ?')
     .get(String(telegramId));
-  const attemptsUsed = Math.max(0, Math.min(3, Number(state?.attempts_used || 0)));
+  const attemptsUsed = Math.max(0, Math.min(REFERRAL_MAX_ATTEMPTS, Number(state?.attempts_used || 0)));
   const authorized = Boolean(isCustomerAccessAuthorized(customer) || state?.status === 'authorized');
   const blocked = state?.status === 'blocked' || attemptsUsed >= REFERRAL_MAX_ATTEMPTS;
   return {
@@ -257,7 +257,7 @@ export function inspectInviter({ telegramId, telegramUsername, rawUsername }) {
   return { ok: true, username, inviter };
 }
 
-function ensureUnauthorizedCustomer(identity) {
+export function ensureUnauthorizedCustomer(identity) {
   const telegramId = String(identity.telegramId || '');
   let customer = db.prepare('SELECT * FROM customers WHERE telegram_id = ?').get(telegramId);
   if (customer) return customer;
@@ -330,7 +330,7 @@ export function recordReferralOutcome({ identity, rawUsername, result }) {
       };
     }
 
-    const nextAttempts = Math.min(3, Number(current?.attempts_used || 0) + 1);
+    const nextAttempts = Math.min(REFERRAL_MAX_ATTEMPTS, Number(current?.attempts_used || 0) + 1);
     const blocked = nextAttempts >= REFERRAL_MAX_ATTEMPTS;
     let customerId = current?.customer_id || null;
 

@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import zlib from 'node:zlib';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import cookieParser from 'cookie-parser';
@@ -16,21 +17,40 @@ import { crmFinanceRouter } from './routes/crm-finance.js';
 import { financialDayCloseRouter } from './routes/financial-day-close.js';
 import { staffRouter } from './routes/staff.js';
 import { posRouter } from './routes/pos.js';
-import { promoRouter } from './routes/promo.js';
-import { loyaltyRouter } from './routes/loyalty.js';
-import { wheelRouter } from './routes/wheel.js';
 import { remindersRouter } from './routes/reminders.js';
 import { archiveOldDeliveredOrders, scheduleArchiving } from './cleanup-delivered-orders.js';
-import { scheduleReviewMonthlyDraw } from './utils/schedule-review-monthly-draw.js';
+
 import { startAutoNotifyRetryWorker } from './utils/auto-notify-retry.js';
 import { startSignificanceNotifyWorker } from './utils/significance-notify.js';
 import { startReferralWelcomeNotificationWorker } from './utils/referral-welcome-notify.js';
+import { startReferralNotificationWorker } from './utils/referral-notify-worker.js';
 import { startInternalNotificationWorker } from './utils/internal-notification-worker.js';
 import { startSalaryReminderScheduler } from './utils/salary-reminder-scheduler.js';
 import { startCustomReminderScheduler } from './utils/custom-reminder-scheduler.js';
 import { startRevenueTriggerScheduler } from './utils/revenue-trigger-scheduler.js';
 import { startStaffShiftScheduler } from './utils/staff-service.js';
+import { startPickupScheduleWorker } from './utils/pickup-schedule-worker.js';
 import { DEV_BACKEND_PORT, PROD_BACKEND_PORT } from '../shared/runtime-ports.js';
+import { resolveUploadsDir } from './utils/uploads-dir.js';
+import { warmupAllCoverThumbnails } from './services/image-thumbnail-service.js';
+import {
+  isBetaEnv,
+  readBuildInfo,
+  resolveAppEnv,
+} from './utils/env-config.js';
+import {
+  isBetaOutgoingEnabled,
+  isBetaTesterAllowed,
+} from './utils/beta-guard.js';
+import {
+  issueMediaAccessToken,
+  verifyMediaAccessToken,
+  verifyRequestAdminOrPosToken,
+} from './auth.js';
+import {
+  getTelegramInitDataFromRequest,
+  verifyTelegramMiniAppInitData,
+} from './telegram-miniapp-auth.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -99,19 +119,21 @@ archiveOldDeliveredOrders();
 // Планируем ежедневную архивацию в полночь
 scheduleArchiving();
 
-// Авто-розыгрыш отзывов: последний день месяца в 21:00 по Минску
-scheduleReviewMonthlyDraw();
+/* Авто-розыгрыш отзывов убран: розыгрышей больше не будет, вместо
+   них планируется кэшбэк (логику напишем позже). */
 
 // Повтор авто-уведомлений при временной недоступности userbot
 startAutoNotifyRetryWorker();
 // Отложенные сообщения по пометкам значимости (10 минут после выдачи).
 startSignificanceNotifyWorker();
 startReferralWelcomeNotificationWorker();
+startReferralNotificationWorker();
 startInternalNotificationWorker(db);
 startSalaryReminderScheduler(db);
 startCustomReminderScheduler(db);
 startRevenueTriggerScheduler(db);
 startStaffShiftScheduler();
+startPickupScheduleWorker();
 
 // Middlewares
 app.use(morgan(':method :safe-url :status :response-time ms - :res[content-length]'));
@@ -120,6 +142,33 @@ app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 app.use(cors(buildCorsOptions()));
 app.use(helmet({ contentSecurityPolicy: false }));
+
+// Встроенное gzip-сжатие JSON-ответов > 1 КБ (каталог /api/products и /api/categories
+// сжимаются ~в 8-10 раз без внешних зависимостей; SSE и бинарные потоки не затрагиваются).
+app.use((req, res, next) => {
+  const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  if (!acceptEncoding.includes('gzip')) return next();
+
+  const originalJson = res.json.bind(res);
+  res.json = (body) => {
+    if (res.headersSent) return originalJson(body);
+    try {
+      const payload = JSON.stringify(body);
+      if (typeof payload !== 'string' || payload.length < 1024) {
+        return originalJson(body);
+      }
+      const compressed = zlib.gzipSync(Buffer.from(payload, 'utf8'), { level: 6 });
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Length', String(compressed.length));
+      return res.send(compressed);
+    } catch {
+      return originalJson(body);
+    }
+  };
+  next();
+});
 
 // Defense in depth: API and uploaded files must not appear in search results.
 app.use((req, res, next) => {
@@ -132,7 +181,117 @@ app.use((req, res, next) => {
 
 
 // Static (БЕЗ КЭША)
-const uploadsDir = path.resolve(__dirname, '../uploads');
+const uploadsDir = resolveUploadsDir();
+
+function setBetaMediaCookie(res, subject) {
+  const token = issueMediaAccessToken(subject);
+  res.cookie('navalivay_beta_media', token, {
+    httpOnly: true,
+    secure: isProduction,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 24 * 60 * 60 * 1000,
+  });
+}
+
+function authorizeBetaRequest(req, res, { allowMediaCookie = false } = {}) {
+  if (!isBetaEnv()) return { ok: true, mode: 'non-beta' };
+
+  const adminOrPos = verifyRequestAdminOrPosToken(req, { allowPos: true });
+  if (adminOrPos) {
+    return { ok: true, mode: 'admin' };
+  }
+
+  if (allowMediaCookie && req.cookies?.navalivay_beta_media) {
+    if (verifyMediaAccessToken(req.cookies.navalivay_beta_media)) {
+      return { ok: true, mode: 'media_cookie' };
+    }
+  }
+
+  const initData = getTelegramInitDataFromRequest(req);
+  if (initData) {
+    try {
+      const identity = verifyTelegramMiniAppInitData(initData);
+      if (isBetaTesterAllowed(identity.telegramId, { db })) {
+        setBetaMediaCookie(res, identity.telegramId);
+        return { ok: true, mode: 'telegram', identity };
+      }
+      return {
+        ok: false,
+        status: 403,
+        error: 'beta_access_denied',
+        message: 'Доступ к BETA-окружению ограничен списком тестировщиков',
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        status: Number(err?.status || 401),
+        error: err?.code || 'telegram_auth_invalid',
+        message: err?.message || 'Ошибка авторизации Telegram Mini App',
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    status: 401,
+    error: 'beta_auth_required',
+    message: 'Для доступа к BETA требуется авторизация тестировщика',
+  };
+}
+
+app.get('/api/system/env', (req, res) => {
+  res.json({
+    appEnv: resolveAppEnv(),
+    isBeta: isBetaEnv(),
+    outgoingEnabled: isBetaOutgoingEnabled(),
+    build: readBuildInfo(),
+  });
+});
+
+app.get('/api/beta/auth-check', (req, res) => {
+  const check = authorizeBetaRequest(req, res, { allowMediaCookie: true });
+  if (!check.ok) {
+    return res.status(check.status || 401).end();
+  }
+  return res.status(204).end();
+});
+
+// Глобальная защита BETA: закрывает весь /uploads и все клиентские /api/* от неавторизованных лиц
+if (isBetaEnv()) {
+  app.use((req, res, next) => {
+    const p = req.path || '';
+    if (
+      p === '/api/health' ||
+      p === '/api/system/env' ||
+      p === '/api/admin/login' ||
+      p === '/api/admin/pos/session' ||
+      p === '/api/beta/auth-check'
+    ) {
+      return next();
+    }
+    if (p.startsWith('/api/admin/') || p.startsWith('/api/staff/') || p.startsWith('/api/pos/')) {
+      return next();
+    }
+    if (p.startsWith('/uploads') || p.startsWith('/api/')) {
+      const check = authorizeBetaRequest(req, res, {
+        allowMediaCookie:
+          p.startsWith('/uploads') ||
+          p.startsWith('/api/customer-photo/') ||
+          p.endsWith('/cover') ||
+          p.endsWith('/image'),
+      });
+      if (!check.ok) {
+        return res.status(check.status || 403).json({
+          error: check.error || 'beta_access_denied',
+          message: check.message || 'Доступ к BETA закрыт',
+        });
+      }
+    }
+    return next();
+  });
+}
+
 app.use('/uploads', express.static(uploadsDir, { 
   maxAge: 0,
   etag: false,
@@ -164,16 +323,11 @@ app.use(financialDayCloseRouter);
 app.use(staffRouter);
 // POS API
 app.use(posRouter);
-// Promo API
-app.use(promoRouter);
-// Loyalty API
-app.use(loyaltyRouter);
-// Wheel API
-app.use(wheelRouter);
 // Reminders API (раздел «Напоминания»)
 app.use(remindersRouter);
 
 
 app.listen(PORT, () => {
   console.log(`[navalivay] server listening on :${PORT}`);
+  setTimeout(() => { void warmupAllCoverThumbnails(); }, 200);
 });

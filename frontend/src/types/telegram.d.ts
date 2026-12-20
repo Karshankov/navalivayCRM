@@ -48,6 +48,9 @@ declare global {
         isActive?: boolean
         requestFullscreen?(): void | Promise<void>
         exitFullscreen?(): void | Promise<void>
+        // Add to Home Screen (Bot API 8.0+)
+        addToHomeScreen?(): void
+        checkHomeScreenStatus?(callback?: (status: 'unsupported' | 'unknown' | 'added' | 'missed') => void): void
         // Vertical swipes control (Bot API 7.6+): свайп вниз сворачивает
         // мини-аппу; отключается на drag-экранах.
         disableVerticalSwipes?(): void

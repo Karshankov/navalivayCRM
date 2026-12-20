@@ -1,0 +1,134 @@
+/* ===== Эталонная система анимаций 1-в-1 (pure CSS compositor motion, 60-120fps) ===== */
+
+@keyframes page-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes rise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes sheet-up {
+  0% {
+    transform: translate3d(0, 100%, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* Появление заголовков/шапок и каскадное всплытие карточек при входе на экран или смене категории.
+   will-change активен только пока висит is-page-entering / is-category-entering, затем слои освобождаются. */
+.is-page-entering .page-enter,
+.is-category-entering .page-enter {
+  will-change: transform, opacity;
+  animation: page-in 0.3s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.is-page-entering .rise,
+.is-category-entering .rise {
+  will-change: transform, opacity;
+  animation: rise 0.36s cubic-bezier(0.22, 1, 0.36, 1) calc(var(--i, 0) * 28ms) backwards;
+}
+
+/* Тактильный отклик .press: мгновенное нажатие 80ms -> scale3d(0.97), мягкий возврат 200ms */
+.press,
+.home-shortcuts__item,
+.nvl-profile-entry,
+.assortment,
+.nvl-reviews-tile,
+.active-order-banner,
+.favorites-banner,
+.liquid-line-header,
+.group-line-header,
+.single-product-card,
+.category-product-card,
+.qnav-pill,
+.qnav-chip,
+.filter-control,
+.back-chip {
+  transition:
+    transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 0.2s,
+    border-color 0.2s;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.press:active,
+.home-shortcuts__item:active,
+.nvl-profile-entry:active,
+.assortment:active,
+.nvl-reviews-tile:active,
+.active-order-banner:active,
+.favorites-banner:active,
+.liquid-line-header:active,
+.group-line-header:active,
+.single-product-card:active,
+.category-product-card:active,
+.qnav-pill:active,
+.qnav-chip:active,
+.filter-control:active,
+.back-chip:active {
+  transform: scale3d(0.97, 0.97, 1);
+  transition-duration: 0.08s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-page-entering .page-enter,
+  .is-category-entering .page-enter,
+  .is-page-entering .rise,
+  .is-category-entering .rise {
+    animation: none !important;
+    will-change: auto;
+  }
+
+  .press,
+  .home-shortcuts__item,
+  .nvl-profile-entry,
+  .assortment,
+  .nvl-reviews-tile,
+  .active-order-banner,
+  .favorites-banner,
+  .liquid-line-header,
+  .group-line-header,
+  .single-product-card,
+  .category-product-card,
+  .qnav-pill,
+  .qnav-chip,
+  .filter-control,
+  .back-chip {
+    transition: none;
+  }
+
+  .press:active,
+  .home-shortcuts__item:active,
+  .nvl-profile-entry:active,
+  .assortment:active,
+  .nvl-reviews-tile:active,
+  .active-order-banner:active,
+  .favorites-banner:active,
+  .liquid-line-header:active,
+  .group-line-header:active,
+  .single-product-card:active,
+  .category-product-card:active,
+  .qnav-pill:active,
+  .qnav-chip:active,
+  .filter-control:active,
+  .back-chip:active {
+    transform: none;
+  }
+}

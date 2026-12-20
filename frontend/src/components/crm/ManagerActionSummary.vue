@@ -35,14 +35,6 @@
       </p>
 
       <p
-        v-if="summary.promo.length"
-        :class="[contentTextClass, 'text-slate-700']"
-      >
-        <span class="font-semibold text-sky-700">Промокод:</span>
-        <span class="ml-1 break-words">{{ promoSummary }}</span>
-      </p>
-
-      <p
         v-if="summary.info.length"
         :class="[mutedTextClass, 'text-slate-500']"
       >
@@ -149,9 +141,7 @@ const structuredLines = computed(() =>
     })),
 );
 
-const promoSummary = computed(() =>
-  summary.value.promo.map((item) => item.label).join(" | "),
-);
+
 
 const plainText = computed(() => summary.value.info.join(" ").trim());
 

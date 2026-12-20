@@ -133,9 +133,7 @@ onBeforeUnmount(() => {
   max-width: 377px;
   padding: 22px 20px;
 
-  background: rgba(101, 109, 119, 0.72);
-  backdrop-filter: blur(28px);
-  -webkit-backdrop-filter: blur(28px);
+  background: rgba(42, 46, 54, 0.94);
   border-radius: 20px;
 }
 
@@ -159,7 +157,7 @@ onBeforeUnmount(() => {
 
   background: rgba(245, 247, 250, 0.08);
   border: none;
-  border-radius: 512px;
+  border-radius: var(--customer-radius-pill, 999px);
 
   color: #ffffff;
   cursor: pointer;
@@ -181,20 +179,26 @@ onBeforeUnmount(() => {
 
 /* Анимация появления */
 .toast-slide-enter-active {
-  transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+  will-change: transform, opacity;
+  transition:
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.22s ease;
 }
 
 .toast-slide-leave-active {
-  transition: all 0.2s ease-out;
+  will-change: transform, opacity;
+  transition:
+    transform 0.2s ease-out,
+    opacity 0.18s ease-out;
 }
 
 .toast-slide-enter-from {
-  transform: translate(-50%, 30px);
+  transform: translate3d(-50%, 30px, 0);
   opacity: 0;
 }
 
 .toast-slide-leave-to {
-  transform: translate(-50%, 30px);
+  transform: translate3d(-50%, 30px, 0);
   opacity: 0;
 }
 

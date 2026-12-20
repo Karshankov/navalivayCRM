@@ -14,6 +14,11 @@
  */
 
 const DEV_MOCK_KEY = 'navalivay_dev_telegram_mock'
+const DEFAULT_DEV_IDENTITY = {
+  id: '1000001',
+  username: 'navalivay_dev_browser',
+  first_name: 'Dev Browser',
+}
 
 interface DevMockIdentity {
   id: string
@@ -398,7 +403,7 @@ export function applyDevTelegramMockIfNeeded(): void {
 
   const url = new URL(window.location.href)
   const queryId =
-    url.searchParams.get('telegram_id') || url.searchParams.get('as') || ''
+    (url.searchParams.get('telegram_id') || url.searchParams.get('as') || '').trim()
   const queryUsername = url.searchParams.get('username') || ''
   const queryFirstName = url.searchParams.get('first_name') || ''
 
@@ -422,23 +427,23 @@ export function applyDevTelegramMockIfNeeded(): void {
   // Dev по умолчанию: браузер без Telegram ведёт себя как тестовый
   // клиент, чтобы сердечки/избранное были видны сразу, без ручного
   // ?telegram_id=. sessionStorage переживает переходы внутри таба.
-  if (!identity && !queryId.trim()) {
-    identity = {
-      id: '1000001',
-      username: '',
-      first_name: 'Dev Browser',
-    }
+  const isLegacyDefault = stored?.id === DEFAULT_DEV_IDENTITY.id
+    && stored.first_name === DEFAULT_DEV_IDENTITY.first_name
+    && !stored.username
+  if (!queryId && (!identity || isLegacyDefault)) {
+    identity = DEFAULT_DEV_IDENTITY
     persistIdentity(identity)
   }
 
-  if (queryId.trim()) {
+  if (queryId) {
+    const sameIdentity = stored?.id === queryId ? stored : null
     identity = {
-      id: queryId.trim(),
-      username: queryUsername.trim() || stored?.username || '',
+      id: queryId,
+      username: queryUsername.trim() || sameIdentity?.username || '',
       first_name:
         queryFirstName.trim() ||
-        stored?.first_name ||
-        `Dev User ${queryId.trim()}`,
+        sameIdentity?.first_name ||
+        `Dev User ${queryId}`,
     }
     persistIdentity(identity)
 

@@ -1,4 +1,7 @@
 import crypto from "node:crypto";
+import { db } from "./db.js";
+import { isBetaEnv } from "./utils/env-config.js";
+import { isBetaTesterAllowed } from "./utils/beta-guard.js";
 
 const TELEGRAM_INIT_DATA_HEADER = "x-telegram-init-data";
 const TEST_TELEGRAM_AUTH_HEADER = "x-test-telegram-auth";
@@ -106,6 +109,7 @@ function parseTestIdentity(rawValue) {
 // production. Проверено прогоном: сервер с NODE_ENV=production и этой переменной
 // отдал 200 на /api/customer/me по одному только заголовку.
 function getTestBypassIdentity(req) {
+  if (isBetaEnv()) return null;
   const enabled =
     String(process.env.NODE_ENV || "").toLowerCase() === "test" ||
     process.env.ALLOW_TEST_TELEGRAM_AUTH === "1";
@@ -145,6 +149,7 @@ function getInsecureFallbackIdentity(req) {
  * должен автоматически становиться доверенным.
  */
 export function isInsecureTelegramFallbackEnabled() {
+  if (isBetaEnv()) return false;
   const nodeEnv = String(process.env.NODE_ENV || "").toLowerCase();
   return (
     nodeEnv === "development" &&
@@ -249,6 +254,7 @@ export function verifyTelegramMiniAppInitData(
     firstName: typeof user?.first_name === "string" ? user.first_name.trim() : "",
     lastName: typeof user?.last_name === "string" ? user.last_name.trim() : "",
     photoUrl: typeof user?.photo_url === "string" ? user.photo_url.trim() : "",
+    startParam: typeof params.get("start_param") === "string" ? params.get("start_param").trim() : null,
     authDate,
     source: "telegram",
     verified: true,
@@ -290,6 +296,13 @@ export function requireTelegramMiniAppAuth(options = {}) {
         });
       }
 
+      if (isBetaEnv() && !isBetaTesterAllowed(identity.telegramId, { db })) {
+        return res.status(403).json({
+          error: "beta_access_denied",
+          message: "Доступ к BETA-версии ограничен списком тестировщиков",
+        });
+      }
+
       req.telegramAuth = identity;
       return next();
     } catch (error) {
@@ -306,6 +319,9 @@ export function optionalTelegramMiniAppAuth(options = {}) {
     try {
       const identity = resolveTelegramMiniAppIdentity(req, options);
       if (identity) {
+        if (isBetaEnv() && !isBetaTesterAllowed(identity.telegramId, { db })) {
+          return next();
+        }
         req.telegramAuth = identity;
       }
       return next();

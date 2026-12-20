@@ -28,6 +28,7 @@ import fs from 'fs';
 import path from 'path';
 import express from 'express';
 import { Api } from 'telegram';
+import { CustomFile } from 'telegram/client/uploads.js';
 import { NewMessage } from 'telegram/events/index.js';
 import { createClient, loadSavedSession, redactSecrets } from './client.js';
 import { createRateLimiter } from './rate-limiter.js';
@@ -39,7 +40,11 @@ import {
 } from './quick-replies.js';
 import { db } from '../db.js';
 import { buildUserbotSendOptions } from './message-format.js';
+import { assertEnvironmentIsolation, isBetaEnv } from '../utils/env-config.js';
+import { assertOutgoingRecipientAllowed, isBetaTesterAllowed } from '../utils/beta-guard.js';
 import { processIncomingAutoReply } from './auto-reply.js';
+
+assertEnvironmentIsolation();
 
 const PORT = Number(process.env.USERBOT_HTTP_PORT || 8083);
 const SHARED_SECRET = (process.env.USERBOT_SECRET || '').trim();
@@ -600,6 +605,10 @@ client.addEventHandler((event) => {
     if (!peerUserId) return;
     const chatId = String(peerUserId);
 
+    if (isBetaEnv() && !isBetaTesterAllowed(chatId, { db })) {
+      return;
+    }
+
     // out = сообщение от менеджера клиенту, in = от клиента менеджеру.
     const direction = message.out ? 'out' : 'in';
     // Сравнение через String(): myUserId уже строка (см. инициализацию выше),
@@ -675,6 +684,7 @@ client.addEventHandler((event) => {
 // Локальный HTTP API: принимает команды от api-процесса.
 // ---------------------------------------------------------------------------
 const app = express();
+app.use('/send-story', express.json({ limit: '16mb' }));
 app.use(express.json({ limit: '64kb' }));
 
 // Constant-time сравнение секрета (защита от timing-side-channel,
@@ -793,10 +803,153 @@ app.get('/health', (req, res) => {
   res.json({
     ok: !sessionDead,
     me: myUserId,
+    premium: Boolean(me?.premium),
     connected: client.connected && !sessionDead,
     session_dead: sessionDead || undefined,
     session_dead_reason: sessionDeadReason || undefined,
   });
+});
+
+const customEmojiThumbCache = new Map();
+
+function extractShortNameFromSetInput(raw) {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  const match = value.match(/(?:t\.me|telegram\.me)\/addemoji\/([A-Za-z0-9_]+)/i);
+  if (match) return match[1];
+  const clean = value.replace(/^@+/, '').trim();
+  return /^[A-Za-z0-9_]{3,64}$/.test(clean) ? clean : '';
+}
+
+function getEmojiAltFromDoc(doc) {
+  const attrs = Array.isArray(doc?.attributes) ? doc.attributes : [];
+  for (const attr of attrs) {
+    if (attr?.alt) return String(attr.alt);
+  }
+  return '✨';
+}
+
+app.get('/custom-emojis', checkSecret, async (req, res) => {
+  try {
+    if (sessionDead || !client.connected) {
+      return res.status(503).json({ ok: false, error: 'userbot_disconnected' });
+    }
+    const rawSet = String(req.query?.set || '').trim();
+    if (rawSet) {
+      const shortName = extractShortNameFromSetInput(rawSet);
+      if (!shortName) {
+        return res.status(400).json({ ok: false, error: 'invalid_emoji_set' });
+      }
+      const result = await client.invoke(
+        new Api.messages.GetStickerSet({
+          stickerset: new Api.InputStickerSetShortName({ shortName }),
+          hash: 0,
+        }),
+      );
+      const docs = Array.isArray(result?.documents) ? result.documents : [];
+      const items = docs
+        .filter((d) => d?.id)
+        .slice(0, 60)
+        .map((d) => ({
+          id: String(d.id),
+          alt: getEmojiAltFromDoc(d),
+          mime_type: d.mimeType || null,
+        }));
+      return res.json({
+        ok: true,
+        source: 'set',
+        title: result?.set?.title || shortName,
+        items,
+      });
+    }
+
+    const messages = await client.getMessages('me', { limit: 30 });
+    const seen = new Set();
+    const items = [];
+    for (const msg of messages || []) {
+      const text = String(msg?.message || '');
+      const entities = Array.isArray(msg?.entities) ? msg.entities : [];
+      for (const ent of entities) {
+        if (ent?.className !== 'MessageEntityCustomEmoji' || !ent?.documentId) continue;
+        const id = String(ent.documentId);
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const offset = Number(ent.offset || 0);
+        const length = Number(ent.length || 1);
+        const alt = text.slice(offset, offset + length).trim() || '✨';
+        items.push({ id, alt });
+      }
+      const doc = msg?.media?.document;
+      if (doc?.id && !seen.has(String(doc.id))) {
+        const isCustom = Array.isArray(doc.attributes)
+          && doc.attributes.some((a) => a?.className === 'DocumentAttributeCustomEmoji');
+        if (isCustom) {
+          const id = String(doc.id);
+          seen.add(id);
+          items.push({ id, alt: getEmojiAltFromDoc(doc), mime_type: doc.mimeType || null });
+        }
+      }
+      if (items.length >= 60) break;
+    }
+    return res.json({
+      ok: true,
+      source: 'saved',
+      title: 'Избранное',
+      items,
+    });
+  } catch (err) {
+    const rawError = err?.errorMessage || err?.message || String(err);
+    return res.status(502).json({ ok: false, error: redactSecrets(rawError) });
+  }
+});
+
+app.get('/custom-emoji-thumb/:id', checkSecret, async (req, res) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    if (!/^\d{5,25}$/.test(id)) {
+      return res.status(400).end();
+    }
+    const cached = customEmojiThumbCache.get(id);
+    if (cached) {
+      res.setHeader('Content-Type', cached.contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.send(cached.buffer);
+    }
+    if (sessionDead || !client.connected) {
+      return res.status(503).end();
+    }
+    const docs = await client.invoke(
+      new Api.messages.GetCustomEmojiDocuments({
+        documentId: [BigInt(id)],
+      }),
+    );
+    const doc = Array.isArray(docs) ? docs[0] : null;
+    if (!doc) return res.status(404).end();
+
+    let buf = null;
+    let contentType = 'image/webp';
+    const mime = String(doc.mimeType || '').toLowerCase();
+    if (mime === 'image/webp' || mime === 'image/png' || mime === 'image/jpeg') {
+      buf = await client.downloadMedia(doc, {});
+      contentType = mime;
+    } else if (Array.isArray(doc.thumbs) && doc.thumbs.length > 0) {
+      buf = await client.downloadMedia(doc, { thumb: 0 });
+      contentType = 'image/webp';
+    }
+    if (!buf || !Buffer.isBuffer(buf) || !buf.length) {
+      return res.status(404).end();
+    }
+    if (customEmojiThumbCache.size > 300) {
+      const firstKey = customEmojiThumbCache.keys().next().value;
+      if (firstKey) customEmojiThumbCache.delete(firstKey);
+    }
+    customEmojiThumbCache.set(id, { buffer: buf, contentType });
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.send(buf);
+  } catch {
+    return res.status(404).end();
+  }
 });
 
 // Валидация chat_id: только положительный целый числовой Telegram user ID.
@@ -897,6 +1050,14 @@ app.post('/send-quick-reply', checkSecret, async (req, res) => {
   if (!chatId || !shortcutName || !idempotencyKey || idempotencyKey.length > 200) {
     return res.status(400).json({ ok: false, error: 'invalid_payload' });
   }
+  const outgoingGuard = assertOutgoingRecipientAllowed(chatId, {
+    db,
+    channel: 'userbot_http',
+    context: `send_quick_reply:${shortcutName}`,
+  });
+  if (!outgoingGuard.allowed) {
+    return res.status(403).json({ ok: false, error: outgoingGuard.reason, blocked: true });
+  }
   if (floodWaitUntil > Date.now()) {
     return res.status(429).json({
       ok: false,
@@ -995,6 +1156,367 @@ app.post('/send-quick-reply', checkSecret, async (req, res) => {
 // MESSAGE_TOO_LONG. Отрезать самим, чтобы не тратить попытку.
 const MAX_TEXT_LEN = 4096;
 
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024; // 10 МБ — безопасно для PNG штрихкода
+
+app.post('/send-photo', checkSecret, async (req, res) => {
+  try {
+    const chatId = parseUserChatId(req.body?.chat_id);
+    const raw = req.body?.photo;
+    const caption = String(req.body?.caption || '').trim();
+    if (!chatId || !raw) {
+      return res.status(400).json({ ok: false, error: 'chat_id_and_photo_required' });
+    }
+    const outgoingGuard = assertOutgoingRecipientAllowed(chatId, {
+      db,
+      channel: 'userbot_http',
+      context: 'send_photo',
+    });
+    if (!outgoingGuard.allowed) {
+      return res.status(403).json({ ok: false, error: outgoingGuard.reason, blocked: true });
+    }
+    const buf = Buffer.from(String(raw), 'base64');
+    if (!buf.length) {
+      return res.status(400).json({ ok: false, error: 'empty_photo' });
+    }
+    if (buf.length > MAX_PHOTO_BYTES) {
+      return res.status(400).json({ ok: false, error: 'photo_too_large' });
+    }
+    if (caption.length > 1024) {
+      return res.status(400).json({ ok: false, error: 'caption_too_long' });
+    }
+    if (floodWaitUntil > Date.now()) {
+      const retryAfter = Math.ceil((floodWaitUntil - Date.now()) / 1000);
+      return res.status(429).json({
+        ok: false,
+        error: 'flood_wait',
+        retry_after_seconds: retryAfter,
+      });
+    }
+    if (!client.connected) {
+      return res.status(503).json({ ok: false, error: 'disconnected' });
+    }
+    await rateLimitedDelay();
+
+    const blockRow = stmtCheckBlockForTgId.get(chatId);
+    if (blockRow) {
+      logEvent('blocked', { chat_id: chatId, order_id: req.body?.order_id || null, auto: req.body?.auto === true });
+      return res.status(403).json({ ok: false, error: 'customer_blocked' });
+    }
+
+    const peer = await getKnownRecipientPeer(chatId);
+    if (!peer) {
+      const logObjClient = { outcome: 'failed', error: 'entity_not_found_no_dialog', chat_id: chatId, order_id: req.body?.order_id || null };
+      setImmediate(() => logEvent('send_photo', logObjClient));
+      return res.status(200).json({ ok: false, error: 'entity_not_found_no_dialog' });
+    }
+
+    const isJpeg = buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xd8;
+    const filename = isJpeg ? 'barcode.jpg' : 'barcode.png';
+    const uploadFile = new CustomFile(filename, buf.length, '', buf);
+    let captionOptions = { message: '', formattingEntities: [] };
+    if (caption) {
+      try {
+        captionOptions = buildUserbotSendOptions(caption, req.body?.parse_mode);
+      } catch (error) {
+        const errorCode = error?.code === 'invalid_parse_mode' ? 'invalid_parse_mode' : 'invalid_html';
+        return res.status(400).json({ ok: false, error: errorCode });
+      }
+    }
+
+    const result = await client.sendFile(peer, {
+      file: uploadFile,
+      caption: captionOptions.message || undefined,
+      formattingEntities: captionOptions.formattingEntities,
+      forceDocument: false,
+    });
+
+    const messageId = Number(result?.id || result?.messageId || 0) || null;
+    res.json({ ok: true, telegram_message_id: messageId });
+    const logObj = {
+      outcome: 'sent',
+      auto: req.body?.auto === true,
+      order_id: req.body?.order_id || null,
+      caption_len: caption.length,
+    };
+    setImmediate(() => logEvent('send_photo', logObj));
+    return;
+  } catch (err) {
+    const rawError = err?.errorMessage || err?.message || String(err);
+    const floodMatch = rawError.match(/FLOOD(?:_WAIT)?[_\s]+(\d+)/i);
+    const floodSeconds = Number(err?.seconds || floodMatch?.[1] || 0);
+    if (floodSeconds > 0) {
+      floodWaitUntil = Date.now() + Math.min(floodSeconds, FLOOD_WAIT_CAP_SEC) * 1000;
+      return res.status(429).json({
+        ok: false,
+        error: 'flood_wait',
+        retry_after_seconds: floodSeconds,
+      });
+    }
+    if (looksLikeSessionDead(rawError)) {
+      sessionDead = true;
+      sessionDeadReason = redactSecrets(rawError);
+      logEvent('session_dead', { source: 'send_photo', error: sessionDeadReason });
+      return res.status(503).json({ ok: false, error: 'session_dead' });
+    }
+    logEvent('send_photo', { outcome: 'failed', error: redactSecrets(rawError), chat_id: chatId, order_id: req.body?.order_id || null });
+    console.error('[userbot] sendPhoto error:', redactSecrets(rawError));
+    return res.status(502).json({ ok: false, error: 'photo_send_failed' });
+  }
+});
+
+function normalizeChannelIdentifier(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/^-?\d+$/.test(s)) return s;
+  const cleaned = s
+    .replace(/^https?:\/\/(t\.me|telegram\.me)\//i, '')
+    .replace(/^@+/, '')
+    .split(/[/?#]/)[0]
+    .trim();
+  return cleaned ? `@${cleaned}` : '';
+}
+
+async function resolveStoryChannelEntity(rawChannel) {
+  const ident = normalizeChannelIdentifier(rawChannel);
+  if (!ident) throw new Error('channel_required');
+  const target = /^-?\d+$/.test(ident) ? Number(ident) : ident;
+  const entity = await client.getEntity(target);
+  const inputPeer = await client.getInputEntity(entity);
+  const rawId = entity?.id != null ? String(entity.id) : '';
+  const channelId = rawId
+    ? (rawId.startsWith('-100') ? rawId : `-100${rawId.replace(/^-/, '')}`)
+    : ident;
+  return {
+    entity,
+    inputPeer,
+    channelId,
+    title: String(entity?.title || ident),
+    username: entity?.username ? `@${entity.username}` : null,
+  };
+}
+
+function extractStoryIdFromUpdates(result) {
+  const updates = Array.isArray(result?.updates) ? result.updates : [];
+  for (const upd of updates) {
+    if (upd?.story?.id) return Number(upd.story.id);
+    if (upd?.id && upd?.className === 'UpdateStory') return Number(upd.id);
+  }
+  if (result?.story?.id) return Number(result.story.id);
+  if (result?.id && Number.isFinite(Number(result.id))) return Number(result.id);
+  return null;
+}
+
+app.get('/story-channels', checkSecret, async (_req, res) => {
+  try {
+    if (!client.connected) {
+      return res.status(503).json({ ok: false, error: 'disconnected' });
+    }
+    const dialogs = await client.getDialogs({ limit: 200 });
+    const channels = [];
+    for (const dialog of dialogs) {
+      const entity = dialog?.entity;
+      if (!entity || entity.className !== 'Channel' || !entity.broadcast) continue;
+      const isAdmin = Boolean(entity.creator || entity.adminRights);
+      if (!isAdmin) continue;
+      const canPostStories = Boolean(
+        entity.creator || entity.adminRights?.postStories || entity.adminRights?.postMessages,
+      );
+      const rawId = entity.id != null ? String(entity.id) : '';
+      const id = rawId.startsWith('-100') ? rawId : `-100${rawId.replace(/^-/, '')}`;
+      channels.push({
+        id,
+        title: String(entity.title || id),
+        username: entity.username ? `@${entity.username}` : null,
+        can_post_stories: canPostStories,
+      });
+    }
+    return res.json({ ok: true, channels });
+  } catch (err) {
+    const rawError = err?.errorMessage || err?.message || String(err);
+    console.error('[userbot] story-channels error:', redactSecrets(rawError));
+    return res.status(502).json({ ok: false, error: redactSecrets(rawError) });
+  }
+});
+
+app.post('/check-story-channel', checkSecret, async (req, res) => {
+  try {
+    if (!client.connected) {
+      return res.status(503).json({ ok: false, error: 'disconnected' });
+    }
+    const channel = String(req.body?.channel || '').trim();
+    if (!channel) {
+      return res.status(400).json({ ok: false, error: 'channel_required' });
+    }
+    const resolved = await resolveStoryChannelEntity(channel);
+    let canSend = true;
+    let reason = null;
+    try {
+      await client.invoke(new Api.stories.CanSendStory({ peer: resolved.inputPeer }));
+    } catch (checkErr) {
+      canSend = false;
+      reason = redactSecrets(checkErr?.errorMessage || checkErr?.message || String(checkErr));
+    }
+    return res.json({
+      ok: true,
+      channel_id: resolved.channelId,
+      title: resolved.title,
+      username: resolved.username,
+      can_send: canSend,
+      reason,
+    });
+  } catch (err) {
+    const rawError = err?.errorMessage || err?.message || String(err);
+    return res.status(400).json({ ok: false, error: redactSecrets(rawError) });
+  }
+});
+
+app.post('/send-story', checkSecret, async (req, res) => {
+  try {
+    if (!client.connected) {
+      return res.status(503).json({ ok: false, error: 'disconnected' });
+    }
+    if (floodWaitUntil > Date.now()) {
+      const retryAfter = Math.ceil((floodWaitUntil - Date.now()) / 1000);
+      return res.status(429).json({ ok: false, error: 'flood_wait', retry_after_seconds: retryAfter });
+    }
+    const channel = String(req.body?.channel || '').trim();
+    const rawPhoto = String(req.body?.photo_base64 || '').trim();
+    if (!channel || !rawPhoto) {
+      return res.status(400).json({ ok: false, error: 'channel_and_photo_required' });
+    }
+    const buf = Buffer.from(rawPhoto, 'base64');
+    if (!buf.length) return res.status(400).json({ ok: false, error: 'empty_photo' });
+    if (buf.length > MAX_PHOTO_BYTES) return res.status(400).json({ ok: false, error: 'photo_too_large' });
+
+    const caption = String(req.body?.caption || '').trim();
+    let captionOptions = { message: '', formattingEntities: [] };
+    if (caption) {
+      try {
+        captionOptions = buildUserbotSendOptions(caption, req.body?.parse_mode || 'HTML');
+      } catch (error) {
+        const errorCode = error?.code === 'invalid_parse_mode' ? 'invalid_parse_mode' : 'invalid_html';
+        return res.status(400).json({ ok: false, error: errorCode });
+      }
+    }
+
+    const periodHoursRaw = Number(req.body?.period_hours || 24);
+    const allowedHours = [6, 12, 24, 48];
+    const periodHours = allowedHours.includes(periodHoursRaw) ? periodHoursRaw : 24;
+    const periodSeconds = periodHours * 3600;
+    const linkUrl = String(req.body?.link_url || '').trim();
+
+    const resolved = await resolveStoryChannelEntity(channel);
+    const isJpeg = buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xd8;
+    const filename = String(req.body?.filename || (isJpeg ? 'story.jpg' : 'story.png')).replace(/[^a-zA-Z0-9._-]/g, '_');
+    const uploadedFile = await client.uploadFile({
+      file: new CustomFile(filename, buf.length, '', buf),
+      workers: 1,
+    });
+    const media = new Api.InputMediaUploadedPhoto({ file: uploadedFile });
+    const privacyRules = [new Api.InputPrivacyValueAllowAll()];
+    const randomId = BigInt('0x' + crypto.randomBytes(7).toString('hex'));
+
+    const buildSendStoryReq = (withLinkArea) => {
+      const payload = {
+        peer: resolved.inputPeer,
+        media,
+        caption: captionOptions.message || undefined,
+        entities: captionOptions.formattingEntities?.length ? captionOptions.formattingEntities : undefined,
+        privacyRules,
+        randomId,
+        period: periodSeconds,
+      };
+      if (withLinkArea && linkUrl && /^https?:\/\//i.test(linkUrl)) {
+        payload.mediaAreas = [
+          new Api.MediaAreaUrl({
+            coordinates: new Api.MediaAreaCoordinates({
+              x: 50,
+              y: 78,
+              w: 68,
+              h: 9,
+              rotation: 0,
+            }),
+            url: linkUrl,
+          }),
+        ];
+      }
+      return new Api.stories.SendStory(payload);
+    };
+
+    let result;
+    let linkAreaFallback = false;
+    try {
+      result = await client.invoke(buildSendStoryReq(Boolean(linkUrl)));
+    } catch (storyErr) {
+      const msg = String(storyErr?.errorMessage || storyErr?.message || '');
+      if (linkUrl && /MEDIA_AREA|URL|BOOST|PREMIUM/i.test(msg)) {
+        linkAreaFallback = true;
+        result = await client.invoke(buildSendStoryReq(false));
+      } else {
+        throw storyErr;
+      }
+    }
+
+    const storyId = extractStoryIdFromUpdates(result);
+    logEvent('send_story', {
+      outcome: 'sent',
+      channel_id: resolved.channelId,
+      story_id: storyId,
+      period_hours: periodHours,
+      link_area_fallback: linkAreaFallback,
+    });
+    return res.json({
+      ok: true,
+      story_id: storyId,
+      channel_id: resolved.channelId,
+      channel_title: resolved.title,
+      period_hours: periodHours,
+      link_area_fallback: linkAreaFallback,
+    });
+  } catch (err) {
+    const rawError = err?.errorMessage || err?.message || String(err);
+    const floodMatch = rawError.match(/FLOOD(?:_WAIT)?[_\s]+(\d+)/i);
+    const floodSeconds = Number(err?.seconds || floodMatch?.[1] || 0);
+    if (floodSeconds > 0) {
+      floodWaitUntil = Date.now() + Math.min(floodSeconds, FLOOD_WAIT_CAP_SEC) * 1000;
+      return res.status(429).json({ ok: false, error: 'flood_wait', retry_after_seconds: floodSeconds });
+    }
+    if (looksLikeSessionDead(rawError)) {
+      sessionDead = true;
+      sessionDeadReason = redactSecrets(rawError);
+      return res.status(503).json({ ok: false, error: 'session_dead' });
+    }
+    console.error('[userbot] sendStory error:', redactSecrets(rawError));
+    return res.status(502).json({ ok: false, error: redactSecrets(rawError) });
+  }
+});
+
+app.post('/delete-story', checkSecret, async (req, res) => {
+  try {
+    if (!client.connected) {
+      return res.status(503).json({ ok: false, error: 'disconnected' });
+    }
+    const channel = String(req.body?.channel || '').trim();
+    const storyId = Number(req.body?.story_id || 0);
+    if (!channel || !Number.isInteger(storyId) || storyId <= 0) {
+      return res.status(400).json({ ok: false, error: 'channel_and_story_id_required' });
+    }
+    const resolved = await resolveStoryChannelEntity(channel);
+    await client.invoke(
+      new Api.stories.DeleteStories({
+        peer: resolved.inputPeer,
+        id: [storyId],
+      }),
+    );
+    logEvent('delete_story', { outcome: 'deleted', channel_id: resolved.channelId, story_id: storyId });
+    return res.json({ ok: true, deleted_story_id: storyId });
+  } catch (err) {
+    const rawError = err?.errorMessage || err?.message || String(err);
+    console.error('[userbot] deleteStory error:', redactSecrets(rawError));
+    return res.status(502).json({ ok: false, error: redactSecrets(rawError) });
+  }
+});
+
 // floodWaitUntil объявлен выше (около prefetchDialogs) — prefetchDialogs
 // тоже его читает, чтобы не дёргать getDialogs во время FLOOD_WAIT окна.
 // GramJS бросает err с .seconds или строкой FLOOD_WAIT_N.
@@ -1009,6 +1531,14 @@ app.post('/send-message', checkSecret, async (req, res) => {
     const hasShortcut = Boolean(Number(req.body?.shortcut_id));
     if (!chatId || (!text && !hasShortcut)) {
       return res.status(400).json({ ok: false, error: 'chat_id_and_text_required' });
+    }
+    const outgoingGuard = assertOutgoingRecipientAllowed(chatId, {
+      db,
+      channel: 'userbot_http',
+      context: 'send_message',
+    });
+    if (!outgoingGuard.allowed) {
+      return res.status(403).json({ ok: false, error: outgoingGuard.reason, blocked: true });
     }
     if (text.length > MAX_TEXT_LEN) {
       return res.status(400).json({ ok: false, error: 'text_too_long' });

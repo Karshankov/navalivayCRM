@@ -57,7 +57,7 @@
           type="button"
           class="single-qty-btn single-qty-btn-plus"
           :class="{ 'is-disabled': isAtStockLimit }"
-          @click.stop="$emit('increment')"
+          @click.stop="handleIncrement"
           aria-label="Добавить еще"
         >
           <PlusIcon class="single-qty-icon" />
@@ -68,7 +68,7 @@
         type="button"
         class="single-qty-btn single-qty-btn-add"
         :class="{ 'is-disabled': !canAdd }"
-        @click.stop="$emit('add')"
+        @click.stop="handleAdd"
         aria-label="Добавить в корзину"
       >
         <PlusIcon class="single-qty-icon" />
@@ -86,17 +86,29 @@ import type { Product } from "@/stores/catalog";
 interface Props {
   product: Product;
   quantity?: number;
+  reservedStock?: number;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   quantity: 0,
+  reservedStock: 0,
 });
 
-defineEmits<{
-  (e: "add"): void;
-  (e: "increment"): void;
+const emit = defineEmits<{
+  (e: "add", event: MouseEvent): void;
+  (e: "increment", event: MouseEvent): void;
   (e: "decrement"): void;
 }>();
+
+/** Родитель владеет добавлением и валидацией стока; карточка лишь
+ *  пробрасывает событие вместе с источником для старта полёта. */
+function handleAdd(event: MouseEvent) {
+  emit("add", event);
+}
+
+function handleIncrement(event: MouseEvent) {
+  emit("increment", event);
+}
 
 const productImage = computed(() => {
   // Для товаров с вариантами берём изображение первого варианта
@@ -128,9 +140,9 @@ const formattedPrice = computed(() => {
 });
 
 const canAdd = computed(() => {
-  if (props.product.isAvailable === false) return false;
+  if (props.product.isAvailable === false && props.reservedStock <= 0) return false;
   if (typeof props.product.stock === "number") {
-    const stock = Math.max(props.product.stock, 0);
+    const stock = Math.max(props.product.stock, 0) + props.reservedStock;
     if (stock === 0) return false;
     return props.quantity < stock;
   }
@@ -138,9 +150,9 @@ const canAdd = computed(() => {
 });
 
 const isAtStockLimit = computed(() => {
-  if (props.product.isAvailable === false) return true;
+  if (props.product.isAvailable === false && props.reservedStock <= 0) return true;
   if (typeof props.product.stock === "number") {
-    const stock = Math.max(props.product.stock, 0);
+    const stock = Math.max(props.product.stock, 0) + props.reservedStock;
     if (stock === 0) return true;
     return props.quantity >= stock;
   }
@@ -225,7 +237,7 @@ const isAtStockLimit = computed(() => {
 }
 
 .single-product-image-price-currency {
-  color: #191919;
+  color: var(--customer-ink, #191919);
 }
 
 /* Информация о товаре */
@@ -244,7 +256,7 @@ const isAtStockLimit = computed(() => {
   font-weight: 700;
   font-size: 16px;
   line-height: 20px;
-  color: #191919;
+  color: var(--customer-ink, #191919);
   /* Длинные названия переносятся по словам целиком — без обрезки
      и без уменьшения шрифта. */
   overflow-wrap: break-word;
@@ -261,7 +273,7 @@ const isAtStockLimit = computed(() => {
   font-weight: 500;
   font-size: 14.4px;
   line-height: 17.3px;
-  color: #aab2bd;
+  color: #6b7280;
 }
 
 /* Кнопки действий */
@@ -275,14 +287,14 @@ const isAtStockLimit = computed(() => {
 .single-qty-btn {
   width: 40px;
   height: 40px;
-  border-radius: 512px;
+  border-radius: var(--customer-radius-pill, 999px);
   border: none;
   background: #f5f7fa;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background-color 120ms ease, opacity 120ms ease;
   flex-shrink: 0;
 }
 
@@ -311,7 +323,7 @@ const isAtStockLimit = computed(() => {
 .single-qty-icon {
   width: 18px;
   height: 18px;
-  color: #191919;
+  color: var(--customer-ink, #191919);
   stroke-width: 2;
 }
 
@@ -333,7 +345,7 @@ const isAtStockLimit = computed(() => {
   font-weight: 500;
   font-size: 16px;
   line-height: 19px;
-  color: #191919;
+  color: var(--customer-ink, #191919);
 }
 
 /* Адаптивные стили */

@@ -47,8 +47,10 @@ export function redactSecrets(input) {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Сессия живёт в server/data/userbot.session — рядом с БД.
-export const SESSION_FILE = path.resolve(__dirname, '../data/userbot.session');
+// Сессия живёт в USERBOT_SESSION_FILE или server/data/userbot.session.
+export const SESSION_FILE = process.env.USERBOT_SESSION_FILE
+  ? path.resolve(process.env.USERBOT_SESSION_FILE)
+  : path.resolve(__dirname, '../data/userbot.session');
 
 export function loadSavedSession() {
   try {

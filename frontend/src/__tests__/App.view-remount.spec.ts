@@ -22,21 +22,29 @@ vi.mock("@/composables/useCustomerBlock", () => ({
   useCustomerBlock: () => ({
     currentBlock: ref(null),
     isBlocked: ref(false),
-    refreshBlock: vi.fn(),
+    clearBlock: vi.fn(),
+    applyBlockFromResponse: vi.fn(),
   }),
 }));
 
 vi.mock("@/stores/user", () => ({
-  useUserStore: () => ({ fetchProfile: vi.fn().mockResolvedValue(undefined) }),
+  CustomerProfileHttpError: class extends Error {}, useUserStore: () => ({ fetchProfile: vi.fn().mockResolvedValue(undefined) }),
 }));
 
 vi.mock("@/stores/catalog", () => ({
   useCatalogStore: () => ({
     offline: false,
     categories: [{ id: "c1" }],
+    initialize: vi.fn().mockResolvedValue(undefined),
   }),
 }));
 
+vi.mock("@/stores/settings", () => ({ useSettingsStore: () => ({ fetchSettings: vi.fn().mockResolvedValue({ telegram_bot_username: "test_bot" }), settings: { telegram_bot_username: "" } }) }));
+vi.mock("@/stores/activeOrder", () => ({ useActiveOrderStore: () => ({ order: null, status: "idle", checkedAt: 0, refresh: vi.fn().mockResolvedValue(null), setOrder: vi.fn(), clearOrder: vi.fn() }) }));
+vi.mock("@/stores/favorites", () => ({ useFavoritesStore: () => ({ hydrateFromBootstrap: vi.fn() }) }));
+vi.mock("@/utils/loadTelegramWebAppSdk", () => ({ loadTelegramWebAppSdk: () => Promise.resolve() }));
+vi.mock("@/utils/telegramAuth", () => ({ getTelegramInitData: () => "signed", withTelegramAuthHeaders: (v = {}) => v }));
+vi.mock("@/utils/startupAccess", () => ({ releaseStartupAccess: vi.fn() }));
 const mounted = { shell: 0, product: 0 };
 
 /** Двойник AdminView: тот же приём — вложенный <RouterView> внутри экрана. */
@@ -80,6 +88,15 @@ function makeRouter(): Router {
 async function mountApp(router: Router, startAt: string) {
   await router.push(startAt);
   await router.isReady();
+  vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(
+    url.includes("/api/categories")
+      ? []
+      : url.includes("/api/bootstrap")
+        ? { access: { enabled: true, required: false, authorized: true, blocked: false }, username: { status: "confirmed", hasUsername: true, username: "client" } }
+        : url.includes("username-status")
+          ? { status: "confirmed", hasUsername: true, username: "client" }
+          : { enabled: true, required: false, authorized: true, blocked: false }
+  ), { status: 200 }))));
   const wrapper = mount(App, {
     global: {
       plugins: [router],
@@ -87,7 +104,6 @@ async function mountApp(router: Router, startAt: string) {
         VapeSmoke: true,
         BottomTabBar: true,
         ReviewPromptModal: true,
-        WheelHomeWidget: true,
         BlockedScreen: true,
         // Гейт авторизации закрывает витрину до ответа сервера. Открываем его,
         // иначе экраны покупателя вообще не смонтируются.

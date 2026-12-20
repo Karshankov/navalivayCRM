@@ -44,54 +44,19 @@ describe("cart store order edit mode", () => {
         },
       },
     ]);
-    cartStore.startOrderEdit("order-123", { promoCode: "SAVE10" });
+    cartStore.startOrderEdit("order-123");
 
     expect(cartStore.items).toHaveLength(1);
     expect(cartStore.items[0].productId).toBe("p-1");
     expect(cartStore.editingOrderId).toBe("order-123");
-    expect(cartStore.editingPromoCode).toBe("SAVE10");
     expect(localStorage.getItem("navalivay_edit_order_id")).toBe("order-123");
-    expect(localStorage.getItem("navalivay_edit_promo_code")).toBe("SAVE10");
 
     cartStore.finishOrderEdit();
 
     expect(cartStore.editingOrderId).toBeNull();
-    expect(cartStore.editingPromoCode).toBe("");
     expect(localStorage.getItem("navalivay_edit_order_id")).toBeNull();
-    expect(localStorage.getItem("navalivay_edit_promo_code")).toBeNull();
   });
 
-  it("clamps loyalty selections and clears them explicitly", () => {
-    const cartStore = useCartStore();
-
-    cartStore.replaceItemsFromOrder([
-      {
-        productId: "p-1",
-        title: "Liquid Cherry",
-        productTitle: "Liquid Cherry",
-        groupName: "Liquids",
-        priceRub: 15,
-        quantity: 3,
-        image: "/img/liquid.png",
-        variantId: null,
-        variantName: null,
-        groupId: "group-1",
-        categoryId: "cat-1",
-        loyaltyUnitsApplied: 2,
-      },
-    ]);
-
-    expect(cartStore.items[0].loyaltyUnitsApplied).toBe(2);
-
-    cartStore.updateQuantity("p-1", 1);
-    expect(cartStore.items[0].loyaltyUnitsApplied).toBe(1);
-
-    cartStore.setLoyaltyUnits("p-1", 9);
-    expect(cartStore.items[0].loyaltyUnitsApplied).toBe(1);
-
-    cartStore.clearLoyaltySelections();
-    expect(cartStore.items[0].loyaltyUnitsApplied).toBe(0);
-  });
 });
 
 describe("cart store wholesale minimum units", () => {

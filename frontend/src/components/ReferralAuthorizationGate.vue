@@ -1,6 +1,6 @@
 <template>
   <CustomerModalShell
-    :open="phase !== 'hidden'"
+    :open="modalOpen"
     :title="modalTitle"
     :closable="false"
     :close-disabled="true"
@@ -56,7 +56,6 @@
       <div id="global-referral-feedback" aria-live="polite">
         <p v-if="errorMessage" class="referral-gate__error" role="alert">{{ errorMessage }}</p>
         <p v-if="clipboardHint" class="referral-gate__clipboard-hint">{{ clipboardHint }}</p>
-        <p class="referral-gate__attempts">Осталось попыток: {{ attemptsRemaining }}</p>
       </div>
     </form>
 
@@ -121,6 +120,17 @@ class NetworkUnavailableError extends Error {
   }
 }
 
+const props = withDefaults(
+  defineProps<{
+    /** Задержка перед показом окна для переходных состояний (мс).
+     *  Мимолётные «Проверяем доступ…» и промежуточные ошибки username
+     *  при входе в Mini App не должны вспыхивать на экране: окно ждёт,
+     *  пока состояние продержится. 0 — показывать сразу. */
+    revealDelayMs?: number;
+  }>(),
+  { revealDelayMs: 0 },
+);
+
 const USERNAME_RETRY_DELAYS_MS = [0, 1200, 2400, 4000] as const;
 const USERNAME_RETRY_TIMEOUT_MS = 16000;
 const STATUS_CHECK_TIMEOUT_MS = 14000;
@@ -166,9 +176,18 @@ const emit = defineEmits<{
 }>();
 const { applyBlockFromResponse } = useCustomerBlock();
 const phase = ref<GatePhase>("checking");
+/**
+ * Разрешено ли показывать окно. Проверка на быстром соединении укладывается
+ * в десятки миллисекунд, а первый заход в Mini App вообще может успеть
+ * получить промежуточный ответ — тогда модалка («Проверяем доступ» или
+ * ошибка про username) вспыхивает и тут же исчезает. Поэтому окно
+ * открывается только для состояний, которые продержались чуть дольше:
+ * мимолётные переходные состояния клиент не видит.
+ */
+const modalRevealed = ref(false);
+let revealTimer: number | null = null;
 const inviterUsername = ref("");
 const errorMessage = ref("");
-const attemptsRemaining = ref(3);
 const submitting = ref(false);
 const clipboardBusy = ref(false);
 const clipboardHint = ref("");
@@ -183,6 +202,39 @@ const modalTitle = computed(() => {
   if (phase.value === "error") return "Не удалось проверить доступ";
   return "Кто порекомендовал нас?";
 });
+
+/** Окно открыто только когда проверка реально «зависла» в состоянии,
+ *  требующем внимания клиента, либо когда гейт требует авторизацию. */
+const modalOpen = computed(() => {
+  if (phase.value === "checking" && isDevTelegramMockActive() && !getTelegramInitData()) {
+    return false;
+  }
+  return phase.value !== "hidden" && modalRevealed.value;
+});
+
+function clearRevealTimer() {
+  if (revealTimer !== null) {
+    window.clearTimeout(revealTimer);
+    revealTimer = null;
+  }
+}
+
+/** Взводит показ окна. При быстром ответе сервера таймер не успевает
+ *  сработать — окно не появляется вовсе и страница не мигает.
+ *  immediate — для явных действий пользователя (кнопка «Повторить»,
+ *  возврат в приложение): там ожидание должно быть видно сразу. */
+function scheduleModalReveal(options: { immediate?: boolean } = {}) {
+  clearRevealTimer();
+  if (options.immediate || props.revealDelayMs <= 0) {
+    modalRevealed.value = true;
+    return;
+  }
+  modalRevealed.value = false;
+  revealTimer = window.setTimeout(() => {
+    revealTimer = null;
+    if (phase.value !== "hidden") modalRevealed.value = true;
+  }, props.revealDelayMs);
+}
 
 const canCloseMiniApp = computed(() => typeof window.Telegram?.WebApp?.close === "function");
 
@@ -258,7 +310,7 @@ async function checkLiveUsername(runId: number, retryUntilUpdated: boolean, sign
   return false;
 }
 
-async function refreshStatus(options: { retryUsername?: boolean } = {}) {
+async function refreshStatus(options: { retryUsername?: boolean; immediate?: boolean } = {}) {
   const runId = ++refreshRunId;
   activeRefreshController?.abort();
   const controller = new AbortController();
@@ -273,10 +325,12 @@ async function refreshStatus(options: { retryUsername?: boolean } = {}) {
     if (activeRefreshController === controller) activeRefreshController = null;
     errorMessage.value = "Откройте приложение через Telegram, чтобы пройти авторизацию.";
     phase.value = "error";
+    scheduleModalReveal({ immediate: options.immediate === true });
     return;
   }
   phase.value = "checking";
   errorMessage.value = "";
+  scheduleModalReveal({ immediate: options.immediate === true });
   try {
     if (!identity.telegramUsername) {
       const hasLiveUsername = await checkLiveUsername(
@@ -304,7 +358,6 @@ async function refreshStatus(options: { retryUsername?: boolean } = {}) {
     }
     const status = await response.json();
     if (runId !== refreshRunId || controller.signal.aborted) return;
-    attemptsRemaining.value = Number(status?.attempts_remaining ?? 3);
     if (status?.blocked) {
       applyBlockFromResponse({
         reason: status?.block?.reason ?? "Авторизация не пройдена",
@@ -341,7 +394,7 @@ async function refreshStatus(options: { retryUsername?: boolean } = {}) {
 
 function handleRetry() {
   window.Telegram?.WebApp?.HapticFeedback?.impactOccurred("light");
-  void refreshStatus({ retryUsername: true });
+  void refreshStatus({ retryUsername: true, immediate: true });
 }
 
 function handleTelegramActivated() {
@@ -350,7 +403,7 @@ function handleTelegramActivated() {
     return;
   }
   if (phase.value === "error" && !getTelegramIdentity().telegramUsername) {
-    void refreshStatus({ retryUsername: true });
+    void refreshStatus({ retryUsername: true, immediate: true });
   }
 }
 
@@ -359,12 +412,21 @@ function closeMiniApp() {
 }
 
 function handleAuthorizationRequired() {
-  void refreshStatus();
+  void refreshStatus({ immediate: true });
 }
 
 watch(
   phase,
   async (nextPhase) => {
+    if (nextPhase === "hidden") {
+      // Проверка прошла — окно не должно оставаться на экране.
+      clearRevealTimer();
+      modalRevealed.value = false;
+    } else if (nextPhase === "required") {
+      // Требование авторизации — устойчивое состояние, показываем сразу.
+      clearRevealTimer();
+      modalRevealed.value = true;
+    }
     if (nextPhase !== "required") {
       clipboardRunId += 1;
       clipboardBusy.value = false;
@@ -372,7 +434,7 @@ watch(
     emit("gate-active", nextPhase !== "hidden");
     await nextTick();
     if (nextPhase === "required") inputRef.value?.focus();
-    if (nextPhase === "error") retryButtonRef.value?.focus();
+    if (nextPhase === "error" && modalRevealed.value) retryButtonRef.value?.focus();
   },
   { immediate: true },
 );
@@ -538,7 +600,6 @@ async function submit() {
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
-      attemptsRemaining.value = Number(result?.attempts_remaining ?? attemptsRemaining.value);
       if (result?.error === "customer_blocked") {
         applyBlockFromResponse(result?.block ?? { reason: "Авторизация не пройдена", block_until: null });
         phase.value = "hidden";
@@ -565,6 +626,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   refreshRunId += 1;
   clipboardRunId += 1;
+  clearRevealTimer();
   activeRefreshController?.abort();
   activeRefreshController = null;
   window.removeEventListener("referral-authorization-required", handleAuthorizationRequired);
@@ -581,7 +643,6 @@ onBeforeUnmount(() => {
 
 .referral-gate__copy,
 .referral-gate__status p,
-.referral-gate__attempts,
 .referral-gate__error,
 .referral-gate__clipboard-hint {
   margin: 0;
@@ -662,11 +723,6 @@ onBeforeUnmount(() => {
 .referral-gate__error {
   margin-top: 10px;
   color: #b42318;
-}
-
-.referral-gate__attempts {
-  margin-top: 6px;
-  color: #7a828e;
 }
 
 .referral-gate__clipboard-hint {

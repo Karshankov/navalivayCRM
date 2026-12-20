@@ -1,8 +1,23 @@
 import { randomUUID } from 'node:crypto';
 import { db } from '../db.js';
+import { addCashbackMinor, getCustomerCashbackSummary } from './cashback-service.js';
 import { resolvePublicCustomerPhotoUrl } from './customer-photo.js';
 import { hasCustomerPhotoOnDisk } from './customer-photo-disk.js';
 import { getBusinessPeriodRange, getUtcDateForTimeZoneLocalTime } from './business-time.js';
+import { sendViaUserbot } from './userbot-client.js';
+import { getActiveBlockForCustomerId } from './customer-blocks.js';
+import { assertOutgoingRecipientAllowed } from './beta-guard.js';
+import {
+  convertLegacyTelegramMarkup,
+  escapeTelegramHtml,
+  TELEGRAM_HTML_PARSE_MODE,
+} from './telegram-message-format.js';
+import { buildBalanceMiniAppUrl, replaceNotificationActionLinks } from './business-bot.js';
+
+export const REVIEW_REWARD_TARGET = 10;
+export const REVIEW_REWARD_MINOR = 300;
+export const DEFAULT_REVIEW_REWARD_MESSAGE =
+  '🎉 <b>Спасибо за {review_count} отзывов!</b>\n\nМы начислили вам <b>{reward_byn} BYN</b> кэшбэка. Текущий баланс: <b>{cashback_balance} BYN</b>.\n\n👉 <a href="{app_link}">Открыть мой кэшбэк</a>';
 
 /** First day the customer order history + reviews cabinet went live on prod. */
 export const CUSTOMER_ORDER_HISTORY_LAUNCH = Object.freeze({
@@ -31,22 +46,29 @@ export function getCustomerOrderHistoryLaunchIso() {
   ).toISOString();
 }
 
-function normalizeOrderTimestampSqlExpr(fieldsExpr) {
-  // SQLite datetime() does not parse ISO-8601 values like 2026-06-22T17:09:44.459Z.
-  // Normalize mixed storage formats before lexicographic compare.
-  return `REPLACE(REPLACE(COALESCE(${fieldsExpr}), 'T', ' '), 'Z', '')`;
+function normalizeOrderTimestampSqlExpr(timestampExpr) {
+  // Compare SQLite UTC and ISO UTC timestamps without truncating milliseconds.
+  return `REPLACE(REPLACE(${timestampExpr}, 'T', ' '), 'Z', '')`;
+}
+
+function customerHistoryTimestampSqlExpr(alias) {
+  const changedAt = normalizeOrderTimestampSqlExpr('osh.changed_at');
+  return normalizeOrderTimestampSqlExpr(`
+    CASE WHEN ${alias}.status = 'cancelled' THEN COALESCE(
+      ${alias}.cancelled_at,
+      (SELECT osh.changed_at FROM order_status_history osh
+        WHERE osh.order_id = ${alias}.id AND osh.new_status = 'cancelled'
+        ORDER BY ${changedAt} DESC, osh.rowid DESC LIMIT 1),
+      ${alias}.updated_at, ${alias}.created_at
+    ) ELSE COALESCE(${alias}.completed_at, ${alias}.issued_at, ${alias}.updated_at, ${alias}.created_at) END
+  `);
 }
 
 function buildCustomerHistoryVisibilityClause(alias = 'o') {
-  // Uses completed_at first; cancelled orders without completed_at fall back to
-  // updated_at/created_at so post-launch cancellations still appear in history.
-  const milestoneExpr = normalizeOrderTimestampSqlExpr(
-    `${alias}.completed_at, ${alias}.updated_at, ${alias}.created_at`,
-  );
   const launchParam = getCustomerOrderHistoryLaunchIso().replace('T', ' ').replace('Z', '');
 
   return {
-    sql: `${milestoneExpr} >= ?`,
+    sql: `${customerHistoryTimestampSqlExpr(alias)} >= ?`,
     param: launchParam,
   };
 }
@@ -68,7 +90,8 @@ function buildCustomerOwnershipClause({ telegramId = '', telegramUsername = '' }
 
   if (normalizedUsername) {
     parts.push(
-      `${normalizeTelegramUsernameSqlExpr('o.telegram_username, c.telegram_username')} = ?`,
+      `((c.telegram_id IS NULL OR c.telegram_id = '')
+        AND ${normalizeTelegramUsernameSqlExpr('o.telegram_username, c.telegram_username')} = ?)`,
     );
     params.push(normalizedUsername);
   }
@@ -99,7 +122,9 @@ export const REVIEW_STATUSES = Object.freeze({
 });
 
 const COMPLETED_ORDER_STATUSES = new Set(['delivered', 'completed']);
-const MIN_REVIEW_BODY_LENGTH = 20;
+/* Минимума по длине нет: отзыв можно оставить одной оценкой без слов.
+   Ограничение сверху остаётся, чтобы не хранить простыни. */
+const MIN_REVIEW_BODY_LENGTH = 0;
 const MAX_REVIEW_BODY_LENGTH = 4000;
 
 export { MIN_REVIEW_BODY_LENGTH, MAX_REVIEW_BODY_LENGTH };
@@ -107,7 +132,8 @@ export { MIN_REVIEW_BODY_LENGTH, MAX_REVIEW_BODY_LENGTH };
 export const REVIEW_ERROR_MESSAGES = Object.freeze({
   pending_moderation:
     'Вы уже отправили отзыв на эту линейку. Мы проверим его и опубликуем после одобрения.',
-  cooldown: 'Недавно вы уже оставляли отзыв на эту линейку. Подождите, прежде чем писать снова.',
+  // cooldown больше не наступает: задержки между отзывами нет.
+  cooldown: 'Отзыв на эту линейку уже оставлен.',
   not_purchased: 'Отзыв можно оставить только на товары, которые вы уже покупали.',
   order_not_reviewable: 'Отзыв можно оставить только после выдачи заказа.',
   review_body_too_short: 'Напишите отзыв подробнее - минимум 20 символов.',
@@ -252,9 +278,11 @@ export function setReviewSetting(key, value) {
   ).run(key, String(value));
 }
 
+/* Задержка между отзывами убрана: раньше здесь читался
+   cooldown_days, но теперь купил позицию — можно её оценить.
+   Функция оставлена, чтобы не трогать зависимый код. */
 export function getCooldownDays() {
-  const raw = Number(getReviewSetting('cooldown_days', '90'));
-  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 90;
+  return 0;
 }
 
 export function isDevTestModeEnabled() {
@@ -346,12 +374,7 @@ export function getManagerReviewBlock() {
 
 export function validateReviewBodyText(bodyText) {
   const trimmed = String(bodyText || '').trim();
-  if (trimmed.length < MIN_REVIEW_BODY_LENGTH) {
-    const err = new Error('review_body_too_short');
-    err.code = 'review_body_too_short';
-    err.minLength = MIN_REVIEW_BODY_LENGTH;
-    throw err;
-  }
+  // Пустой текст допустим: клиент может оценить товар без комментария.
   if (trimmed.length > MAX_REVIEW_BODY_LENGTH) {
     const err = new Error('review_body_too_long');
     err.code = 'review_body_too_long';
@@ -363,7 +386,8 @@ export function validateReviewBodyText(bodyText) {
 
 function buildReviewPreferencesPayload(customer) {
   return {
-    reviews_opt_out: Number(customer?.reviews_opt_out || 0) === 1,
+    // Настройка отключения предложений отзывов убрана из UI — показываем всем всегда.
+    reviews_opt_out: false,
     reviews_prefer_anonymous: Number(customer?.reviews_prefer_anonymous || 0) === 1,
   };
 }
@@ -397,12 +421,8 @@ export function findCustomerByTelegram({ telegramId = '', telegramUsername = '' 
 function orderBelongsToCustomer(order, { telegramId = '', telegramUsername = '' } = {}) {
   const normalizedUsername = normalizeTelegramUsername(telegramUsername).toLowerCase();
 
-  if (
-    telegramId &&
-    order.customer_telegram_id &&
-    String(order.customer_telegram_id) === String(telegramId)
-  ) {
-    return true;
+  if (order.customer_telegram_id) {
+    return Boolean(telegramId) && String(order.customer_telegram_id) === String(telegramId);
   }
 
   if (!normalizedUsername) return false;
@@ -461,7 +481,9 @@ export function findOwnedOrders({
     params.push(beforeCreatedAt);
   }
 
-  sql += ' ORDER BY COALESCE(o.completed_at, o.updated_at, o.created_at) DESC, o.created_at DESC';
+  const resolvedAt = customerHistoryTimestampSqlExpr('o');
+  const created = normalizeOrderTimestampSqlExpr('o.created_at');
+  sql += ` ORDER BY ${resolvedAt} DESC, ${created} DESC, o.id DESC`;
 
   if (limit) {
     sql += ' LIMIT ?';
@@ -484,7 +506,27 @@ function getLatestReviewForGroup(customerId, groupId) {
   `).get(customerId, groupId);
 }
 
-function resolvePendingModerationBlock({ customerId, groupId, orderId = null }) {
+function resolvePendingModerationBlock({ customerId, groupId, orderId = null, orderItemId = null }) {
+  if (orderItemId) {
+    const itemReview = db.prepare(`
+      SELECT *
+      FROM product_reviews
+      WHERE customer_id = ? AND order_item_id = ? AND status != ?
+      ORDER BY created_at DESC
+      LIMIT 1
+    `).get(customerId, orderItemId, REVIEW_STATUSES.REJECTED);
+
+    if (itemReview) {
+      return {
+        canReview: false,
+        reason: itemReview.status === REVIEW_STATUSES.PENDING ? 'pending_moderation' : 'already_reviewed',
+        reviewId: itemReview.id,
+        existingReview: itemReview,
+      };
+    }
+    return null;
+  }
+
   if (orderId) {
     const scoped = db.prepare(`
       SELECT *
@@ -609,7 +651,7 @@ export function getGroupReviewEligibility({
     return { canReview: false, reason: 'missing_context' };
   }
 
-  const pendingBlock = resolvePendingModerationBlock({ customerId, groupId, orderId });
+  const pendingBlock = resolvePendingModerationBlock({ customerId, groupId, orderId, orderItemId });
   if (pendingBlock) return pendingBlock;
 
   if (devBypass) {
@@ -645,23 +687,9 @@ export function getGroupReviewEligibility({
     return { canReview: false, reason: 'not_purchased' };
   }
 
-  const latest = getLatestReviewForGroup(customerId, groupId);
-  if (latest) {
-    if (latest.status === REVIEW_STATUSES.APPROVED) {
-      const cooldownDays = getCooldownDays();
-      const createdAt = new Date(latest.created_at);
-      const cooldownEnds = new Date(createdAt.getTime() + cooldownDays * 24 * 60 * 60 * 1000);
-      if (Date.now() < cooldownEnds.getTime()) {
-        return {
-          canReview: false,
-          reason: 'cooldown',
-          cooldownEndsAt: cooldownEnds.toISOString(),
-          reviewId: latest.id,
-          existingReview: latest,
-        };
-      }
-    }
-  }
+  /* Задержки между отзывами нет: купил позицию — можешь её оценить.
+     От повторной отправки по одной покупке защищает проверка
+     pending_moderation выше: пока отзыв не проверен, второй не уйдёт. */
 
   const scopedOrderId = orderId || purchase.order_id;
   const scopedItem = orderItemId
@@ -725,11 +753,14 @@ function loadOrderItemsGrouped(orderId) {
     ORDER BY oi.rowid ASC
   `).all(orderId);
 
-  const byGroup = new Map();
+  const byItem = new Map();
   for (const row of rows) {
-    const groupId = row.group_id || `item:${row.id}`;
-    if (!byGroup.has(groupId)) {
-      byGroup.set(groupId, {
+    // Каждый отдельный товар/вкус в заказе оценивается независимо.
+    const itemKey = row.product_id
+      ? `prod:${row.product_id}:${row.variant_id || ''}`
+      : `item:${row.id}`;
+    if (!byItem.has(itemKey)) {
+      byItem.set(itemKey, {
         group_id: row.group_id,
         group_name: row.group_name || row.resolved_group_name || null,
         category_id: row.category_id || null,
@@ -744,7 +775,7 @@ function loadOrderItemsGrouped(orderId) {
         items: [],
       });
     }
-    byGroup.get(groupId).items.push({
+    byItem.get(itemKey).items.push({
       id: row.id,
       product_id: row.product_id,
       product_title: row.product_title,
@@ -757,7 +788,7 @@ function loadOrderItemsGrouped(orderId) {
       image: row.group_cover_image || row.category_cover_image || null,
     });
   }
-  return [...byGroup.values()];
+  return [...byItem.values()];
 }
 
 function loadOrderStatusTimeline(orderId) {
@@ -765,39 +796,33 @@ function loadOrderStatusTimeline(orderId) {
     SELECT previous_status, new_status, changed_at, note
     FROM order_status_history
     WHERE order_id = ?
-    ORDER BY changed_at ASC
+    ORDER BY ${normalizeOrderTimestampSqlExpr('changed_at')} ASC, rowid ASC
   `).all(orderId);
 }
 
-function findStatusEnteredAt(timeline, status) {
-  for (const entry of timeline) {
-    if (entry.new_status === status) {
-      return entry.changed_at || null;
-    }
-  }
-  return null;
+function findLastStatusEnteredAt(timeline, status) {
+  return timeline.findLast((entry) => entry.new_status === status && entry.changed_at)?.changed_at || null;
 }
 
 export function buildOrderFulfillmentMilestones(order, timeline = null) {
   const history = timeline ?? loadOrderStatusTimeline(order.id);
   const submittedAt = order.created_at || null;
-  const readyAt = findStatusEnteredAt(history, 'in_progress');
+  const readyAt = findLastStatusEnteredAt(history, 'in_progress') || order.assembled_at || null;
   // Status history uses SQLite UTC timestamps; completed_at is often ISO UTC.
   // Prefer history so "Собран" and "Выдан" stay on the same clock in the UI.
   let issuedAt = null;
 
   if (['delivered', 'completed'].includes(order.status)) {
     issuedAt =
-      findStatusEnteredAt(history, order.status) ||
-      findStatusEnteredAt(history, 'delivered') ||
-      findStatusEnteredAt(history, 'completed') ||
+      findLastStatusEnteredAt(history, order.status) ||
+      order.issued_at ||
       order.completed_at ||
       null;
   }
 
   const cancelledAt =
     order.status === 'cancelled'
-      ? findStatusEnteredAt(history, 'cancelled') || order.updated_at || null
+      ? order.cancelled_at || findLastStatusEnteredAt(history, 'cancelled')
       : null;
 
   return {
@@ -842,13 +867,21 @@ export function buildReviewableLinesForOrder(order, customerId, { devBypass = fa
         devBypass,
       });
 
-      const latestReview = db.prepare(`
-        SELECT id, status, rating, created_at
-        FROM product_reviews
-        WHERE customer_id = ? AND group_id = ? AND order_id = ?
-        ORDER BY created_at DESC
-        LIMIT 1
-      `).get(customerId, group.group_id, order.id);
+      const latestReview = primaryItem?.id
+        ? db.prepare(`
+            SELECT id, status, rating, created_at
+            FROM product_reviews
+            WHERE customer_id = ? AND order_id = ? AND (order_item_id = ? OR (order_item_id IS NULL AND group_id = ?))
+            ORDER BY created_at DESC
+            LIMIT 1
+          `).get(customerId, order.id, primaryItem.id, group.group_id)
+        : db.prepare(`
+            SELECT id, status, rating, created_at
+            FROM product_reviews
+            WHERE customer_id = ? AND group_id = ? AND order_id = ?
+            ORDER BY created_at DESC
+            LIMIT 1
+          `).get(customerId, group.group_id, order.id);
 
       return {
         group_id: group.group_id,
@@ -891,21 +924,11 @@ export function buildOrderLineIconsFromGroups(groups, maxVisible = 4) {
   };
 }
 
-function buildOrderHistoryReviewHint(order, customerId, { devBypass = false } = {}) {
-  if (!customerId || !['delivered', 'completed'].includes(order.status)) {
-    return null;
-  }
-
-  const lines = buildReviewableLinesForOrder(order, customerId, { devBypass });
-  if (!lines.length) return null;
-
-  const hasReviewable = lines.some((line) => line.eligibility.canReview);
-  if (hasReviewable) return null;
-
-  const hasCooldown = lines.some((line) => line.eligibility.reason === 'cooldown');
-  if (!hasCooldown) return null;
-
-  return 'Отзыв на эту линейку уже оставлен';
+/* Подсказка в истории заказов появлялась только при задержке между
+   отзывами. Задержки больше нет — купил позицию, значит можешь её
+   оценить, поэтому подсказка не нужна. */
+function buildOrderHistoryReviewHint(_order, _customerId, _options = {}) {
+  return null;
 }
 
 export function serializeOrderHistoryCard(order, customerId = null, { devBypass = false } = {}) {
@@ -948,7 +971,6 @@ export function serializeOrderDetail(order, customerId, { devBypass = false } = 
     total_amount: Number(order.total_amount || 0),
     discount_amount: Number(order.discount_amount || 0),
     final_amount: Number(order.final_amount || 0),
-    promo_code_text: order.promo_code_text || null,
     created_at: order.created_at,
     updated_at: order.updated_at,
     completed_at: order.completed_at || null,
@@ -958,12 +980,173 @@ export function serializeOrderDetail(order, customerId, { devBypass = false } = 
   };
 }
 
-export function getReviewPromptForCustomer(customer, { devBypass = false } = {}) {
-  if (!customer) return { show: false, reason: 'no_customer' };
-  const preferences = buildReviewPreferencesPayload(customer);
-  if (Number(customer.reviews_opt_out || 0) === 1) {
-    return { show: false, reason: 'opt_out', preferences };
+export function getReviewRewardSettings() {
+  const rawTarget = Number.parseInt(String(getReviewSetting('review_reward_target', REVIEW_REWARD_TARGET)), 10);
+  const target = Number.isInteger(rawTarget) && rawTarget >= 1 && rawTarget <= 1000 ? rawTarget : REVIEW_REWARD_TARGET;
+
+  const rawMinor = Number.parseInt(String(getReviewSetting('review_reward_minor', REVIEW_REWARD_MINOR)), 10);
+  const rewardMinor = Number.isInteger(rawMinor) && rawMinor >= 1 ? rawMinor : REVIEW_REWARD_MINOR;
+
+  const rawNotifyEnabled = getReviewSetting('review_reward_notify_enabled', '1');
+  const notifyEnabled = rawNotifyEnabled !== '0' && rawNotifyEnabled !== 'false';
+
+  const rawMessage = getReviewSetting('review_reward_notify_message', DEFAULT_REVIEW_REWARD_MESSAGE);
+  const notifyMessage =
+    typeof rawMessage === 'string' && rawMessage.trim()
+      ? rawMessage
+      : DEFAULT_REVIEW_REWARD_MESSAGE;
+
+  return {
+    target,
+    reward_minor: rewardMinor,
+    reward_byn: Math.round(rewardMinor) / 100,
+    notify_enabled: notifyEnabled,
+    notify_message: notifyMessage,
+  };
+}
+
+export function updateReviewRewardSettings(payload = {}) {
+  const target = Number(payload.target);
+  if (!Number.isInteger(target) || target < 1 || target > 1000) {
+    const err = new Error('Количество отзывов должно быть целым числом от 1 до 1000');
+    err.status = 400;
+    err.code = 'invalid_review_reward_target';
+    throw err;
   }
+
+  const rewardMinor = Number(payload.reward_minor);
+  if (!Number.isInteger(rewardMinor) || rewardMinor <= 0) {
+    const err = new Error('Сумма вознаграждения должна быть больше 0');
+    err.status = 400;
+    err.code = 'invalid_review_reward_minor';
+    throw err;
+  }
+
+  const notifyEnabled = payload.notify_enabled !== false;
+  const rawMessage = typeof payload.notify_message === 'string' ? payload.notify_message.trim() : '';
+  const notifyMessage = rawMessage || DEFAULT_REVIEW_REWARD_MESSAGE;
+
+  setReviewSetting('review_reward_target', String(target));
+  setReviewSetting('review_reward_minor', String(rewardMinor));
+  setReviewSetting('review_reward_notify_enabled', notifyEnabled ? '1' : '0');
+  setReviewSetting('review_reward_notify_message', notifyMessage);
+
+  return getReviewRewardSettings();
+}
+
+function formatBynAmount(minor) {
+  const byn = Math.round(Number(minor || 0)) / 100;
+  return Number.isInteger(byn) ? String(byn) : byn.toFixed(2).replace(/\.?0+$/, '');
+}
+
+export function renderReviewMilestoneMessage({
+  template,
+  target,
+  rewardMinor,
+  cashbackBalanceMinor,
+  appLink,
+  customerName = '',
+  customerUsername = '',
+  storeName = 'НАВАЛИВАЙ',
+}) {
+  const base = convertLegacyTelegramMarkup(
+    typeof template === 'string' && template.trim() ? template : DEFAULT_REVIEW_REWARD_MESSAGE,
+  );
+  const resolvedLink = appLink || '';
+  const rewardStr = formatBynAmount(rewardMinor);
+  const rendered = base
+    .replace(/\{review_count\}/gi, escapeTelegramHtml(String(target)))
+    .replace(/\{reward_byn\}/gi, escapeTelegramHtml(rewardStr))
+    .replace(/\{cashback\}/gi, escapeTelegramHtml(rewardStr))
+    .replace(/\{cashback_amount\}/gi, escapeTelegramHtml(rewardStr))
+    .replace(/\{cashback_balance\}/gi, escapeTelegramHtml(formatBynAmount(cashbackBalanceMinor)))
+    .replace(/\{customer_name\}/gi, escapeTelegramHtml(customerName || 'клиент'))
+    .replace(/\{customer_username\}/gi, escapeTelegramHtml(customerUsername || ''))
+    .replace(/\{store_name\}/gi, escapeTelegramHtml(storeName || 'НАВАЛИВАЙ'))
+    .replace(/\{app_link\}/gi, escapeTelegramHtml(resolvedLink));
+  return replaceNotificationActionLinks(rendered);
+}
+
+export async function notifyCustomerReviewMilestone({
+  customerId,
+  rewardProgress = null,
+  cashback = null,
+  sender = sendViaUserbot,
+}) {
+  if (!customerId) return { sent: false, reason: 'missing_customer' };
+  const settings = getReviewRewardSettings();
+  if (!settings.notify_enabled) return { sent: false, reason: 'disabled' };
+  if (getActiveBlockForCustomerId(String(customerId))) return { sent: false, reason: 'customer_blocked' };
+
+  const customer = db
+    .prepare('SELECT id, telegram_id, telegram_username, first_name, last_name FROM customers WHERE id = ? AND deleted_at IS NULL')
+    .get(String(customerId));
+  const chatId = customer?.telegram_id ? String(customer.telegram_id).trim() : '';
+  if (!chatId) return { sent: false, reason: 'missing_telegram_id' };
+
+  try {
+    assertOutgoingRecipientAllowed({
+      chatId,
+      username: customer.telegram_username,
+      context: 'reviews.milestone',
+    });
+  } catch (err) {
+    return { sent: false, reason: err?.code || 'beta_blocked' };
+  }
+
+  const summary = cashback || getCustomerCashbackSummary(customerId);
+  const appLink = buildBalanceMiniAppUrl();
+  const fullName = [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim();
+  const text = renderReviewMilestoneMessage({
+    template: settings.notify_message,
+    target: rewardProgress?.target ?? settings.target,
+    rewardMinor: rewardProgress?.reward_minor ?? settings.reward_minor,
+    cashbackBalanceMinor: summary?.balanceMinor ?? summary?.balance_minor ?? 0,
+    appLink,
+    customerName: fullName || customer.telegram_username || 'клиент',
+    customerUsername: customer.telegram_username || '',
+  });
+
+  const res = await sender({
+    chatId,
+    text,
+    parseMode: TELEGRAM_HTML_PARSE_MODE,
+    username: customer.telegram_username || undefined,
+    auto: true,
+  });
+
+  if (res && res.ok === false) {
+    return { sent: false, reason: res.error || 'send_failed' };
+  }
+
+  return { sent: true, telegram_message_id: res?.telegram_message_id || null };
+}
+
+export function getReviewRewardProgress(customerId) {
+  const settings = getReviewRewardSettings();
+  let submittedCount = 0;
+  if (customerId) {
+    const row = db
+      .prepare("SELECT COUNT(*) AS cnt FROM product_reviews WHERE customer_id = ? AND status != 'rejected'")
+      .get(customerId);
+    submittedCount = Math.max(0, Number(row?.cnt || 0));
+  }
+  const remainder = submittedCount % settings.target;
+  const remaining = settings.target - remainder;
+  return {
+    target: settings.target,
+    reward_minor: settings.reward_minor,
+    reward_byn: settings.reward_byn,
+    submitted_count: submittedCount,
+    remaining,
+  };
+}
+
+export function getReviewPromptForCustomer(customer, { devBypass = false } = {}) {
+  const rewardProgress = getReviewRewardProgress(customer?.id ?? null);
+  if (!customer) return { show: false, reason: 'no_customer', reward_progress: rewardProgress };
+  const preferences = buildReviewPreferencesPayload(customer);
+  // Предложение оставить отзыв показывается всегда всем клиентам (включая ранее отключавших).
 
   const orders = findOwnedOrders({
     telegramId: customer.telegram_id,
@@ -972,19 +1155,28 @@ export function getReviewPromptForCustomer(customer, { devBypass = false } = {})
     limit: 20,
   });
 
+  /* Позиции собираем со ВСЕХ заказов, а не с первого попавшегося:
+     иначе счётчик показывал «ждёт 1», даже когда на оценку ждут
+     несколько покупок из разных заказов. Порядок — от свежих заказов
+     к старым, поэтому первым в очереди идёт последний полученный. */
+  const queue = [];
   for (const order of orders) {
     const lines = buildReviewableLinesForOrder(order, customer.id, { devBypass });
-    const pending = lines.filter((line) => line.eligibility.canReview);
-    if (pending.length === 0) continue;
+    for (const line of lines) {
+      if (!line.eligibility.canReview) continue;
+      queue.push({ order, line });
+    }
+  }
 
-    const primary = pending[0];
-    const pendingGroups = pending.map((line) => ({
-      group_id: line.group_id,
-      category_id: line.category_id,
-      category_name: line.category_name,
-      group_name: line.group_name,
-      group_cover_image: line.group_cover_image,
-      category_cover_image: line.category_cover_image,
+  if (queue.length > 0) {
+    const primary = queue[0];
+    const pendingGroups = queue.map((entry) => ({
+      group_id: entry.line.group_id,
+      category_id: entry.line.category_id,
+      category_name: entry.line.category_name,
+      group_name: entry.line.group_name,
+      group_cover_image: entry.line.group_cover_image,
+      category_cover_image: entry.line.category_cover_image,
     }));
     const { icons: previewIcons, overflow: previewIconsOverflow } =
       buildOrderLineIconsFromGroups(pendingGroups, 5);
@@ -992,20 +1184,30 @@ export function getReviewPromptForCustomer(customer, { devBypass = false } = {})
     return {
       show: true,
       reason: 'pending_reviews',
-      order_id: order.id,
-      order_number: order.order_number,
-      group_id: primary.group_id,
-      group_name: primary.group_name,
-      purchased_variant_name: primary.purchased_variant_name,
-      pending_review_count: pending.length,
+      order_id: primary.order.id,
+      order_number: primary.order.order_number,
+      group_id: primary.line.group_id,
+      group_name: primary.line.group_name,
+      purchased_variant_name: primary.line.purchased_variant_name,
+      order_item_id: primary.line.order_item_id || null,
+      pending_review_count: queue.length,
+      pending_items: queue.slice(0, 20).map((entry) => ({
+        order_id: entry.order.id,
+        order_number: entry.order.order_number,
+        group_id: entry.line.group_id,
+        group_name: entry.line.group_name,
+        purchased_variant_name: entry.line.purchased_variant_name,
+        order_item_id: entry.line.order_item_id || null,
+      })),
       preview_icons: previewIcons,
       preview_icons_overflow: previewIconsOverflow,
       lottery_hint_text: getReviewSetting('lottery_hint_text', ''),
       preferences,
+      reward_progress: rewardProgress,
     };
   }
 
-  return { show: false, reason: 'nothing_to_review', preferences };
+  return { show: false, reason: 'nothing_to_review', preferences, reward_progress: rewardProgress };
 }
 
 export function listQuickTags(categoryKey, starRating) {
@@ -1103,30 +1305,45 @@ export function createProductReview({
   const reviewId = randomUUID();
   const now = new Date().toISOString();
 
-  db.prepare(`
-    INSERT INTO product_reviews (
-      id, customer_id, order_id, order_item_id, group_id, category_id,
-      purchased_variant_id, purchased_variant_name,
-      rating, body_text, quick_tag_ids, status, is_anonymous,
-      created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    reviewId,
-    customerId,
-    orderId,
-    eligibility.orderItemId || orderItemId || null,
-    groupId,
-    groupMeta.category_id || null,
-    eligibility.purchasedVariantId || null,
-    eligibility.purchasedVariantName || null,
-    normalizedRating,
-    trimmedBody,
-    JSON.stringify(tagIds),
-    REVIEW_STATUSES.PENDING,
-    isAnonymous ? 1 : 0,
-    now,
-    now,
-  );
+  const insertAndReward = db.transaction(() => {
+    db.prepare(`
+      INSERT INTO product_reviews (
+        id, customer_id, order_id, order_item_id, group_id, category_id,
+        purchased_variant_id, purchased_variant_name,
+        rating, body_text, quick_tag_ids, status, is_anonymous,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      reviewId,
+      customerId,
+      orderId,
+      eligibility.orderItemId || orderItemId || null,
+      groupId,
+      groupMeta.category_id || null,
+      eligibility.purchasedVariantId || null,
+      eligibility.purchasedVariantName || null,
+      normalizedRating,
+      trimmedBody,
+      JSON.stringify(tagIds),
+      REVIEW_STATUSES.PENDING,
+      isAnonymous ? 1 : 0,
+      now,
+      now,
+    );
+
+    const { submitted_count: submittedCount, target, reward_minor: rewardMinor } = getReviewRewardProgress(customerId);
+    if (submittedCount > 0 && submittedCount % target === 0) {
+      addCashbackMinor({
+        customerId,
+        deltaMinor: rewardMinor,
+        reason: 'review_milestone',
+        actor: 'system.review_milestone',
+        note: `Кэшбэк за ${submittedCount} отзывов`,
+      });
+    }
+  });
+
+  insertAndReward();
 
   return db.prepare('SELECT * FROM product_reviews WHERE id = ?').get(reviewId);
 }
@@ -1157,17 +1374,50 @@ function maskReviewer(customer, review, { viewerCustomerId = null } = {}) {
   };
 }
 
+/**
+ * Линейка и все её вложенные на любую глубину.
+ *
+ * Родительская линейка своих товаров не продаёт, но под ней лежат
+ * линейки с товарами. Для счётчика отзывов этого мало: у PODONKI
+ * своих отзывов ноль, а у его вложенных — больше сотни, и покупатель
+ * видел пустую строку. UNION, а не UNION ALL: если линейка окажется
+ * вложенной сама в себя, повтор строки оборвёт рекурсию.
+ */
+const GROUP_WITH_DESCENDANTS_SQL = `
+  WITH RECURSIVE tree(id) AS (
+    SELECT id FROM category_groups WHERE id = ?
+
+    UNION
+
+    SELECT child.id
+    FROM category_groups child
+    JOIN tree ON child.parent_group_id = tree.id
+  )
+  SELECT id FROM tree
+`;
+
 export function getPublicGroupReviews(
   groupId,
   { limit = 20, offset = 0, viewerCustomerId = null } = {},
 ) {
+  /* Отзывы считаем по всей ветке, включая вложенные линейки: у
+     родительской своих отзывов обычно нет. */
+  const groupIds = db.prepare(GROUP_WITH_DESCENDANTS_SQL).all(groupId).map((row) => row.id);
+  const placeholders = groupIds.map(() => "?").join(", ");
   const summary = db.prepare(`
     SELECT
       COUNT(*) AS review_count,
       AVG(rating) AS average_rating
     FROM product_reviews
-    WHERE group_id = ? AND status = ?
-  `).get(groupId, REVIEW_STATUSES.APPROVED);
+    WHERE group_id IN (${placeholders}) AND status = ?
+  `).get(...groupIds, REVIEW_STATUSES.APPROVED);
+
+  /* Сколько линеек в ветке дали отзывы — для подписи в родительской. */
+  const reviewedGroups = db.prepare(`
+    SELECT COUNT(DISTINCT group_id) AS cnt
+    FROM product_reviews
+    WHERE group_id IN (${placeholders}) AND status = ?
+  `).get(...groupIds, REVIEW_STATUSES.APPROVED).cnt;
 
   const groupName = db.prepare('SELECT name FROM category_groups WHERE id = ?').get(groupId)?.name || null;
 
@@ -1185,47 +1435,24 @@ export function getPublicGroupReviews(
     FROM product_reviews pr
     LEFT JOIN customers c ON c.id = pr.customer_id
     LEFT JOIN order_items oi ON oi.id = pr.order_item_id
-    WHERE pr.group_id = ? AND pr.status = ?
+    WHERE pr.group_id IN (${placeholders}) AND pr.status = ?
     ORDER BY pr.approved_at DESC, pr.created_at DESC
     LIMIT ? OFFSET ?
-  `).all(groupId, REVIEW_STATUSES.APPROVED, limit, offset);
+  `).all(...groupIds, REVIEW_STATUSES.APPROVED, limit, offset);
 
-  const tagIds = new Set();
-  for (const row of rows) {
-    try {
-      const parsed = JSON.parse(row.quick_tag_ids || '[]');
-      if (Array.isArray(parsed)) parsed.forEach((id) => tagIds.add(String(id)));
-    } catch {
-      // ignore malformed tag ids
-    }
-  }
-
-  const tagMap = new Map();
-  if (tagIds.size > 0) {
-    const placeholders = [...tagIds].map(() => '?').join(', ');
-    const tags = db.prepare(
-      `SELECT id, label FROM review_quick_tags WHERE id IN (${placeholders})`,
-    ).all(...tagIds);
-    for (const tag of tags) tagMap.set(tag.id, tag.label);
-  }
+  /* Быстрые теги из выдачи убраны: раздел управления ими снят,
+     и в интерфейсе их больше нет. */
 
   return {
     group_id: groupId,
     review_count: Number(summary?.review_count || 0),
     average_rating: summary?.average_rating ? Number(summary.average_rating) : null,
+    /* Сколько линеек в ветке: у родительской отзывы приходят от
+       вложенных, и подпись говорит об этом прямо. */
+    reviewed_groups: Number(reviewedGroups || 0),
+    nested_groups: groupIds.length - 1,
     manager: getManagerReviewBlock(),
     items: rows.map((row) => {
-      let quickTagLabels = [];
-      try {
-        const parsed = JSON.parse(row.quick_tag_ids || '[]');
-        if (Array.isArray(parsed)) {
-          quickTagLabels = parsed
-            .map((id) => tagMap.get(String(id)))
-            .filter(Boolean);
-        }
-      } catch {
-        quickTagLabels = [];
-      }
 
       const purchasedVariantName =
         row.purchased_variant_name
@@ -1241,7 +1468,6 @@ export function getPublicGroupReviews(
         rating: row.rating,
         body_text: row.body_text,
         purchased_variant_name: purchasedVariantName || null,
-        quick_tag_labels: quickTagLabels,
         reviewer: maskReviewer(
           {
             id: row.customer_id_ref,
@@ -1301,4 +1527,120 @@ export function countCustomerReviewsInBusinessMonth(customerId, monthOffset = 0)
   `).get(customerId, REVIEW_STATUSES.APPROVED, startIso, endIso);
 
   return Number(row?.count || 0);
+}
+
+/**
+ * Плоский список всех одобренных отзывов по всем товарам + агрегат.
+ *
+ * Отличие от getPublicGroupReviews: тот отдаёт отзывы одного товара,
+ * этот — общий поток для плашки на главной и экрана «все отзывы».
+ * Считаются только APPROVED: pending ждут модерации, rejected
+ * отклонены и в публичный список попадать не должны.
+ *
+ * Средняя оценка отбрасывается до одного знака, а не округляется:
+ * 4.9529 даёт «4,9», а не «5,0». Так честнее — при восьми отзывах
+ * ниже пятёрки «5,0» читалось бы как завышение.
+ */
+export function getPublicReviewsFeed({
+  limit = 20,
+  offset = 0,
+  viewerCustomerId = null,
+  groupId = null,
+} = {}) {
+  /* Фильтр по линейке: тот же список, что на главной, но для карточки
+     товара. Вид и данные одинаковые — отличается только выборка. */
+  const groupFilter = groupId ? ' AND group_id = ?' : '';
+  const groupParams = groupId ? [groupId] : [];
+
+  const summary = db.prepare(`
+    SELECT
+      COUNT(*) AS review_count,
+      AVG(rating) AS average_rating
+    FROM product_reviews
+    WHERE status = ?${groupFilter}
+  `).get(REVIEW_STATUSES.APPROVED, ...groupParams);
+
+  const rows = db.prepare(`
+    SELECT
+      pr.*,
+      c.id AS customer_id_ref,
+      c.first_name,
+      c.last_name,
+      c.photo_url,
+      cg.name AS group_name,
+      oi.variant_name AS order_item_variant_name,
+      oi.product_title AS order_item_product_title,
+      oi.group_name AS order_item_group_name,
+      oi.base_product_title AS order_item_base_product_title,
+      /* Обложка товара (position = 0). Берём по base_product_id, а если
+         его нет — по product_id: у вариантов фото лежит на базовом
+         товаре, у обычных позиций — на самом товаре. */
+      (SELECT url FROM product_images
+        WHERE productId = COALESCE(oi.base_product_id, oi.product_id)
+        ORDER BY position LIMIT 1) AS product_image_url,
+      /* Признак, что у группы есть обложка: саму картинку в ответ не
+         кладём — это base64 на десятки килобайт, и список из 20
+         отзывов раздувался до 1.3 МБ. Клиент возьмёт её по адресу
+         /api/category-groups/:id/cover. */
+      CASE WHEN cg.cover_image IS NOT NULL AND cg.cover_image != ''
+        THEN 1 ELSE 0 END AS has_group_cover
+    FROM product_reviews pr
+    LEFT JOIN customers c ON c.id = pr.customer_id
+    LEFT JOIN category_groups cg ON cg.id = pr.group_id
+    LEFT JOIN order_items oi ON oi.id = pr.order_item_id
+    WHERE pr.status = ?${groupId ? ' AND pr.group_id = ?' : ''}
+    ORDER BY COALESCE(pr.approved_at, pr.created_at) DESC, pr.created_at DESC
+    LIMIT ? OFFSET ?
+  `).all(REVIEW_STATUSES.APPROVED, ...groupParams, limit, offset);
+
+  /* Быстрые теги из выдачи убраны: раздел управления ими снят,
+     и в интерфейсе их больше нет. */
+
+  const reviewCount = Number(summary?.review_count || 0);
+  const rawAverage = summary?.average_rating ? Number(summary.average_rating) : null;
+
+  return {
+    review_count: reviewCount,
+    // Отбрасывание, не округление: Math.trunc(49.529) / 10 = 4.9.
+    average_rating: rawAverage === null ? null : Math.trunc(rawAverage * 10) / 10,
+    items: rows.map((row) => {
+
+      const purchasedVariantName =
+        row.purchased_variant_name
+        || resolvePurchasedVariantName({
+          variantName: row.order_item_variant_name,
+          productTitle: row.order_item_product_title,
+          baseProductTitle: row.order_item_base_product_title,
+          groupName: row.order_item_group_name || row.group_name,
+        });
+
+      return {
+        id: row.id,
+        rating: row.rating,
+        body_text: row.body_text,
+        group_id: row.group_id || null,
+        group_name: row.group_name || null,
+        // Картинка товара: своя, иначе обложка группы по её адресу.
+        // null — нет ни того, ни другого, клиент покажет заглушку.
+        product_image_url:
+          row.product_image_url
+          || (Number(row.has_group_cover) === 1 && row.group_id
+            ? `/api/category-groups/${encodeURIComponent(row.group_id)}/cover`
+            : null),
+        purchased_variant_name: purchasedVariantName || null,
+        reviewer: maskReviewer(
+          {
+            id: row.customer_id_ref,
+            first_name: row.first_name,
+            last_name: row.last_name,
+            photo_url: row.photo_url,
+          },
+          row,
+          { viewerCustomerId },
+        ),
+        created_at: row.created_at,
+        approved_at: row.approved_at || null,
+      };
+    }),
+  };
 }

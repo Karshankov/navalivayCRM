@@ -21,13 +21,13 @@ const fakeUserbotPort = await findFreePort();
 process.env.USERBOT_HTTP_PORT = String(fakeUserbotPort);
 
 /**
- * Временная блокировка (заморозка) скидочной системы клиента.
+ * Временная блокировка (заморозка) кэшбэка клиента.
  *
  * Проверяет: миграцию (колонки + дефолтный шаблон), статус-хелперы,
- * запрет применения штампов в buildLoyaltyApplication/создании заказа,
- * запрет промокодов, начисление штампов при выдаче (не начисляются,
- * пока блокировка активна; начисляются после истечения), ручное снятие,
- * шаблон уведомления ({date}/{comment}) и админ-API.
+ * запрет промокодов при заморозке, запрет списания кэшбэка,
+ * запрет начисления кэшбэка при выдаче (не начисляется, пока блокировка
+ * активна; начисляется после истечения), ручное снятие, шаблон уведомления
+ * ({date}/{comment}) и админ-API.
  */
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "navalivay-discount-block-"));
@@ -40,9 +40,6 @@ process.env.NODE_ENV = "test";
 const { initDb, db } = await import("../db.js");
 const { crmRouter } = await import("../routes/crm.js");
 const { publicRouter } = await import("../routes/public.js");
-const { loyaltyRouter } = await import("../routes/loyalty.js");
-const { awardLoyaltyForOrder, buildLoyaltyApplication } = await import("../loyalty.js");
-const { seedDefaultLoyaltyData } = await import("../migrations/add_loyalty_tables.js");
 const { issueToken } = await import("../auth.js");
 const {
   getDiscountBlockStatus,
@@ -52,12 +49,18 @@ const {
   renderDiscountBlockMessage,
   getDiscountBlockNotifyTemplate,
 } = await import("../utils/customer-discount-block.js");
+const {
+  accrueForIssuedOrder,
+  addCashbackMinor,
+  getBalanceRow,
+  getCustomerCashbackSummary,
+  validateRedemption,
+} = await import("../utils/cashback-service.js");
 const { sendViaUserbot } = await import("../utils/userbot-client.js");
 
 initDb();
-seedDefaultLoyaltyData();
 
-// Каталог для лояльности (жидкости с порогом).
+// Каталог для заказов (жидкость).
 db.prepare(
   `
   INSERT OR IGNORE INTO categories (id, slug, name, [order], hide_empty, display_mode)
@@ -73,18 +76,10 @@ db.prepare(
     ('liquid-1', 'c_liquids_salt', NULL, 'Liquid Cherry', 15, '', 0, DATETIME('now'), 5, 50, 0, 0)
 `,
 ).run();
-db.prepare("DELETE FROM loyalty_category_mappings").run();
-db.prepare(
-  `
-  INSERT INTO loyalty_category_mappings (id, loyalty_category_id, category_id, group_id)
-  VALUES ('manual_liquids_only', 'loyalty_liquids', 'c_liquids_salt', NULL)
-`,
-).run();
 
 const app = express();
 app.use(express.json());
 app.use(publicRouter);
-app.use(loyaltyRouter);
 app.use(crmRouter);
 
 const server = await new Promise((resolve) => {
@@ -109,30 +104,8 @@ function createCustomer({ id, telegramId, telegramUsername }) {
   return id;
 }
 
-function getLoyaltyCategoryId() {
-  return db.prepare("SELECT id FROM loyalty_categories WHERE key = 'liquids'").get().id;
-}
-
-function setBalance(customerId, categoryId, balance) {
-  db.prepare(
-    `
-    INSERT INTO customer_loyalty_balances (customer_id, loyalty_category_id, balance, updated_at)
-    VALUES (?, ?, ?, DATETIME('now'))
-    ON CONFLICT(customer_id, loyalty_category_id) DO UPDATE SET
-      balance = excluded.balance,
-      updated_at = DATETIME('now')
-  `,
-  ).run(customerId, categoryId, balance);
-}
-
-function getBalance(customerId, categoryId) {
-  return Number(
-    db
-      .prepare(
-        "SELECT balance FROM customer_loyalty_balances WHERE customer_id = ? AND loyalty_category_id = ?",
-      )
-      .get(customerId, categoryId)?.balance || 0,
-  );
+function getBalanceMinor(customerId) {
+  return Number(getBalanceRow(customerId)?.balance_minor || 0);
 }
 
 const identity = { id: 3001, telegram_id: "3001", username: "frozen_user" };
@@ -206,138 +179,89 @@ try {
   );
   assert.equal(getDiscountBlockStatus(null).blocked, false);
 
-  // ===== buildLoyaltyApplication =====
+  // ===== Кэшбэк: заморозка =====
   const customerId = createCustomer({
     id: "cust-frozen-1",
     telegramId: "3001",
     telegramUsername: "frozen_user",
   });
-  const categoryId = getLoyaltyCategoryId();
-  setBalance(customerId, categoryId, 10);
 
-  console.log("loyalty: заморозка не даёт применить штампы, баланс не трогает");
-  const blockedApplication = buildLoyaltyApplication({
+  console.log("cashback: без заморозки баланс доступен, начисление работает");
+  addCashbackMinor({ customerId, deltaMinor: 500, reason: "order_issue", actor: "test" });
+  assert.equal(getBalanceMinor(customerId), 500, "начисление на баланс");
+  const freeSummary = getCustomerCashbackSummary(customerId);
+  assert.equal(freeSummary.frozen, false);
+  const freeRedeem = validateRedemption({
     customerId,
-    items: [
-      {
-        product_id: "liquid-1",
-        quantity: 2,
-        price_per_unit: 15,
-        loyalty_units_applied: 1,
-      },
-    ],
-    discountBlocked: true,
+    redemptionByn: 1,
+    orderTotalByn: 10,
   });
-  assert.equal(blockedApplication.total_loyalty_discount, 0, "скидка не применяется");
-  assert.equal(
-    blockedApplication.items[0].loyalty_units_applied,
-    0,
-    "юниты обнулены",
-  );
-  assert.equal(
-    blockedApplication.categories[0].current_balance,
-    10,
-    "баланс в preview виден (накопленное не сгорело)",
-  );
-  assert.equal(
-    blockedApplication.categories[0].current_available_bonus_count,
-    0,
-    "доступных к списанию нет",
-  );
-  assert.equal(getBalance(customerId, categoryId), 10, "баланс в БД не тронут");
-
-  console.log("loyalty: без заморозки штампы применяются");
-  const freeApplication = buildLoyaltyApplication({
-    customerId,
-    items: [
-      {
-        product_id: "liquid-1",
-        quantity: 2,
-        price_per_unit: 15,
-        loyalty_units_applied: 1,
-      },
-    ],
-  });
-  assert.ok(freeApplication.total_loyalty_discount > 0);
+  assert.equal(freeRedeem.ok, true, "списание без заморозки допустимо");
 
   // ===== Публичный API =====
-  console.log("api: /api/loyalty/me отдаёт статус заморозки");
+  console.log("cashback: при заморозке списание недоступно");
   db.prepare(
     "UPDATE customers SET discount_blocked_until = '2099-01-01 00:00:00', discount_block_comment = 'тест' WHERE id = ?",
   ).run(customerId);
-  const me = await requestJson(
-    `/api/loyalty/me?telegram_id=3001&telegram_username=frozen_user`,
-    { headers: telegramHeaders(identity) },
-  );
-  assert.equal(me.response.status, 200);
-  assert.equal(me.data.discount_block.blocked, true);
-  assert.equal(me.data.discount_block.comment, "тест");
-
-  console.log("api: checkout-preview не применяет штампы при заморозке");
-  const preview = await requestJson("/api/loyalty/checkout-preview", {
-    method: "POST",
-    headers: telegramHeaders(identity),
-    body: JSON.stringify({
-      items: [
-        {
-          product_id: "liquid-1",
-          quantity: 2,
-          price_per_unit: 15,
-          loyalty_units_applied: 1,
-        },
-      ],
-    }),
+  assert.equal(getCustomerCashbackSummary(customerId).frozen, true);
+  const frozenRedeem = validateRedemption({
+    customerId,
+    redemptionByn: 1,
+    orderTotalByn: 10,
   });
-  assert.equal(preview.response.status, 200);
-  assert.equal(preview.data.total_loyalty_discount, 0, "скидка не применена");
-  assert.equal(preview.data.discount_block.blocked, true, "статус в ответе");
+  assert.equal(frozenRedeem.ok, false, "списание отклонено");
+  assert.equal(frozenRedeem.error, "cashback_frozen");
 
-  console.log("api: /api/promo/validate отклоняет промокод при заморозке");
-  // Промокод не создаём: проверка заморозки идёт ДО валидации кода.
-  const promoCheck = await requestJson("/api/promo/validate", {
-    method: "POST",
-    headers: telegramHeaders(identity),
-    body: JSON.stringify({ code: "FROZEN10", order_amount: 30 }),
-  });
-  assert.equal(promoCheck.data.valid, false);
-  assert.equal(promoCheck.data.error, "discount_blocked");
-
-  console.log("api: заказ с бонусами отклоняется (403), без бонусов проходит");
+  console.log("api: заказ со списанием кэшбэка при заморозке отклоняется");
   const blockedOrder = await requestJson("/api/orders", {
     method: "POST",
     headers: telegramHeaders(identity),
     body: JSON.stringify({
       telegram_username: "frozen_user",
       delivery_type: "pickup",
+      cashback_redeem_byn: 1,
       items: [
         {
           product_id: "liquid-1",
           quantity: 2,
           price_per_unit: 15,
-          loyalty_units_applied: 1,
         },
       ],
     }),
   });
   assert.equal(blockedOrder.response.status, 403);
   assert.equal(blockedOrder.data.error, "discount_blocked");
-  assert.ok(blockedOrder.data.block?.until, "block_until в ответе для UI");
+  assert.ok(
+    String(blockedOrder.data.message || "").length > 0,
+    "понятное сообщение для UI",
+  );
 
-  // ===== Выдача заказа: начисление штампов =====
-  console.log("award: при активной заморозке штампы не начисляются");
+  // ===== Выдача заказа: начисление кэшбэка =====
+  console.log("accrue: при активной заморозке кэшбэк не начисляется");
   makeOrderRow(customerId, "ord_frozen_1");
-  const awardBlocked = awardLoyaltyForOrder("ord_frozen_1");
-  assert.equal(awardBlocked.awarded, false);
-  assert.equal(awardBlocked.reason, "discount_blocked");
-  assert.equal(getBalance(customerId, categoryId), 10, "баланс не изменился");
+  const accrueBlocked = accrueForIssuedOrder({
+    orderId: "ord_frozen_1",
+    customerId,
+    finalAmountByn: 15,
+    isWholesale: false,
+    actor: "test",
+  });
+  assert.equal(accrueBlocked, null, "начисления нет");
+  assert.equal(getBalanceMinor(customerId), 500, "баланс не изменился");
 
-  console.log("award: после истечения заморозки штампы начисляются");
+  console.log("accrue: после истечения заморозки кэшбэк начисляется");
   db.prepare(
     "UPDATE customers SET discount_blocked_until = '2020-01-01 00:00:00' WHERE id = ?",
   ).run(customerId);
-  const awardAfter = awardLoyaltyForOrder("ord_frozen_1");
-  assert.equal(awardAfter.awarded, true, "начисление прошло");
-  assert.ok(getBalance(customerId, categoryId) > 10);
+  const accrueAfter = accrueForIssuedOrder({
+    orderId: "ord_frozen_1",
+    customerId,
+    finalAmountByn: 15,
+    isWholesale: false,
+    actor: "test",
+  });
+  assert.ok(accrueAfter?.accrualMinor > 0, "начисление прошло");
+  assert.ok(getBalanceMinor(customerId) > 500);
 
   // ===== Админ-API =====
   console.log("crm: установка блокировки с уведомлением через userbot");
@@ -429,7 +353,7 @@ try {
   assert.equal(sentMessages.length, 2, "два уведомления: дефолтный шаблон и кастомный");
   assert.equal(
     sentMessages[0].text,
-    "Ваша скидочная система временно заморожена до 15.06.2031.",
+    "Ваш кэшбэк временно заморожен до 15.06.2031.",
     "дефолтный шаблон с подстановкой {date}",
   );
   assert.equal(

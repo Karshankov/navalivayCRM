@@ -1,3 +1,4 @@
+import type { CustomerCashbackSummary } from '@/stores/crm'
 /**
  * API модалки «Клиент»: хаб клиента, списки с серверной пагинацией и
  * действия над блокировками, доступом и запретами. Все вызовы — обычные
@@ -46,6 +47,7 @@ export interface HubRecentOrder {
 
 /** Единый хаб действий с клиентом. Для «призрака» (клиента нет в базе) customer = null. */
 export interface CustomerHubData {
+  cashback?: CustomerCashbackSummary | null
   ghost?: boolean
   customer: (CustomerWholesaleSettings['customer'] & {
     total_orders: number
@@ -85,6 +87,35 @@ export interface CustomerHubData {
   last_order_at?: string | null
   /** Сводка по выданным заказам и приглашениям; у «призрака» null. */
   stats?: HubCustomerStats | null
+  referral_program?: HubReferralProgram | null
+  loyalty_stamps?: number
+}
+
+export interface HubReferralItem {
+  customer_id: string
+  telegram_id: string | null
+  telegram_username: string | null
+  name: string
+  completed_orders: number
+  required_orders: number | null
+  reward_minor: number | null
+  reward_status: 'pending' | 'rewarded' | 'legacy'
+  conditions_source: 'global' | 'custom' | 'legacy'
+  rewarded_at: string | null
+  joined_at: string | null
+}
+
+export interface HubReferralProgram {
+  custom_terms: {
+    required_orders: number | null
+    reward_minor: number | null
+  }
+  effective_terms: {
+    required_orders: number
+    reward_minor: number
+    conditions_source: 'global' | 'custom'
+  }
+  referrals: HubReferralItem[]
 }
 
 export interface HubCustomerStats {
@@ -119,11 +150,19 @@ const BASE = '/api/admin/crm'
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response
+  const adminToken = typeof window === 'undefined' ? null : window.localStorage.getItem('admin_token')
   try {
     response = await fetch(`${BASE}${path}`, {
       credentials: 'include',
       ...init,
-      headers: { 'Content-Type': 'application/json', ...(init.headers || {}) },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
+        ...(typeof window !== 'undefined' && (window.localStorage.getItem('staff_session_token') || window.localStorage.getItem('navalivay_staff_token'))
+          ? { 'X-Staff-Token': window.localStorage.getItem('staff_session_token') || window.localStorage.getItem('navalivay_staff_token') || '' }
+          : {}),
+        ...(init.headers || {}),
+      },
     })
   } catch {
     throw new HubApiError('Нет связи с сервером. Проверьте результат перед повтором.')
@@ -295,6 +334,43 @@ const ERROR_TEXT: Record<string, string> = {
   not_found: 'Запись уже удалена. Обновите данные.',
   invalid_query: 'Укажите @username или Telegram ID клиента.',
   usernames_count_invalid: 'Укажите от 1 до 100 username.',
+  referral_access_required: 'Нет прав на изменение реферальных условий.',
+  no_stamps: 'У клиента нет штампов для переноса.',
+  invalid_rate: 'Укажите корректный курс за 1 штамп (больше 0).',
+}
+
+export function migrateCustomerStamps(
+  customerId: string,
+  rateByn: number,
+): Promise<{
+  ok: boolean
+  stamps: number
+  amount_minor: number
+  rate_byn: number
+  cashback: CustomerCashbackSummary
+  loyalty_stamps: number
+}> {
+  return request(`/customers/${encodeURIComponent(customerId)}/cashback/migrate-stamps`, {
+    method: 'POST',
+    ...json({ rate_byn: rateByn }),
+  })
+}
+
+export function updateCustomerReferralTerms(
+  customerId: string,
+  payload: { required_orders: number | null; reward_minor: number | null },
+): Promise<{
+  ok: boolean
+  required_orders: number
+  reward_minor: number
+  conditions_source: 'global' | 'custom'
+  custom_required_orders: number | null
+  custom_reward_minor: number | null
+}> {
+  return request(`/customers/${encodeURIComponent(customerId)}/referral-terms`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  })
 }
 
 /** Человекочитаемая ошибка по коду сервера. */

@@ -30,7 +30,6 @@ describe("HomeView active order banner", () => {
 
     const catalogStore = useCatalogStore();
     catalogStore.categories = [];
-    catalogStore.banners = [];
     vi.spyOn(catalogStore, "initialize").mockResolvedValue(undefined);
   });
 
@@ -39,7 +38,6 @@ describe("HomeView active order banner", () => {
       global: {
         stubs: {
           SmokeParticles: { template: "<div />" },
-          BannerCarousel: { template: "<div />" },
           FloatingCartBar: { template: "<div />" },
         },
       },

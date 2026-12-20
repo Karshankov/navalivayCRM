@@ -132,6 +132,13 @@
                 </svg>
               </div>
             </div>
+            <div
+              v-if="viewMode === 'cancelled' && order.cancellation_reason"
+              class="mt-1 pl-8 text-xs text-red-700"
+              data-test="archive-cancelled-order-reason"
+            >
+              Причина отмены: <span class="font-medium">{{ order.cancellation_reason }}</span>
+            </div>
           </button>
         </div>
       </div>

@@ -77,6 +77,20 @@ export function getMinBasePriceForProducts(products: Product[]): number | null {
   return Math.min(...prices);
 }
 
+/**
+ * Самая высокая цена среди позиций линейки.
+ *
+ * Нужна для блока справа: там стоит одна цена на всю линейку, и при
+ * разбросе (у CATSWILL вкусы по 9, 15 и 18) минимум вводил бы в
+ * заблуждение — покупатель решил бы, что вся линейка по 9. Конкретный
+ * вкус называет свою цену сам, когда список раскрыт.
+ */
+export function getMaxBasePriceForProducts(products: Product[]): number | null {
+  const prices = products.flatMap((product) => getProductPrices(product, basePriceOf));
+  if (!prices.length) return null;
+  return Math.max(...prices);
+}
+
 export function getMinPriceForGroupTree(node: PriceGroupNode): number | null {
   const ownMinPrice = getMinPriceForProducts(node.products || []);
   const childMinPrices = (node.children || [])

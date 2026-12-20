@@ -5,6 +5,7 @@ import {
   HomeIcon,
   Cog6ToothIcon,
   ClipboardDocumentCheckIcon,
+  TruckIcon,
   ArrowDownTrayIcon,
   BanknotesIcon,
   ArchiveBoxXMarkIcon,
@@ -40,8 +41,6 @@ export const adminTabs: AdminTab[] = [
   { id: 'dashboard', name: 'Обзор', icon: HomeIcon, description: 'Сводная статистика' },
   { id: 'products', name: 'Товары', icon: CubeIcon, description: 'Каталог и остатки' },
   { id: 'categories', name: 'Категории', icon: TagIcon, description: 'Структура ассортимента' },
-  { id: 'banners', name: 'Баннеры', icon: PhotoIcon, description: 'Промо и баннеры' },
-  { id: 'reminders', name: 'Напоминания', icon: BellIcon, description: 'Автосообщения по расписанию' },
   { id: 'settings', name: 'Настройки', icon: Cog6ToothIcon, description: 'Параметры системы' }
 ]
 
@@ -94,19 +93,5 @@ export const crmLinks: SidebarLink[] = [
     description: 'Продажи через кассу',
     icon: ReceiptPercentIcon,
     to: '/admin/crm/pos-sales'
-  },
-  {
-    id: 'crm-loyalty',
-    name: 'Бонусы и промокоды',
-    description: 'Скидки и акции',
-    icon: GiftIcon,
-    to: '/admin/crm/loyalty'
-  },
-  {
-    id: 'crm-wheel',
-    name: 'Рулетка призов',
-    description: 'Призы, спины',
-    icon: SparklesIcon,
-    to: '/admin/crm/wheel'
   }
 ]

@@ -24,7 +24,7 @@ function buildFetchMock() {
     reviews_prefer_anonymous: true,
   };
 
-  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+  return vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.startsWith("/api/customer/me")) {
       return createJsonResponse({
@@ -38,9 +38,6 @@ function buildFetchMock() {
         member_since: "2026-03-01T10:00:00.000Z",
       });
     }
-    if (url.startsWith("/api/loyalty/me")) {
-      return createJsonResponse({ found: false, categories: [] });
-    }
     if (url === "/api/reviews/prompt") {
       promptFetchCount.value += 1;
       return createJsonResponse({
@@ -50,37 +47,6 @@ function buildFetchMock() {
         group_name: "Подонки",
         pending_review_count: 1,
         preferences: { ...preferences },
-      });
-    }
-    if (url === "/api/wheel/state") {
-      return createJsonResponse({ balance: 0, feed_consent: false, can_spin: false });
-    }
-    if (url.startsWith("/api/orders/my-history")) {
-      return createJsonResponse({
-        items: [
-          {
-            id: "ord1",
-            order_number: 1001,
-            status: "delivered",
-            created_at: "2026-06-01T10:00:00.000Z",
-            completed_at: "2026-06-01T12:00:00.000Z",
-            final_amount: 42,
-            category_icons: [],
-            category_icons_overflow: 0,
-          },
-        ],
-        next_cursor: null,
-      });
-    }
-    if (url === "/api/profile/review-preferences" && init?.method === "PATCH") {
-      const body = JSON.parse(String(init.body));
-      if (body.reviews_opt_out !== undefined) {
-        preferences.reviews_opt_out = Boolean(body.reviews_opt_out);
-      }
-      return createJsonResponse({
-        ok: true,
-        reviews_opt_out: preferences.reviews_opt_out,
-        reviews_prefer_anonymous: preferences.reviews_prefer_anonymous,
       });
     }
     throw new Error(`Unexpected fetch: ${url}`);
@@ -134,7 +100,7 @@ describe("profile cabinet flow", () => {
     };
   });
 
-  it("loads preferences on profile and suppresses dock on order history", async () => {
+  it("opens order history from profile and suppresses the review dock there", async () => {
     vi.stubGlobal("fetch", buildFetchMock());
 
     const router = createRouter({
@@ -152,18 +118,17 @@ describe("profile cabinet flow", () => {
       {
         global: {
           plugins: [router],
-          stubs: { LoyaltyBonusPopup: true },
         },
       },
     );
     await flushPromises();
 
-    expect(profileWrapper.text()).toContain("Анонимные отзывы");
     const profilePromptCalls = promptFetchCount.value;
 
-    await router.push("/profile/orders");
+    await profileWrapper.get("a.orders-stat").trigger("click");
     await flushPromises();
 
+    expect(router.currentRoute.value.path).toBe("/profile/orders");
     expect(fetchOrderHistoryMock).toHaveBeenCalled();
     expect(profileWrapper.find(".customer-modal-overlay").exists()).toBe(false);
     expect(promptFetchCount.value).toBe(profilePromptCalls);

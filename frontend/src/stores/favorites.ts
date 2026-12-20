@@ -33,6 +33,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
   const groups = ref<FavoriteGroup[]>([])
   const isLoading = ref(false)
   const isLoaded = ref(false)
+  const lastFetchedAt = ref(0)
   const loadError = ref<string | null>(null)
   const isAuthError = ref(false)
   /** Ключи позиций, по которым запрос в полёте: анти-двойной-клик. */
@@ -44,6 +45,8 @@ export const useFavoritesStore = defineStore('favorites', () => {
   /** Запланированный debounced-рефетч. */
   let refreshTimer: ReturnType<typeof setTimeout> | null = null
   let inflightRefresh: Promise<void> | null = null
+
+  const bootstrapKeys = ref<Set<string>>(new Set())
 
   /** Индекс productId::variantId -> item. Пересобирается из items. */
   const itemsByKey = computed(() => {
@@ -67,7 +70,28 @@ export const useFavoritesStore = defineStore('favorites', () => {
   }
 
   function isFavorite(productId: string, variantId: string | null = null): boolean {
-    return itemsByKey.value.has(favoriteKey(productId, variantId))
+    const key = favoriteKey(productId, variantId)
+    if (itemsByKey.value.has(key)) return true
+    if (!isLoaded.value && bootstrapKeys.value.has(key)) return true
+    return false
+  }
+
+  function hydrateFromBootstrap(rows: Array<{ productId: string; variantId?: string | null }> | null | undefined) {
+    if (!Array.isArray(rows)) return
+    const nextKeys = new Set<string>()
+    for (const row of rows) {
+      if (row?.productId) {
+        nextKeys.add(favoriteKey(row.productId, row.variantId ?? null))
+      }
+    }
+    bootstrapKeys.value = nextKeys
+    if (rows.length === 0 && !isLoaded.value) {
+      items.value = []
+      groups.value = []
+      isLoaded.value = true
+      lastFetchedAt.value = Date.now()
+      isAuthError.value = false
+    }
   }
 
   function isTogglePending(productId: string, variantId: string | null = null): boolean {
@@ -83,7 +107,9 @@ export const useFavoritesStore = defineStore('favorites', () => {
       if (capturedVersion !== dataVersion) return true // оптимистичные правки новее
       items.value = fetched.items
       groups.value = fetched.groups
+      bootstrapKeys.value = new Set()
       isLoaded.value = true
+      lastFetchedAt.value = Date.now()
       isAuthError.value = false
       return true
     } catch (error) {
@@ -121,7 +147,9 @@ export const useFavoritesStore = defineStore('favorites', () => {
         if (capturedVersion !== dataVersion) return // летели дольше, чем меняли стор
         items.value = fetched.items
         groups.value = fetched.groups
+        bootstrapKeys.value = new Set()
         isLoaded.value = true
+        lastFetchedAt.value = Date.now()
         isAuthError.value = false
         loadError.value = null
       } catch {
@@ -182,6 +210,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
     // Snapshot до мутации: для офлайн-отката неудачного удаления —
     // сетевой рефетч по той же упавшей сети запись не восстановит.
     const snapshot = wasFavorite ? itemsByKey.value.get(key) ?? null : null
+    const wasInBootstrap = bootstrapKeys.value.has(key)
 
     // Оптимистичное обновление UI. Версию поднимаем: летящий рефетч
     // с этим снимком не должен перетереть свежее состояние.
@@ -210,6 +239,11 @@ export const useFavoritesStore = defineStore('favorites', () => {
       items.value = items.value.filter(
         (item) => favoriteKey(item.productId, item.variantId) !== key,
       )
+      if (wasInBootstrap) {
+        const nextBootstrap = new Set(bootstrapKeys.value)
+        nextBootstrap.delete(key)
+        bootstrapKeys.value = nextBootstrap
+      }
     }
 
     pendingKeys.value = new Set(pendingKeys.value).add(key)
@@ -233,6 +267,10 @@ export const useFavoritesStore = defineStore('favorites', () => {
       } else if (snapshot) {
         // Возврат закэшированной записи без сетевого рефетча.
         items.value = [snapshot, ...items.value]
+      } else if (wasInBootstrap) {
+        const nextBootstrap = new Set(bootstrapKeys.value)
+        nextBootstrap.add(key)
+        bootstrapKeys.value = nextBootstrap
       } else {
         await fetchFavorites()
       }
@@ -428,8 +466,10 @@ export const useFavoritesStore = defineStore('favorites', () => {
   function $reset() {
     items.value = []
     groups.value = []
+    bootstrapKeys.value = new Set()
     isLoading.value = false
     isLoaded.value = false
+    lastFetchedAt.value = 0
     loadError.value = null
     isAuthError.value = false
     pendingKeys.value = new Set()
@@ -440,6 +480,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
     groups,
     isLoading,
     isLoaded,
+    lastFetchedAt,
     loadError,
     isAuthError,
     inStockItems,
@@ -449,6 +490,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
     isGroupFavorite,
     isGroupTogglePending,
     fetchFavorites,
+    hydrateFromBootstrap,
     refreshQuietly,
     toggleFavorite,
     toggleFavoriteGroup,

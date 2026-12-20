@@ -6,9 +6,10 @@ node_modules/
 # Testing
 coverage/
 
-# Production
+# Production & Beta builds
 build/
 dist/
+dist-beta/
 
 # Misc
 .DS_Store
@@ -17,9 +18,12 @@ dist/
 .env.development.local
 .env.test.local
 .env.production.local
+.env.beta
+.env.beta.*
 server/.env
 server/.env.*
 !server/.env.example
+!ops/beta/.env.beta.example
 
 # Logs
 npm-debug.log*
@@ -105,3 +109,10 @@ test-delivered-orders.js
 check-db.js
 output/
 .playwright-cli/
+
+# Локальная SQLite-база разработки (может содержать боевые данные клиентов).
+# Правила выше покрывают только server/data/, а сервер смотрит и в ./data.
+data/
+data/*.db
+data/*.db-wal
+data/*.db-shm

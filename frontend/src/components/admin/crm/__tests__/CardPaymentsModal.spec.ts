@@ -10,6 +10,7 @@ const crmStoreMock = vi.hoisted(() => ({
   setCardMonthlyLimit: vi.fn(async () => undefined),
   increaseCardDailyLimit: vi.fn(async () => undefined),
   addManualCardPayment: vi.fn(async () => undefined),
+  deleteManualCardPayment: vi.fn(async () => undefined),
   saveCardAccount: vi.fn(async () => undefined),
   updateCardAccount: vi.fn(async () => undefined),
   updateCardRequest: vi.fn(async () => undefined),
@@ -221,18 +222,24 @@ beforeEach(() => {
 
 const defaultSearchProfile = crmStoreMock.searchCardProfile;
 
-describe("CardPaymentsModal — вкладки и сводка", () => {
-  it("включает новый дизайн локально и сохраняет семантику индикаторов", () => {
+describe("CardPaymentsModal — единый экран без заявок и тарифов", () => {
+  it("объединяет лимиты и аккаунты на одном экране, без вкладок, заявок и тарифов", () => {
     const wrapper = mountModal();
-    expect(wrapper.find('[data-stub="admin-modal"]').attributes('reference-design')).toBeDefined();
-    expect(wrapper.find('.crm-card-payments').exists()).toBe(true);
-    expect(wrapper.find('.crm-card-tabs').exists()).toBe(true);
-    expect(wrapper.findAll('.crm-card-stat')).toHaveLength(2);
+    expect(wrapper.find('[data-stub="admin-modal"]').attributes("reference-design")).toBeDefined();
+    expect(wrapper.find(".crm-card-payments").exists()).toBe(true);
+    expect(wrapper.find("nav").exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("Заявки");
+    expect(wrapper.text()).not.toContain("Тарифы");
+    expect(wrapper.findAll(".cp-stat-card")).toHaveLength(2);
     const bars = wrapper.findAll('[role="progressbar"]');
     expect(bars).toHaveLength(2);
-    expect(bars[0].attributes('aria-valuenow')).toBe('50');
-    expect(bars[1].attributes('aria-valuenow')).toBe('40');
-    expect(wrapper.find('.crm-card-workspace').classes()).toContain('overflow-y-auto');
+    expect(bars[0].attributes("aria-valuenow")).toBe("50");
+    expect(bars[1].attributes("aria-valuenow")).toBe("40");
+    expect(wrapper.text()).toContain("Сегодня");
+    expect(wrapper.text()).toContain("55.00 BYN");
+    expect(wrapper.text()).toContain("из 110.00 BYN");
+    expect(wrapper.text()).toContain("55.00 BYN свободно");
+    expect(wrapper.text()).toContain("Аккаунты и доступ");
   });
 
   it("показывает предупреждение и значок при превышении дневного лимита", () => {
@@ -240,34 +247,17 @@ describe("CardPaymentsModal — вкладки и сводка", () => {
     Object.assign(snapshot.limits, { exceeded_today_minor: 1500 });
     crmStoreMock.cardPaymentAdminSnapshot = snapshot;
     const wrapper = mountModal();
-    expect(wrapper.find('[role="alert"]').text()).toContain('Дневной лимит превышен на 15.00 BYN');
+    expect(wrapper.find('[role="alert"]').text()).toContain("Дневной лимит превышен на 15.00 BYN");
     expect(wrapper.find('[role="alert"] svg').exists()).toBe(true);
   });
 
   it("ручное пробитие сохраняет исходные сумму и комментарий", async () => {
     const wrapper = mountModal();
-    await wrapper.find('#card-manual-input').setValue(12.5);
-    await wrapper.find('input[aria-label="Комментарий к пробитию"]').setValue('Проходящий клиент');
-    await wrapper.find('#card-manual-input').element.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await wrapper.find("#card-manual-input").setValue(12.5);
+    await wrapper.find('input[aria-label="Комментарий к пробитию"]').setValue("Проходящий клиент");
+    await wrapper.find("#card-manual-input").element.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await nextTick();
-    expect(crmStoreMock.addManualCardPayment).toHaveBeenCalledWith(12.5, 'Проходящий клиент');
-  });
-
-  it("сохраняет фиксированную высоту области контента при переключении вкладок", async () => {
-    const wrapper = mountModal();
-    const content = wrapper.find(".h-\\[min\\(600px\\,calc\\(100dvh-14rem\\)\\)\\]");
-    expect(content.exists()).toBe(true);
-    expect(content.classes()).toContain("overflow-y-auto");
-    const tabButtons = wrapper.findAll("nav button");
-    expect(tabButtons.map((b) => b.text())).toEqual(["Лимиты", "Аккаунты", "Заявки 1", "Тарифы"]);
-    expect(wrapper.text()).toContain("Сегодня");
-    expect(wrapper.text()).toContain("55.00");
-    expect(wrapper.text()).toContain("из 110.00");
-    expect(wrapper.text()).toContain("55.00 BYN свободно");
-    for (const tab of tabButtons.slice(1)) {
-      await tab.trigger("click");
-      expect(wrapper.find(".h-\\[min\\(600px\\,calc\\(100dvh-14rem\\)\\)\\]").exists()).toBe(true);
-    }
+    expect(crmStoreMock.addManualCardPayment).toHaveBeenCalledWith(12.5, "Проходящий клиент");
   });
 
   it("показывает разбивку дня: выдано, резервы и добавку", () => {
@@ -277,36 +267,36 @@ describe("CardPaymentsModal — вкладки и сводка", () => {
     expect(wrapper.text()).toContain("Корректировка: +20.00 BYN");
   });
 
-  it("в операциях за сегодня видны и заказы, и ручные пробития", () => {
+  it("в операциях за сегодня видны и заказы, и ручные пробития, а ручное можно удалить с подтверждением", async () => {
     const wrapper = mountModal();
     expect(wrapper.text()).toContain("Заказ №9116");
-    expect(wrapper.text()).toContain("Ручное");
+    expect(wrapper.text()).toContain("Ручное пробитие");
     expect(wrapper.text()).toContain("проходящий");
     expect(wrapper.text()).toContain("55 BYN за день");
-  });
 
-  it("на вкладке «Заявки» бейдж показывает только новые заявки", async () => {
-    const wrapper = mountModal();
-    const requestsTab = wrapper.findAll("nav button").find((b) => b.text().includes("Заявки"))!;
-    await requestsTab.trigger("click");
-    expect(wrapper.text()).toContain("Новых: 1");
-    expect(wrapper.text()).toContain("@alice");
-    expect(wrapper.text()).toContain("Тариф «Максимум»");
+    const delButtons = wrapper.findAll(".cp-op-delete");
+    expect(delButtons).toHaveLength(1);
+    await delButtons[0].trigger("click");
+    expect(crmStoreMock.deleteManualCardPayment).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain("Удалить ручное пробитие?");
+
+    const confirmBtn = wrapper.findAll("button").find((b) => b.text() === "Удалить");
+    expect(confirmBtn).toBeTruthy();
+    await confirmBtn!.trigger("click");
+    await flushPromises();
+    expect(crmStoreMock.deleteManualCardPayment).toHaveBeenCalledWith("op1");
   });
 });
 
-describe("CardPaymentsModal — аккаунты", () => {
-  async function openAccounts(wrapper: ReturnType<typeof mountModal>) {
-    const tab = wrapper.findAll("nav button").find((b) => b.text().includes("Аккаунты"))!;
-    await tab.trigger("click");
-    await nextTick();
+describe("CardPaymentsModal — аккаунты (без тарифов)", () => {
+  function submitAccountSearch(wrapper: ReturnType<typeof mountModal>) {
+    const input = wrapper.find('input[aria-label="Telegram username без собаки"]');
+    return input.element.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   }
 
-  it("показывает недавние разрешения как быстрые ссылки, клик открывает карточку", async () => {
+  it("показывает последние изменения как быстрые ссылки, клик открывает карточку", async () => {
     const wrapper = mountModal();
-    await openAccounts(wrapper);
-    // Список отдаёт сервер: 3 недавних. Полного списка больше нет.
-    expect(wrapper.text()).toContain("Последние разрешения");
+    expect(wrapper.text()).toContain("Последние изменения");
     const recent = wrapper
       .findAll("button")
       .find((b) => b.attributes("aria-label") === "Открыть карточку @alice");
@@ -315,59 +305,64 @@ describe("CardPaymentsModal — аккаунты", () => {
     expect(crmStoreMock.searchCardProfile).toHaveBeenCalledWith("alice");
   });
 
-  it("новый клиент: 404 от поиска превращается в карточку создания разрешения", async () => {
+  it("новый клиент: 404 от поиска превращается в карточку с доступом по умолчанию и кнопкой запрета", async () => {
     crmStoreMock.searchCardProfile = vi.fn(async () => {
       const error = new Error("not found") as Error & { status?: number };
       error.status = 404;
       throw error;
     });
     const wrapper = mountModal();
-    await openAccounts(wrapper);
     await wrapper.find('input[aria-label="Telegram username без собаки"]').setValue("@newbie");
-    await wrapper.find("form").trigger("submit");
-    expect(wrapper.text()).toContain("новый клиент");
-    const allow = wrapper.findAll("button").find((b) => b.text() === "Разрешить оплату картой");
-    expect(allow).toBeTruthy();
-    await allow!.trigger("click");
-    // Разрешение новому выдаётся по username
+    submitAccountSearch(wrapper);
+    await flushPromises();
+    expect(wrapper.text()).toContain("Новый клиент");
+    expect(wrapper.text()).toContain("карта разрешена");
+    const forbid = wrapper.findAll("button").find((b) => b.text() === "Запретить карту");
+    expect(forbid).toBeTruthy();
+    await forbid!.trigger("click");
     expect(crmStoreMock.saveCardAccount).toHaveBeenCalledWith({
       telegram_username: "newbie",
-      enabled: true,
+      enabled: false,
     });
     wrapper.unmount();
     crmStoreMock.searchCardProfile = defaultSearchProfile;
   });
 
-  it("focusAccount открывает «Аккаунты» сразу с карточкой этого клиента", async () => {
+  it("focusAccount сразу загружает карточку клиента без переключения вкладок", async () => {
     const wrapper = mount(CardPaymentsModal, {
       props: { isOpen: true, focusAccount: "@alice" },
       global: { stubs: { teleport: true, transition: false } },
     });
     await flushPromises();
     expect(crmStoreMock.searchCardProfile).toHaveBeenCalledWith("alice");
-    const active = wrapper.findAll("nav button").find((b) => b.attributes("aria-current") === "page");
-    expect(active?.text()).toContain("Аккаунты");
     expect(
       (wrapper.find('input[aria-label="Telegram username без собаки"]').element as HTMLInputElement).value,
     ).toBe("alice");
     expect(wrapper.text()).toContain("@alice");
+    expect(wrapper.find('select[aria-label="Тариф для alice"]').exists()).toBe(false);
     wrapper.unmount();
   });
 
-  it("поиск по @username загружает карточку клиента и разрешение в один клик", async () => {
+  it("поиск по @username загружает карточку и переключает доступ без личных лимитов", async () => {
     const wrapper = mountModal();
-    await openAccounts(wrapper);
-    await wrapper.find("form").trigger("submit");
+    submitAccountSearch(wrapper);
+    await flushPromises();
     expect(crmStoreMock.searchCardProfile).not.toHaveBeenCalled();
     expect(wrapper.text()).toContain("Введите @username клиента.");
+
     await wrapper.find('input[aria-label="Telegram username без собаки"]').setValue("@alice");
-    await wrapper.find("form").trigger("submit");
+    submitAccountSearch(wrapper);
+    await flushPromises();
     expect(crmStoreMock.searchCardProfile).toHaveBeenCalledWith("alice");
 
-    const toggle = wrapper.findAll("button").find((b) => b.text() === "Запретить оплату картой");
+    const toggle = wrapper.findAll("button").find((b) => b.text() === "Запретить карту");
     expect(toggle).toBeTruthy();
     await toggle!.trigger("click");
     expect(crmStoreMock.updateCardAccount).toHaveBeenCalledWith("100001", { enabled: false });
+
+    expect(wrapper.find('input[aria-label="Лимит заказа для alice"]').exists()).toBe(false);
+    expect(wrapper.find('input[data-test="card-global-max-order-input"]').exists()).toBe(true);
+    expect(wrapper.find('input[data-test="card-global-cooldown-hours-input"]').exists()).toBe(true);
   });
 
   it("серверная ошибка поиска показывает понятное сообщение", async () => {
@@ -375,121 +370,11 @@ describe("CardPaymentsModal — аккаунты", () => {
       throw new Error("Network failure");
     });
     const wrapper = mountModal();
-    await openAccounts(wrapper);
     await wrapper.find('input[aria-label="Telegram username без собаки"]').setValue("@ghost");
-    await wrapper.find("form").trigger("submit");
+    submitAccountSearch(wrapper);
+    await flushPromises();
     expect(wrapper.text()).toContain("Network failure");
     wrapper.unmount();
     crmStoreMock.searchCardProfile = defaultSearchProfile;
-  });
-
-  it("в форме нет полей ручного ввода лимитов", async () => {
-    const wrapper = mountModal();
-    await openAccounts(wrapper);
-    expect(wrapper.find('input[aria-label="Месячный лимит аккаунта BYN"]').exists()).toBe(false);
-    expect(wrapper.find('input[aria-label="Лимит одного заказа BYN"]').exists()).toBe(false);
-  });
-});
-
-describe("CardPaymentsModal — тарифы и заявки", () => {
-  it("карточка аккаунта показывает тариф и селектор с активными тарифами", async () => {
-    const wrapper = mountModal();
-    const tab = wrapper.findAll("nav button").find((b) => b.text().includes("Аккаунты"))!;
-    await tab.trigger("click");
-    await wrapper.find('input[aria-label="Telegram username без собаки"]').setValue("@alice");
-    await wrapper.find("form").trigger("submit");
-    await new Promise((r) => setTimeout(r, 0));
-    const select = wrapper.find('select[aria-label="Тариф для alice"]');
-    expect(select.exists()).toBe(true);
-    expect(select.element.value).toBe("t1");
-    const options = select.findAll("option");
-    expect(options.map((o) => o.text())).toEqual([
-      "Стандарт (45 BYN на заказ)",
-      "Максимум · 60 BYN на заказ",
-    ]);
-    // Неактивный тариф не показывается в селекторе
-    expect(options.some((o) => o.text().includes("Архивный"))).toBe(false);
-  });
-
-  it("смена тарифа в селекторе вызывает applyCardTariff", async () => {
-    const wrapper = mountModal();
-    const tab = wrapper.findAll("nav button").find((b) => b.text().includes("Аккаунты"))!;
-    await tab.trigger("click");
-    await wrapper.find('input[aria-label="Telegram username без собаки"]').setValue("@alice");
-    await wrapper.find("form").trigger("submit");
-    await new Promise((r) => setTimeout(r, 0));
-    const select = wrapper.find('select[aria-label="Тариф для alice"]');
-    await select.setValue("");
-    expect(crmStoreMock.applyCardTariff).toHaveBeenCalledWith("100001", null);
-    await select.setValue("t1");
-    expect(crmStoreMock.applyCardTariff).toHaveBeenCalledWith("100001", "t1");
-  });
-
-  it("заявка показывает тариф, стоимость и лимиты тарифа", async () => {
-    const wrapper = mountModal();
-    const tab = wrapper.findAll("nav button").find((b) => b.text().includes("Заявки"))!;
-    await tab.trigger("click");
-    expect(wrapper.text()).toContain("Тариф «Максимум»");
-    expect(wrapper.text()).toContain("стоимость: 35 BYN");
-    expect(wrapper.text()).toContain("Тариф: до 60.00 BYN на заказ");
-    expect(wrapper.text()).not.toContain("/мес");
-  });
-
-  it("кнопка «Одобрить» вызывает approveCardRequest", async () => {
-    const wrapper = mountModal();
-    const tab = wrapper.findAll("nav button").find((b) => b.text().includes("Заявки"))!;
-    await tab.trigger("click");
-    const approveButton = wrapper
-      .findAll("button")
-      .find((b) => b.text() === "Одобрить");
-    expect(approveButton).toBeTruthy();
-    await approveButton!.trigger("click");
-    expect(crmStoreMock.approveCardRequest).toHaveBeenCalledWith("r1");
-    // Кнопка «Обработана» заменена на «Одобрить»
-    expect(wrapper.findAll("button").some((b) => b.text() === "Обработана")).toBe(false);
-  });
-
-  it("форма тарифа содержит лимит заказа и паузу", async () => {
-    const wrapper = mountModal();
-    const tab = wrapper.findAll("nav button").find((b) => b.text().includes("Тарифы"))!;
-    await tab.trigger("click");
-    expect(wrapper.text()).toContain("Максимум · до 60.00 BYN на заказ");
-    const addButton = wrapper.findAll("button").find((b) => b.text().includes("Добавить"));
-    await addButton!.trigger("click");
-    expect(wrapper.find('input[aria-label="Месячный лимит тарифа BYN"]').exists()).toBe(false);
-    expect(wrapper.find('input[aria-label="Лимит заказа тарифа BYN"]').exists()).toBe(true);
-    expect(wrapper.find('input[aria-label="Длительность паузы тарифа в днях, пусто — не менять"]').exists()).toBe(true);
-  });
-});
-
-describe("CardPaymentsModal — подтверждения", () => {
-  it("отклонение заявки спрашивает подтверждение вместо мгновенного действия", async () => {
-    const wrapper = mountModal();
-    const tab = wrapper.findAll("nav button").find((b) => b.text().includes("Заявки"))!;
-    await tab.trigger("click");
-    const rejectButton = wrapper.findAll("button").find((b) => b.text() === "Отклонить");
-    await rejectButton!.trigger("click");
-    expect(crmStoreMock.updateCardRequest).not.toHaveBeenCalled();
-    expect(wrapper.text()).toContain("Отклонить заявку?");
-    const confirm = wrapper
-      .findAll("button")
-      .find((b) => b.text() === "Отклонить" && b.attributes("data-variant") === "danger-solid");
-    await confirm!.trigger("click");
-    expect(crmStoreMock.updateCardRequest).toHaveBeenCalledWith("r1", "rejected");
-  });
-
-  it("удаление тарифа спрашивает подтверждение", async () => {
-    const wrapper = mountModal();
-    const tab = wrapper.findAll("nav button").find((b) => b.text().includes("Тарифы"))!;
-    await tab.trigger("click");
-    const deleteButton = wrapper.findAll("button").find((b) => b.text() === "Удалить");
-    await deleteButton!.trigger("click");
-    expect(crmStoreMock.deleteCardTariff).not.toHaveBeenCalled();
-    expect(wrapper.text()).toContain("Удалить тариф?");
-    const confirm = wrapper
-      .findAll("button")
-      .find((b) => b.text() === "Удалить" && b.attributes("data-variant") === "danger-solid");
-    await confirm!.trigger("click");
-    expect(crmStoreMock.deleteCardTariff).toHaveBeenCalledWith("t1");
   });
 });

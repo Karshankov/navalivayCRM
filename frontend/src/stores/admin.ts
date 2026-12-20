@@ -172,6 +172,18 @@ export interface SignificanceMark {
   updatedAt?: string
 }
 
+function readGroupCoverFrame(
+  row: Record<string, any>,
+  fallback?: CategoryGroup | null,
+) {
+  return {
+    coverZoom: row.coverZoom ?? row.cover_zoom ?? (('coverZoom' in row || 'cover_zoom' in row) ? null : fallback?.coverZoom ?? null),
+    coverShift: row.coverShift ?? row.cover_shift ?? (('coverShift' in row || 'cover_shift' in row) ? null : fallback?.coverShift ?? null),
+    coverOffsetY: row.coverOffsetY ?? row.cover_offset_y ?? (('coverOffsetY' in row || 'cover_offset_y' in row) ? null : fallback?.coverOffsetY ?? null),
+    coverManual: row.coverManual ?? row.cover_manual ?? (('coverManual' in row || 'cover_manual' in row) ? null : fallback?.coverManual ?? null),
+  }
+}
+
 export interface CategoryGroup {
   id: string
   categoryId: string
@@ -179,6 +191,12 @@ export interface CategoryGroup {
   name: string
   coverImage?: string | null
   hasCoverImage?: boolean
+  /** Расположение обложки: масштаб в процентах и сдвиги по осям. */
+  coverZoom?: number | null
+  coverShift?: number | null
+  coverOffsetY?: number | null
+  /** Кадр настроен руками: автоподбор для линейки не применяется. */
+  coverManual?: boolean | null
   order: number
   hideEmpty?: boolean
   parentId?: string | null
@@ -1105,6 +1123,7 @@ async function createCategory(category: {
         // Сохраняем coverImage если оно уже было загружено ранее
         coverImage: existingCoverImages.get(group.id) ?? null,
         hasCoverImage: Boolean(group.has_cover_image),
+        ...readGroupCoverFrame(group),
         order: Number(group.order ?? group['order'] ?? 0),
         hideEmpty: Boolean(group.hide_empty),
         parentId: group.parent_group_id ?? null,
@@ -1208,6 +1227,7 @@ async function createCategory(category: {
         slug: response.slug,
         name: response.name,
         coverImage: response.cover_image ?? null,
+        ...readGroupCoverFrame(response),
         hasCoverImage: Boolean(response.cover_image),
         order: Number(response.order ?? response['order'] ?? 0),
         hideEmpty: Boolean(response.hide_empty),
@@ -1270,7 +1290,7 @@ async function createCategory(category: {
     }
   }
 
-  async function createCategoryGroup(payload: { categoryId: string; name: string; slug?: string; coverImage?: string | null; hideEmpty?: boolean; parentId?: string | null; metaLabel?: string | null; metaValue?: string | null; minStockThreshold?: number | null; totalControl?: boolean; isNew?: boolean; newDays?: number; wholesalePrices?: Record<string, number | null>; waiveDescription?: boolean; waiveMinStock?: boolean; waiveWholesale?: boolean; waiveStrengthTier?: boolean; strengthTier?: string | null; significanceMarkId?: string | null; posPublication?: PosPublication }) {
+  async function createCategoryGroup(payload: { categoryId: string; name: string; slug?: string; coverImage?: string | null; coverZoom?: number | null; coverShift?: number | null; coverOffsetY?: number | null; coverManual?: boolean | null; hideEmpty?: boolean; parentId?: string | null; metaLabel?: string | null; metaValue?: string | null; minStockThreshold?: number | null; totalControl?: boolean; isNew?: boolean; newDays?: number; wholesalePrices?: Record<string, number | null>; waiveDescription?: boolean; waiveMinStock?: boolean; waiveWholesale?: boolean; waiveStrengthTier?: boolean; strengthTier?: string | null; significanceMarkId?: string | null; posPublication?: PosPublication }) {
     try {
       isLoading.value = true
       error.value = null
@@ -1283,6 +1303,10 @@ async function createCategory(category: {
           name: payload.name,
           slug: payload.slug,
           coverImage: payload.coverImage ?? null,
+          coverZoom: payload.coverZoom ?? null,
+          coverShift: payload.coverShift ?? null,
+          coverOffsetY: payload.coverOffsetY ?? null,
+          coverManual: payload.coverManual ?? null,
           hide_empty: payload.hideEmpty ?? false,
           parentId: payload.parentId ?? null,
           metaLabel: payload.metaLabel ?? null,
@@ -1308,6 +1332,7 @@ async function createCategory(category: {
         slug: response.slug,
         name: response.name,
         coverImage: response.cover_image ?? null,
+        ...readGroupCoverFrame(response),
         order: Number(response.order ?? response['order'] ?? 0),
         hideEmpty: Boolean(response.hide_empty),
         parentId: response.parent_group_id ?? null,
@@ -1377,6 +1402,12 @@ async function createCategory(category: {
       if ('name' in updates) body.name = updates.name
       if ('slug' in updates) body.slug = updates.slug
       if ('coverImage' in updates) body.coverImage = updates.coverImage ?? null
+      // Расположение обложки: та же защита, что и у самой картинки —
+      // ключа нет, значит не трогаем сохранённые настройки.
+      if ('coverZoom' in updates) body.coverZoom = updates.coverZoom ?? null
+      if ('coverShift' in updates) body.coverShift = updates.coverShift ?? null
+      if ('coverOffsetY' in updates) body.coverOffsetY = updates.coverOffsetY ?? null
+      if ('coverManual' in updates) body.coverManual = updates.coverManual ?? null
       if ('hideEmpty' in updates) body.hide_empty = updates.hideEmpty
       if ('order' in updates) body.order = updates.order
       if ('parentId' in updates) body.parentId = updates.parentId ?? null
@@ -1421,6 +1452,7 @@ async function createCategory(category: {
         slug: response.slug,
         name: response.name,
         coverImage: response.cover_image ?? existing?.coverImage ?? null,
+        ...readGroupCoverFrame(response, existing),
         hasCoverImage: Boolean(response.cover_image ?? existing?.coverImage),
         order: Number(response.order ?? response['order'] ?? existing?.order ?? 0),
         hideEmpty: Boolean(response.hide_empty),

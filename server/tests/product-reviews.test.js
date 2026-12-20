@@ -232,18 +232,24 @@ console.log('--- resolveReviewCategoryKey ---');
 
 console.log('\n--- validateReviewBodyText ---');
 {
-  let threw = false;
-  try {
-    validateReviewBodyText('коротко');
-  } catch (error) {
-    threw = error.code === 'review_body_too_short';
-  }
-  ok(threw, 'rejects short body');
+  // Минимума по длине нет: отзыв можно оставить одной оценкой.
+  ok(
+    validateReviewBodyText('коротко') === 'коротко',
+    'accepts short body',
+  );
+  ok(
+    validateReviewBodyText('') === '',
+    'accepts empty body',
+  );
+  ok(
+    validateReviewBodyText('   ') === '',
+    'trims whitespace to empty',
+  );
 
   ok(
     validateReviewBodyText('Мне очень понравился вкус, беру ещё раз') ===
       'Мне очень понравился вкус, беру ещё раз',
-    'accepts long enough body',
+    'accepts long body',
   );
 
   let tooLong = false;
@@ -705,11 +711,10 @@ console.log('\n--- fulfillment milestones prefer status history over completed_a
   ok(milestones.issued_at !== wrongCompletedAt, 'issued does not expose shifted completed_at');
 }
 
-console.log('\n--- repeat purchase: same line within cooldown ---');
+console.log('\n--- повторная покупка: задержки нет, можно оценить ---');
 {
   seedBase();
   clearDefaultSeedOrder();
-  setReviewSetting('cooldown_days', '90');
   seedRepeatPurchaseGroup();
 
   const firstCreatedAt = new Date(Date.now() - 20 * 24 * 60 * 60 * 1000).toISOString();
@@ -738,44 +743,41 @@ console.log('\n--- repeat purchase: same line within cooldown ---');
     completedAt: secondCreatedAt,
   });
 
-  const blocked = getGroupReviewEligibility({
+  // Купил позицию повторно — можно оценить снова: задержки нет.
+  const repeat = getGroupReviewEligibility({
     customerId: 'cust1',
     groupId: 'grp_last_hap',
     orderId: 'ord_last_hap_2',
     orderItemId: 'oi_last_hap_2',
   });
-  ok(blocked.canReview === false, 'second purchase within 90d cooldown is not reviewable');
-  ok(blocked.reason === 'cooldown', 'repeat purchase reason is cooldown');
-  ok(Boolean(blocked.cooldownEndsAt), 'cooldown end date is exposed');
+  ok(repeat.canReview === true, 'повторная покупка доступна для отзыва');
+  ok(repeat.reason !== 'cooldown', 'задержка между отзывами не наступает');
 
   const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get('cust1');
   const prompt = getReviewPromptForCustomer(customer);
-  ok(prompt.show === false, 'review dock hidden when only repeat line is on cooldown');
-  ok(prompt.reason === 'nothing_to_review', 'prompt reason is nothing_to_review');
+  ok(prompt.show === true, 'строка отзыва показывается для повторной покупки');
 
   const firstOrderLines = buildReviewableLinesForOrder(firstOrder, 'cust1');
   ok(firstOrderLines.length === 1, 'first order exposes one reviewable line');
   ok(firstOrderLines[0].latest_review?.id === 'rev_last_hap_1', 'first order keeps its own review');
-  ok(firstOrderLines[0].eligibility.reason === 'cooldown', 'first order line is also in cooldown window');
 
   const secondOrderLines = buildReviewableLinesForOrder(secondOrder, 'cust1');
   ok(secondOrderLines.length === 1, 'second order exposes one reviewable line');
   ok(secondOrderLines[0].latest_review == null, 'second order has no review tied to that order id');
-  ok(secondOrderLines[0].eligibility.reason === 'cooldown', 'second order UI gets cooldown state');
+  ok(secondOrderLines[0].eligibility.canReview === true, 'заказ показывает позицию доступной');
 
   const secondDetail = serializeOrderDetail(secondOrder, 'cust1');
-  ok(secondDetail.reviewable_lines[0].eligibility.canReview === false, 'order detail blocks repeat review');
+  ok(secondDetail.reviewable_lines[0].eligibility.canReview === true, 'детали заказа разрешают отзыв');
   ok(
     !('pending_review_count' in serializeOrderHistoryCard(secondOrder)),
     'history card stays compact without review badges',
   );
 }
 
-console.log('\n--- repeat purchase: same line after cooldown expires ---');
+console.log('\n--- повторная покупка: доступна сразу ---');
 {
   seedBase();
   clearDefaultSeedOrder();
-  setReviewSetting('cooldown_days', '90');
   seedRepeatPurchaseGroup();
 
   const firstCreatedAt = new Date(Date.now() - 120 * 24 * 60 * 60 * 1000).toISOString();
@@ -807,22 +809,21 @@ console.log('\n--- repeat purchase: same line after cooldown expires ---');
     orderId: 'ord_fresh',
     orderItemId: 'oi_fresh',
   });
-  ok(eligible.canReview === true, 'repeat purchase after cooldown can be reviewed again');
+  ok(eligible.canReview === true, 'повторная покупка доступна для отзыва');
   ok(eligible.orderId === 'ord_fresh', 'eligibility binds to the newest delivered order');
 
   const prompt = getReviewPromptForCustomer(
     db.prepare('SELECT * FROM customers WHERE id = ?').get('cust1'),
   );
-  ok(prompt.show === true, 'review dock appears for post-cooldown repeat purchase');
+  ok(prompt.show === true, 'строка отзыва показывается для повторной покупки');
   ok(prompt.order_id === 'ord_fresh', 'dock points to the newest eligible order');
   ok(prompt.group_id === 'grp_last_hap', 'dock points to the repeat line');
 }
 
-console.log('\n--- repeat purchase: rejected review does not start cooldown ---');
+console.log('\n--- повторная покупка: отклонённый отзыв не мешает новой оценке ---');
 {
   seedBase();
   clearDefaultSeedOrder();
-  setReviewSetting('cooldown_days', '90');
   seedRepeatPurchaseGroup();
 
   createDeliveredOrder({
@@ -863,11 +864,10 @@ console.log('\n--- repeat purchase: rejected review does not start cooldown ---'
   );
 }
 
-console.log('\n--- repeat purchase: mixed lines only prompts reviewable ones ---');
+console.log('\n--- повторная покупка: в заказе обе линейки доступны ---');
 {
   seedBase();
   clearDefaultSeedOrder();
-  setReviewSetting('cooldown_days', '90');
   seedRepeatPurchaseGroup();
 
   db.prepare(
@@ -909,26 +909,25 @@ console.log('\n--- repeat purchase: mixed lines only prompts reviewable ones ---
   const prompt = getReviewPromptForCustomer(
     db.prepare('SELECT * FROM customers WHERE id = ?').get('cust1'),
   );
-  ok(prompt.show === true, 'dock still appears when another line in the order is reviewable');
-  ok(prompt.group_id === 'grp_other', 'dock targets the still-reviewable line');
-  ok(prompt.pending_review_count === 1, 'only one pending line is counted');
+  ok(prompt.show === true, 'строка отзыва показывается');
+  ok(prompt.pending_review_count === 3, 'все три покупки ждут отзыва: две в заказе и старая');
 
   const lines = buildReviewableLinesForOrder(
+
     db.prepare('SELECT * FROM orders WHERE id = ?').get('ord_mix_new'),
     'cust1',
   );
   ok(lines.length === 2, 'mixed order exposes both lines');
   const repeatLine = lines.find((line) => line.group_id === 'grp_last_hap');
   const otherLine = lines.find((line) => line.group_id === 'grp_other');
-  ok(repeatLine?.eligibility.reason === 'cooldown', 'repeat line stays on cooldown');
-  ok(otherLine?.eligibility.canReview === true, 'fresh line still has the form');
+  ok(repeatLine?.eligibility.canReview === true, 'повторная линейка тоже доступна');
+  ok(otherLine?.eligibility.canReview === true, 'новая линейка доступна');
 }
 
-console.log('\n--- Konstantin: LAST HAP rebuy after 10d with 30d cooldown ---');
+console.log('\n--- Konstantin: повторная покупка доступна сразу после одобрения ---');
 {
   seedBase();
   clearDefaultSeedOrder();
-  setReviewSetting('cooldown_days', '30');
   seedRepeatPurchaseGroup();
 
   const approvedAt = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString();
@@ -956,29 +955,24 @@ console.log('\n--- Konstantin: LAST HAP rebuy after 10d with 30d cooldown ---');
     completedAt: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString(),
   });
 
-  const blocked = getGroupReviewEligibility({
+  // 10 дней после одобрения — но задержки больше нет: оценить можно.
+  const repeat = getGroupReviewEligibility({
     customerId: 'cust1',
     groupId: 'grp_last_hap',
     orderId: 'ord_konst_2',
     orderItemId: 'oi_konst_2',
   });
-  ok(blocked.canReview === false, '10d rebuy stays blocked under 30d cooldown');
-  ok(blocked.reason === 'cooldown', 'repeat purchase reason is cooldown');
-
-  const expectedCooldownEnd = new Date(
-    new Date(approvedAt).getTime() + 30 * 24 * 60 * 60 * 1000,
-  ).toISOString();
-  ok(blocked.cooldownEndsAt === expectedCooldownEnd, 'cooldown end date matches approved review + 30d');
+  ok(repeat.canReview === true, 'повторная покупка доступна через 10 дней');
+  ok(!repeat.cooldownEndsAt, 'дата окончания задержки не возвращается');
 
   const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get('cust1');
   const prompt = getReviewPromptForCustomer(customer);
-  ok(prompt.show === false, 'review dock hidden after 10d rebuy of reviewed line');
-  ok(prompt.reason === 'nothing_to_review', 'prompt reason is nothing_to_review');
+  ok(prompt.show === true, 'строка отзыва показывается для повторной покупки');
 
   const secondDetail = serializeOrderDetail(secondOrder, 'cust1');
   ok(
-    secondDetail.reviewable_lines[0].eligibility.reason === 'cooldown',
-    'order detail explains cooldown on repeat purchase',
+    secondDetail.reviewable_lines[0].eligibility.canReview === true,
+    'детали заказа разрешают отзыв на повторную покупку',
   );
   ok(secondDetail.reviewable_lines[0].latest_review == null, 'repeat order has no review on that order id');
 
@@ -988,10 +982,7 @@ console.log('\n--- Konstantin: LAST HAP rebuy after 10d with 30d cooldown ---');
   const historyCard = serializeOrderHistoryCard(secondOrder, 'cust1');
   ok(!('pending_review_count' in historyCard), 'history card has no pending_review_count');
   ok(!('has_reviews' in historyCard), 'history card has no review badges');
-  ok(
-    historyCard.review_hint === 'Отзыв на эту линейку уже оставлен',
-    'history card hints cooldown on repeat purchase',
-  );
+  ok(!historyCard.review_hint, 'подсказка о задержке больше не показывается');
 }
 
 console.log('\n--- Dmitriy hole: pending moderation blocks repeat purchase dock ---');
@@ -1113,11 +1104,10 @@ console.log('\n--- Konstantin: pending on LAST HAP, fresh Zloy in repeat order -
   ok(zloyLine?.eligibility.canReview === true, 'Жидкая злая remains reviewable');
 }
 
-console.log('\n--- per-line cooldown does not block other lines ---');
+console.log('\n--- отзыв по одной линейке не мешает другой ---');
 {
   seedBase();
   clearDefaultSeedOrder();
-  setReviewSetting('cooldown_days', '30');
   seedRepeatPurchaseGroup();
   seedZloyLine();
 
@@ -1150,21 +1140,21 @@ console.log('\n--- per-line cooldown does not block other lines ---');
     orderId: 'ord_iso_zloy',
     orderItemId: 'oi_iso_zloy',
   });
-  ok(zloyEligible.canReview === true, 'cooldown on LAST HAP does not block Zloy');
+  ok(zloyEligible.canReview === true, 'отзыв по LAST HAP не мешает Zloy');
   ok(
     buildReviewableLinesForOrder(zloyOrder, 'cust1')[0].eligibility.canReview === true,
     'Zloy order detail exposes review form',
   );
 }
 
-console.log('\n--- cooldown setting ---');
+console.log('\n--- задержка между отзывами убрана ---');
 {
   seedBase();
-  setReviewSetting('cooldown_days', '90');
-  ok(getCooldownDays() === 90, 'default cooldown is 90 days');
-
+  // Раньше здесь читалась настройка cooldown_days. Теперь задержки нет:
+  // купил позицию — можно её оценить, сколько бы времени ни прошло.
+  ok(getCooldownDays() === 0, 'задержка всегда нулевая');
   setReviewSetting('cooldown_days', '30');
-  ok(getCooldownDays() === 30, 'admin cooldown_days=30 is respected');
+  ok(getCooldownDays() === 0, 'настройка задержки больше не влияет');
 }
 
 function seedSnusAndDeviceCatalog() {
@@ -1335,6 +1325,159 @@ console.log('\n--- QA usernames: parse and bypass ---');
   ok(shouldDevBypassForCustomer({ telegram_username: 'anyone' }), 'global dev mode bypass');
   setReviewSetting('dev_test_mode', '0');
   setReviewSetting('qa_active', '0');
+}
+
+// =========================================================================
+// 11. Кэшбэк за каждые 10 отзывов и обратный отсчёт 10 -> 1 -> 10
+// =========================================================================
+{
+  console.log('\n--- review milestone reward: every 10 reviews credits 3 BYN ---');
+
+  db.prepare('INSERT INTO categories (id, slug, name, storefront_filters_profile) VALUES (?, ?, ?, ?)').run(
+    'cat_rw',
+    'zhidkosti',
+    'Жидкости',
+    'liquids',
+  );
+  db.prepare('INSERT INTO customers (id, telegram_id, telegram_username, first_name) VALUES (?, ?, ?, ?)').run(
+    'cust_rw',
+    '990001',
+    'rw_tester',
+    'RW',
+  );
+
+  let orderCounter = 0;
+  function createDeliveredGroupAndOrder(idx) {
+    orderCounter += 1;
+    const grpId = `grp_rw_${idx}`;
+    const prodId = `prod_rw_${idx}`;
+    const ordId = `ord_rw_${idx}`;
+    const oiId = `oi_rw_${idx}`;
+
+    db.prepare('INSERT INTO category_groups (id, categoryId, name, slug) VALUES (?, ?, ?, ?)').run(
+      grpId,
+      'cat_rw',
+      `Линейка ${idx}`,
+      `line-${idx}`,
+    );
+    db.prepare('INSERT INTO products (id, categoryId, groupId, title, priceRub, createdAt) VALUES (?, ?, ?, ?, ?, ?)').run(
+      prodId,
+      'cat_rw',
+      grpId,
+      `Товар ${idx}`,
+      25,
+      '2026-07-01T10:00:00.000Z',
+    );
+    db.prepare(`
+      INSERT INTO orders (id, order_number, customer_id, telegram_username, status, total_amount, final_amount, created_at, completed_at)
+      VALUES (?, ?, ?, ?, 'delivered', 25, 25, ?, ?)
+    `).run(ordId, 5000 + orderCounter, 'cust_rw', 'rw_tester', '2026-07-01T10:00:00.000Z', '2026-07-01T12:00:00.000Z');
+    db.prepare(`
+      INSERT INTO order_items (id, order_id, product_id, product_title, quantity, price_per_unit, total_price)
+      VALUES (?, ?, ?, ?, 1, 25, 25)
+    `).run(oiId, ordId, prodId, `Товар ${idx}`);
+
+    return { grpId, ordId, oiId };
+  }
+
+  const initialPrompt = getReviewPromptForCustomer({ id: 'cust_rw', telegram_id: '990001', telegram_username: 'rw_tester' });
+  ok(initialPrompt.reward_progress?.remaining === 10, 'initial remaining is 10');
+
+  for (let i = 1; i <= 20; i += 1) {
+    const { grpId, ordId, oiId } = createDeliveredGroupAndOrder(i);
+    createProductReview({
+      customerId: 'cust_rw',
+      orderId: ordId,
+      groupId: grpId,
+      orderItemId: oiId,
+      rating: 5,
+      bodyText: `Отзыв номер ${i} — всё отлично`,
+    });
+
+    const prompt = getReviewPromptForCustomer({ id: 'cust_rw', telegram_id: '990001', telegram_username: 'rw_tester' });
+    const expectedRemaining = i % 10 === 0 ? 10 : 10 - (i % 10);
+    ok(prompt.reward_progress?.remaining === expectedRemaining, `after review #${i}, remaining is ${expectedRemaining}`);
+
+    const balanceRow = db.prepare('SELECT balance_minor FROM cashback_balances WHERE customer_id = ?').get('cust_rw');
+    const expectedBalance = i < 10 ? 0 : i < 20 ? 300 : 600;
+    ok(Number(balanceRow?.balance_minor || 0) === expectedBalance, `after review #${i}, cashback balance is ${expectedBalance}`);
+  }
+
+  const ledgerEntries = db
+    .prepare("SELECT delta_minor, reason FROM cashback_ledger WHERE customer_id = ? AND reason = 'review_milestone' ORDER BY rowid ASC")
+    .all('cust_rw');
+  ok(ledgerEntries.length === 2 && ledgerEntries[0].delta_minor === 300 && ledgerEntries[1].delta_minor === 300, 'two 300 minor review_milestone ledger entries');
+}
+
+// =========================================================================
+// 12. Несколько вкусов одной линейки в одном заказе -> отдельный отзыв на каждый вкус
+// =========================================================================
+{
+  console.log('\n--- per-flavor reviews: 4 flavors in one line allow 4 reviews ---');
+
+  db.prepare('INSERT OR IGNORE INTO customers (id, telegram_id, telegram_username, first_name) VALUES (?, ?, ?, ?)').run(
+    'cust_fl',
+    '990002',
+    'fl_tester',
+    'FL',
+  );
+  db.prepare('INSERT OR IGNORE INTO category_groups (id, categoryId, name, slug) VALUES (?, ?, ?, ?)').run(
+    'grp_animalov',
+    'cat_rw',
+    'Animalov Killer',
+    'animalov-killer',
+  );
+  db.prepare(`
+    INSERT INTO orders (id, order_number, customer_id, telegram_username, status, total_amount, final_amount, created_at, completed_at)
+    VALUES ('ord_fl_1', 6001, 'cust_fl', 'fl_tester', 'delivered', 100, 100, '2026-07-02T10:00:00.000Z', '2026-07-02T12:00:00.000Z')
+  `).run();
+
+  const flavors = ['Арбуз', 'Клубника', 'Манго', 'Виноград'];
+  flavors.forEach((flavor, idx) => {
+    const pid = `prod_fl_${idx + 1}`;
+    const oiid = `oi_fl_${idx + 1}`;
+    db.prepare('INSERT INTO products (id, categoryId, groupId, title, priceRub, createdAt) VALUES (?, ?, ?, ?, 25, ?)').run(
+      pid,
+      'cat_rw',
+      'grp_animalov',
+      `Animalov Killer ${flavor}`,
+      '2026-07-02T10:00:00.000Z',
+    );
+    db.prepare(`
+      INSERT INTO order_items (id, order_id, product_id, product_title, quantity, price_per_unit, total_price)
+      VALUES (?, 'ord_fl_1', ?, ?, 1, 25, 25)
+    `).run(oiid, pid, `Animalov Killer ${flavor}`);
+  });
+
+  const ordRow = db.prepare("SELECT * FROM orders WHERE id = 'ord_fl_1'").get();
+  const linesBefore = buildReviewableLinesForOrder(ordRow, 'cust_fl');
+  ok(linesBefore.length === 4, '4 flavors in same line produce 4 reviewable lines');
+  ok(linesBefore.every((l) => l.eligibility.canReview), 'all 4 flavors are initially reviewable');
+
+  const prompt1 = getReviewPromptForCustomer({ id: 'cust_fl', telegram_id: '990002', telegram_username: 'fl_tester' });
+  ok(prompt1.show === true && prompt1.pending_review_count === 4, 'prompt shows 4 pending flavors');
+
+  // Оставляем отзыв на первый вкус
+  createProductReview({
+    customerId: 'cust_fl',
+    orderId: 'ord_fl_1',
+    groupId: 'grp_animalov',
+    orderItemId: 'oi_fl_1',
+    rating: 5,
+    bodyText: 'Отличный арбузный вкус!',
+  });
+
+  const prompt2 = getReviewPromptForCustomer({ id: 'cust_fl', telegram_id: '990002', telegram_username: 'fl_tester' });
+  ok(prompt2.show === true && prompt2.pending_review_count === 3, 'after 1st flavor review, 3 flavors remain');
+  ok(prompt2.order_item_id === 'oi_fl_2', 'next prompt points to 2nd flavor');
+
+  const dupElig = getGroupReviewEligibility({
+    customerId: 'cust_fl',
+    groupId: 'grp_animalov',
+    orderId: 'ord_fl_1',
+    orderItemId: 'oi_fl_1',
+  });
+  ok(dupElig.canReview === false && dupElig.reason === 'pending_moderation', 'same flavor cannot be reviewed twice');
 }
 
 console.log(`\nDone: ${results.passed} passed, ${results.failed} failed\n`);

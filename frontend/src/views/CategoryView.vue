@@ -1,78 +1,84 @@
 <template>
-  <div class="min-h-screen" style="background: #f5f7fa">
-    <SmokeParticles :count="4" area="full" />
+  <div class="min-h-[calc(100dvh-var(--app-safe-top,0px))] customer-page-surface">
+    <!-- Хедер категории удалён: название показывают кнопки быстрой
+         навигации снизу, выход — «На главную» в верхней панели. -->
 
-    <!-- Хедер категории -->
-    <div class="liquid-category-header">
-      <div class="liquid-category-header-content">
-        <button class="liquid-back-button" @click="goBack" aria-label="Назад">
-          <svg
-            class="liquid-back-icon"
-            width="7"
-            height="12"
-            viewBox="0 0 7 12"
-            fill="none"
+    <!-- Мгновенная смена категории с эталонным каскадом .page-enter / .rise -->
+    <div
+      ref="qnavScreenRef"
+      :key="screenKey"
+      class="qnav-screen"
+      :class="{
+        'qnav-screen--with-notice': showCompatibilityNotice,
+        'is-category-entering': isCategoryEntering,
+      }"
+    >
+        <div v-if="showCompatibilityNotice" class="compatibility-notice-sticky page-enter">
+          <div class="compatibility-notice-inner">
+            <CompatibilityNotice />
+          </div>
+        </div>
+
+        <div class="main-content-wrapper">
+          <!-- Воздух над поиском: категория и так названа активной
+               кнопкой в навигации снизу, дублировать её заголовком
+               незачем. Отступ просто отделяет шапку от края экрана. -->
+          <div v-if="!showCompatibilityNotice" class="category-top-space" aria-hidden="true" />
+
+          <div v-if="cartStore.editingOrderId" class="edit-order-banner">
+            <div><b>Редактирование заказа</b><small>Изменения пока не сохранены</small></div>
+            <button type="button" @click="exitOrderEdit">К заказу</button>
+          </div>
+          <div
+            v-if="showSearch"
+            ref="searchBar"
+            class="category-content category-filters--last page-enter"
+            :class="{
+              'search-pinned': isFlavorSearchActive,
+              'search-overlay-open': searchOverlayOpen,
+            }"
           >
-            <path
-              d="M6 1L1 6L6 11"
-              stroke="#191919"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
+            <CategoryFilterBar
+              ref="filterBarRef"
+              v-model:search-query="searchQuery"
+              :profile="storefrontFiltersProfile"
+              :result-count="resultCount"
+              :search-active="isFlavorSearchActive"
+              :is-searching="catalogStore.isLoading"
+              search-only
+              @search-focus="onSearchFocus"
+              @search-clear="onSearchClear"
             />
-          </svg>
-        </button>
-        <h1 class="liquid-category-title">
-          {{ selectedCategory?.name || "Категория" }}
-        </h1>
-      </div>
-    </div>
+          </div>
+          <div v-if="showSearch && isFlavorSearchActive" class="search-pinned-spacer" aria-hidden="true" />
+          <div v-if="showSearch && isFlavorSearchActive && !catalogStore.isLoading && !resultCount" class="category-content search-empty">
+            <strong>Не нашли этот вкус</strong>
+            <p v-if="filterHasActiveFilters">Попробуйте убрать фильтры или изменить запрос.</p>
+            <p v-else>Попробуйте ввести другой вкус</p>
+            <button v-if="filterHasActiveFilters" type="button" class="search-empty__reset" @click="clearFilters">Сбросить фильтры</button>
+          </div>
 
-    <!-- Плашка консультации: закреплена под хедером расходников -->
-    <div v-if="showCompatibilityNotice" class="compatibility-notice-sticky">
-      <div class="compatibility-notice-inner">
-        <CompatibilityNotice />
-      </div>
-    </div>
-
-    <div class="main-content-wrapper">
-      <div v-if="showCategoryFilters" class="category-content">
-        <CategoryFilterBar
-          :profile="storefrontFiltersProfile"
-          :top-active="filterTopActive"
-          :strength-tier="filterStrengthTier"
-          :top-loading="filterTopSalesLoading"
-          :discount-active="filterDiscountActive"
-          :discount-count="discountedGroupsCount"
-          @toggle-top="toggleTopFilter()"
-          @toggle-strength="toggleStrengthFilter($event)"
-          @toggle-discount="toggleDiscountFilter()"
-        />
-      </div>
-
-      <!-- Cross-sell товары (без заголовка, первыми) -->
-      <div
-        v-if="crossSellItems.length && !wholesaleStore.isWholesale"
-        ref="crossSellContainer"
-        class="category-content"
-      >
-        <SingleProductCard
-          v-for="item in crossSellItems"
-          :key="item.id"
-          :product="item"
-          :quantity="getCrossSellQuantity(item.id)"
-          @add="handleCrossSellAdd(item)"
-          @increment="handleCrossSellIncrement(item)"
-          @decrement="decrementCrossSellQuantity(item)"
-        />
-      </div>
+          <!-- Никобустер (из «Вдруг пригодится» / cross-sell категории) -->
+          <div
+            v-if="nicoboosterProduct && !wholesaleStore.isWholesale && !isFlavorSearchActive"
+            class="category-content page-enter"
+            style="margin-bottom: 10px"
+          >
+            <NicoboosterTile
+              :product="nicoboosterProduct"
+              :quantity="getUngroupedQuantity(nicoboosterProduct.id)"
+              :can-add="canAddUngrouped(nicoboosterProduct)"
+              @add="handleUngroupedAdd(nicoboosterProduct, $event)"
+              @increment="handleUngroupedIncrement(nicoboosterProduct, $event)"
+              @decrement="decrementUngroupedQuantity(nicoboosterProduct)"
+            />
+          </div>
 
       <section class="category-content">
-        <Transition name="fade" mode="out-in">
           <div
-            v-if="groupCards.length && !showLiquidShowcase && activeGroupCard"
+            v-if="!showLiquidShowcase && groupCards.length && activeGroupCard && !isFlavorSearchActive"
             key="group-focus"
-            class="group-focus-panel"
+            class="group-focus-panel page-enter"
           >
             <div class="group-focus-media" :style="groupFocusStyle"></div>
             <div class="group-focus-overlay"></div>
@@ -109,36 +115,38 @@
           </div>
 
           <div
-            v-else-if="groupCards.length && !showLiquidShowcase"
+            v-else-if="!showLiquidShowcase && groupCards.length"
             key="group-list"
             class="group-list-container"
           >
             <GroupLineItem
-              v-for="group in filteredGroupCards"
+              v-for="(group, idx) in visibleGroupCards"
               :key="group.id"
+              :class="{ rise: idx < 10 }"
+              :style="idx < 10 ? { '--i': idx } : undefined"
+              :defer-cover="idx >= 10"
               :node="group"
               :top-rank="categoryFilters.getTopRank(group.id)"
               :top-rank-by-group-id="filterTopActive ? topRankMap : undefined"
               :category-image="selectedCategory?.coverImage"
-              :expanded-groups="groupExpansionState"
+              :expanded-groups="effectiveGroupExpansionState"
+              :hide-children-count="['ustrojstva', 'rashodniki'].includes(props.slug)"
               @toggle="toggleGroupExpansion"
               @productClick="openProduct"
-              @heightChanged="() => {}"
               @showToast="showToast"
             />
           </div>
-        </Transition>
 
+        <!-- Ничего не нашлось: у поиска своё сообщение, у фильтров — своё. -->
         <p
-          v-if="!filteredGroupCards.length && !showLiquidShowcase && groupCards.length"
+          v-if="!isFlavorSearchActive && !effectiveGroupCards.length && !showLiquidShowcase && groupCards.length"
           class="text-gray-600 bg-gray-100 border border-dashed border-gray-300 rounded-xl px-5 py-4 text-sm font-medium"
         >
-          По выбранным фильтрам линеек не найдено. Сбросьте фильтры и попробуйте
-          снова.
+          {{ emptySearchMessage }}
         </p>
 
         <p
-          v-else-if="!groupCards.length && !showLiquidShowcase"
+          v-else-if="!isFlavorSearchActive && !groupCards.length && !showLiquidShowcase"
           class="text-gray-600 bg-gray-100 border border-dashed border-gray-300 rounded-xl px-5 py-4 text-sm font-medium"
         >
           Для категории пока не добавлены подгруппы - товары будут показаны в
@@ -150,51 +158,47 @@
           class="liquid-showcase-container"
           ref="ungroupedContainer"
         >
-          <!-- NiCa Booster - always first -->
-          <SingleProductCard
-            v-if="nicaBoosterProduct"
-            :product="nicaBoosterProduct"
-            :quantity="getUngroupedQuantity(nicaBoosterProduct.id)"
-            @add="handleUngroupedAdd(nicaBoosterProduct)"
-            @increment="handleUngroupedIncrement(nicaBoosterProduct)"
-            @decrement="decrementUngroupedQuantity(nicaBoosterProduct)"
-          />
-
           <p
-            v-if="!filteredLiquidGroups.length && liquidGroups.length"
+            v-if="!isFlavorSearchActive && !effectiveLiquidGroups.length && (filterDiscountActive ? !visibleLiquidUngrouped.length : liquidGroups.length)"
             class="text-gray-600 bg-gray-100 border border-dashed border-gray-300 rounded-xl px-5 py-4 text-sm font-medium"
           >
-            По выбранным фильтрам линеек не найдено. Сбросьте фильтры и попробуйте
-            снова.
+            {{ emptySearchMessage }}
           </p>
 
           <LiquidLineTree
-            v-for="group in filteredLiquidGroups"
+            v-for="(group, idx) in visibleLiquidGroups"
             :key="group.id"
+            :class="{ rise: idx < 10 }"
+            :style="idx < 10 ? { '--i': idx } : undefined"
+            :defer-cover="idx >= 10"
             :group="group"
             :top-rank="categoryFilters.getTopRank(group.id)"
             :top-rank-by-group-id="filterTopActive ? topRankMap : undefined"
             :fallback-image="selectedCategory?.coverImage || PLACEHOLDER_IMAGE"
-            :expanded-groups="liquidExpansionState"
+            :expanded-groups="effectiveLiquidExpansionState"
+            :viewed-new-arrivals="viewedNewArrivals"
+            :hide-children-count="['ustrojstva', 'rashodniki'].includes(props.slug)"
             @toggle="toggleLiquidExpansion"
-            @heightChanged="() => {}"
-              @showToast="showToast"
+            @showToast="showToast"
           />
 
           <SingleProductCard
-            v-for="product in liquidUngrouped"
+            v-for="(product, idx) in visibleLiquidUngrouped"
             :key="product.id"
+            :class="{ rise: visibleLiquidGroups.length + idx < 10 }"
+            :style="visibleLiquidGroups.length + idx < 10 ? { '--i': visibleLiquidGroups.length + idx } : undefined"
             :product="product"
             :quantity="getUngroupedQuantity(product.id)"
-            @add="handleUngroupedAdd(product)"
-            @increment="handleUngroupedIncrement(product)"
+            :reserved-stock="editingReservedByProductId.get(product.id) ?? 0"
+            @add="handleUngroupedAdd(product, $event)"
+            @increment="handleUngroupedIncrement(product, $event)"
             @decrement="decrementUngroupedQuantity(product)"
           />
         </section>
       </section>
 
-      <section v-if="showProducts" class="mt-12 category-content">
-        <div class="flex items-center justify-between mb-6">
+      <section v-if="showProducts" class="category-content" :class="{ 'mt-12': !isFlavorSearchActive }">
+        <div v-if="!isFlavorSearchActive" class="flex items-center justify-between mb-6">
           <button
             class="back-chip"
             @click="catalogStore.activeGroup ? backToGroups() : goBack()"
@@ -219,71 +223,67 @@
           </button>
         </div>
 
-        <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+        <div class="category-product-card-list">
           <template
             v-if="
-              catalogStore.isLoading && !catalogStore.filteredProducts.length
+              catalogStore.isLoading && !visibleProducts.length
             "
           >
             <div
               v-for="n in 8"
               :key="`skeleton-${n}`"
-              class="animate-pulse"
+              class="category-product-card category-product-card-skeleton animate-pulse"
+              aria-hidden="true"
             >
-              <div class="aspect-square bg-gray-200 rounded-lg mb-3" />
-              <div class="h-4 bg-gray-200 mb-2 rounded" />
-              <div class="h-5 bg-gray-200 w-3/4 rounded" />
+              <span class="category-product-card-skeleton-image" />
+              <span class="category-product-card-skeleton-title" />
             </div>
           </template>
 
-          <div
-            v-for="product in catalogStore.filteredProducts"
+          <button
+            v-for="(product, idx) in visibleProducts"
             :key="product.id"
-            class="product-card"
+            type="button"
+            class="category-product-card rise"
+            :style="{ '--i': Math.min(idx, 10) }"
             @click="openProduct(product)"
           >
-            <div class="product-card-media">
-              <div
-                v-if="getProductBadges(product).length"
-                class="product-card-badges"
-              >
+            <span class="category-product-card-media">
+              <img
+                v-if="getProductImage(product)"
+                :src="getProductImage(product)!"
+                alt=""
+                loading="lazy"
+              />
+              <PhotoIcon v-else class="category-product-card-placeholder" aria-hidden="true" />
+            </span>
+            <span class="category-product-card-body">
+              <span class="category-product-card-title">{{ product.title || "Без названия" }}</span>
+              <span v-if="product.variant" class="category-product-card-variant">{{ product.variant }}</span>
+              <span v-if="getProductBadges(product).length" class="category-product-card-badges">
                 <span
                   v-for="(badge, index) in getProductBadges(product)"
                   :key="`${badge.type || 'badge'}-${index}`"
-                  class="product-card-badge"
+                  class="category-product-card-badge"
                   :style="getBadgeStyle(badge)"
                 >
                   {{ getBadgeLabel(badge) }}
                 </span>
-              </div>
-              <img
-                v-if="getProductImage(product)"
-                :src="getProductImage(product)!"
-                :alt="product.title"
-                loading="lazy"
-              />
-              <div v-else class="media-placeholder">
-                <PhotoIcon class="w-10 h-10 text-gray-300" />
-              </div>
-            </div>
-            <div class="product-card-body">
-              <p class="product-card-price">
-                <span class="product-card-price-amount">{{ formatPrice(product.priceRub) }}</span>
-                <span class="product-card-price-currency">BYN</span>
-              </p>
-              <p class="product-card-title">
-                {{ product.title || "Без названия" }}
-              </p>
-              <p v-if="product.variant" class="product-card-variant">
-                {{ product.variant }}
-              </p>
-            </div>
-          </div>
+              </span>
+            </span>
+            <span class="category-product-card-side">
+              <span class="category-product-card-price">
+                <b class="category-product-card-price__amount">{{ formatPrice(product.priceRub) }}</b>
+                <small class="category-product-card-price__currency">BYN</small>
+              </span>
+              <ChevronRightIcon class="category-product-card-chevron" aria-hidden="true" />
+            </span>
+          </button>
         </div>
 
         <div
           v-if="
-            !catalogStore.isLoading && !catalogStore.filteredProducts.length
+            !isFlavorSearchActive && !catalogStore.isLoading && !visibleProducts.length
           "
           class="text-center py-20"
         >
@@ -302,46 +302,23 @@
           </button>
         </div>
       </section>
-    </div>
-
-    <!-- Cart Button - Figma Redesign -->
-    <Transition name="cart-slide">
-      <div v-if="totalCartItems > 0" class="cart-wrapper">
-        <button class="cart-button" @click="goToCheckout">
-          <svg
-            width="17"
-            height="16"
-            viewBox="0 0 17 16"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-            class="cart-icon"
-          >
-            <path
-              d="M1 1H3.5L4.5 3M4.5 3L6.5 9H13.5L15.5 3H4.5Z"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-            <circle
-              cx="6"
-              cy="13"
-              r="1.5"
-              stroke="currentColor"
-              stroke-width="1.6"
-            />
-            <circle
-              cx="13"
-              cy="13"
-              r="1.5"
-              stroke="currentColor"
-              stroke-width="1.6"
-            />
-          </svg>
-          <span class="cart-text">Заказ на {{ totalCartAmount }} BYN</span>
-        </button>
+        </div>
       </div>
-    </Transition>
+    <!-- /qnav-screen -->
+
+    <div class="qnav-dock">
+      <CategoryQuickNav
+        :category-slug="props.slug"
+        :strength-tier="filterStrengthTier"
+        :top-active="filterTopActive"
+        :top-loading="filterTopSalesLoading"
+        :discount-active="filterDiscountActive"
+        :discount-count="wholesaleStore.isWholesale ? 0 : discountedProductsCount"
+        @update:top-active="toggleTopFilter()"
+        @update:strength-tier="setStrengthFilter"
+        @update:discount-active="toggleDiscountFilter()"
+      />
+    </div>
 
     <!-- Toast Notification -->
     <ToastNotification
@@ -353,13 +330,23 @@
       :bottom-offset="toastBottomOffset"
       @close="toastMessage = ''"
     />
+    <CatalogOverlay
+      v-model="searchQuery"
+      :open="searchOverlayOpen"
+      :anchor-rect="searchAnchorRect"
+      @close="onOverlayClose"
+      @after-leave="onOverlayAfterLeave"
+      @search-started="onOverlaySearchStarted"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch, nextTick } from "vue";
+import { ref, computed, onBeforeUnmount, onMounted, watch, nextTick } from "vue";
+import { goBack as navigateBack, onPageActivated, scrollPageTo, usePageScroller } from "@/composables/usePage";
+import { preloadCategoryProductImages } from "@/utils/prefetchStorefront";
 import { useRouter, useRoute } from "vue-router";
-import { ExclamationTriangleIcon, PhotoIcon } from "@heroicons/vue/24/outline";
+import { ChevronRightIcon, ExclamationTriangleIcon, PhotoIcon } from "@heroicons/vue/24/outline";
 
 import {
   useCatalogStore,
@@ -369,8 +356,11 @@ import {
   type ProductBadge,
 } from "@/stores/catalog";
 import { useCartStore } from "@/stores/cart";
+import { useCartFlight } from "@/composables/useCartFlight";
+import { resolveCategoryDisplayMode } from "@/utils/categoryDisplayMode";
 import { useWholesaleStore } from "@/stores/wholesale";
-import SmokeParticles from "@/components/SmokeParticles.vue";
+import SingleProductCard from "@/components/product/SingleProductCard.vue";
+import NicoboosterTile from "@/components/product/NicoboosterTile.vue";
 import LiquidLineTree from "@/components/product/liquid/LiquidLineTree.vue";
 import { arrangeLineups } from "@/utils/lineupOrder";
 import ToastNotification from "@/components/ToastNotification.vue";
@@ -378,9 +368,12 @@ import GroupLineItem from "@/components/product/GroupLineItem.vue";
 import CompatibilityNotice from "@/components/product/CompatibilityNotice.vue";
 import type { ProductMark } from "@/stores/catalog";
 import CategoryFilterBar from "@/components/product/CategoryFilterBar.vue";
-import SingleProductCard from "@/components/product/SingleProductCard.vue";
+import CatalogOverlay, { type SearchAnchorRect } from "@/components/product/CatalogOverlay.vue";
+import { searchFlavorGroups, MIN_QUERY_LENGTH, buildSearchStems, isProductInStock, productMatchesQuery } from "@/utils/flavorSearch";
+import { hasDiscountForProduct } from "@/components/product/groupPrice";
 import { useProductCardLayout } from "@/composables/useProductCardLayout";
-import { useCategoryFilters } from "@/composables/useCategoryFilters";
+import { useCategoryFilters, hasCachedTopSales, type StrengthTier } from "@/composables/useCategoryFilters";
+import CategoryQuickNav from "@/components/CategoryQuickNav.vue";
 
 const props = defineProps<{
   slug: string;
@@ -388,10 +381,30 @@ const props = defineProps<{
 
 const catalogStore = useCatalogStore();
 const cartStore = useCartStore();
+const { addItemWithFlight, notifyArrivalFrom, eventSource } = useCartFlight();
 const wholesaleStore = useWholesaleStore();
 const router = useRouter();
 const route = useRoute();
 const categoryFilters = useCategoryFilters();
+
+function exitOrderEdit() {
+  const current: Record<string, number> = {};
+  for (const item of cartStore.items) {
+    const key = JSON.stringify([item.productId, item.variantId || null]);
+    current[key] = (current[key] || 0) + item.quantity;
+  }
+  const keys = new Set([...Object.keys(current), ...Object.keys(cartStore.editingOriginalItems)]);
+  const changed = [...keys].some(key => (current[key] || 0) !== (cartStore.editingOriginalItems[key] || 0))
+    || JSON.stringify(cartStore.editingOptions) !== JSON.stringify(cartStore.editingOriginalOptions);
+  if (changed && !window.confirm('Выйти без сохранения изменений?')) return;
+  cartStore.clearCart();
+  cartStore.finishOrderEdit();
+  void router.push('/my-order');
+}
+
+/** Ключ «экрана» категории: смена slug переключает контент с
+ *  плавным переходом (fade + лёгкий сдвиг), а не пересборкой. */
+const screenKey = computed(() => `screen-${props.slug}`);
 const {
   topActive: filterTopActive,
   strengthTier: filterStrengthTier,
@@ -404,7 +417,82 @@ const {
   toggleDiscountFilter,
 } = categoryFilters;
 
-// Toast notification
+function setStrengthFilter(value: string) {
+  const next = value as StrengthTier | "";
+  if (!next) {
+    if (filterStrengthTier.value) toggleStrengthFilter(filterStrengthTier.value);
+  } else if (next !== filterStrengthTier.value) {
+    toggleStrengthFilter(next);
+  }
+}
+
+const searchBar = ref<HTMLElement | null>(null);
+const filterBarRef = ref<InstanceType<typeof CategoryFilterBar> | null>(null);
+const searchQuery = ref("");
+const searchOverlayOpen = ref(false);
+const searchOverlayMounted = ref(false);
+const searchAnchorRect = ref<SearchAnchorRect | null>(null);
+const isFlavorSearchActive = computed(
+  () => showSearch.value && searchQuery.value.trim().length >= MIN_QUERY_LENGTH,
+);
+
+let suppressOverlayFocus = false;
+let suppressOverlayOnClear = false;
+
+function measureSearchAnchorRect(): SearchAnchorRect | null {
+  const target =
+    searchBar.value?.querySelector<HTMLElement>(".filter-search") ??
+    searchBar.value;
+  if (!target) return null;
+  const rect = target.getBoundingClientRect();
+  return {
+    top: Math.max(0, Math.round(rect.top)),
+    left: Math.max(0, Math.round(rect.left)),
+    width: Math.round(rect.width),
+  };
+}
+
+function openSearchOverlay() {
+  searchAnchorRect.value = measureSearchAnchorRect();
+  searchOverlayOpen.value = true;
+  searchOverlayMounted.value = true;
+}
+
+function onSearchFocus() {
+  if (suppressOverlayFocus || isFlavorSearchActive.value) {
+    suppressOverlayFocus = false;
+    return;
+  }
+  openSearchOverlay();
+}
+function onSearchClear() {
+  suppressOverlayFocus = true;
+  suppressOverlayOnClear = true;
+}
+function onOverlaySearchStarted() {
+  suppressOverlayFocus = true;
+  searchOverlayOpen.value = false;
+  void nextTick(() => {
+    filterBarRef.value?.focusSearch();
+  });
+}
+function onOverlayClose() {
+  searchOverlayOpen.value = false;
+  if (!isFlavorSearchActive.value) {
+    searchQuery.value = "";
+  }
+}
+function onOverlayAfterLeave() {
+  searchOverlayMounted.value = false;
+}
+
+function clearFilters() {
+  filterStrengthTier.value = null;
+  filterTopActive.value = false;
+  filterDiscountActive.value = false;
+}
+
+const emptySearchMessage = "По выбранным фильтрам линеек не найдено. Сбросьте фильтры и попробуйте снова.";
 const toastMessage = ref("");
 const toastType = ref<"error" | "success" | "info">("info");
 const toastKey = ref(0);
@@ -426,73 +514,15 @@ function showToast(
 }
 
 // Контейнеры для адаптации шрифтов
-const crossSellContainer = ref<HTMLElement | null>(null);
 const ungroupedContainer = ref<HTMLElement | null>(null);
 
 // Используем новый композабл для адаптации шрифтов
-const { adjustFontSizes: adjustCrossSellFontSizes } =
-  useProductCardLayout(crossSellContainer);
 const { adjustFontSizes: adjustUngroupedFontSizes } =
   useProductCardLayout(ungroupedContainer);
 
 const PLACEHOLDER_IMAGE = "/placeholder-category.png";
 
 const categories = computed<Category[]>(() => catalogStore.categories);
-
-const LIQUID_SLUG_KEYWORDS = ["liquid", "liq", "zhidk", "juice", "salt"];
-const LIQUID_NAME_KEYWORDS = ["жидк", "солев", "liquid", "juice", "salt"];
-
-function resolveCategoryDisplayMode(
-  category: Category | null,
-): "default" | "liquid" | "visual" {
-  if (!category) return "default";
-  if (category.displayMode === "liquid" || category.displayMode === "visual") {
-    return category.displayMode;
-  }
-
-  const slug = (category.slug || "").toLowerCase();
-
-  // Исключения: категории устройств всегда используют стандартный режим
-  if (
-    slug.includes("pod") ||
-    slug.includes("disposable") ||
-    slug === "ustrojstva"
-  ) {
-    return "default";
-  }
-
-  if (LIQUID_SLUG_KEYWORDS.some((keyword) => slug.includes(keyword))) {
-    return "liquid";
-  }
-
-  const name = (category.name || "").toLowerCase();
-  if (LIQUID_NAME_KEYWORDS.some((keyword) => name.includes(keyword))) {
-    return "liquid";
-  }
-
-  const productsPool = catalogStore.allProducts.length
-    ? catalogStore.allProducts
-    : catalogStore.products;
-  if (productsPool.length) {
-    const inCategory = productsPool.filter(
-      (product) => product.categoryId === category.id,
-    );
-    if (inCategory.length) {
-      const withStrength = inCategory.filter(
-        (product) =>
-          typeof product.strength === "string" &&
-          product.strength.trim().length > 0,
-      );
-      if (
-        withStrength.length >= Math.max(1, Math.round(inCategory.length * 0.4))
-      ) {
-        return "liquid";
-      }
-    }
-  }
-
-  return "default";
-}
 
 const selectedCategory = computed<Category | null>(() => {
   return (
@@ -510,15 +540,18 @@ const storefrontFiltersProfile = computed(
 );
 
 /**
- * Панель фильтров нужна не только жидкостям и снюсу: кнопка скидок работает в
- * любом разделе, где акции сейчас есть. В остальных категориях панель по-
- * прежнему не появляется, пока скидок нет.
+ * Разделы, где есть поиск по вкусам.
+ *
+ * Ищем только там, где вкусы — это и есть товар: жидкости, снюс, одноразки
+ * и кальянка. В расходниках и устройствах вкусов нет (там цвета, сопротивления
+ * и аксессуары), поэтому поля поиска там не показываем.
  */
-const showCategoryFilters = computed(
-  () =>
-    storefrontFiltersProfile.value === "liquids" ||
-    storefrontFiltersProfile.value === "snus_plates" ||
-    discountedGroupsCount.value > 0,
+const FLAVOR_CATEGORY_SLUGS = ["zhidkosti", "snyus-i-plastiny", "odnorazki", "kalyanka"];
+
+const showSearch = computed(() => FLAVOR_CATEGORY_SLUGS.includes(props.slug));
+
+const showCategoryFilters = computed(() =>
+  ["zhidkosti", "snyus-i-plastiny", "odnorazki", "ustrojstva"].includes(props.slug),
 );
 
 const topRankMap = computed(() => {
@@ -593,7 +626,7 @@ async function prefetchVisibleFilterGroupImages() {
 }
 
 const resolvedDisplayMode = computed<"default" | "liquid" | "visual">(() =>
-  resolveCategoryDisplayMode(selectedCategory.value),
+  resolveCategoryDisplayMode(selectedCategory.value, catalogStore.allProducts.length ? catalogStore.allProducts : catalogStore.products),
 );
 const isLiquidCategory = computed(() => resolvedDisplayMode.value === "liquid");
 const showLiquidShowcase = computed(() => isLiquidCategory.value);
@@ -613,6 +646,14 @@ type LiquidGroup = {
   slug: string;
   order: number;
   coverImage: string | null;
+  /** Расположение обложки из CRM: множитель масштаба в процентах. */
+  coverZoom?: number | null;
+  /** Сдвиг обложки вбок в процентах. */
+  coverShift?: number | null;
+  /** Сдвиг обложки по вертикали в процентах. */
+  coverOffsetY?: number | null;
+  /** Кадр настроен руками: автоподбор не применяется. */
+  coverManual?: boolean | null;
   products: Product[];
   productCount: number;
   badge?: string | null;
@@ -634,37 +675,77 @@ function isGroupExpanded(groupId: string): boolean {
 }
 
 function toggleGroupExpansion(groupId: string) {
+  if (isFlavorSearchActive.value) return toggleSearchGroup(groupId);
   const nextExpanded = !isGroupExpanded(groupId);
 
-  groupExpansionState.value = {
-    ...groupExpansionState.value,
-    [groupId]: nextExpanded,
-  };
+  groupExpansionState.value[groupId] = nextExpanded;
 
   if (nextExpanded) {
     void prefetchChildGroupImages(groupId);
   }
 }
 
-// Строим иерархическое дерево линеек с товарами
-const groupCards = computed<GroupCardNode[]>(() => {
-  if (!selectedCategory.value) return [];
+/** Глобальный O(N) индекс всех товаров по categoryId и groupId:
+ *  строится ОДИН раз при загрузке/обновлении каталога, поэтому переключение
+ *  между вкладками (Жидкости ↔ Снюс ↔ Расходники ↔ Устройства) работает за O(1) без фильтрации массива. */
+interface CategoryBucket {
+  all: Product[];
+  byGroup: Map<string, Product[]>;
+  ungrouped: Product[];
+}
 
-  const groups = selectedCategory.value.groups;
-  // Используем allProducts для полного списка товаров (не ограниченного пагинацией)
+const EMPTY_CATEGORY_BUCKET: CategoryBucket = {
+  all: [],
+  byGroup: new Map(),
+  ungrouped: [],
+};
+
+const globalProductsByCategory = computed<Map<string, CategoryBucket>>(() => {
   const productsPool = catalogStore.allProducts.length
     ? catalogStore.allProducts
     : catalogStore.products;
-  const categoryProducts = productsPool.filter(
-    (p) => p.categoryId === selectedCategory.value!.id,
-  );
+  const map = new Map<string, CategoryBucket>();
+  for (const product of productsPool) {
+    const catId = product.categoryId;
+    if (!catId) continue;
+    let bucket = map.get(catId);
+    if (!bucket) {
+      bucket = { all: [], byGroup: new Map(), ungrouped: [] };
+      map.set(catId, bucket);
+    }
+    bucket.all.push(product);
+    if (product.groupId) {
+      let grp = bucket.byGroup.get(product.groupId);
+      if (!grp) {
+        grp = [];
+        bucket.byGroup.set(product.groupId, grp);
+      }
+      grp.push(product);
+    } else {
+      bucket.ungrouped.push(product);
+    }
+  }
+  return map;
+});
+
+const categoryProductsIndex = computed<CategoryBucket>(() => {
+  const category = selectedCategory.value;
+  if (!category) return EMPTY_CATEGORY_BUCKET;
+  return globalProductsByCategory.value.get(category.id) ?? EMPTY_CATEGORY_BUCKET;
+});
+
+const categoryProductsAll = computed<Product[]>(() => categoryProductsIndex.value.all);
+
+const groupCards = computed<GroupCardNode[]>(() => {
+  if (showLiquidShowcase.value || !selectedCategory.value) return [];
+
+  const groups = selectedCategory.value.groups;
+  const byGroup = categoryProductsIndex.value.byGroup;
   const nodes = new Map<string, GroupCardNode>();
 
-  // Создаём узлы для всех групп
-  groups.forEach((group) => {
-    const groupProducts = categoryProducts.filter(
-      (p) => p.groupId === group.id,
-    );
+  // Создаём узлы для всех групп за O(G)
+  for (const group of groups) {
+    const groupProducts = byGroup.get(group.id) ?? [];
     nodes.set(group.id, {
       ...group,
       depth: 0,
@@ -673,11 +754,11 @@ const groupCards = computed<GroupCardNode[]>(() => {
       children: [],
       products: groupProducts,
     });
-  });
+  }
 
   const roots: GroupCardNode[] = [];
 
-  // Строим иерархию
+  // Строим иерархию за O(G)
   nodes.forEach((node) => {
     const parentId = node.parentId ? String(node.parentId) : null;
     if (parentId && nodes.has(parentId)) {
@@ -703,93 +784,78 @@ const liquidStructure = computed(() => {
   }
 
   const category = selectedCategory.value;
-  // Используем allProducts для полного списка товаров (не ограниченного пагинацией)
-  const productsPool = catalogStore.allProducts.length
-    ? catalogStore.allProducts
-    : catalogStore.products;
-  const categoryProducts = productsPool.filter(
-    (p) => p.categoryId === category.id,
-  );
+  const { byGroup, ungrouped } = categoryProductsIndex.value;
 
-  // Строим иерархическое дерево для liquid-режима
-  const buildLiquidTree = (): LiquidGroup[] => {
-    const groupMap = new Map<string, LiquidGroup>();
+  // Строим иерархическое дерево для liquid-режима за O(G)
+  const groupMap = new Map<string, LiquidGroup>();
+  const parentIdByGroup = new Map<string, string | null>();
 
-    // Создаём узлы для всех групп
-    category.groups.forEach((group) => {
-      const groupProducts = categoryProducts.filter(
-        (p) => p.groupId === group.id,
-      );
-      groupMap.set(group.id, {
-        id: group.id,
-        name: group.name,
-        slug: group.slug,
-        order: group.order ?? 0,
-        coverImage: group.coverImage || null,
-        products: groupProducts,
-        productCount: groupProducts.length,
-        badge: group.badge ?? null,
-        badgeColor: group.badgeColor ?? null,
-        metaLabel: group.metaLabel ?? null,
-        metaValue: group.metaValue ?? null,
-        strengthTier: group.strengthTier ?? null,
-        isNew: group.isNew ?? false,
-        newSince: group.newSince ?? null,
-        mark: group.mark ?? null,
-        children: [],
-      });
+  for (const group of category.groups) {
+    const groupProducts = byGroup.get(group.id) ?? [];
+    parentIdByGroup.set(group.id, group.parentId ? String(group.parentId) : null);
+    groupMap.set(group.id, {
+      id: group.id,
+      name: group.name,
+      slug: group.slug,
+      order: group.order ?? 0,
+      coverImage: group.coverImage || null,
+      coverZoom: (group as any).coverZoom ?? null,
+      coverShift: (group as any).coverShift ?? null,
+      coverOffsetY: (group as any).coverOffsetY ?? null,
+      coverManual: (group as any).coverManual ?? null,
+      products: groupProducts,
+      productCount: groupProducts.length,
+      badge: group.badge ?? null,
+      badgeColor: group.badgeColor ?? null,
+      metaLabel: group.metaLabel ?? null,
+      metaValue: group.metaValue ?? null,
+      strengthTier: group.strengthTier ?? null,
+      isNew: group.isNew ?? false,
+      newSince: group.newSince ?? null,
+      mark: group.mark ?? null,
+      children: [],
     });
+  }
 
-    const roots: LiquidGroup[] = [];
+  const roots: LiquidGroup[] = [];
 
-    // Строим иерархию
-    groupMap.forEach((group) => {
-      const parentId = category.groups.find((g) => g.id === group.id)?.parentId;
-      if (parentId && groupMap.has(parentId)) {
-        groupMap.get(parentId)!.children.push(group);
-      } else {
-        roots.push(group);
-      }
-    });
-
-    // Новинка выходит из своей линейки наверх, дальше обычный порядок.
-    const arranged = arrangeLineups(roots);
-
-    return arranged.filter((g) => g.products.length > 0 || g.children.length > 0);
-  };
-
-  const liquidGroups = buildLiquidTree();
-  const ungrouped: Product[] = [];
-
-  // Find NiCa Booster - ищем среди товаров без группы
-  let nicaBooster: Product | null = null;
-
-  categoryProducts.forEach((product) => {
-    const isNicaBooster =
-      product.title.toLowerCase().includes("никобустер") ||
-      product.title.toLowerCase().includes("nikobuster") ||
-      product.title.toLowerCase().includes("nica booster");
-
-    if (isNicaBooster) {
-      nicaBooster = product;
-      return;
-    }
-
-    // Товары без группы добавляем в ungrouped
-    if (!product.groupId) {
-      ungrouped.push(product);
+  groupMap.forEach((group) => {
+    const parentId = parentIdByGroup.get(group.id);
+    if (parentId && groupMap.has(parentId)) {
+      groupMap.get(parentId)!.children.push(group);
+    } else {
+      roots.push(group);
     }
   });
 
-  // Add NiCa Booster to ungrouped at the beginning if found
-  if (nicaBooster) {
-    ungrouped.unshift(nicaBooster);
-  }
+  const arranged = arrangeLineups(roots);
+  const liquidGroups = arranged.filter((g) => g.products.length > 0 || g.children.length > 0);
 
   return { groups: liquidGroups, ungrouped };
 });
 
 const liquidGroups = computed(() => liquidStructure.value.groups);
+
+function matchesDiscount(product: Product) {
+  if (!filterDiscountActive.value) return true;
+  if (!isFlavorSearchActive.value || !product.hasVariants || !product.variants?.length)
+    return hasDiscountForProduct(product);
+  return product.variants.some(variant =>
+    variant.hasDiscount && variant.isAvailable !== false && (variant.stock ?? 1) > 0,
+  );
+}
+
+// Сначала ограничиваем товары по вкусу и наличию. Так скидка на другой
+// вкус той же линейки не добавит её в выдачу, а «Топ» сохранит ранги.
+function searchGroups<G extends CategoryGroup & { products: Product[]; children: G[] }>(groups: G[]): G[] {
+  const matches = searchFlavorGroups<Product, G>(groups, categoryProductsAll.value.filter(matchesDiscount), searchQuery.value);
+  const nodes = matches.map(({ group, products }) => ({
+    ...group, products, children: [], isNew: false,
+  }));
+  return categoryFilters.filterGroupTree(nodes).map(node => ({
+    ...node, productCount: node.products.length, totalProductCount: node.products.length,
+  }));
+}
 
 const filteredLiquidGroups = computed(() =>
   categoryFilters.filterGroupTree(liquidGroups.value),
@@ -799,47 +865,173 @@ const filteredGroupCards = computed(() =>
   categoryFilters.filterGroupTree(groupCards.value),
 );
 
-/**
- * Сколько линеек раздела сейчас со скидкой. Считаем по неотфильтрованному
- * дереву: число на кнопке не должно меняться от того, что фильтр уже нажат.
- */
-const discountedGroupsCount = computed(() =>
-  categoryFilters.countDiscountedGroups(
-    showLiquidShowcase.value ? liquidGroups.value : groupCards.value,
-  ),
+const effectiveLiquidGroups = computed<LiquidGroup[]>(() =>
+  isFlavorSearchActive.value ? searchGroups(liquidGroups.value) : filteredLiquidGroups.value,
 );
 
-const liquidUngrouped = computed(() => {
-  // Filter out NiCa Booster from ungrouped display
-  return liquidStructure.value.ungrouped.filter((product) => {
-    const title = product.title.toLowerCase();
-    return !(
-      title.includes("никобустер") ||
-      title.includes("nikobuster") ||
-      title.includes("nica booster")
+const qnavScreenRef = ref<HTMLElement | null>(null);
+const isCategoryEntering = ref(false);
+let categoryEnterTimer: number | null = null;
+
+function triggerCategoryEnterCascade() {
+  if (typeof window === "undefined") return;
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  if (categoryEnterTimer !== null) {
+    window.clearTimeout(categoryEnterTimer);
+  }
+  if (isCategoryEntering.value) {
+    isCategoryEntering.value = false;
+    window.requestAnimationFrame(() => {
+      isCategoryEntering.value = true;
+    });
+  } else {
+    isCategoryEntering.value = true;
+  }
+  categoryEnterTimer = window.setTimeout(() => {
+    isCategoryEntering.value = false;
+    categoryEnterTimer = null;
+  }, 620);
+}
+
+const INITIAL_GROUP_BATCH = 14;
+const GROUP_BATCH_STEP = 28;
+const isTestEnv = import.meta.env.MODE === "test";
+const renderedGroupLimit = ref<number>(
+  isTestEnv ? Number.MAX_SAFE_INTEGER : INITIAL_GROUP_BATCH,
+);
+let progressiveMountRaf: number | null = null;
+let deferredPreloadTimer: number | null = null;
+
+function cancelProgressiveMount() {
+  if (progressiveMountRaf !== null && typeof window !== "undefined") {
+    window.cancelAnimationFrame(progressiveMountRaf);
+    progressiveMountRaf = null;
+  }
+}
+
+function scheduleProgressiveGroupMount() {
+  if (isTestEnv || typeof window === "undefined") {
+    renderedGroupLimit.value = Number.MAX_SAFE_INTEGER;
+    return;
+  }
+  cancelProgressiveMount();
+  renderedGroupLimit.value = INITIAL_GROUP_BATCH;
+
+  // Даём браузеру отрисовать первый экран и запустить CSS-каскад .rise без нагрузки,
+  // а затем догружаем карточки ниже сгиба порциями по кадрам.
+  let warmupFrames = 2;
+  const pump = () => {
+    progressiveMountRaf = null;
+    if (warmupFrames > 0) {
+      warmupFrames -= 1;
+      progressiveMountRaf = window.requestAnimationFrame(pump);
+      return;
+    }
+    const total = Math.max(
+      effectiveLiquidGroups.value.length,
+      effectiveGroupCards.value.length,
+      1,
     );
-  });
-});
-const nicaBoosterProduct = computed(() => {
-  if (!selectedCategory.value) return null;
-  // Используем allProducts для полного списка товаров
-  const productsPool = catalogStore.allProducts.length
-    ? catalogStore.allProducts
-    : catalogStore.products;
-  const categoryProducts = productsPool.filter(
-    (product) => product.categoryId === selectedCategory.value!.id,
-  );
-  return (
-    categoryProducts.find(
-      (p) =>
-        p.title.toLowerCase().includes("никобустер") ||
-        p.title.toLowerCase().includes("nikobuster") ||
-        p.title.toLowerCase().includes("nica booster"),
-    ) || null
-  );
+    if (renderedGroupLimit.value >= total) {
+      renderedGroupLimit.value = Number.MAX_SAFE_INTEGER;
+      return;
+    }
+    renderedGroupLimit.value += GROUP_BATCH_STEP;
+    progressiveMountRaf = window.requestAnimationFrame(pump);
+  };
+  progressiveMountRaf = window.requestAnimationFrame(pump);
+}
+
+onBeforeUnmount(() => {
+  cancelProgressiveMount();
+  if (deferredPreloadTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(deferredPreloadTimer);
+    deferredPreloadTimer = null;
+  }
+  if (categoryEnterTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(categoryEnterTimer);
+    categoryEnterTimer = null;
+  }
 });
 
+watch(isFlavorSearchActive, (active, prevActive) => {
+  if (prevActive && !active) {
+    if (suppressOverlayOnClear) {
+      suppressOverlayOnClear = false;
+      return;
+    }
+    if (filterBarRef.value?.isFocused?.()) {
+      openSearchOverlay();
+    }
+  }
+});
+
+const visibleLiquidGroups = computed<LiquidGroup[]>(() => {
+  const list = effectiveLiquidGroups.value;
+  if (isFlavorSearchActive.value || renderedGroupLimit.value >= list.length) {
+    return list;
+  }
+  return list.slice(0, renderedGroupLimit.value);
+});
+
+const effectiveGroupCards = computed<GroupCardNode[]>(() =>
+  isFlavorSearchActive.value ? searchGroups(groupCards.value) : filteredGroupCards.value,
+);
+
+const visibleGroupCards = computed<GroupCardNode[]>(() => {
+  const list = effectiveGroupCards.value;
+  if (isFlavorSearchActive.value || renderedGroupLimit.value >= list.length) {
+    return list;
+  }
+  return list.slice(0, renderedGroupLimit.value);
+});
+
+scheduleProgressiveGroupMount();
+
+const pageScroller = usePageScroller();
+
+// Результаты изначально открыты. Сворачивание не меняет состояние обычного каталога.
+const searchExpansion = ref<Record<string, boolean>>({});
+watch([searchQuery, filterStrengthTier, filterTopActive, filterDiscountActive], () => {
+  searchExpansion.value = {};
+  if (searchBar.value && (isFlavorSearchActive.value || searchBar.value.classList.contains("search-pinned"))) {
+    const parent = searchBar.value.offsetParent;
+    if (parent && parent.getBoundingClientRect().top < 0) scrollPageTo(pageScroller, 0);
+  }
+});
+function toggleSearchGroup(id: string) {
+  searchExpansion.value[id] = !(searchExpansion.value[id] ?? true);
+}
+function expandedResults<G extends { id: string; children?: G[] }>(groups: G[]): Record<string, boolean> {
+  const result: Record<string, boolean> = {};
+  const visit = (group: G) => {
+    result[group.id] = searchExpansion.value[group.id] ?? true;
+    (group.children ?? []).forEach(visit);
+  };
+  groups.forEach(visit);
+  return result;
+}
+const effectiveLiquidExpansionState = computed(() =>
+  isFlavorSearchActive.value ? expandedResults(effectiveLiquidGroups.value) : liquidExpansionState.value,
+);
+const effectiveGroupExpansionState = computed(() =>
+  isFlavorSearchActive.value ? expandedResults(effectiveGroupCards.value) : groupExpansionState.value,
+);
+
+const liquidUngrouped = computed(() => liquidStructure.value.ungrouped);
+
 const liquidExpansionState = ref<Record<string, boolean>>({});
+
+/* Линейки, которые открывали в этом посещении экрана: эффект «Новинка»
+   у них больше не играет. Живёт вместе с раскрытием — отдельного
+   хранилища не заводим. */
+const viewedNewArrivals = ref<Record<string, boolean>>({});
+
+/** Помечает линейку просмотренной: эффект новинки у неё гаснет. */
+function markNewArrivalViewed(groupId: string) {
+  if (viewedNewArrivals.value[groupId]) return;
+  viewedNewArrivals.value[groupId] = true;
+}
 
 function collectLiquidGroupIds(groups: LiquidGroup[]): string[] {
   const ids: string[] = [];
@@ -902,9 +1094,57 @@ watch(
   },
 );
 
-const crossSellItems = computed<Product[]>(() => {
-  if (!props.slug) return [];
-  return catalogStore.crossSellProducts[props.slug] ?? [];
+const searchStems = computed(() => buildSearchStems(searchQuery.value));
+function matchesFlavor(product: Product) {
+  return isProductInStock(product) && productMatchesQuery(product, searchStems.value);
+}
+
+const visibleLiquidUngrouped = computed(() => {
+  if (filterTopActive.value || filterStrengthTier.value) return [];
+  return liquidUngrouped.value.filter(product =>
+    (!isFlavorSearchActive.value || matchesFlavor(product)) &&
+    matchesDiscount(product),
+  );
+});
+
+const resultCount = computed(() => {
+  const ungrouped = showLiquidShowcase.value ? visibleLiquidUngrouped.value : visibleProducts.value;
+  const groups = showLiquidShowcase.value ? effectiveLiquidGroups.value : effectiveGroupCards.value;
+  return groups.reduce((count, group) => count + group.products.length, ungrouped.length);
+});
+
+const discountedCategoryProducts = computed(() =>
+  categoryProductsAll.value.filter((product) => hasDiscountForProduct(product)),
+);
+
+const discountedProductsCount = computed(() => discountedCategoryProducts.value.length);
+
+watch(discountedProductsCount, (count) => {
+  if (!count && filterDiscountActive.value) toggleDiscountFilter();
+});
+
+const visibleProducts = computed(() => {
+  if (isFlavorSearchActive.value) {
+    return categoryProductsAll.value.filter(product =>
+      (!groupCards.value.length || !product.groupId) && !filterStrengthTier.value &&
+      matchesFlavor(product) && matchesDiscount(product) &&
+      (!filterTopActive.value || (product.groupId && topRankMap.value[product.groupId])),
+    );
+  }
+  if (!filterDiscountActive.value) {
+    return filterTopActive.value
+      ? catalogStore.filteredProducts.filter((product) => product.groupId && topRankMap.value[String(product.groupId)])
+      : catalogStore.filteredProducts;
+  }
+
+  const group = catalogStore.activeGroup;
+  const query = catalogStore.searchQuery.toLowerCase();
+  return discountedCategoryProducts.value.filter((product) =>
+    (!filterTopActive.value || (product.groupId && topRankMap.value[String(product.groupId)])) &&
+    (!group || product.groupSlug === group) &&
+    (!query || product.title.toLowerCase().includes(query) ||
+      product.description.toLowerCase().includes(query)),
+  );
 });
 
 const activeGroupCard = computed(() => {
@@ -930,6 +1170,7 @@ const showProducts = computed(() => {
   if (!selectedCategory.value) {
     return false;
   }
+  if (isFlavorSearchActive.value) return !groupCards.value.length || visibleProducts.value.length > 0;
   if (resolvedDisplayMode.value === "visual") {
     return true;
   }
@@ -939,12 +1180,9 @@ const showProducts = computed(() => {
   return catalogStore.activeGroup !== null;
 });
 
-const totalCartItems = computed(() => cartStore.totalItems);
-const totalCartAmount = computed(() => cartStore.totalAmount.toFixed(2));
+// Тост над футером: нижняя кнопка корзины убрана, смещение не нужно.
 const toastBottomOffset = computed(() =>
-  totalCartItems.value > 0
-    ? "calc(var(--app-bottom-tab-bar-height, 130px) + 80px)"
-    : "calc(var(--app-bottom-tab-bar-height, 130px) + 20px)",
+  "calc(var(--app-bottom-tab-bar-height, 130px) + 20px)",
 );
 
 function getProductBadges(product: Product): ProductBadge[] {
@@ -1007,7 +1245,7 @@ function getProductImage(product: Product): string | null {
 }
 
 function goBack() {
-  router.push({ name: "home" });
+  navigateBack(router, { name: "home" });
 }
 
 async function backToGroups() {
@@ -1020,17 +1258,15 @@ function openProduct(product: Product) {
   catalogStore.fetchProduct(product.id);
 }
 
-function goToCheckout() {
-  router.push("/checkout");
-}
-
 function toggleLiquidExpansion(groupId: string) {
+  if (isFlavorSearchActive.value) return toggleSearchGroup(groupId);
   const nextExpanded = !isLiquidGroupExpanded(groupId);
 
-  liquidExpansionState.value = {
-    ...liquidExpansionState.value,
-    [groupId]: nextExpanded,
-  };
+  liquidExpansionState.value[groupId] = nextExpanded;
+
+  /* Открытие линейки гасит её эффект новинки — и больше его не вернуть
+     до перезахода на экран. Ставим и при закрытии: линейку уже видели. */
+  markNewArrivalViewed(groupId);
 
   if (nextExpanded) {
     void prefetchChildGroupImages(groupId);
@@ -1041,79 +1277,23 @@ function isLiquidGroupExpanded(groupId: string): boolean {
   return liquidExpansionState.value[groupId] ?? false;
 }
 
-// Cross-sell cart functions
-function getCrossSellQuantity(productId: string): number {
-  const item = cartStore.items.find((item) => item.productId === productId);
-  return item ? item.quantity : 0;
-}
+const crossSellItems = computed<Product[]>(() => {
+  return catalogStore.crossSellProducts[props.slug] ?? [];
+});
 
-function canAddCrossSell(product: Product) {
-  const currentQty = getCrossSellQuantity(product.id);
-
-  if (product.isAvailable === false) {
-    return false;
-  }
-  if (typeof product.stock === "number") {
-    const stock = Math.max(product.stock, 0);
-    if (stock === 0) {
-      return false;
-    }
-    return currentQty < stock;
-  }
-  return true;
-}
-
-function handleCrossSellAdd(product: Product) {
-  if (!canAddCrossSell(product)) {
-    if (
-      product.isAvailable === false ||
-      (typeof product.stock === "number" && product.stock <= 0)
-    ) {
-      showToast("Товара нет в наличии", "error");
-    } else {
-      showToast("В наличии больше нет", "error");
-    }
-    return;
-  }
-  addCrossSellToCart(product);
-}
-
-function addCrossSellToCart(product: Product) {
-  cartStore.addItem(product, 1);
-}
-
-function handleCrossSellIncrement(product: Product) {
-  if (!canAddCrossSell(product)) {
-    if (
-      product.isAvailable === false ||
-      (typeof product.stock === "number" && product.stock <= 0)
-    ) {
-      showToast("Товара нет в наличии", "error");
-    } else {
-      showToast("В наличии больше нет", "error");
-    }
-    return;
-  }
-  incrementCrossSellQuantity(product);
-}
-
-function incrementCrossSellQuantity(product: Product) {
-  const currentQty = getCrossSellQuantity(product.id);
-  if (currentQty > 0) {
-    cartStore.updateQuantity(product.id, currentQty + 1);
-  } else {
-    cartStore.addItem(product, 1);
-  }
-}
-
-function decrementCrossSellQuantity(product: Product) {
-  const currentQty = getCrossSellQuantity(product.id);
-  if (currentQty > 1) {
-    cartStore.updateQuantity(product.id, currentQty - 1);
-  } else if (currentQty === 1) {
-    cartStore.removeItem(product.id);
-  }
-}
+/* Никобустер приходит кросс-селлом («Вдруг пригодится»): товар лежит
+   в расходниках, а предлагается в жидкостях. */
+const nicoboosterProduct = computed<Product | null>(() => {
+  const items = crossSellItems.value;
+  return (
+    items.find(
+      (p) =>
+        p.title.toLowerCase().includes("никобустер") ||
+        p.title.toLowerCase().includes("nikobuster") ||
+        p.title.toLowerCase().includes("nica booster"),
+    ) ?? null
+  );
+});
 
 // Ungrouped товары без линейки - cart functions
 function getUngroupedQuantity(productId: string): number {
@@ -1122,11 +1302,12 @@ function getUngroupedQuantity(productId: string): number {
 }
 
 function canAddUngrouped(product: Product) {
-  if (product.isAvailable === false) {
+  if (product.isAvailable === false && !(cartStore.editingReservedStock[JSON.stringify([product.id, null])] > 0)) {
     return false;
   }
   if (typeof product.stock === "number") {
-    const stock = Math.max(product.stock, 0);
+    const reserved = cartStore.editingReservedStock[JSON.stringify([product.id, null])] || 0;
+    const stock = Math.max(product.stock, 0) + reserved;
     if (stock === 0) {
       return false;
     }
@@ -1135,7 +1316,7 @@ function canAddUngrouped(product: Product) {
   return true;
 }
 
-function handleUngroupedAdd(product: Product) {
+function handleUngroupedAdd(product: Product, event?: MouseEvent) {
   if (!canAddUngrouped(product)) {
     if (
       product.isAvailable === false ||
@@ -1147,14 +1328,10 @@ function handleUngroupedAdd(product: Product) {
     }
     return;
   }
-  addUngroupedToCart(product);
+  addItemWithFlight(product, 1, null, eventSource(event));
 }
 
-function addUngroupedToCart(product: Product) {
-  cartStore.addItem(product, 1);
-}
-
-function handleUngroupedIncrement(product: Product) {
+function handleUngroupedIncrement(product: Product, event?: MouseEvent) {
   if (!canAddUngrouped(product)) {
     if (
       product.isAvailable === false ||
@@ -1166,15 +1343,12 @@ function handleUngroupedIncrement(product: Product) {
     }
     return;
   }
-  incrementUngroupedQuantity(product);
-}
-
-function incrementUngroupedQuantity(product: Product) {
   const currentQty = getUngroupedQuantity(product.id);
   if (currentQty > 0) {
     cartStore.updateQuantity(product.id, currentQty + 1);
+    notifyArrivalFrom(eventSource(event), product);
   } else {
-    cartStore.addItem(product, 1);
+    addItemWithFlight(product, 1, null, eventSource(event));
   }
 }
 
@@ -1187,18 +1361,17 @@ function decrementUngroupedQuantity(product: Product) {
   }
 }
 
-// При изменении cross-sell товаров или корзины - адаптируем шрифты
+// При изменении корзины адаптируем шрифты карточек вне линеек.
 watch(
   () => [
-    crossSellItems.value.length,
     cartStore.items.length,
     cartStore.items.map((i) => i.quantity).join(","),
   ],
   () => {
+    if (showLiquidShowcase.value || !showProducts.value) return;
     // Задержка для завершения рендеринга DOM
     nextTick(() => {
       setTimeout(() => {
-        adjustCrossSellFontSizes();
         adjustUngroupedFontSizes();
       }, 50);
     });
@@ -1222,27 +1395,88 @@ onMounted(async () => {
     await catalogStore.initialize();
   }
 
-  // Устанавливаем активную категорию
-  await catalogStore.setActiveCategory(props.slug);
-  await syncCategoryFilters();
-
-  // Загружаем cross-sell если нужно
-  if (!wholesaleStore.isWholesale && props.slug && !catalogStore.crossSellProducts[props.slug]) {
-    catalogStore.fetchCrossSell(props.slug);
-  }
+  // Устанавливаем активную категорию (синхронно, если allProducts уже в памяти)
+  void catalogStore.setActiveCategory(props.slug);
+  void catalogStore.fetchCrossSell(props.slug);
+  void syncCategoryFilters();
+  preloadCategoryProductImages(catalogStore.products, props.slug);
 });
+
+onPageActivated(() => {
+  if (props.slug && catalogStore.activeCategory !== props.slug) {
+    void catalogStore.setActiveCategory(props.slug);
+    void syncCategoryFilters();
+  }
+  if (props.slug) {
+    void catalogStore.fetchCrossSell(props.slug);
+  }
+  preloadCategoryProductImages(catalogStore.products, props.slug);
+});
+
+const editingReservedByProductId = computed(() => {
+  const map = new Map<string, number>();
+  const source = cartStore.editingReservedStock;
+  if (!source) return map;
+  for (const [key, qty] of Object.entries(source)) {
+    if (!qty) continue;
+    try {
+      const parsed = JSON.parse(key);
+      if (Array.isArray(parsed) && parsed[1] === null && typeof parsed[0] === "string") {
+        map.set(parsed[0], qty);
+      }
+    } catch {
+      // ignore malformed keys
+    }
+  }
+  return map;
+});
+
+// Переход внутрь подгруппы/бренда и возврат назад к подгруппам — тот же каскад .page-enter / .rise
+watch(
+  () => catalogStore.activeGroup,
+  (nextGroup, prevGroup) => {
+    if (nextGroup !== prevGroup) {
+      triggerCategoryEnterCascade();
+    }
+  },
+);
 
 // Следим за изменением slug в роуте
 watch(
   () => props.slug,
-  async (newSlug) => {
+  (newSlug, oldSlug) => {
     if (newSlug) {
+      searchQuery.value = "";
       groupExpansionState.value = {};
       liquidExpansionState.value = {};
-      await catalogStore.setActiveCategory(newSlug);
-      await syncCategoryFilters();
-      if (!wholesaleStore.isWholesale && !catalogStore.crossSellProducts[newSlug]) {
-        catalogStore.fetchCrossSell(newSlug);
+      categoryFilters.resetFilters();
+      scrollPageTo(pageScroller, 0);
+      scheduleProgressiveGroupMount();
+      void catalogStore.setActiveCategory(newSlug);
+      void catalogStore.fetchCrossSell(newSlug);
+
+      const nextCat = catalogStore.categories.find((c) => c.slug === newSlug);
+      const topCached = nextCat?.id ? hasCachedTopSales(nextCat.id, 5) : false;
+      if (topCached || isTestEnv || typeof window === "undefined") {
+        void syncCategoryFilters();
+      }
+
+      if (deferredPreloadTimer !== null && typeof window !== "undefined") {
+        window.clearTimeout(deferredPreloadTimer);
+      }
+      if (typeof window !== "undefined") {
+        deferredPreloadTimer = window.setTimeout(() => {
+          deferredPreloadTimer = null;
+          if (!topCached && !isTestEnv) {
+            void syncCategoryFilters();
+          }
+          preloadCategoryProductImages(catalogStore.products, newSlug);
+        }, 420);
+      } else {
+        preloadCategoryProductImages(catalogStore.products, newSlug);
+      }
+      if (oldSlug && newSlug !== oldSlug) {
+        triggerCategoryEnterCascade();
       }
     }
   },
@@ -1250,175 +1484,125 @@ watch(
 </script>
 
 <style scoped>
-/* Main Content Wrapper */
+.edit-order-banner { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:12px; border-radius:15px; background:#fff; border:1px solid #e6e6ea; margin:0 12px 12px; box-shadow:0 3px 12px #24242905; font-family:"Rezonance Checkout Montserrat",Montserrat,sans-serif; }
+.edit-order-banner b,.edit-order-banner small { display:block; } .edit-order-banner b { font-size:12px; font-weight:700; color:#303234; } .edit-order-banner small { font-size:10px; line-height:1.4; margin-top:3px; color:#777982; font-weight:550; } .edit-order-banner button { font:650 11px "Rezonance Checkout Montserrat",Montserrat,sans-serif; background:#f1f1f4; color:#565862; padding:8px 10px; border:0; border-radius:10px; white-space:nowrap; cursor:pointer; }
+
+/* overflow:hidden создаёт отдельную область прокрутки и мешает sticky. */
+:global(.app-shell:has(.search-pinned)) { overflow-x: clip; }
+.category-content.search-overlay-open {
+  opacity: 0;
+  pointer-events: none;
+}
+.category-content.search-pinned {
+  position: fixed;
+  top: var(--app-safe-top, 0px);
+  left: 0;
+  right: 0;
+  z-index: 26;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 6px 16px 8px;
+  background: transparent;
+}
+.search-pinned-spacer {
+  height: 62px;
+}
+.category-content.search-pinned :deep(.filter-search) {
+  box-shadow: 0 3px 12px rgba(17, 24, 39, 0.06);
+}
+.search-pinned:not(:has(.search-empty)) { margin-bottom: 5px; }
+.search-empty { text-align: center; padding: 36px 20px; font-family: Montserrat, sans-serif; }
+.search-empty strong { font-size: 17px; color: #25262a; }
+.search-empty p { max-width: 270px; margin: 8px auto 0; color: #686b73; font-size: 14px; line-height: 1.5; }
+.search-empty__reset {
+  margin-top: 12px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 10px;
+  background: #f5f5f7;
+  color: #cf0a12;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.category-filters--last {
+  margin-bottom: 13px;
+}
+
+.discount-tile-slot {
+  margin-top: 13px;
+  margin-bottom: 7px;
+}
+
+/* Main Content Wrapper: снизу — резерв под быструю навигацию.
+   Высоту панель сообщает сама (--nav-cart-height) и она меняется:
+   со строкой «Оформить заказ» панель выше. 140px остаются запасом
+   на случай, если панель ещё не измерилась. */
 .main-content-wrapper {
   max-width: 1280px;
   margin: 0 auto;
-  padding: 0 0 130px 0;
+  padding: 0 0 calc(var(--nav-cart-height, 140px) + 16px) 0;
   position: relative;
   z-index: 10;
 }
 
-/* Liquid Category Header Styles - Figma Redesign */
-.liquid-category-header {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  background: #ffffff;
-  backdrop-filter: blur(11.5px);
-  border-radius: 0 0 24px 24px;
-  padding: 0;
-  margin: 0 0 16px 0;
-  box-shadow: 0 4px 32px rgba(170, 178, 189, 0.32);
+/* ===== Быстрая навигация по категориям ===== */
+.qnav-dock {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  width: min(calc(100% - 16px), 446px);
+  z-index: 40;
 }
 
-.liquid-category-header-content {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-  position: relative;
-  padding: 16px 16px 20px 16px;
-  min-height: 56px;
+/* ===== Плавный переход между экранами категорий =====
+   Уходящий контент растворяется и мягко уезжает вниз; входящий
+   приходит снизу с коротким разгоном — быстрый (0.22s) и понятный. */
+.qnav-screen {
+  will-change: opacity;
 }
 
-/* Плашка консультации: прилипает вплотную к шапке — 4px от
-   слова «Расходники». Снизу 16px до линеек, как между блоками. */
+.qnav-screen-enter-active,
+.qnav-screen-leave-active {
+  transition:
+    opacity 0.22s ease,
+    transform 0.22s cubic-bezier(0.2, 0.65, 0.3, 1);
+}
+
+.qnav-screen-enter-from {
+  opacity: 0;
+  transform: translateY(14px);
+}
+
+.qnav-screen-leave-to {
+  opacity: 0;
+  transform: translateY(10px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qnav-screen-enter-active,
+  .qnav-screen-leave-active {
+    transition: opacity 0.15s ease;
+  }
+
+  .qnav-screen-enter-from,
+  .qnav-screen-leave-to {
+    transform: none;
+  }
+}
+
+.qnav-screen--with-notice {
+  --notice-block-gap: 16px;
+}
+
 .compatibility-notice-sticky {
-  position: sticky;
-  /* Реальная высота шапки: 16 паддинг + 24 тайтл + 20 паддинг
-     минус скругление ≈ 46px; сверху зазор 12px — как между
-     линейками «Картриджи» и «Испарители». */
-  top: 58px;
-  z-index: 19;
-  padding: 0 16px 16px;
-  /* Зазор от шапки: 16px (хедер) − 4px = 12px, как gap линеек. */
-  margin: -4px 0 16px;
-  /* При прилипании мягкий градиент вниз, без резкой подложки. */
-  background: linear-gradient(#f5f7fa 86%, rgba(245, 247, 250, 0));
-  border-radius: 0 0 24px 24px;
+  padding: var(--notice-block-gap) 16px 12px;
 }
-
 .compatibility-notice-inner {
   max-width: 430px;
   margin: 0 auto;
-}
-
-.liquid-back-button {
-  position: absolute;
-  left: 16px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border-radius: 50%;
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  transition: background 0.2s ease;
-}
-
-.liquid-back-button:hover {
-  background: #f5f7fa;
-}
-
-.liquid-back-button:active {
-  background: #e6e9ed;
-}
-
-.liquid-back-icon {
-  flex-shrink: 0;
-  width: 7px;
-  height: 12px;
-}
-
-.liquid-category-title {
-  font-family: "Montserrat", sans-serif;
-  font-style: normal;
-  font-weight: 700;
-  font-size: 20px;
-  line-height: 24px;
-  text-align: center;
-  color: #191919;
-  margin: 0;
-}
-
-@media (max-width: 768px) {
-  .liquid-category-header {
-    border-radius: 0 0 20px 20px;
-    margin-bottom: 12px;
-  }
-
-  .liquid-category-header-content {
-    padding: 14px 14px 18px 14px;
-    min-height: 52px;
-  }
-
-  .liquid-back-button {
-    left: 14px;
-    width: 30px;
-    height: 30px;
-  }
-
-  .liquid-category-title {
-    font-size: 18px;
-    line-height: 22px;
-  }
-}
-
-@media (max-width: 480px) {
-  .liquid-category-header {
-    border-radius: 0 0 18px 18px;
-    margin-bottom: 10px;
-  }
-
-  .liquid-category-header-content {
-    padding: 12px 12px 16px 12px;
-    min-height: 48px;
-  }
-
-  .liquid-back-button {
-    left: 12px;
-    width: 28px;
-    height: 28px;
-  }
-
-  .liquid-category-title {
-    font-size: 16px;
-    line-height: 20px;
-  }
-}
-
-@media (max-width: 360px) {
-  .liquid-category-header {
-    border-radius: 0 0 16px 16px;
-    margin-bottom: 8px;
-  }
-
-  .liquid-category-header-content {
-    padding: 10px 10px 14px 10px;
-    min-height: 44px;
-  }
-
-  .liquid-back-button {
-    left: 10px;
-    width: 26px;
-    height: 26px;
-  }
-
-  .liquid-back-icon {
-    width: 6px;
-    height: 10px;
-  }
-
-  .liquid-category-title {
-    font-size: 15px;
-    line-height: 18px;
-  }
 }
 
 /* Category Content - контейнер для контента категории */
@@ -1426,10 +1610,24 @@ watch(
   padding: 0 16px;
 }
 
+/* ===== Воздух над поиском =====
+   Категория названа активной кнопкой в навигации снизу, поэтому
+   отдельный заголовок только дублировал её и съедал 77px высоты.
+   Оставляем отступ: поиск отделён от края, товары выше на экране. */
+.category-top-space {
+  height: 22px;
+}
+
 /* Liquid Showcase Container */
+/* Боковой отступ витрины убран: карточки внутри неё были на 6px уже
+   плиток фильтров, и колонка выглядела рваной. Вертикальный оставлен. */
 .liquid-showcase-container {
-  padding: 8px;
-  background: #f5f7fa;
+  padding: 8px 0;
+  background: var(--customer-bg, #f5f7fa);
+}
+
+.category-filters--last + .category-content .liquid-showcase-container {
+  padding-top: 0;
 }
 
 /* Group List Container - для устройств */
@@ -1439,33 +1637,60 @@ watch(
   gap: 12px;
 }
 
+.qnav-screen--with-notice .group-list-container,
+.qnav-screen--with-notice .liquid-showcase-container {
+  gap: var(--notice-block-gap);
+}
+
+.qnav-screen--with-notice .liquid-showcase-container {
+  display: flex;
+  flex-direction: column;
+  padding-block-start: 0;
+}
+
+.qnav-screen--with-notice .liquid-showcase-container > :is(.liquid-tree-item, .single-product-card) {
+  margin-bottom: 0;
+}
+
 @media (max-width: 768px) {
   .liquid-showcase-container {
-    padding: 6px;
+    padding: 6px 0;
   }
 
   .category-content {
     padding: 0 12px;
   }
+
+  .category-top-space {
+    height: 20px;
+  }
 }
 
 @media (max-width: 480px) {
   .liquid-showcase-container {
-    padding: 5px;
+    padding: 5px 0;
   }
 
   .category-content {
     padding: 0 10px;
   }
+
+  .category-top-space {
+    height: 18px;
+  }
 }
 
 @media (max-width: 360px) {
   .liquid-showcase-container {
-    padding: 4px;
+    padding: 4px 0;
   }
 
   .category-content {
     padding: 0 8px;
+  }
+
+  .category-top-space {
+    height: 16px;
   }
 }
 
@@ -1491,12 +1716,12 @@ watch(
 /* Group focus panel */
 .group-focus-panel {
   position: relative;
-  border-radius: 28px;
+  border-radius: var(--customer-radius-card, 24px);
   overflow: hidden;
-  border: 3px solid var(--navalivay-black);
-  background: var(--navalivay-white);
+  border: 0;
+  background: var(--customer-surface, #ffffff);
   min-height: 240px;
-  box-shadow: var(--navalivay-shadow);
+  box-shadow: var(--customer-shadow-card, 0 8px 24px rgba(31, 41, 55, 0.08));
 }
 
 .group-focus-media {
@@ -1546,7 +1771,7 @@ watch(
   font-size: clamp(1.6rem, 3vw, 2.1rem);
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: var(--navalivay-black);
+  color: var(--customer-ink, #191919);
 }
 
 .group-focus-meta {
@@ -1595,263 +1820,194 @@ watch(
   align-items: center;
   gap: 0.5rem;
   padding: 0.55rem 1rem;
-  border-radius: 9999px;
   font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  border: 3px solid var(--navalivay-black);
-  transition: all 0.2s ease;
-  background: var(--navalivay-white);
+  border: 1px solid var(--customer-border, #e6e9ed);
+  border-radius: var(--customer-radius-action, 18px);
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+  background: var(--customer-surface, #ffffff);
 }
 
 .back-chip:hover {
-  transform: translate(-2px, -2px);
-  box-shadow: var(--navalivay-shadow);
+  border-color: var(--customer-red-start, #f50302);
+  background: var(--customer-bg, #f5f7fa);
 }
 
 /* Product card styles */
-.product-card {
-  border-radius: 22px;
-  overflow: visible;
-  border: 3px solid var(--navalivay-black);
-  background: var(--navalivay-white);
-  transition:
-    transform 0.25s ease,
-    box-shadow 0.25s ease;
+.category-product-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.category-product-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 119px;
+  padding: 16px 16px 16px 9px;
+  border: 0;
+  border-radius: 20px;
+  background: #ffffff;
+  text-align: left;
   cursor: pointer;
 }
 
-.product-card:hover {
-  transform: translate(-4px, -4px);
-  box-shadow: var(--navalivay-shadow-hover);
-}
-
-.product-card-media {
-  width: 100%;
-  padding-bottom: 100%;
+.category-product-card-media {
+  display: grid;
+  place-items: center;
+  flex: 0 0 64px;
+  align-self: stretch;
   position: relative;
-  background: #f3f3f3;
-  overflow: hidden;
-  border-radius: 20px 20px 0 0;
+  margin-right: -3px;
 }
 
-.product-card-badges {
-  position: absolute;
-  top: 0.75rem;
-  left: 0.75rem;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  z-index: 2;
-}
-
-.product-card-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0.35rem 0.75rem;
-  border-radius: 9999px;
-  background: #e60000;
-  border: 2px solid #ffffff;
-  font-size: 0.65rem;
-  font-weight: 900;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: #ffffff;
-  box-shadow:
-    0 6px 16px rgba(230, 0, 0, 0.4),
-    0 2px 4px rgba(0, 0, 0, 0.2);
-}
-
-.product-card-media img {
+.category-product-card-media img {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  transition: transform 0.3s ease;
+  object-fit: contain;
 }
 
-.product-card:hover .product-card-media img {
-  transform: scale(1.05);
+.category-product-card-placeholder {
+  width: 28px;
+  height: 28px;
+  color: #b3bac4;
 }
 
-.media-placeholder {
-  position: absolute;
-  inset: 0;
+.category-product-card-body {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(135deg, #f8f8f8 0%, #ebebeb 100%);
-}
-
-.product-card-body {
-  padding: 1rem;
-  display: flex;
+  flex: 1;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: 2px;
+  min-width: 0;
 }
 
-.product-card-title {
-  font-weight: 800;
-  font-size: 0.9rem;
-  color: var(--navalivay-black);
-  line-height: 1.35;
+.category-product-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.category-product-card-badge {
+  padding: 2px 6px;
+  border-radius: var(--customer-radius-pill, 999px);
+  background: var(--customer-red-gradient);
+  font-size: 9px;
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  color: #ffffff;
 }
 
-.product-card-variant {
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: var(--navalivay-gray);
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+.category-product-card-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  max-width: 100%;
+  margin: 0;
+  font-family: "Montserrat", sans-serif;
+  font-weight: 650;
+  font-size: 16px;
+  line-height: 20px;
+  color: #3a3a3a;
+  overflow-wrap: break-word;
 }
 
-.product-card-price {
+.category-product-card-variant {
+  margin: 0;
+  font-family: "Montserrat", sans-serif;
+  font-weight: 500;
+  font-size: 13.2px;
+  line-height: 17px;
+  color: #535b68;
+}
+
+.category-product-card-side {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.category-product-card-price {
   display: inline-flex;
   align-items: baseline;
-  gap: 0.25rem;
-  font-size: 1.1rem;
-  font-weight: 900;
-  letter-spacing: 0.05em;
-}
-
-.product-card-price-amount {
-  color: var(--navalivay-red);
-}
-
-.product-card-price-currency {
-  color: var(--navalivay-black);
-}
-
-/* Cart Button Styles */
-.cart-wrapper {
-  position: fixed;
-  bottom: var(--app-cart-bottom-offset);
-  left: 0;
-  right: 0;
-  z-index: 50;
-  padding: 0 1rem;
-  pointer-events: none;
-  transition: bottom 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.cart-button {
-  width: 100%;
-  max-width: 345px;
-  height: 64px;
-  margin: 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.75rem;
-  padding: 0 2rem;
-  position: relative;
-
-  /* Figma: Red gradient */
-  background: linear-gradient(90deg, #f50302 0%, #a90f0e 100%);
-  border: none;
-  border-radius: 528px;
-
-  cursor: pointer;
-  pointer-events: auto;
-  transition: transform 0.25s ease;
-}
-
-.cart-button:hover {
-  transform: translateY(-2px);
-}
-
-.cart-button:active {
-  transform: translateY(-1px);
-}
-
-.cart-icon {
-  flex-shrink: 0;
-  color: #ffffff;
-  transition: transform 0.25s ease;
-}
-
-.cart-button:hover .cart-icon {
-  transform: scale(1.1);
-}
-
-.cart-text {
+  gap: 3px;
   font-family: "Montserrat", sans-serif;
-  font-size: 16px;
-  font-weight: 500;
-  color: #ffffff;
+  white-space: nowrap;
 }
 
-/* Slide up animation with bounce */
-.cart-slide-enter-active {
-  transition: all 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+.category-product-card-price__amount {
+  font-size: 16.2px;
+  font-weight: 700;
+  /* Красный, как звезда в отзывах: цена — акцент, а не часть описания. */
+  color: var(--customer-red-start, #f50302);
+  line-height: 1.1;
 }
 
-.cart-slide-leave-active {
-  transition: all 0.3s ease-out;
+.category-product-card-price__currency {
+  font-size: 10.8px;
+  font-weight: 700;
+  /* Валюта остаётся цветом названия: акцент только на числе.
+     Прозрачность ниже: подпись не спорит с ценой. */
+  color: #3a3a3a;
+  opacity: 0.8;
+  line-height: 1.1;
 }
 
-.cart-slide-enter-from {
-  transform: translateY(150%);
-  opacity: 0;
+.category-product-card-chevron {
+  width: 12px;
+  height: 12px;
+  color: #191919;
+  opacity: 0.8;
+  transform: translateY(2px);
 }
 
-.cart-slide-leave-to {
-  transform: translateY(150%);
-  opacity: 0;
+.category-product-card-skeleton {
+  cursor: default;
 }
 
-/* Mobile adjustments */
-@media (max-width: 768px) {
-  .cart-wrapper {
-    padding: 0 0.75rem;
+.category-product-card-skeleton-image,
+.category-product-card-skeleton-title {
+  border-radius: 8px;
+  background: #e6e9ed;
+}
+
+.category-product-card-skeleton-image {
+  width: 64px;
+  height: 75px;
+}
+
+.category-product-card-skeleton-title {
+  width: 40%;
+  height: 16px;
+}
+
+@media (max-width: 360px) {
+  .category-product-card {
+    min-height: 115px;
+    padding: 14px;
+    padding-left: 11px;
+    gap: 8px;
+    border-radius: 18px;
   }
 
-  .cart-button {
-    max-width: 320px;
-    height: 56px;
-    padding: 0 1.5rem;
-  }
-
-  .cart-text {
+  .category-product-card-title {
     font-size: 15px;
-  }
-
-  .cart-icon {
-    width: 16px;
-    height: 15px;
-  }
-}
-
-@media (max-width: 480px) {
-  .cart-wrapper {
-    padding: 0 0.5rem;
-  }
-
-  .cart-button {
-    max-width: 300px;
-    height: 52px;
-    padding: 0 1.25rem;
-    gap: 0.5rem;
-  }
-
-  .cart-text {
-    font-size: 14px;
-  }
-
-  .cart-icon {
-    width: 15px;
-    height: 14px;
+    line-height: 19px;
   }
 }
 
 /* Deep styles for liquid components */
 :deep(.liquid-ungrouped) {
-  border-radius: 24px;
+  border-radius: var(--customer-radius-card, 24px);
   border: 3px dashed var(--navalivay-black);
   background: rgba(255, 255, 255, 0.9);
   padding: 1.5rem 1.4rem 1.8rem;
@@ -1862,27 +2018,7 @@ watch(
   text-transform: uppercase;
   letter-spacing: 0.08em;
   font-size: 1rem;
-  color: var(--navalivay-black);
+  color: var(--customer-ink, #191919);
   margin-bottom: 1rem;
-}
-
-:deep(.liquid-collapse-enter-active),
-:deep(.liquid-collapse-leave-active) {
-  transition:
-    max-height 0.25s ease,
-    opacity 0.2s ease;
-  overflow: hidden;
-}
-
-:deep(.liquid-collapse-enter-from),
-:deep(.liquid-collapse-leave-to) {
-  max-height: 0;
-  opacity: 0;
-}
-
-:deep(.liquid-collapse-enter-to),
-:deep(.liquid-collapse-leave-from) {
-  max-height: 800px;
-  opacity: 1;
 }
 </style>

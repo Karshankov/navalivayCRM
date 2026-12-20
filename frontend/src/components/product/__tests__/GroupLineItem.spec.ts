@@ -49,26 +49,48 @@ describe("GroupLineItem", () => {
     products: [makeProduct()],
   };
 
-  async function mountLine(node: Record<string, unknown>) {
+  async function mountLine(node: Record<string, unknown>, expandedGroups: Record<string, boolean> = {}) {
     const wrapper = mount(GroupLineItem, {
       global: {
         plugins: [pinia],
         stubs: {
           Transition: false,
           GroupLineItemContent: true,
+          FavoriteGroupHeart: true,
           GroupReviewsModal: true,
           ChevronDownIcon: true,
         },
       },
       props: {
         categoryImage: null,
-        expandedGroups: {},
+        expandedGroups,
         node,
       },
     });
     await flushPromises();
     return wrapper;
   }
+
+  it("places expanded child cards outside the parent card", async () => {
+    const wrapper = await mountLine({
+      ...baseNode,
+      id: "parent",
+      name: "Картриджи и испарители",
+      products: [],
+      children: [
+        { ...baseNode, id: "cartridges", name: "Картриджи" },
+        { ...baseNode, id: "coils", name: "Испарители" },
+      ],
+    }, { parent: true });
+
+    const parentCard = wrapper.get(".group-line-card");
+    const childCards = wrapper.findAll(".group-line-children > .group-line-item > .group-line-card");
+    expect(childCards).toHaveLength(2);
+    expect(parentCard.find("favorite-group-heart-stub").exists()).toBe(false);
+    expect(childCards.map((card) => card.get("favorite-group-heart-stub").attributes("groupid"))).toEqual(["cartridges", "coils"]);
+    expect(childCards.every((card) => !parentCard.element.contains(card.element))).toBe(true);
+    expect(wrapper.get("#group-line-header-parent").attributes("aria-expanded")).toBe("true");
+  });
 
   it("shows full significance mark block under the group header", async () => {
     const mark = {
@@ -96,7 +118,7 @@ describe("GroupLineItem", () => {
     expect(wrapper.find(".group-line-info .group-line-mark-wrapper").exists()).toBe(false);
   });
 
-  it("shows neutral parent hint on group rows with children and no direct reviews", async () => {
+  it("у линейки с дочерними строки отзывов нет", async () => {
     const wrapper = await mountLine({
       ...baseNode,
       id: "brand",
@@ -116,9 +138,9 @@ describe("GroupLineItem", () => {
     });
 
     expect(fetchGroupReviewSummaryMock).toHaveBeenCalledWith("brand");
-    expect(wrapper.text().toLowerCase()).toContain("отзывы у линеек ниже");
+    // У линейки с дочерними строки отзывов нет: отзывы живут на дочерних.
+    expect(wrapper.find(".review-rating-row").exists()).toBe(false);
     expect(wrapper.text().toLowerCase()).not.toContain("нет отзывов");
-    expect(wrapper.text().toLowerCase()).not.toContain("посмотреть отзывы");
   });
 
   it("shows rating and view-reviews action on leaf lines with reviews", async () => {
@@ -134,8 +156,10 @@ describe("GroupLineItem", () => {
     });
 
     expect(fetchGroupReviewSummaryMock).toHaveBeenCalledWith("blood");
-    expect(wrapper.text()).toContain("5");
-    expect(wrapper.text().toLowerCase()).toContain("посмотреть отзывы");
+    const reviewsButton = wrapper.get(".review-rating-row__score");
+    expect(reviewsButton.text()).toContain("5");
+    expect(reviewsButton.text()).toContain("1 отзыв");
+    expect(reviewsButton.element.closest("button button")).toBeNull();
   });
 
   it("shows empty review state on leaf lines without reviews", async () => {
@@ -245,10 +269,10 @@ describe("GroupLineItem", () => {
       },
     });
 
-    expect(wrapper.find(".group-line-image-price").exists()).toBe(false);
+    expect(wrapper.find(".group-line-price").exists()).toBe(false);
   });
 
-  it("shows meta in info and price under the image on leaf lines", () => {
+  it("shows meta in info and price on the right on leaf lines", () => {
     const wrapper = mount(GroupLineItem, {
       global: {
         plugins: [pinia],
@@ -284,8 +308,8 @@ describe("GroupLineItem", () => {
     });
 
     expect(wrapper.find(".group-line-meta").text()).toBe("с капсулой внутри");
-    expect(wrapper.find(".group-line-image-price-amount").text()).toBe("18");
-    expect(wrapper.find(".group-line-info .group-line-image-price").exists()).toBe(false);
+    expect(wrapper.find(".group-line-price__amount").text()).toBe("18");
+    expect(wrapper.find(".group-line-side .group-line-price").exists()).toBe(true);
   });
 
   it("shows the direct group price when the group has its own products", () => {
@@ -323,9 +347,9 @@ describe("GroupLineItem", () => {
       },
     });
 
-    const priceWrapper = wrapper.find(".group-line-image-price");
+    const priceWrapper = wrapper.find(".group-line-price");
     expect(priceWrapper.exists()).toBe(true);
-    expect(wrapper.find(".group-line-image-price-amount").text()).toBe("90");
-    expect(wrapper.find(".group-line-image-price-currency").text()).toBe("BYN");
+    expect(wrapper.find(".group-line-price__amount").text()).toBe("90");
+    expect(wrapper.find(".group-line-price__currency").text()).toBe("BYN");
   });
 });

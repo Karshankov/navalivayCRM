@@ -9,6 +9,7 @@ import {
 import {
   resolveStaffPinPepper,
 } from './staff-security-config.js';
+import { isBetaEnv, isLocalEnv } from './env-config.js';
 
 export { assertStaffSecurityConfig } from './staff-security-config.js';
 
@@ -175,6 +176,7 @@ function publicEmployee(row) {
     avatar_url: row.avatar_url || null,
     color: row.color || null,
     role: row.role === 'manager' ? 'manager' : 'employee',
+    permissions: parseJson(row.permissions, []),
     active: Number(row.active || 0),
     deactivated_at: row.deactivated_at || null,
     created_at: row.created_at || null,
@@ -600,6 +602,7 @@ export function createStaffService(database, {
         employee.avatar_url,
         employee.color,
         employee.role,
+        employee.permissions,
         employee.active,
         employee.deactivated_at,
         employee.created_at,
@@ -810,7 +813,10 @@ export function createStaffService(database, {
       .prepare('SELECT position FROM employees WHERE id = ? AND active = 1')
       .get(String(employeeId || ''));
     const position = String(requestedEmployee?.position || '').trim().toLowerCase();
-    const anyTimeAllowed = SHIFT_ANY_TIME_POSITIONS.has(position);
+    const anyTimeAllowed =
+      isBetaEnv() ||
+      (isLocalEnv() && process.env.NODE_ENV !== 'test') ||
+      SHIFT_ANY_TIME_POSITIONS.has(position);
     // Для тестировочных должностей окно = любые 12 часов с момента открытия.
     const dayWindow = getShiftWindow(openedAt);
     // После 21:15 смена открывается как ночная: те же 12 часов с момента
@@ -1518,6 +1524,25 @@ export function createStaffAccessMiddleware({ manager = false } = {}) {
     try {
       const token = req.get('X-Staff-Token');
       const auth = staffService.authenticateToken(token, { manager });
+      req.staffAccess = auth;
+      next();
+    } catch (error) {
+      staffErrorResponse(res, error);
+    }
+  };
+}
+
+export function createPermissionAccessMiddleware(permissionKey) {
+  return (req, res, next) => {
+    if (!staffService.isTrackingEnabled()) return next();
+    try {
+      const token = req.get('X-Staff-Token');
+      const auth = staffService.authenticateToken(token);
+      const isManager = auth.employee.role === 'manager' && auth.session.scope === 'manager';
+      const hasPerm = Array.isArray(auth.employee.permissions) && auth.employee.permissions.includes(permissionKey);
+      if (!isManager && !hasPerm) {
+        throw new StaffServiceError('referral_access_required', 403);
+      }
       req.staffAccess = auth;
       next();
     } catch (error) {

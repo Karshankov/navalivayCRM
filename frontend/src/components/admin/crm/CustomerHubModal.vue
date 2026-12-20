@@ -140,10 +140,83 @@
                 @click="emitAction('discount-block')"
               >
                 <span class="crm-hub-action-icon" aria-hidden="true"><LockClosedIcon /></span>
-                <span>{{ customer.discount_block?.blocked ? `Скидки заморожены до ${discountBlockUntilLabel}` : 'Заморозить скидки' }}</span>
+                <span>{{ customer.discount_block?.blocked ? `Кэшбэк заморожен до ${discountBlockUntilLabel}` : 'Заморозить кэшбэк' }}</span>
               </button>
             </div>
           </section>
+
+          <!-- Блок кэшбэка: баланс, уровень; по клику — детальная модалка. -->
+          <section v-if="customer" class="crm-hub-panel crm-hub-cashback" data-test="customer-hub-cashback"
+            role="button" tabindex="0" :aria-disabled="busy ? 'true' : undefined"
+            @click="!busy && emitAction('cashback')" @keydown.enter.prevent="!busy && emitAction('cashback')"
+            @keydown.space.prevent="!busy && emitAction('cashback')">
+            <div class="crm-hub-card-heading">
+              <span class="crm-hub-section-title">Кэшбэк</span>
+              <span
+                v-if="hub.cashback"
+                class="crm-hub-plate"
+                :class="hub.cashback.frozen ? 'crm-hub-plate--danger' : 'crm-hub-plate--info'"
+                data-test="customer-hub-cashback-level"
+              >Уровень {{ hub.cashback.level }} · {{ hub.cashback.level >= 2 && hub.cashback.maxRate && hub.cashback.maxRate > hub.cashback.rate ? `${hub.cashback.rate}% (до ${hub.cashback.maxRate}%)` : `${hub.cashback.rate}%` }}</span>
+            </div>
+
+            <template v-if="hub.cashback">
+              <div class="crm-hub-cashback-balance">
+                <strong data-test="customer-hub-cashback-balance">{{ formatByn(hub.cashback.balanceMinor) }}</strong>
+                <span class="crm-hub-cashback-note">доступно к списанию: {{ formatByn(redeemableMinor) }}</span>
+              </div>
+              <p v-if="hub.cashback.frozen" class="crm-hub-cashback-frozen" data-test="customer-hub-cashback-frozen">
+                Кэшбэк заморожен: не начисляется и не списывается.
+              </p>
+              <p v-else class="crm-hub-cashback-note">
+                Розничные покупки за всё время: {{ formatByn(hub.cashback.lifetimeSpentMinor ?? hub.cashback.yearSpentMinor) }} · {{ levelHint }}
+              </p>
+              <div
+                v-if="loyaltyStamps > 0"
+                class="crm-hub-stamps-row"
+                data-test="customer-hub-stamps-migrate"
+                @click.stop
+                @keydown.stop
+              >
+                <label class="crm-hub-stamps-rate" title="Курс: сколько BYN начислить за 1 штамп">
+                  <span>1 шт =</span>
+                  <input
+                    v-model.number="stampRateByn"
+                    type="number"
+                    min="0.01"
+                    max="1000"
+                    step="0.5"
+                    inputmode="decimal"
+                    :disabled="busy || stampsMigrating"
+                    data-test="customer-hub-stamps-rate"
+                    @input="stampsConfirm = false"
+                  />
+                  <span>BYN</span>
+                </label>
+                <button
+                  type="button"
+                  class="crm-hub-stamps-btn"
+                  :class="{ 'is-confirm': stampsConfirm }"
+                  :disabled="busy || stampsMigrating || stampsPreviewMinor <= 0"
+                  data-test="customer-hub-stamps-btn"
+                  @click="handleMigrateCustomerStamps"
+                >
+                  <template v-if="stampsMigrating">Переносим…</template>
+                  <template v-else-if="stampsConfirm">Точно +{{ formatBynShort(stampsPreviewMinor) }}?</template>
+                  <template v-else>Перенести {{ loyaltyStamps }} шт. (+{{ formatBynShort(stampsPreviewMinor) }})</template>
+                </button>
+              </div>
+              <span
+                class="crm-hub-cashback-open"
+                data-test="customer-hub-cashback-open"
+              >
+                <span>Открыть кэшбэк</span>
+                <ChevronRightIcon aria-hidden="true" class="crm-hub-action-arrow" />
+              </span>
+            </template>
+            <p v-else class="crm-note-hint">Кэшбэк ещё не начислялся.</p>
+          </section>
+
           <!-- Виджет оплаты картой: нужен реальный клиент. -->
           <section v-if="customer" class="crm-hub-panel crm-hub-card" data-test="customer-hub-card">
             <div class="crm-hub-card-heading">
@@ -164,16 +237,12 @@
                   <span>Максимум на заказ</span>
                   <strong>{{ formatByn(hub.card_profile.max_order_minor) }}</strong>
                 </span>
-                <span v-if="hub.card_profile.tariff_title" class="crm-hub-fact">
-                  <span>Тариф</span>
-                  <strong>{{ hub.card_profile.tariff_title }}</strong>
-                </span>
                 <span class="crm-hub-fact">
                   <span>Пауза после заказа</span>
                   <strong data-test="customer-hub-card-cooldown">{{ cooldownText }}</strong>
                 </span>
               </template>
-              <span v-else class="crm-hub-card-empty">Аккаунт не настроен — при разрешении возьмутся стандартные лимиты.</span>
+              <span v-else class="crm-hub-card-empty">По умолчанию оплата картой разрешена.</span>
               <span class="crm-hub-card-more">Лимиты и настройки<ChevronRightIcon aria-hidden="true" /></span>
             </button>
             <div v-if="confirmingCooldown" class="crm-hub-confirm" role="group" aria-label="Подтверждение снятия паузы" data-test="customer-hub-card-cooldown-confirm">
@@ -237,6 +306,8 @@
               :inviter-expanded="inviterExpanded"
               @inviter-action="emitInviterAction"
               @toggle-inviter="toggleInviter"
+              @open-customer="(q) => loadHub(q)"
+              @referral-terms-updated="loadHub(customer.telegram_username || customer.telegram_id || customer.id)"
             />
             <HubAuthorizationSection
               :hub="hub"
@@ -274,6 +345,7 @@ import {
   fetchCustomerHub,
   grantStaffAccess,
   hubErrorText,
+  migrateCustomerStamps,
   normalizeHubQuery,
   removeBlock,
   removeInviteBan,
@@ -292,7 +364,7 @@ import HubRecentOrders from './customer-hub/HubRecentOrders.vue'
 import HubListsTab from './customer-hub/HubListsTab.vue'
 import './customer-hub/customer-hub.css'
 
-export type CustomerHubAction = 'block' | 'discount-block' | 'note' | 'invite-ban' | 'remove-invite-ban' | 'wholesale' | 'find-inviter' | 'contact' | 'chat'
+export type CustomerHubAction = 'block' | 'discount-block' | 'cashback' | 'note' | 'invite-ban' | 'remove-invite-ban' | 'wholesale' | 'find-inviter' | 'contact' | 'chat'
 export type HubInviterAction = 'copy' | 'message' | 'block' | 'invite-ban' | 'remove-ban'
 
 export interface CustomerHubActionContext {
@@ -400,17 +472,17 @@ const discountBlockUntilLabel = computed(() => {
   return `${day}.${month}.${minsk.getUTCFullYear()}`
 })
 
-const cardPaymentAllowed = computed(() => Boolean(hub.value?.card_profile?.enabled))
+const cardPaymentAllowed = computed(() => hub.value?.card_profile ? Boolean(hub.value.card_profile.enabled) : true)
 
 const cardStatus = computed(() => {
-  if (!hub.value?.card_profile) return { label: 'Не настроена', class: '' }
-  if (hub.value.card_profile.enabled) return { label: 'Разрешена', class: 'crm-hub-plate--info' }
+  if (!hub.value?.card_profile || hub.value.card_profile.enabled) {
+    return { label: 'Разрешена', class: 'crm-hub-plate--info' }
+  }
   return { label: 'Запрещена', class: 'crm-hub-plate--danger' }
 })
 
 const toggleCardLabel = computed(() => {
-  if (!hub.value?.card_profile) return 'Разрешить оплату картой'
-  return hub.value.card_profile.enabled ? 'Запретить оплату картой' : 'Разрешить оплату картой'
+  return cardPaymentAllowed.value ? 'Запретить оплату картой' : 'Разрешить оплату картой'
 })
 
 /** Пауза после оплаты картой ещё идёт — её можно снять досрочно. */
@@ -434,13 +506,86 @@ const cooldownText = computed(() => {
   const date = Number.isNaN(until.getTime())
     ? profile.cooldown_until
     : until.toLocaleString('ru-RU', { timeZone: 'Europe/Minsk', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
-  return `до ${date} (осталось ${profile.cooldown_days_left} дн.)`
+  return `до ${date}`
 })
 
 function formatByn(minor: number | null | undefined) {
   const value = Number(minor || 0) / 100
   return `${value.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} BYN`
 }
+
+function formatBynShort(minor: number | null | undefined) {
+  const value = Number(minor || 0) / 100
+  const formatted = Number.isInteger(value)
+    ? value.toLocaleString('ru-RU')
+    : value.toLocaleString('ru-RU', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+  return `${formatted} BYN`
+}
+
+const stampRateByn = ref<number>(1)
+const stampsMigrating = ref(false)
+const stampsConfirm = ref(false)
+
+const loyaltyStamps = computed(() => Math.max(0, Number(hub.value?.loyalty_stamps || 0)))
+const stampsPreviewMinor = computed(() => {
+  const rate = Number(stampRateByn.value)
+  if (!Number.isFinite(rate) || rate <= 0 || loyaltyStamps.value <= 0) return 0
+  return Math.round(loyaltyStamps.value * Math.round(rate * 100))
+})
+
+watch(() => customer.value?.id, () => {
+  stampRateByn.value = 1
+  stampsConfirm.value = false
+})
+
+async function handleMigrateCustomerStamps() {
+  if (!customer.value || stampsMigrating.value || stampsPreviewMinor.value <= 0) return
+  if (!stampsConfirm.value) {
+    stampsConfirm.value = true
+    return
+  }
+  stampsMigrating.value = true
+  try {
+    const res = await migrateCustomerStamps(customer.value.id, Number(stampRateByn.value))
+    if (hub.value) {
+      hub.value = {
+        ...hub.value,
+        cashback: res.cashback,
+        loyalty_stamps: res.loyalty_stamps,
+      }
+    }
+    stampsConfirm.value = false
+    emit('toast', {
+      kind: 'success',
+      message: `Перенесено ${res.stamps} шт. → +${formatBynShort(res.amount_minor)} на кэшбэк`,
+    })
+  } catch (err) {
+    stampsConfirm.value = false
+    emit('toast', { kind: 'error', message: hubErrorText(err, 'Не удалось перенести штампы.') })
+  } finally {
+    stampsMigrating.value = false
+  }
+}
+
+/** Только целые рубли можно списать — показываем реально доступную сумму. */
+const redeemableMinor = computed(() => {
+  if (hub.value?.cashback?.frozen) return 0
+  const balance = Number(hub.value?.cashback?.balanceMinor || 0)
+  return balance >= 100 ? Math.floor(balance / 100) * 100 : 0
+})
+
+/** Подсказка «до следующего уровня осталось…». */
+const levelHint = computed(() => {
+  const cashback = hub.value?.cashback
+  if (!cashback) return ''
+  if (cashback.level >= 2) {
+    const maxRate = cashback.maxRate ?? cashback.rate
+    return maxRate > cashback.rate ? `постоянный уровень · до ${maxRate}% за заказ` : 'постоянный уровень'
+  }
+  const spent = cashback.lifetimeSpentMinor ?? cashback.yearSpentMinor
+  const left = Math.max(0, (cashback.nextLevelAt ?? 0) - spent)
+  return `до уровня 2: осталось ${formatByn(left)}`
+})
 
 function handleClose() {
   emit('close')

@@ -142,6 +142,31 @@ describe('CustomerHubModal: search and customer card', () => {
     expect(w.get('label[for="customer-hub-username"]').text()).toBe('Найти клиента')
   })
 
+  it('keeps cashback available in the updated customer hub', async () => {
+    api.fetchCustomerHub.mockResolvedValue(hubPayload({ cashback: {
+      balanceMinor: 1250, yearSpentMinor: 12000, level: 1, manualLevelOverride: null,
+      rate: 3, frozen: false, nextLevelAt: 50000,
+    } }))
+    const w = await setup()
+    await findClient(w)
+    expect(w.get('[data-test="customer-hub-cashback-balance"]').text()).toContain('12,50')
+    expect(w.get('[data-test="customer-hub-cashback"]').text()).toContain('12,00')
+    await w.get('[data-test="customer-hub-cashback-open"]').trigger('click')
+    expect(w.emitted('action')?.[0]?.[0]).toBe('cashback')
+    expect(w.emitted('action')?.[0]?.[1]).toMatchObject({ customerId: 'client-1' })
+  })
+
+  it('shows no redeemable cashback when it is frozen', async () => {
+    api.fetchCustomerHub.mockResolvedValue(hubPayload({ cashback: {
+      balanceMinor: 1250, yearSpentMinor: 12000, level: 1, manualLevelOverride: null,
+      rate: 3, frozen: true, nextLevelAt: 50000,
+    } }))
+    const w = await setup()
+    await findClient(w)
+    expect(w.get('[data-test="customer-hub-cashback"]').text()).toContain('доступно к списанию: 0,00')
+    expect(w.get('[data-test="customer-hub-cashback-frozen"]').text()).toContain('заморожен')
+  })
+
   it('finds a client and puts name, username, TG ID and access status into the window title', async () => {
     const w = await setup()
     // До поиска заголовок — обычное «Клиент».
@@ -304,14 +329,14 @@ describe('CustomerHubModal: search and customer card', () => {
 })
 
 describe('CustomerHubModal: card payment widget', () => {
-  it('shows an unset state with an enable button and no limits', async () => {
+  it('shows default-allowed state with a disable button when account has no override', async () => {
     const w = await setup()
     const card = await findCardWidget(w)
-    expect(card.get('[data-test="customer-hub-card-status"]').text()).toBe('Не настроена')
+    expect(card.get('[data-test="customer-hub-card-status"]').text()).toBe('Разрешена')
     expect(card.find('.crm-hub-card-row').exists()).toBe(false)
-    expect(card.get('[data-test="customer-hub-card-settings"]').text()).toContain('Аккаунт не настроен')
+    expect(card.get('[data-test="customer-hub-card-settings"]').text()).toContain('По умолчанию оплата картой разрешена')
     expect(card.find('[data-test="customer-hub-card-clear-cooldown"]').exists()).toBe(false)
-    expect(card.get('[data-test="customer-hub-card-toggle"]').text()).toBe('Разрешить')
+    expect(card.get('[data-test="customer-hub-card-toggle"]').text()).toBe('Запретить')
   })
 
   it('shows a forbidden state for a disabled card profile', async () => {
@@ -324,30 +349,30 @@ describe('CustomerHubModal: card payment widget', () => {
     expect(card.get('[data-test="customer-hub-card-toggle"]').text()).toBe('Разрешить')
   })
 
-  it('shows limits, tariff and cooldown for an allowed profile', async () => {
+  it('shows global limit and cooldown time for an allowed profile', async () => {
     api.fetchCustomerHub.mockResolvedValue(hubPayload({ card_profile: enabledCardProfile() }))
     const w = await setup()
     const card = await findCardWidget(w)
     expect(card.get('[data-test="customer-hub-card-status"]').text()).toBe('Разрешена')
     expect(card.get('.crm-hub-card-details').text()).toContain('45,00 BYN')
     expect(card.get('.crm-hub-card-details').text()).not.toContain('250,00 BYN')
-    expect(card.get('.crm-hub-card-details').text()).toContain('Стандарт')
-    expect(card.get('[data-test="customer-hub-card-cooldown"]').text()).toContain('осталось 3 дн.')
+    expect(card.get('.crm-hub-card-details').text()).not.toContain('Стандарт')
+    expect(card.get('[data-test="customer-hub-card-cooldown"]').text()).toContain('до ')
     expect(card.get('[data-test="customer-hub-card-toggle"]').text()).toBe('Запретить')
   })
 
-  it('enables card payment for a client without an account and reloads the hub', async () => {
+  it('disables card payment for a client without an explicit override and reloads the hub', async () => {
     crm.setCustomerCardPaymentEnabled.mockResolvedValueOnce(undefined)
     api.fetchCustomerHub.mockResolvedValueOnce(hubPayload())
-    api.fetchCustomerHub.mockResolvedValueOnce(hubPayload({ card_profile: enabledCardProfile() }))
+    api.fetchCustomerHub.mockResolvedValueOnce(hubPayload({ card_profile: { ...enabledCardProfile(), enabled: false } }))
     const w = await setup()
     const card = await findCardWidget(w)
     await card.get('[data-test="customer-hub-card-toggle"]').trigger('click')
     await flushPromises()
-    expect(crm.setCustomerCardPaymentEnabled).toHaveBeenCalledWith('alice', '7011', true, null)
+    expect(crm.setCustomerCardPaymentEnabled).toHaveBeenCalledWith('alice', '7011', false, null)
     expect(api.fetchCustomerHub).toHaveBeenCalledTimes(2)
-    expect(card.get('[data-test="customer-hub-card-status"]').text()).toBe('Разрешена')
-    expect(w.emitted('notify')?.at(-1)).toEqual([{ ok: true, message: 'Оплата картой разрешена для @alice' }])
+    expect(card.get('[data-test="customer-hub-card-status"]').text()).toBe('Запрещена')
+    expect(w.emitted('notify')?.at(-1)).toEqual([{ ok: true, message: 'Оплата картой запрещена для @alice' }])
   })
 
   it('disables card payment through the account endpoint without resetting limits', async () => {

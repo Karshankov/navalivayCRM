@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
+import { resolveCookieNames } from './utils/env-config.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -73,6 +74,50 @@ export function issuePosToken(keyId) {
   return jwt.sign(payload, SESSION_SECRET, { expiresIn: '12h' });
 }
 
+export function issueMediaAccessToken(subject) {
+  return jwt.sign({ s: String(subject || 'beta'), r: 'media' }, SESSION_SECRET, {
+    expiresIn: '24h',
+  });
+}
+
+export function verifyMediaAccessToken(token) {
+  if (!token) return null;
+  try {
+    const decoded = jwt.verify(token, SESSION_SECRET);
+    return decoded && decoded.r === 'media' ? decoded : null;
+  } catch {
+    return null;
+  }
+}
+
+export function extractAuthToken(req, { allowPos = false } = {}) {
+  const cookies = resolveCookieNames();
+  const header = req.headers.authorization || '';
+  if (header.startsWith('Bearer ')) return header.slice(7);
+  if (allowPos && req.cookies) {
+    if (req.cookies[cookies.pos]) return req.cookies[cookies.pos];
+    if (req.cookies.navalivay_pos) return req.cookies.navalivay_pos;
+  }
+  if (req.cookies) {
+    if (req.cookies[cookies.admin]) return req.cookies[cookies.admin];
+    if (req.cookies.navalivay) return req.cookies.navalivay;
+  }
+  return null;
+}
+
+export function verifyRequestAdminOrPosToken(req, { allowPos = false } = {}) {
+  const token = extractAuthToken(req, { allowPos });
+  if (!token) return null;
+  try {
+    const decoded = jwt.verify(token, SESSION_SECRET);
+    if (decoded.r === 'admin') return decoded;
+    if (allowPos && decoded.r === 'pos') return decoded;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Кассовая авторизация: пропускает либо админский токен (менеджер, вошедший
  * в CRM), либо кассовый токен/cookie. Именно она висит на кассовых
@@ -81,16 +126,8 @@ export function issuePosToken(keyId) {
  */
 export function posAuthMiddleware(req, res, next) {
   try {
-    const header = req.headers.authorization || '';
-    let token = null;
-    if (header.startsWith('Bearer ')) token = header.slice(7);
-    if (!token && req.cookies && req.cookies.navalivay_pos) token = req.cookies.navalivay_pos;
-    if (!token && req.cookies && req.cookies.navalivay) token = req.cookies.navalivay;
-    if (!token) {
-      return res.status(401).json({ error: 'unauthorized' });
-    }
-    const decoded = jwt.verify(token, SESSION_SECRET);
-    if (decoded.r !== 'admin' && decoded.r !== 'pos') {
+    const decoded = verifyRequestAdminOrPosToken(req, { allowPos: true });
+    if (!decoded) {
       return res.status(401).json({ error: 'unauthorized' });
     }
     req.user = decoded;
@@ -103,19 +140,9 @@ export function posAuthMiddleware(req, res, next) {
 export function authMiddleware(req, res, next) {
   try {
     console.log('[auth] Checking authorization for:', req.method, req.path);
-    const header = req.headers.authorization || '';
-    let token = null;
-    if (header.startsWith('Bearer ')) token = header.slice(7);
-    if (!token && req.cookies && req.cookies.navalivay) token = req.cookies.navalivay;
-    if (!token) {
-      console.log('[auth] No token found in headers or cookies');
-      return res.status(401).json({ error: 'unauthorized' });
-    }
-    const decoded = jwt.verify(token, SESSION_SECRET);
-    // Кассовый токен (роль `pos`) подписан тем же секретом, но открывает
-    // только кассу. Админские ручки для него закрыты.
-    if (decoded.r !== 'admin') {
-      console.log('[auth] Rejected non-admin token role:', decoded.r);
+    const decoded = verifyRequestAdminOrPosToken(req, { allowPos: false });
+    if (!decoded) {
+      console.log('[auth] Unauthorized request');
       return res.status(401).json({ error: 'unauthorized' });
     }
     console.log('[auth] Token verified for user:', decoded.u || decoded.username);

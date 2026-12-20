@@ -1,3 +1,13 @@
+import { scannedCustomer } from "../utils/pickup-barcode.js";
+import {
+  getBadWeatherSettings,
+  calculateBadWeatherDiscount,
+} from "../utils/bad-weather-service.js";
+import { BAD_WEATHER_FEATURE_ENABLED } from "../../shared/feature-flags.js";
+import {
+  handleOrderDeliveredForReferral,
+  handleOrderRevertedForReferral,
+} from "../utils/referral-program-service.js";
 import crypto from "node:crypto";
 import express from "express";
 import { db } from "../db.js";
@@ -15,21 +25,17 @@ import {
   toSqliteUtcString,
 } from "../utils/business-time.js";
 import {
-  applyOrderLoyaltyReservations,
-  awardLoyaltyForOrder,
-  buildLoyaltyApplication,
-  releaseOrderLoyaltyReservations,
-} from "../loyalty.js";
-import { accrueWheelSpinsForOrder } from "../wheel/wheel-service.js";
-import {
-  consumePromoUsageForOrder,
-  releasePromoUsageForOrder,
-  reservePromoUsageForOrder,
-} from "../promo-code-service.js";
-import {
   autoNotifyForStatusChange,
+  autoNotifyDeliveryPaid,
   autoNotifyOrderAcceptedAfterRecipientWarmup,
+  autoNotifyPickupPostponed,
 } from "../utils/auto-notify.js";
+import {
+  formatMinskDateKey,
+  getPickupScheduleSettings,
+  savePickupScheduleSettings,
+  shiftMinskDateKey,
+} from "../utils/pickup-schedule-worker.js";
 import {
   scheduleSignificanceNotifications,
   cancelPendingSignificanceNotifications,
@@ -52,6 +58,7 @@ import {
 } from "../utils/crm-kanban-board.js";
 import { buildTotalControlGroups } from "../utils/total-control-groups.js";
 import { resolveCatalogUnitPrice } from "../utils/order-line-pricing.js";
+import { accrueForIssuedOrder, notifyCustomerLevel2Upgrade, revertAccrualForOrder, revertRedemptionForOrder } from "../utils/cashback-service.js";
 import { syncGroupParking } from "../utils/group-parking.js";
 import { attachFirstOrderToReferral } from "../utils/referral-authorization.js";
 import {
@@ -340,7 +347,6 @@ function applyDiscounts(totalAmount, discountAmount, discountPercent) {
 function buildAdminOrderItemsWithLoyalty({
   items,
   customerId = null,
-  promoCodeText = null,
 }) {
   let totalAmount = 0;
   let totalCost = 0;
@@ -446,18 +452,11 @@ function buildAdminOrderItemsWithLoyalty({
       catalog_discount_per_unit: roundMoney(basePricePerUnit - catalogPricePerUnit),
       cost_per_unit: costPerUnit,
       manual_discount_amount: manualDiscountAmount,
-      loyalty_units_applied: Number(item.loyalty_units_applied || 0),
     };
   });
 
-  const application = buildLoyaltyApplication({
-    customerId,
-    items: preparedItems,
-    promoCodeText,
-  });
-
   return {
-    items: application.items.map((item) => ({
+    items: preparedItems.map((item) => ({
       id: item.id,
       product_id: item.product_id,
       variant_id: item.variant_id || null,
@@ -472,16 +471,13 @@ function buildAdminOrderItemsWithLoyalty({
       catalog_discount_per_unit: Number(item.catalog_discount_per_unit || 0),
       cost_per_unit: Number(item.cost_per_unit || 0),
       manual_discount_amount: Number(item.manual_discount_amount || 0),
-      loyalty_discount_amount: Number(item.loyalty_discount_amount || 0),
-      loyalty_units_applied: Number(item.loyalty_units_applied || 0),
-      discount_amount: Number(item.discount_amount || 0),
-      total_price: Number(item.total_price || 0),
+      discount_amount: Number(item.manual_discount_amount || 0),
+      total_price: Number(item.price_per_unit || 0) * Number(item.quantity || 0) - Number(item.manual_discount_amount || 0),
       total_cost: Number(item.cost_per_unit || 0) * Number(item.quantity || 0),
     })),
     totalAmount,
     totalCost,
-    totalLoyaltyDiscount: Number(application.total_loyalty_discount || 0),
-    application,
+    totalLoyaltyDiscount: 0,
   };
 }
 
@@ -655,14 +651,10 @@ crmOperationsRouter.get("/api/admin/crm/orders", authMiddleware, (req, res) => {
         c.telegram_id as customer_telegram_id,
         c.notes as customer_notes,
         COALESCE(cpa.enabled, 0) as customer_card_payment_enabled,
-        COALESCE(pc.has_gift, 0) as promo_has_gift,
-        pc.manager_description as promo_manager_description,
-        pc.customer_description as promo_customer_description,
         CASE WHEN ue.access_hash IS NOT NULL THEN 1 ELSE 0 END as has_userbot_access
       FROM orders o
       LEFT JOIN customers c ON c.id = o.customer_id
       LEFT JOIN card_payment_accounts cpa ON cpa.telegram_id = c.telegram_id
-      LEFT JOIN promo_codes pc ON pc.id = o.promo_code_id
       LEFT JOIN userbot_entities ue ON ue.telegram_id = c.telegram_id
       ${whereClause}
       ORDER BY ${orderByClause}
@@ -741,13 +733,9 @@ crmOperationsRouter.get(
       SELECT 
         o.*,
         COALESCE(o.telegram_username, c.telegram_username) as telegram_username,
-        c.first_name || ' ' || COALESCE(c.last_name, '') as customer_name,
-        COALESCE(pc.has_gift, 0) as promo_has_gift,
-        pc.manager_description as promo_manager_description,
-        pc.customer_description as promo_customer_description
+        c.first_name || ' ' || COALESCE(c.last_name, '') as customer_name
       FROM orders o
       LEFT JOIN customers c ON c.id = o.customer_id
-      LEFT JOIN promo_codes pc ON pc.id = o.promo_code_id
       ${whereClause}
       ORDER BY o.completed_at DESC, o.created_at DESC
       LIMIT ? OFFSET ?
@@ -762,13 +750,9 @@ crmOperationsRouter.get(
           SELECT 
             o.*,
             COALESCE(o.telegram_username, c.telegram_username) as telegram_username,
-            c.first_name || ' ' || COALESCE(c.last_name, '') as customer_name,
-            COALESCE(pc.has_gift, 0) as promo_has_gift,
-            pc.manager_description as promo_manager_description,
-            pc.customer_description as promo_customer_description
+            c.first_name || ' ' || COALESCE(c.last_name, '') as customer_name
           FROM orders o
           LEFT JOIN customers c ON c.id = o.customer_id
-          LEFT JOIN promo_codes pc ON pc.id = o.promo_code_id
           WHERE o.archived = 1
           ORDER BY o.completed_at DESC, o.created_at DESC
           LIMIT ? OFFSET ?
@@ -870,13 +854,9 @@ crmOperationsRouter.get(
         SELECT
           o.*,
           COALESCE(o.telegram_username, c.telegram_username) as telegram_username,
-          c.first_name || ' ' || COALESCE(c.last_name, '') as customer_name,
-          COALESCE(pc.has_gift, 0) as promo_has_gift,
-          pc.manager_description as promo_manager_description,
-          pc.customer_description as promo_customer_description
+          c.first_name || ' ' || COALESCE(c.last_name, '') as customer_name
         FROM orders o
         LEFT JOIN customers c ON c.id = o.customer_id
-        LEFT JOIN promo_codes pc ON pc.id = o.promo_code_id
         ${whereClause}
         ORDER BY COALESCE(o.completed_at, o.paid_at, o.updated_at, o.created_at) DESC
         LIMIT ? OFFSET ?
@@ -884,15 +864,19 @@ crmOperationsRouter.get(
 
       const orders = db.prepare(ordersSql).all(...params, parseInt(limit), offset);
 
-      // Считаем статистику по ВСЕМ заказам периода (не только по странице)
+      // Считаем статистику по ВСЕМ заказам периода (не только по странице).
+      // Выручка — по final_amount: он уже учитывает и скидку по позициям, и
+      // скидку на заказ, и списание кэшбэка, и добавочную стоимость. Раньше
+      // считали total_amount - discount_amount, из-за чего заказ, оплаченный
+      // кэшбэком, показывался по полной цене, а скидка по позициям терялась.
       const statsSql = `
         SELECT
           COUNT(*) as totalCount,
-          COALESCE(SUM(CASE WHEN o.discount_amount > 0 THEN o.total_amount - o.discount_amount ELSE o.total_amount END), 0) as totalAmount,
+          COALESCE(SUM(COALESCE(o.final_amount, o.total_amount)), 0) as totalAmount,
           SUM(CASE WHEN o.delivery_type = 'delivery' THEN 1 ELSE 0 END) as deliveryCount,
-          COALESCE(SUM(CASE WHEN o.delivery_type = 'delivery' THEN (CASE WHEN o.discount_amount > 0 THEN o.total_amount - o.discount_amount ELSE o.total_amount END) ELSE 0 END), 0) as deliveryAmount,
+          COALESCE(SUM(CASE WHEN o.delivery_type = 'delivery' THEN COALESCE(o.final_amount, o.total_amount) ELSE 0 END), 0) as deliveryAmount,
           SUM(CASE WHEN o.delivery_type = 'pickup' OR o.delivery_type IS NULL THEN 1 ELSE 0 END) as pickupCount,
-          COALESCE(SUM(CASE WHEN o.delivery_type = 'pickup' OR o.delivery_type IS NULL THEN (CASE WHEN o.discount_amount > 0 THEN o.total_amount - o.discount_amount ELSE o.total_amount END) ELSE 0 END), 0) as pickupAmount
+          COALESCE(SUM(CASE WHEN o.delivery_type = 'pickup' OR o.delivery_type IS NULL THEN COALESCE(o.final_amount, o.total_amount) ELSE 0 END), 0) as pickupAmount
         FROM orders o
         LEFT JOIN customers c ON c.id = o.customer_id
         ${whereClause}
@@ -968,13 +952,9 @@ crmOperationsRouter.get(
           NULLIF(TRIM(COALESCE(c.telegram_username, o.telegram_username, '')), ''),
           CASE WHEN c.telegram_id IS NOT NULL OR NULLIF(TRIM(COALESCE(o.telegram_username, '')), '') IS NOT NULL
             THEN 'Пользователь Telegram' ELSE 'Гость' END) AS customer_name,
-        c.phone,
-        COALESCE(pc.has_gift, 0) as promo_has_gift,
-        pc.manager_description as promo_manager_description,
-        pc.customer_description as promo_customer_description
+        c.phone
       FROM orders o
       LEFT JOIN customers c ON c.id = o.customer_id
-      LEFT JOIN promo_codes pc ON pc.id = o.promo_code_id
       WHERE o.id = ?
     `,
         )
@@ -1224,10 +1204,19 @@ crmOperationsRouter.post(
         0,
       );
 
-      const finalAmount = applyDiscounts(
-        itemsSubtotal,
-        discount_amount,
-        discount_percent,
+      const badWeatherSettingsOnCrmCreate = getBadWeatherSettings();
+      const badWeatherDiscount = BAD_WEATHER_FEATURE_ENABLED && badWeatherSettingsOnCrmCreate.enabled
+        ? calculateBadWeatherDiscount(totalAmount, badWeatherSettingsOnCrmCreate.tiers)
+        : 0;
+      const finalAmount = Math.max(
+        0,
+        roundMoney(
+          applyDiscounts(
+            itemsSubtotal,
+            discount_amount,
+            discount_percent,
+          ) - badWeatherDiscount,
+        ),
       );
       const profit = roundMoney(finalAmount - totalCost);
 
@@ -1249,8 +1238,8 @@ crmOperationsRouter.post(
           `
         INSERT INTO orders (
           id, order_number, customer_id, employee_id, status, delivery_type, delivery_address,
-          total_amount, discount_amount, discount_percent, final_amount, profit, notes
-        ) VALUES (?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?)
+          total_amount, discount_amount, discount_percent, bad_weather_discount_amount, final_amount, profit, notes
+        ) VALUES (?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
         ).run(
           orderId,
@@ -1262,6 +1251,7 @@ crmOperationsRouter.post(
           totalAmount,
           discount_amount,
           discount_percent,
+          badWeatherDiscount,
           finalAmount,
           profit,
           notes || null,
@@ -1274,8 +1264,8 @@ crmOperationsRouter.post(
         INSERT INTO order_items (
           id, order_id, product_id, variant_id, product_title, group_name, base_product_id, base_product_title, variant_name, quantity,
           price_per_unit, base_price_per_unit, catalog_discount_per_unit,
-          cost_per_unit, manual_discount_amount, loyalty_discount_amount, loyalty_units_applied, discount_amount, total_price, total_cost
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          cost_per_unit, manual_discount_amount, discount_amount, total_price, total_cost
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
 
         for (const item of orderItems) {
@@ -1295,8 +1285,6 @@ crmOperationsRouter.post(
             item.catalog_discount_per_unit,
             item.cost_per_unit,
             item.manual_discount_amount,
-            item.loyalty_discount_amount,
-            item.loyalty_units_applied,
             item.discount_amount,
             item.total_price,
             item.total_cost,
@@ -1308,12 +1296,6 @@ crmOperationsRouter.post(
         }
 
         // Обновляем статистику клиента
-        applyOrderLoyaltyReservations({
-          customerId: customer_id || null,
-          orderId,
-          application: orderBuild.application,
-        });
-
         if (customer_id) {
           db.prepare(
             `
@@ -1384,10 +1366,6 @@ crmOperationsRouter.post(
         "variant_not_allowed",
         "variant_required",
         "variant_product_mismatch",
-        "promo_and_loyalty_conflict",
-        "loyalty_category_not_available",
-        "loyalty_balance_not_enough",
-        "loyalty_category_limit_exceeded",
       ]);
       const isClientError =
         clientErrors.has(error.message) ||
@@ -1535,7 +1513,7 @@ crmOperationsRouter.patch(
 
         // Выдача идёт только через свой эндпоинт, иначе её некому записать.
         if (
-          isStaffTrackingEnabled()
+          (isStaffTrackingEnabled() || (order.customer_id && order.delivery_type !== "delivery"))
           && ["completed", "delivered"].includes(desiredStatus)
           && desiredStatus !== statusAtTxStart
         ) {
@@ -1558,6 +1536,15 @@ crmOperationsRouter.patch(
 
         const updateFields = [];
         const updateValues = [];
+
+        // Кэшбэк: админ может убрать списание кэшбэка с заказа
+        // (cashback_redeemed_minor: 0) — сумма вернётся на баланс клиента.
+        if (req.body?.cashback_redeemed_minor !== undefined
+          && Number(req.body.cashback_redeemed_minor) === 0
+          && Number(order.cashback_redeemed_minor || 0) > 0
+          && !["delivered", "cancelled"].includes(order.status)) {
+          revertRedemptionForOrder(id);
+        }
 
         if (
           shiftActor
@@ -1670,7 +1657,14 @@ crmOperationsRouter.patch(
             reverseCardOrder(id);
             updateFields.push("previous_status = ?");
             updateValues.push(order.status);
-            releaseOrderLoyaltyReservations(id);
+            // Кэшбэк: отмена заказа откатывает начисление и списание.
+            try {
+              revertAccrualForOrder(id);
+              revertRedemptionForOrder(id);
+              handleOrderRevertedForReferral({ orderId: id });
+            } catch (cashbackErr) {
+              console.error("[cashback] cancel revert failed:", cashbackErr);
+            }
             updateFields.push("cancelled_at = DATETIME('now')");
             statusChangeNote = "Заказ отменён";
 
@@ -1683,11 +1677,6 @@ crmOperationsRouter.patch(
                 adjustOrderItemStock(item, Number(item.quantity));
               }
               updateFields.push("stock_deducted = 0");
-            }
-
-            // ОТКАТ ПРОМОКОДА: При отмене заказа возвращаем использование промокода
-            if (order.promo_code_id) {
-              releasePromoUsageForOrder(id);
             }
           } else if (desiredStatus !== "cancelled") {
             updateFields.push("previous_status = NULL");
@@ -1785,11 +1774,9 @@ crmOperationsRouter.patch(
             }
           }
 
-          releaseOrderLoyaltyReservations(id);
           const orderBuild = buildAdminOrderItemsWithLoyalty({
             items,
             customerId: order.customer_id || null,
-            promoCodeText: order.promo_code_text || null,
           });
           const rebuiltItems = orderBuild.items;
           const shouldKeepExistingDeduction =
@@ -1812,8 +1799,8 @@ crmOperationsRouter.patch(
           INSERT INTO order_items (
             id, order_id, product_id, variant_id, product_title, group_name, base_product_id, base_product_title, variant_name, quantity,
             price_per_unit, base_price_per_unit, catalog_discount_per_unit,
-            cost_per_unit, manual_discount_amount, loyalty_discount_amount, loyalty_units_applied, discount_amount, total_price, total_cost
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            cost_per_unit, manual_discount_amount, discount_amount, total_price, total_cost
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
 
           for (const item of rebuiltItems) {
@@ -1911,8 +1898,6 @@ crmOperationsRouter.patch(
               catalogDiscountPerUnit,
               costPerUnit,
               Number(item.manual_discount_amount || 0),
-              Number(item.loyalty_discount_amount || 0),
-              Number(item.loyalty_units_applied || 0),
               itemDiscount,
               totalPrice,
               totalItemCost,
@@ -1928,19 +1913,21 @@ crmOperationsRouter.patch(
             }
           }
 
-          applyOrderLoyaltyReservations({
-            customerId: order.customer_id || null,
-            orderId: id,
-            application: orderBuild.application,
-          });
           totalAmount = Number(orderBuild.totalAmount || 0);
           totalCost = Number(orderBuild.totalCost || 0);
 
-          const finalAmount = roundMoney(applyDiscounts(
+          // Кэшбэк могли только что отменить в этом же PATCH-запросе —
+          // перечитываем актуальное значение из БД, а не из снимка order.
+          const freshPricingRow = db
+            .prepare("SELECT cashback_redeemed_minor, bad_weather_discount_amount FROM orders WHERE id = ?")
+            .get(id);
+          const cashbackRedeemedByn = Number(freshPricingRow?.cashback_redeemed_minor || 0) / 100;
+          const badWeatherDiscountByn = Number(freshPricingRow?.bad_weather_discount_amount || 0);
+          const finalAmount = Math.max(0, roundMoney(applyDiscounts(
             itemsSubtotal,
             updatedDiscountAmount,
             updatedDiscountPercent,
-          ) + updatedAdditionalCost);
+          ) + updatedAdditionalCost - badWeatherDiscountByn - cashbackRedeemedByn));
           const profit = roundMoney(finalAmount - totalCost);
 
           db.prepare(
@@ -1976,11 +1963,18 @@ crmOperationsRouter.patch(
             .get(id);
           const itemsSubtotal = Number(totals?.items_subtotal || 0);
           const totalCost = Number(totals?.total_cost || 0);
-          const finalAmount = roundMoney(applyDiscounts(
+
+          // Перечитываем актуальное значение из БД
+          const freshPricingRow = db
+            .prepare("SELECT cashback_redeemed_minor, bad_weather_discount_amount FROM orders WHERE id = ?")
+            .get(id);
+          const cashbackRedeemedByn = Number(freshPricingRow?.cashback_redeemed_minor || 0) / 100;
+          const badWeatherDiscountByn = Number(freshPricingRow?.bad_weather_discount_amount || 0);
+          const finalAmount = Math.max(0, roundMoney(applyDiscounts(
             itemsSubtotal,
             updatedDiscountAmount,
             updatedDiscountPercent,
-          ) + updatedAdditionalCost);
+          ) + updatedAdditionalCost - badWeatherDiscountByn - cashbackRedeemedByn));
           const profit = roundMoney(finalAmount - totalCost);
 
           db.prepare(
@@ -2013,37 +2007,7 @@ crmOperationsRouter.patch(
             else reverseCardOrder(id);
           }
           db.prepare("UPDATE orders SET card_amount_minor = ?, cash_due_minor = ? WHERE id = ?")
-            .run(cardMinor, Math.max(0, finalMinor - cardMinor), id);
-        }
-
-        if (order.promo_code_id) {
-          const updatedPromoOrder = db
-            .prepare("SELECT discount_amount, completed_at FROM orders WHERE id = ?")
-            .get(id);
-
-          if (desiredStatus === "cancelled") {
-            releasePromoUsageForOrder(id);
-          } else if (["completed", "delivered"].includes(desiredStatus)) {
-            consumePromoUsageForOrder({
-              orderId: id,
-              promoCodeId: order.promo_code_id,
-              customerId: order.customer_id || null,
-              discountApplied: Number(updatedPromoOrder?.discount_amount || 0),
-              consumedAt: updatedPromoOrder?.completed_at || new Date().toISOString(),
-              idFactory: () => generateId("pu"),
-            });
-          } else if (
-            order.status === "cancelled" ||
-            ["completed", "delivered"].includes(order.status)
-          ) {
-            reservePromoUsageForOrder({
-              promoCodeId: order.promo_code_id,
-              orderId: id,
-              customerId: order.customer_id || null,
-              discountApplied: Number(updatedPromoOrder?.discount_amount || 0),
-              idFactory: () => generateId("pu"),
-            });
-          }
+            .run(cardMinor, order.delivery_type === "delivery" ? 0 : Math.max(0, finalMinor - cardMinor), id);
         }
 
         if (desiredStatus !== statusAtTxStart) {
@@ -2060,21 +2024,6 @@ crmOperationsRouter.patch(
           }
         }
 
-        if (desiredStatus === "delivered") {
-          awardLoyaltyForOrder(id);
-          try {
-            accrueWheelSpinsForOrder(id);
-          } catch (wheelError) {
-            console.error("[wheel] accrual on PATCH /orders/:id failed", wheelError);
-          }
-        } else if (desiredStatus === "completed") {
-          // `completed` is a CRM-internal transitional state. Loyalty
-          // historically also fired here for tier upgrades on
-          // not-yet-issued orders, but wheel accrual must wait for the
-          // physical `delivered` step (see docs/wheel-architecture.md
-          // and S10 audit note).
-          awardLoyaltyForOrder(id);
-        }
         const auditAfter = db.prepare("SELECT status FROM orders WHERE id = ?").get(id);
         if (auditAfter.status !== statusAtTxStart) {
           recordStatusChange(id, statusAtTxStart, auditAfter.status, statusChangeNote || "Изменение статуса");
@@ -2095,13 +2044,9 @@ crmOperationsRouter.patch(
             COALESCE(o.telegram_username, c.telegram_username) as telegram_username,
             c.first_name,
             c.last_name,
-            c.phone,
-            COALESCE(pc.has_gift, 0) as promo_has_gift,
-            pc.manager_description as promo_manager_description,
-            pc.customer_description as promo_customer_description
+            c.phone
           FROM orders o
           LEFT JOIN customers c ON c.id = o.customer_id
-          LEFT JOIN promo_codes pc ON pc.id = o.promo_code_id
           WHERE o.id = ?
         `,
         )
@@ -2194,10 +2139,6 @@ crmOperationsRouter.patch(
         "invalid_quantity",
         "invalid_cost",
         "items_required",
-        "promo_and_loyalty_conflict",
-        "loyalty_category_not_available",
-        "loyalty_balance_not_enough",
-        "loyalty_category_limit_exceeded",
       ]);
 
       // Проверяем клиентские ошибки (которые должны вернуть 400, а не 500)
@@ -2212,6 +2153,161 @@ crmOperationsRouter.patch(
         return res.status(400).json({ error: error.message });
       }
       res.status(500).json({ error: "failed", message: error.message });
+    }
+  },
+);
+
+// Доставка: отметка «Оплатили» (переводит статус оплаты доставки в «Оплачен» и шлёт Сообщение 3)
+crmOperationsRouter.post(
+  "/api/admin/crm/orders/:id/delivery-paid",
+  authMiddleware,
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+      const order = db.prepare("SELECT * FROM orders WHERE id = ?").get(id);
+      if (!order) {
+        return res.status(404).json({ error: "order_not_found" });
+      }
+      if (order.delivery_type !== "delivery") {
+        return res.status(400).json({ error: "not_delivery_order", message: "Заказ не является доставкой" });
+      }
+      if (order.status !== "in_progress") {
+        return res.status(409).json({ error: "invalid_order_status", message: "Заказ должен находиться в колонке Доставка" });
+      }
+
+      const alreadyPaid = Boolean(order.delivery_paid_at);
+      if (!alreadyPaid) {
+        db.prepare(
+          "UPDATE orders SET delivery_paid_at = DATETIME('now'), updated_at = DATETIME('now') WHERE id = ?",
+        ).run(id);
+      }
+
+      const updated = db.prepare("SELECT * FROM orders WHERE id = ?").get(id);
+      const activePickupCell = getActivePickupCellAssignment(id);
+      let autoNotification = null;
+      if (!alreadyPaid) {
+        try {
+          autoNotification = await autoNotifyDeliveryPaid({ orderId: id });
+        } catch (notifyErr) {
+          console.error("[crm] delivery-paid auto-notify error:", notifyErr);
+          autoNotification = { sent: false, reason: "notify_error" };
+        }
+      }
+
+      return res.json({
+        ...updated,
+        pickup_cell_number: activePickupCell?.cell_number ?? null,
+        pickup_cell_assignment_id: activePickupCell?.id ?? null,
+        auto_notification: autoNotification,
+      });
+    } catch (err) {
+      console.error("[crm] delivery-paid error:", err);
+      return res.status(500).json({ error: "delivery_paid_failed" });
+    }
+  },
+);
+
+// Настройки времени напоминания и автоотмены самовывоза (Europe/Minsk)
+crmOperationsRouter.get(
+  "/api/admin/crm/bot/pickup-schedule",
+  authMiddleware,
+  (_req, res) => {
+    try {
+      return res.json(getPickupScheduleSettings());
+    } catch (err) {
+      console.error("[crm] get pickup-schedule error:", err);
+      return res.status(500).json({ error: "pickup_schedule_load_failed" });
+    }
+  },
+);
+
+crmOperationsRouter.put(
+  "/api/admin/crm/bot/pickup-schedule",
+  authMiddleware,
+  (req, res) => {
+    try {
+      const saved = savePickupScheduleSettings({
+        reminder_time: req.body?.reminder_time,
+        auto_cancel_time: req.body?.auto_cancel_time,
+      });
+      return res.json(saved);
+    } catch (err) {
+      if (err?.code === "invalid_time_format") {
+        return res.status(400).json({
+          error: "invalid_time_format",
+          message: "Укажите время в формате ЧЧ:ММ",
+        });
+      }
+      console.error("[crm] save pickup-schedule error:", err);
+      return res.status(500).json({ error: "pickup_schedule_save_failed" });
+    }
+  },
+);
+
+// Односторонний перенос собранного заказа на самовывоз на завтра
+crmOperationsRouter.post(
+  "/api/admin/crm/orders/:id/postpone-tomorrow",
+  authMiddleware,
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+      const order = db.prepare("SELECT * FROM orders WHERE id = ?").get(id);
+      if (!order) {
+        return res.status(404).json({ error: "order_not_found" });
+      }
+      if ((order.delivery_type || "pickup") === "delivery") {
+        return res.status(400).json({
+          error: "delivery_order_not_supported",
+          message: "Перенос на завтра доступен только для самовывоза",
+        });
+      }
+      if (order.status !== "in_progress") {
+        return res.status(409).json({
+          error: "invalid_order_status",
+          message: "Перенести на завтра можно только собранный заказ",
+        });
+      }
+      if (order.postponed_for_date) {
+        return res.status(409).json({
+          error: "already_postponed",
+          message: "Заказ уже перенесён на завтра",
+        });
+      }
+
+      const now = new Date();
+      const todayKey = formatMinskDateKey(now);
+      const tomorrowKey = shiftMinskDateKey(now, 1);
+      const employeeId = req.staffActor?.id || req.user?.id || null;
+
+      db.prepare(
+        `UPDATE orders
+            SET postponed_at = DATETIME('now'),
+                postponed_from_date = ?,
+                postponed_for_date = ?,
+                postponed_by_employee_id = ?,
+                updated_at = DATETIME('now')
+          WHERE id = ? AND postponed_for_date IS NULL`,
+      ).run(todayKey, tomorrowKey, employeeId, id);
+
+      const updated = db.prepare("SELECT * FROM orders WHERE id = ?").get(id);
+      const activePickupCell = getActivePickupCellAssignment(id);
+      let autoNotification = null;
+      try {
+        autoNotification = await autoNotifyPickupPostponed({ orderId: id });
+      } catch (notifyErr) {
+        console.error("[crm] postpone-tomorrow auto-notify error:", notifyErr);
+        autoNotification = { sent: false, reason: "notify_error" };
+      }
+
+      return res.json({
+        ...updated,
+        pickup_cell_number: activePickupCell?.cell_number ?? null,
+        pickup_cell_assignment_id: activePickupCell?.id ?? null,
+        auto_notification: autoNotification,
+      });
+    } catch (error) {
+      console.error("[crm] postpone-tomorrow error:", error);
+      return res.status(500).json({ error: "postpone_tomorrow_failed", message: error.message });
     }
   },
 );
@@ -2364,13 +2460,9 @@ crmOperationsRouter.post(
             COALESCE(o.telegram_username, c.telegram_username) as telegram_username,
             c.first_name,
             c.last_name,
-            c.phone,
-            COALESCE(pc.has_gift, 0) as promo_has_gift,
-            pc.manager_description as promo_manager_description,
-            pc.customer_description as promo_customer_description
+            c.phone
           FROM orders o
           LEFT JOIN customers c ON c.id = o.customer_id
-          LEFT JOIN promo_codes pc ON pc.id = o.promo_code_id
           WHERE o.id = ?
         `,
         )
@@ -2421,7 +2513,7 @@ crmOperationsRouter.post(
         payment_notes,
       } = req.body;
 
-      if (!payment_type || !["cash", "card"].includes(payment_type)) {
+      if (!payment_type || !["cash", "card", "bank_transfer"].includes(payment_type)) {
         return res.status(400).json({ error: "invalid_payment_type" });
       }
 
@@ -2430,20 +2522,23 @@ crmOperationsRouter.post(
       const payment_account_id = requestedPaymentAccountId
         || (payment_type === "card" ? "acc_default" : null);
 
-      if (payment_type === "cash" && !payment_account_id) {
-        return res.status(400).json({ error: "payment_account_required" });
-      }
-
       const order = db.prepare("SELECT * FROM orders WHERE id = ?").get(id);
       if (!order) {
         return res.status(404).json({ error: "not_found" });
       }
 
+      if ((order.delivery_type === "delivery") !== (payment_type === "bank_transfer")) {
+        return res.status(400).json({ error: "invalid_payment_type", message: "Способ оплаты должен соответствовать способу получения заказа." });
+      }
       const parsedAmount = amount === undefined
-        ? Number(order.final_amount || order.total_amount || 0)
+        ? Number(order.final_amount ?? order.total_amount ?? 0)
         : Number(amount);
-      if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      if (!Number.isFinite(parsedAmount) || parsedAmount < 0 || (parsedAmount === 0 && Number(order.final_amount ?? order.total_amount) !== 0)) {
         return res.status(400).json({ error: "invalid_amount" });
+      }
+
+      if (parsedAmount > 0 && payment_type !== "card" && !payment_account_id) {
+        return res.status(400).json({ error: "payment_account_required" });
       }
 
       if (order.status !== "in_progress" && order.status !== "completed") {
@@ -2459,11 +2554,11 @@ crmOperationsRouter.post(
           .prepare("SELECT * FROM cash_accounts WHERE id = ? AND active = 1")
           .get(payment_account_id)
         : null;
-      if (!account) {
+      if (parsedAmount > 0 && !account) {
         return res.status(404).json({ error: "account_not_found" });
       }
 
-      const description = `Оплата заказа #${order.order_number} (${payment_type === "card" ? "карта" : "наличные"})`;
+      const description = `Оплата заказа #${order.order_number} (${payment_type === "bank_transfer" ? "доставка" : payment_type === "card" ? "карта" : "наличные"})`;
       const transactionId = generateId("trans");
       let previousStatus = order.status;
       let cashAmount = parsedAmount;
@@ -2486,17 +2581,30 @@ crmOperationsRouter.post(
         if (Number(freshOrder.paid_amount || 0) > 0) {
           throw new StaffServiceError("already_paid", 409);
         }
+        if ((freshOrder.delivery_type === "delivery") !== (payment_type === "bank_transfer")) throw new StaffServiceError("invalid_payment_type", 409);
+        const hasPickupBarcode =
+          typeof req.body.pickup_barcode === "string"
+          && req.body.pickup_barcode.trim() !== "";
+        if (hasPickupBarcode && freshOrder.customer_id &&
+            scannedCustomer(db, req.body.pickup_barcode) !== freshOrder.customer_id) {
+          throw new StaffServiceError("pickup_barcode_required", 409);
+        }
         previousStatus = freshOrder.status;
         const totalAmount = Number(
-          freshOrder.final_amount || freshOrder.total_amount || 0,
+          freshOrder.final_amount ?? freshOrder.total_amount ?? 0,
         );
+        if ((parsedAmount === 0) !== (totalAmount === 0)) throw new StaffServiceError("invalid_amount", 400);
+        if (payment_type === "bank_transfer" && roundMoney(parsedAmount) !== roundMoney(totalAmount)) throw new StaffServiceError("invalid_amount", 400);
         const reservedCard = db.prepare(`
           SELECT amount_minor
           FROM card_payment_operations
           WHERE order_id = ? AND operation_type = 'order' AND operation_status = 'reserved'
         `).get(id);
 
-        if (payment_type === "card") {
+        if (totalAmount === 0 && parsedAmount === 0) {
+          if (reservedCard) reverseCardOrder(id, new Date());
+          cashAmount = 0;
+        } else if (payment_type === "card") {
           if (reservedCard && Number(reservedCard.amount_minor || 0) > 0) {
             // Заказ оформлялся как карточный: резерва хватает, проводим его.
             const cardAmount = Number(reservedCard.amount_minor) / 100;
@@ -2540,13 +2648,13 @@ crmOperationsRouter.post(
         // Historical transactions are deliberately left unchanged: reversing
         // payment continues to undo exactly the rows that were actually posted.
         cashAmount = roundMoney(payment_type === "card" ? totalAmount : parsedAmount);
-        if (!Number.isFinite(cashAmount) || cashAmount <= 0) {
+        if (!Number.isFinite(cashAmount) || cashAmount < 0 || (totalAmount > 0 && cashAmount === 0)) {
           throw new StaffServiceError("invalid_amount", 400);
         }
         const freshAccount = db.prepare(
           "SELECT id FROM cash_accounts WHERE id = ? AND active = 1",
         ).get(payment_account_id);
-        if (!freshAccount) {
+        if (cashAmount > 0 && !freshAccount) {
           throw new StaffServiceError("account_not_found", 404);
         }
 
@@ -2560,6 +2668,8 @@ crmOperationsRouter.post(
             payment_type = ?,
             payment_account_id = ?,
             paid_amount = ?,
+            card_amount_minor = CASE WHEN ? = 0 THEN 0 ELSE card_amount_minor END,
+            cash_due_minor = CASE WHEN ? = 0 THEN 0 ELSE cash_due_minor END,
             paid_at = ?,
             payment_notes = ?,
             completed_at = ?,
@@ -2573,8 +2683,10 @@ crmOperationsRouter.post(
         ).run(
           previousStatus,
           payment_type,
-            payment_account_id || null,
+            cashAmount > 0 ? payment_account_id : null,
             payment_type === "card" ? totalAmount : parsedAmount,
+          totalAmount,
+          totalAmount,
           completedAtSqlite,
           payment_notes || null,
           completedAt,
@@ -2610,21 +2722,6 @@ crmOperationsRouter.post(
 
         releaseActivePickupCell(id, "issued");
 
-        consumePromoUsageForOrder({
-          orderId: id,
-          promoCodeId: freshOrder.promo_code_id || null,
-          customerId: freshOrder.customer_id || null,
-          discountApplied: Number(freshOrder.discount_amount || 0),
-          consumedAt: completedAt,
-          idFactory: () => generateId("pu"),
-        });
-
-        awardLoyaltyForOrder(id);
-        try {
-          accrueWheelSpinsForOrder(id);
-        } catch (wheelError) {
-          console.error("[wheel] accrual on /issue failed", wheelError);
-        }
         recordStatusChange(id, auditBefore.order.status,
           db.prepare("SELECT status FROM orders WHERE id = ?").get(id).status,
           "Выдача заказа");
@@ -2632,9 +2729,39 @@ crmOperationsRouter.post(
           orderId: id, before: auditBefore,
           actor: verifiedRequestAuditActor(req, shiftActor), source: "crm.issue",
         });
+
+        // Кэшбэк: начисление после выдачи (см. docs/cashback-rules.md).
+        let cashbackIssueResult = null;
+        if (freshOrder.customer_id && freshOrder.final_amount > 0) {
+          try {
+            cashbackIssueResult = accrueForIssuedOrder({
+              orderId: id,
+              customerId: freshOrder.customer_id,
+              finalAmountByn: Number(freshOrder.final_amount),
+              isWholesale: Boolean(freshOrder.is_wholesale),
+              actor: "crm.issue",
+            });
+            handleOrderDeliveredForReferral({
+              orderId: id,
+              customerId: freshOrder.customer_id,
+              actor: "crm.issue",
+            });
+          } catch (cashbackError) {
+            console.error("[cashback] issue accrual failed:", cashbackError);
+          }
+        }
+        return cashbackIssueResult;
       });
 
-      tx.immediate();
+      const cashbackIssueResult = tx.immediate();
+      if (cashbackIssueResult?.crossedToLevel2 && freshOrder?.customer_id) {
+        void notifyCustomerLevel2Upgrade({
+          customerId: freshOrder.customer_id,
+          orderId: id,
+        }).catch((err) => {
+          console.error("[cashback] level 2 upgrade notify failed:", err);
+        });
+      }
 
       const updatedOrder = db
         .prepare(
@@ -2722,7 +2849,8 @@ crmOperationsRouter.delete(
         return res.status(404).json({ error: "not_found" });
       }
 
-      if (!order.paid_amount || Number(order.paid_amount) <= 0) {
+      const isZeroIssue = (row) => row?.status === "delivered" && row.paid_at && row.issued_at && row.paid_amount != null && Number(row.paid_amount) === 0 && row.final_amount != null && Number(row.final_amount) === 0;
+      if (Number(order.paid_amount || 0) <= 0 && !isZeroIssue(order)) {
         return res.status(400).json({ error: "payment_not_found" });
       }
 
@@ -2736,7 +2864,7 @@ crmOperationsRouter.delete(
         LIMIT 1
       `).get(id));
 
-      if (!transactions.length && !hasCardOperation) {
+      if (!transactions.length && !hasCardOperation && !isZeroIssue(order)) {
         return res.status(400).json({ error: "transaction_not_found" });
       }
 
@@ -2753,7 +2881,7 @@ crmOperationsRouter.delete(
         const freshOrder = db
           .prepare("SELECT * FROM orders WHERE id = ?")
           .get(id);
-        if (!freshOrder || Number(freshOrder.paid_amount || 0) <= 0) {
+        if (!freshOrder || (Number(freshOrder.paid_amount || 0) <= 0 && !isZeroIssue(freshOrder))) {
           throw new StaffServiceError("payment_not_found", 409);
         }
         restoredStatus = freshOrder.previous_status || "in_progress";
@@ -2766,7 +2894,7 @@ crmOperationsRouter.delete(
             AND operation_status IN ('spent', 'reserved')
           LIMIT 1
         `).get(id));
-        if (!freshTransactions.length && !freshHasCardOperation) {
+        if (!freshTransactions.length && !freshHasCardOperation && !isZeroIssue(freshOrder)) {
           throw new StaffServiceError("transaction_not_found", 409);
         }
         if (freshHasCardOperation) reverseCardOrder(id);
@@ -2792,7 +2920,7 @@ crmOperationsRouter.delete(
           `
         UPDATE orders
         SET status = ?,
-            payment_type = NULL,
+            payment_type = CASE WHEN delivery_type = 'delivery' THEN 'bank_transfer' ELSE NULL END,
             payment_account_id = NULL,
             paid_amount = NULL,
             paid_at = NULL,
@@ -2802,7 +2930,7 @@ crmOperationsRouter.delete(
             issued_by_employee_id = NULL,
             issued_at = NULL,
             card_amount_minor = 0,
-            cash_due_minor = CAST(ROUND(COALESCE(final_amount, total_amount, 0) * 100) AS INTEGER),
+            cash_due_minor = CASE WHEN delivery_type = 'delivery' THEN 0 ELSE CAST(ROUND(COALESCE(final_amount, total_amount, 0) * 100) AS INTEGER) END,
             updated_at = DATETIME('now')
         WHERE id = ?
       `,
@@ -2825,25 +2953,6 @@ crmOperationsRouter.delete(
           }
         }
 
-        if (freshOrder.promo_code_id) {
-          if (["completed", "delivered"].includes(restoredStatus)) {
-            consumePromoUsageForOrder({
-              orderId: id,
-              promoCodeId: freshOrder.promo_code_id,
-              customerId: freshOrder.customer_id || null,
-              discountApplied: Number(freshOrder.discount_amount || 0),
-              idFactory: () => generateId("pu"),
-            });
-          } else {
-            reservePromoUsageForOrder({
-              promoCodeId: freshOrder.promo_code_id,
-              orderId: id,
-              customerId: freshOrder.customer_id || null,
-              discountApplied: Number(freshOrder.discount_amount || 0),
-              idFactory: () => generateId("pu"),
-            });
-          }
-        }
         recordStatusChange(id, auditBefore.order.status,
           db.prepare("SELECT status FROM orders WHERE id = ?").get(id).status,
           "Оплата отменена");
@@ -2851,6 +2960,15 @@ crmOperationsRouter.delete(
           orderId: id, before: auditBefore,
           actor: verifiedRequestAuditActor(req, shiftActor), source: "crm.remove_payment",
         });
+
+        // При нулевой выдаче списание остаётся за активным заказом.
+        try {
+          revertAccrualForOrder(id);
+          if (!isZeroIssue(freshOrder)) revertRedemptionForOrder(id);
+          handleOrderRevertedForReferral({ orderId: id });
+        } catch (cashbackErr) {
+          console.error("[cashback] remove_payment revert failed:", cashbackErr);
+        }
       });
 
       tx.immediate();
@@ -2921,6 +3039,7 @@ crmOperationsRouter.patch(
       if (!order) {
         return res.status(404).json({ error: "not_found" });
       }
+      if (order.delivery_type === "delivery") return res.status(400).json({ error: "invalid_payment_type", message: "Для доставки используется оплата по реквизитам." });
       if (Number(order.paid_amount || 0) > 0) {
         return res.status(409).json({
           error: "already_paid",
@@ -2958,7 +3077,7 @@ crmOperationsRouter.patch(
           throw new StaffServiceError("invalid_status_state", 409);
         }
         const finalMinor = toMinorUnits(
-          freshOrder.final_amount || freshOrder.total_amount || 0,
+          freshOrder.final_amount ?? freshOrder.total_amount ?? 0,
         );
 
         if (paymentType === "cash") {

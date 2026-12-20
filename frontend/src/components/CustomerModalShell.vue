@@ -4,7 +4,7 @@
       <div
         v-if="open"
         class="customer-modal-overlay"
-        :class="{ 'customer-modal-overlay--with-tab-bar': reserveTabBar }"
+        :class="{ 'customer-modal-overlay--with-tab-bar': reserveTabBar, 'customer-modal-overlay--bottom': bottom }"
         role="dialog"
         aria-modal="true"
         :aria-labelledby="titleId"
@@ -17,6 +17,7 @@
           :style="{ '--customer-modal-max-width': maxWidth }"
           @keydown="onKeydown"
         >
+          <div v-if="bottom" class="customer-modal-handle" aria-hidden="true"></div>
           <div class="customer-modal-header">
             <h2 :id="titleId" class="customer-modal-title">{{ title }}</h2>
             <button
@@ -62,6 +63,7 @@ interface Props {
   maxWidth?: string;
   reserveTabBar?: boolean;
   compact?: boolean;
+  bottom?: boolean;
   closeDisabled?: boolean;
   closable?: boolean;
 }
@@ -173,7 +175,7 @@ watch(
       const preferred = focusable.find(
         (node) => node !== closeButtonRef.value,
       );
-      (preferred || closeButtonRef.value || focusable[0])?.focus();
+      (preferred || closeButtonRef.value || focusable[0])?.focus({ preventScroll: true });
     } else if (!isOpen && wasOpen) {
       const target = lastFocusedBeforeOpen;
       lastFocusedBeforeOpen = null;
@@ -181,7 +183,7 @@ watch(
         // Defer until the modal is removed from DOM so the focus return
         // doesn't fight with autofocus that lived inside it.
         await nextTick();
-        target.focus();
+        target.focus({ preventScroll: true });
       }
     }
   },
@@ -205,9 +207,7 @@ onBeforeUnmount(() => {
     calc(24px + env(safe-area-inset-top, 0px))
     16px
     calc(24px + env(safe-area-inset-bottom, 0px));
-  background: rgba(101, 109, 119, 0.72);
-  backdrop-filter: blur(28px);
-  -webkit-backdrop-filter: blur(28px);
+  background: rgba(23, 23, 27, 0.45);
   box-sizing: border-box;
 }
 
@@ -220,11 +220,11 @@ onBeforeUnmount(() => {
   max-height: 100%;
   display: flex;
   flex-direction: column;
-  border-radius: 20px;
-  background: #ffffff;
+  border-radius: var(--customer-radius-card-small, 20px);
+  background: var(--customer-surface, #ffffff);
   box-sizing: border-box;
   padding: 16px;
-  box-shadow: 0 24px 48px rgba(25, 25, 25, 0.12);
+  box-shadow: var(--customer-shadow-modal, 0 24px 48px rgba(25, 25, 25, 0.12));
   transform-origin: center center;
   overflow: hidden;
 }
@@ -238,11 +238,11 @@ onBeforeUnmount(() => {
 
 .customer-modal-title {
   margin: 8px 0 0;
-  font-family: "Montserrat", sans-serif;
+  font-family: var(--customer-font-heading, "Montserrat", sans-serif);
   font-weight: 700;
   font-size: 20px;
   line-height: 24px;
-  color: #191919;
+  color: var(--customer-ink, #191919);
 }
 
 .customer-modal-close {
@@ -251,8 +251,8 @@ onBeforeUnmount(() => {
   height: 40px;
   flex-shrink: 0;
   border: none;
-  border-radius: 512px;
-  background: #f5f7fa;
+  border-radius: var(--customer-radius-pill, 999px);
+  background: var(--customer-bg, #f5f7fa);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -308,14 +308,16 @@ onBeforeUnmount(() => {
 
 .customer-modal-enter-active,
 .customer-modal-leave-active {
-  transition: opacity 0.24s ease;
+  transition: opacity 0.22s ease;
+  will-change: opacity;
 }
 
 .customer-modal-enter-active .customer-modal-card,
 .customer-modal-leave-active .customer-modal-card {
   transition:
-    opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
 }
 
 .customer-modal-enter-from,
@@ -326,7 +328,7 @@ onBeforeUnmount(() => {
 .customer-modal-enter-from .customer-modal-card,
 .customer-modal-leave-to .customer-modal-card {
   opacity: 0;
-  transform: translateY(18px) scale(0.985);
+  transform: translate3d(0, 18px, 0) scale3d(0.985, 0.985, 1);
 }
 
 @media (max-width: 360px) {
@@ -342,11 +344,71 @@ onBeforeUnmount(() => {
   }
 }
 
+.customer-modal-overlay--bottom {
+  align-items: flex-end;
+  justify-content: center;
+  padding: max(18px, env(safe-area-inset-top)) 0 0;
+  background: rgba(15, 23, 42, 0.48);
+  overflow: hidden;
+}
+
+.customer-modal-overlay--bottom .customer-modal-card {
+  border-radius: 23px 23px 0 0;
+  padding: 10px 18px calc(19px + env(safe-area-inset-bottom, 0px));
+  transform: translate3d(0, 0, 0);
+}
+
+.customer-modal-handle {
+  width: 32px;
+  height: 4px;
+  flex: none;
+  align-self: center;
+  margin-bottom: 10px;
+  background: #d7d7dc;
+  border-radius: 8px;
+}
+
+.customer-modal-overlay--bottom .customer-modal-body {
+  overscroll-behavior: contain;
+}
+
+.customer-modal-overlay--bottom .customer-modal-footer {
+  margin-top: 12px;
+}
+
+.customer-modal-overlay--bottom.customer-modal-enter-active {
+  transition-duration: 0.34s;
+}
+
+.customer-modal-overlay--bottom.customer-modal-leave-active {
+  transition-duration: 0.24s;
+}
+
+.customer-modal-overlay--bottom.customer-modal-enter-active .customer-modal-card {
+  transition: transform 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+}
+
+.customer-modal-overlay--bottom.customer-modal-leave-active .customer-modal-card {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.customer-modal-overlay--bottom.customer-modal-enter-from .customer-modal-card,
+.customer-modal-overlay--bottom.customer-modal-leave-to .customer-modal-card {
+  opacity: 1;
+  transform: translate3d(0, 105%, 0);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .customer-modal-enter-active,
   .customer-modal-leave-active,
   .customer-modal-enter-active .customer-modal-card,
-  .customer-modal-leave-active .customer-modal-card {
+  .customer-modal-leave-active .customer-modal-card,
+  .customer-modal-overlay--bottom.customer-modal-enter-active,
+  .customer-modal-overlay--bottom.customer-modal-leave-active,
+  .customer-modal-overlay--bottom.customer-modal-enter-active .customer-modal-card,
+  .customer-modal-overlay--bottom.customer-modal-leave-active .customer-modal-card {
     transition-duration: 0.01ms;
   }
 }

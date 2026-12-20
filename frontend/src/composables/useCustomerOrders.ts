@@ -1,5 +1,7 @@
 import { ref } from "vue";
+import { getActivePinia } from "pinia";
 import { withTelegramAuthHeaders } from "@/utils/telegramAuth";
+import { useCatalogStore, type CategoryGroup } from "@/stores/catalog";
 
 export interface ReviewPrompt {
   show: boolean;
@@ -111,13 +113,22 @@ export interface OrderDetail {
   total_amount: number;
   discount_amount: number;
   final_amount: number;
-  promo_code_text: string | null;
   created_at: string;
   updated_at: string;
   completed_at: string | null;
   fulfillment_milestones?: OrderFulfillmentMilestones | null;
+  items: OrderDetailItem[];
   reviewable_lines: ReviewableLine[];
   lottery_hint_text: string;
+}
+
+export interface OrderDetailItem {
+  id: string;
+  title: string;
+  variant_name: string | null;
+  quantity: number;
+  total_price: number;
+  image: string | null;
 }
 
 export interface QuickTag {
@@ -146,6 +157,15 @@ export interface SubmitReviewResult {
     body_text: string;
     is_anonymous: number;
     created_at: string;
+  };
+  reward_progress?: {
+    target: number;
+    reward_minor: number;
+    reward_byn: number;
+    submitted_count: number;
+    remaining: number;
+    just_awarded?: boolean;
+    awarded_minor?: number;
   };
 }
 
@@ -292,6 +312,17 @@ export function useCustomerOrders() {
     // Refresh prompt after successful submission.
     void fetchReviewPrompt().catch(() => undefined);
 
+    if (result.reward_progress?.just_awarded && typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("app-toast", {
+          detail: {
+            message: `Начислено ${result.reward_progress.reward_byn} BYN кэшбэка за ${result.reward_progress.target} отзывов!`,
+            type: "success",
+          },
+        }),
+      );
+    }
+
     return result;
   }
 
@@ -341,9 +372,49 @@ export function useCustomerOrders() {
     return parseJsonResponse<GroupReviewsResponse>(response);
   }
 
+  function findGroupInCatalog(groupId: string): CategoryGroup | null {
+    if (!getActivePinia()) return null;
+    try {
+      const catalogStore = useCatalogStore();
+      const search = (list: CategoryGroup[] | undefined): CategoryGroup | null => {
+        if (!Array.isArray(list)) return null;
+        for (const g of list) {
+          if (g.id === groupId) return g;
+          if (g.children?.length) {
+            const nested = search(g.children);
+            if (nested) return nested;
+          }
+        }
+        return null;
+      };
+      for (const cat of catalogStore.categories) {
+        const hit = search(cat.groups);
+        if (hit) return hit;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  function getCachedGroupReviewSummary(
+    groupId: string,
+  ): Pick<GroupReviewsResponse, "review_count" | "average_rating"> | null {
+    const cachedGroup = findGroupInCatalog(groupId);
+    if (cachedGroup && typeof cachedGroup.reviewCount === "number") {
+      return {
+        review_count: cachedGroup.reviewCount,
+        average_rating: cachedGroup.reviewAverageRating ?? null,
+      };
+    }
+    return null;
+  }
+
   async function fetchGroupReviewSummary(
     groupId: string,
   ): Promise<Pick<GroupReviewsResponse, "review_count" | "average_rating">> {
+    const cached = getCachedGroupReviewSummary(groupId);
+    if (cached) return cached;
     const data = await fetchGroupReviews(groupId, { limit: 1, offset: 0 });
     return {
       review_count: data.review_count,
@@ -361,6 +432,7 @@ export function useCustomerOrders() {
     submitReview,
     updateReviewPreferences,
     fetchGroupReviews,
+    getCachedGroupReviewSummary,
     fetchGroupReviewSummary,
   };
 }
@@ -443,7 +515,7 @@ export function formatOrderDetailTitle(
   return label === "—" ? "Покупка" : label;
 }
 
-const ORDER_TIME_ZONE = "Europe/Minsk";
+export const ORDER_TIME_ZONE = "Europe/Minsk";
 
 /** SQLite timestamps without timezone are stored in UTC; format in Europe/Minsk. */
 export function parseOrderDateTime(value: string | null | undefined): Date {
@@ -531,17 +603,6 @@ export function buildFulfillmentTimelineLines(
 ): Array<{ key: string; label: string; at: string }> {
   if (!milestones) return [];
 
-  if (status === "cancelled") {
-    const lines: Array<{ key: string; label: string; at: string }> = [];
-    if (milestones.submitted_at) {
-      lines.push({ key: "submitted", label: "Оформлен", at: milestones.submitted_at });
-    }
-    if (milestones.cancelled_at) {
-      lines.push({ key: "cancelled", label: "Отменён", at: milestones.cancelled_at });
-    }
-    return lines;
-  }
-
   const issuedLabel = deliveryType === "delivery" ? "Доставлен" : "Выдан";
   const lines: Array<{ key: string; label: string; at: string }> = [];
 
@@ -551,7 +612,10 @@ export function buildFulfillmentTimelineLines(
   if (milestones.ready_at) {
     lines.push({ key: "ready", label: "Собран", at: milestones.ready_at });
   }
-  if (milestones.issued_at) {
+  if (status === "cancelled" && milestones.cancelled_at) {
+    lines.push({ key: "cancelled", label: "Отменён", at: milestones.cancelled_at });
+  }
+  if (status !== "cancelled" && milestones.issued_at) {
     lines.push({ key: "issued", label: issuedLabel, at: milestones.issued_at });
   }
 

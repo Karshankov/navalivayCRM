@@ -158,6 +158,8 @@ async function main() {
       ok(customer?.notes === "Любит быструю доставку", "заметка клиента в карточке");
       ok(customer?.wholesale_min_override === null, "override пуст по умолчанию");
 
+      ok(typeof found.data?.cashback?.balanceMinor === "number", "карточка содержит баланс кэшбэка");
+
       ok(found.data?.block === null, "блокировки нет");
       ok(found.data?.invite_ban === null, "запрета приглашать нет");
       ok(found.data?.inviter === null, "пригласившего нет");
@@ -275,7 +277,7 @@ async function main() {
       ok(auth?.authorized_by === "manager", "кто выдал доступ");
       ok(auth?.staff_access?.active === true && auth?.staff_access?.permanent === false, "доступ не постоянный");
       ok(auth?.is_reserved_inviter === true, "наш аккаунт");
-      ok(auth?.state?.max_attempts === 3 && auth?.state?.attempts_used === 1, "попытки 1/3");
+      ok(auth?.state?.max_attempts === 15 && auth?.state?.attempts_used === 1, "попытки 1/15");
 
       insertOrder({ id: "ord-hub-auth-1", customer_id: "cust-hub-auth", status: "delivered" });
       for (let i = 0; i < 6; i += 1) insertOrder({ id: `ord-hub-auth-r${i}`, customer_id: "cust-hub-auth" });

@@ -8,7 +8,6 @@ export interface ManagerActionSummary {
   added: ManagerActionSummaryItem[];
   removed: ManagerActionSummaryItem[];
   changed: ManagerActionSummaryItem[];
-  promo: ManagerActionSummaryItem[];
   info: string[];
   hasStructuredContent: boolean;
 }
@@ -83,7 +82,6 @@ export function parseManagerActionNote(note: string | null | undefined): Manager
     added: [],
     removed: [],
     changed: [],
-    promo: [],
     info: [],
     hasStructuredContent: false,
   };
@@ -119,31 +117,13 @@ export function parseManagerActionNote(note: string | null | undefined): Manager
       continue;
     }
 
-    if (/^промокод:\s*/i.test(segment)) {
-      const promoCode = segment.replace(/^промокод:\s*/i, "").trim();
-      summary.promo.push({
-        label: promoCode ? `Применен: ${promoCode}` : "Промокод изменен",
-        raw: segment,
-      });
-      continue;
-    }
-
-    if (/^промокод удал(?:е|ё)н$/i.test(segment)) {
-      summary.promo.push({
-        label: "Удален",
-        raw: segment,
-      });
-      continue;
-    }
-
     summary.info.push(segment);
   }
 
   summary.hasStructuredContent =
     summary.added.length > 0 ||
     summary.removed.length > 0 ||
-    summary.changed.length > 0 ||
-    summary.promo.length > 0;
+    summary.changed.length > 0;
 
   return summary;
 }

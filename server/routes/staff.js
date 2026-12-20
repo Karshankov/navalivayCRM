@@ -794,6 +794,9 @@ async function createEmployeeRecord(input, {
     throw new StaffServiceError('invalid_employee_color', 400);
   }
   const responsibilities = normalizeResponsibilities(input?.responsibilities) || [];
+  const permissions = Array.isArray(input?.permissions)
+    ? Array.from(new Set(input.permissions.map((p) => String(p || '').trim()).filter(Boolean)))
+    : [];
   const role = forceRole || String(input?.role || 'employee');
   if (!ROLE_VALUES.has(role)) {
     throw new StaffServiceError('invalid_employee_role', 400);
@@ -816,9 +819,9 @@ async function createEmployeeRecord(input, {
       db.prepare(`
         INSERT INTO employees (
           id, username, password_hash, first_name, last_name, position,
-          active, avatar_url, color, responsibilities, role,
+          active, avatar_url, color, responsibilities, permissions, role,
           pin_hash, pin_fingerprint, pin_updated_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         employeeId,
         username,
@@ -829,6 +832,7 @@ async function createEmployeeRecord(input, {
         avatarUrl,
         color,
         stringifyJson(responsibilities, []),
+        stringifyJson(permissions, []),
         role,
         credentials.hash,
         credentials.fingerprint,
@@ -1055,6 +1059,12 @@ staffRouter.patch(
         'responsibilities',
         stringifyJson(normalizeResponsibilities(req.body.responsibilities), []),
       );
+    }
+    if (req.body?.permissions !== undefined) {
+      const permissions = Array.isArray(req.body.permissions)
+        ? Array.from(new Set(req.body.permissions.map((p) => String(p || '').trim()).filter(Boolean)))
+        : [];
+      set('permissions', stringifyJson(permissions, []));
     }
     if (req.body?.role !== undefined) {
       const role = String(req.body.role);

@@ -25,7 +25,7 @@ vi.mock('@/utils/favoritesApi', () => ({
   FavoritesAuthError: class extends Error {},
 }))
 
-describe('HomeView favorites banner', () => {
+describe('HomeView shortcuts (Избранное / Баланс кэшбэка)', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
@@ -34,16 +34,14 @@ describe('HomeView favorites banner', () => {
 
     const catalogStore = useCatalogStore()
     catalogStore.categories = []
-    catalogStore.banners = []
     vi.spyOn(catalogStore, 'initialize').mockResolvedValue(undefined)
   })
 
-  it('renders the favorites banner button below the banner area', async () => {
+  it('renders the shortcuts pair above the category grid', async () => {
     const wrapper = mount(HomeView, {
       global: {
         stubs: {
           SmokeParticles: { template: '<div />' },
-          BannerCarousel: { template: '<div />' },
           FloatingCartBar: { template: '<div />' },
         },
       },
@@ -51,20 +49,26 @@ describe('HomeView favorites banner', () => {
 
     await flushPromises()
 
-    const banner = wrapper.find('.favorites')
-    expect(banner.exists()).toBe(true)
-    expect(banner.attributes('aria-label')).toBe('Открыть избранное')
-    expect(wrapper.find('.favorites__title').text()).toBe('Избранное')
+    // Две плитки: «Избранное» и «Баланс кэшбэка» («Скидки» скрыты).
+    const tiles = wrapper.findAll('.nvl-discounts, .home-shortcuts__item')
+    expect(tiles.length).toBe(2)
+    expect(wrapper.find('.nvl-discounts').exists()).toBe(false)
+    // Подписи ищутся по своей плитке, а не «первая попавшаяся»:
+    // порядок плиток в сетке менялся и больше не совпадает с DOM.
+    expect(wrapper.find('.home-shortcuts__item--favorites .home-shortcuts__label').text()).toBe('Избранное')
+    expect(wrapper.find('.home-shortcuts__item--cashback .home-shortcuts__label').text()).toBe('Баланс кэшбэка')
+
+    // Старая длинная кнопка избранного больше не рендерится.
+    expect(wrapper.find('.favorites').exists()).toBe(false)
 
     wrapper.unmount()
   })
 
-  it('navigates to /favorites on click', async () => {
+  it('navigates to /favorites on Избранное click', async () => {
     const wrapper = mount(HomeView, {
       global: {
         stubs: {
           SmokeParticles: { template: '<div />' },
-          BannerCarousel: { template: '<div />' },
           FloatingCartBar: { template: '<div />' },
         },
       },
@@ -72,8 +76,42 @@ describe('HomeView favorites banner', () => {
 
     await flushPromises()
 
-    await wrapper.find('.favorites').trigger('click')
+    // Только «Избранное» ведёт на /favorites; «Скидки» пока без
+    // обработчика, «Баланс кэшбэка» — декоративный.
+    const favorites = wrapper
+      .findAll('.home-shortcuts__item:not(.home-shortcuts__item--placeholder)')
+      .find((item) => item.text().includes('Избранное'))
+    expect(favorites).toBeDefined()
+    await favorites!.trigger('click')
     expect(routerPush).toHaveBeenCalledWith({ name: 'favorites' })
+
+    wrapper.unmount()
+  })
+
+  it('Баланс кэшбэка открывает профиль с одноразовым намерением', async () => {
+    const wrapper = mount(HomeView, {
+      global: {
+        stubs: {
+          SmokeParticles: { template: '<div />' },
+          FloatingCartBar: { template: '<div />' },
+        },
+      },
+    })
+
+    await flushPromises()
+
+    const cashback = wrapper.find('.home-shortcuts__item--cashback')
+    expect(cashback.exists()).toBe(true)
+    expect(cashback.text()).toContain('15')
+    expect(cashback.text()).toContain('BYN')
+    expect(cashback.text()).toContain('Баланс кэшбэка')
+    expect(cashback.element.tagName).toBe('BUTTON')
+    // Картинка баланса — монета кэшбэка; кошелёк и бирка лежат
+    // в public/shortcuts/_backup/ на случай возврата.
+    expect(cashback.find('img').attributes('src')).toBe('/shortcuts/cashback-coin.png')
+
+    await cashback.trigger('click')
+    expect(routerPush).toHaveBeenCalledWith({ name: 'profile', state: { focusCashback: true } })
 
     wrapper.unmount()
   })
@@ -83,7 +121,6 @@ describe('HomeView favorites banner', () => {
       global: {
         stubs: {
           SmokeParticles: { template: '<div />' },
-          BannerCarousel: { template: '<div />' },
           FloatingCartBar: { template: '<div />' },
         },
       },

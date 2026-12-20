@@ -1,11 +1,5 @@
 <template>
   <div class="favorites-app" :class="{ editing: isEditing }">
-    <!-- Header: как в макете -->
-    <header class="favorites-header">
-      <button class="back" type="button" aria-label="Вернуться назад" @click="goBack">‹</button>
-      <h1>Избранное</h1>
-    </header>
-
     <!-- Требуется Telegram-контекст -->
     <div v-if="favoritesStore.isAuthError" class="state-block">
       <p class="state-title">Откройте мини-приложение из Telegram</p>
@@ -21,8 +15,8 @@
     <!-- Пустое состояние -->
     <div v-else-if="!favoritesStore.isLoading && !hasGroups" class="state-block">
       <p class="state-title">В избранном пока пусто</p>
-      <p class="state-text">Откройте категорию и нажмите «Избранное» на линейке.</p>
-      <button class="reorder" type="button" @click="goHome">К категориям</button>
+      <p class="state-text">Добавьте то, что любите, или то, что часто покупаете</p>
+      <button class="reorder" type="button" @click="goHome">К товарам</button>
     </div>
 
     <!-- Скелетон -->
@@ -32,7 +26,7 @@
 
     <template v-else>
       <!-- Toolbar: кнопка режима сортировки -->
-      <div class="toolbar">
+      <div class="toolbar page-enter">
         <button class="reorder" id="edit" type="button" :aria-pressed="isEditing ? 'true' : 'false'"
           :disabled="reorderPending" @click="toggleEditing">
           {{ isEditing ? 'Сохранить изменения' : 'Изменить очередность' }}
@@ -41,12 +35,17 @@
 
       <!-- Список линеек: каталогные LiquidLineTree-карточки в свёрнутом виде;
            режим сортировки переключает их на грид-карточки макета. -->
-      <div class="list" ref="listEl" @pointerdown="onPointerDown" @pointermove="onPointerMove"
-        @pointerup="endDrag($event)" @pointercancel="endDrag($event, true)"
-        @lostpointercapture="endDrag($event, true)" @keydown="onListKeydown">
+      <div class="list" ref="listEl"
+        @pointerdown="isEditing ? onPointerDown($event) : undefined"
+        @pointermove="isEditing ? onPointerMove($event) : undefined"
+        @pointerup="isEditing ? endDrag($event) : undefined"
+        @pointercancel="isEditing ? endDrag($event, true) : undefined"
+        @lostpointercapture="isEditing ? endDrag($event, true) : undefined"
+        @keydown="isEditing ? onListKeydown($event) : undefined">
         <!-- Обычный режим: карточки каталога 1в1 -->
         <template v-if="!isEditing">
-          <LiquidLineTree v-for="group in liquidGroups" :key="group.id" :group="group"
+          <LiquidLineTree v-for="(group, idx) in liquidGroups" :key="`${cardsEpoch}-${group.id}`" :group="group"
+            :class="{ rise: idx < 10 }" :style="idx < 10 ? { '--i': idx } : undefined" :defer-cover="idx >= 10"
             :fallback-image="PLACEHOLDER_IMAGE" :expanded-groups="liquidExpansionState"
             :show-promo-badges="false"
             @toggle="toggleLiquidExpansion" @showToast="showToast" />
@@ -55,9 +54,11 @@
         <!-- Режим сортировки: компактные карточки с ручками.
              Источник — те же дедуплицированные корни liquidGroups:
              иначе «родитель + вложенная избранная» дублировались
-             фантомами после сохранения. -->
+             фантомами после сохранения. Ключ включает cardsEpoch:
+             после drag-n-drop узлы пересоздаются, DOM-перестановки
+             не конфликтуют с Vue-патчем. -->
         <template v-else>
-          <article v-for="group in liquidGroups" :key="group.id" :data-id="group.id" class="card"
+          <article v-for="group in liquidGroups" :key="`${cardsEpoch}-${group.id}`" :data-id="group.id" class="card"
             :class="{ unavailable: group.unavailable }">
             <div class="card-hit">
               <div class="sort-controls">
@@ -90,21 +91,10 @@
       <p class="announcement" role="status" aria-live="polite">{{ announcement }}</p>
     </template>
 
-    <!-- Кнопка корзины: 1в1 с главной (HomeView) -->
-    <Transition name="cart-slide">
-      <div v-if="!isEditing && cartItemCount > 0" class="cart-cta">
-        <button class="cart-button" type="button" @click="goToCheckout">
-          <svg width="17" height="16" viewBox="0 0 17 16" fill="none" xmlns="http://www.w3.org/2000/svg"
-            class="cart-icon">
-            <path d="M1 1H3.5L4.5 3M4.5 3L6.5 9H13.5L15.5 3H4.5Z" stroke="currentColor" stroke-width="1.6"
-              stroke-linecap="round" stroke-linejoin="round" />
-            <circle cx="6" cy="13" r="1.5" stroke="currentColor" stroke-width="1.6" />
-            <circle cx="13" cy="13" r="1.5" stroke="currentColor" stroke-width="1.6" />
-          </svg>
-          <span class="cart-text">Заказ на {{ cartAmount }} BYN</span>
-        </button>
-      </div>
-    </Transition>
+    <!-- Кнопка «Оформить заказ» как в каталоге -->
+    <div v-if="!isEditing" class="qnav-dock">
+      <CategoryQuickNav :checkout-only="true" />
+    </div>
 
     <!-- Toast -->
     <ToastNotification v-if="toastMessage" :key="toastKey" :message="toastMessage" :type="toastType"
@@ -115,10 +105,18 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import {
+  getPageScrollTop,
+  onPageActivated,
+  onPageDeactivated,
+  scrollPageBy,
+  usePageScroller,
+} from '@/composables/usePage'
 import { useRouter } from 'vue-router'
 import ToastNotification from '@/components/ToastNotification.vue'
 import FavoriteGroupHeart from '@/components/product/FavoriteGroupHeart.vue'
 import LiquidLineTree from '@/components/product/liquid/LiquidLineTree.vue'
+import CategoryQuickNav from '@/components/CategoryQuickNav.vue'
 import { useFavoritesStore } from '@/stores/favorites'
 import { useCartStore } from '@/stores/cart'
 import { useCatalogStore, type Product, type ProductMark } from '@/stores/catalog'
@@ -167,9 +165,6 @@ const liquidExpansionState = ref<Record<string, boolean>>({})
 const loadFailed = computed(() => Boolean(favoritesStore.loadError))
 const hasGroups = computed(() => favoritesStore.groups.length > 0)
 
-const cartItemCount = computed(() => cartStore.totalItems)
-const cartAmount = computed(() => cartStore.totalAmount.toFixed(2))
-
 /**
  * Каталог должен быть загружен, чтобы строить карточки линеек.
  * На странице избранного товары нужны все: инициализируем при входе.
@@ -196,9 +191,18 @@ const liquidGroups = computed<LiquidGroup[]>(() => {
     favoritesStore.groups.flatMap((g) => g.items.map((i) => i.productId)),
   )
 
-  // Каждая избранная группа — свой корень карточки. seenCategoryIds
-  // здесь не годился: несколько избранных линеек одной категории
-  // (PODONKI + ЗЛАЯ МОНАШКА + ...) пропускались после первой.
+  // Однократная O(N) индексация избранных товаров по groupId вместо O(G×P) фильтрации
+  const favProductsByGroup = new Map<string, Product[]>()
+  for (const p of productsPool) {
+    if (!p.groupId || !favoriteProductIds.has(p.id)) continue
+    let bucket = favProductsByGroup.get(p.groupId)
+    if (!bucket) {
+      bucket = []
+      favProductsByGroup.set(p.groupId, bucket)
+    }
+    bucket.push(p)
+  }
+
   const roots: LiquidGroup[] = []
   const builtIds = new Set<string>()
 
@@ -206,12 +210,10 @@ const liquidGroups = computed<LiquidGroup[]>(() => {
     for (const group of category.groups) {
       if (!favoriteIds.has(group.id)) continue
       if (builtIds.has(group.id)) continue
-      // Группа, вложенная в другую избранную, уже внутри родительского
-      // дерева: отдельной карточкой не строим.
       const parentId = (group as { parentId?: string | null }).parentId
       if (parentId && favoriteIds.has(parentId)) continue
       builtIds.add(group.id)
-      roots.push(buildGroupTree(group, category, productsPool, favoriteProductIds, builtIds))
+      roots.push(buildGroupTree(group, category, favProductsByGroup, builtIds))
     }
   }
 
@@ -265,20 +267,15 @@ const liquidGroups = computed<LiquidGroup[]>(() => {
 function buildGroupTree(
   group: { id: string; name: string; slug: string; order: number; coverImage?: string | null; parentId?: string | null; badge?: string | null; badgeColor?: string | null; metaLabel?: string | null; metaValue?: string | null; strengthTier?: string | null; isNew?: boolean; newSince?: string | null; mark?: ProductMark | null },
   category: { id: string; groups: Array<{ id: string }> },
-  productsPool: Product[],
-  favoriteProductIds: Set<string>,
+  favProductsByGroup: Map<string, Product[]>,
   builtIds?: Set<string>,
 ): LiquidGroup {
   if (builtIds) builtIds.add(group.id)
-  // Товары только этой группы; оставляем только избранные позиции
-  // (в наличии — сервер уже отфильтровал).
-  const groupProducts = productsPool.filter(
-    (p) => p.groupId === group.id && favoriteProductIds.has(p.id),
-  )
+  const groupProducts = favProductsByGroup.get(group.id) ?? []
   const children = category.groups
     .filter((g) => (g as { parentId?: string | null }).parentId === group.id)
     .map((child) =>
-      buildGroupTree(child as never, category, productsPool, favoriteProductIds, builtIds),
+      buildGroupTree(child as never, category, favProductsByGroup, builtIds),
     )
     .filter((child) => child.products.length > 0 || child.children.length > 0)
 
@@ -309,10 +306,7 @@ function buildGroupTree(
 
 /** Раскрытие/свёртывание линейки — как в каталоге. */
 function toggleLiquidExpansion(groupId: string) {
-  liquidExpansionState.value = {
-    ...liquidExpansionState.value,
-    [groupId]: !(liquidExpansionState.value[groupId] ?? false),
-  }
+  liquidExpansionState.value[groupId] = !(liquidExpansionState.value[groupId] ?? false)
 }
 
 /* ===== Drag-n-drop: точный перенос логики макета ===== */
@@ -362,6 +356,21 @@ async function toggleEditing() {
   if (isEditing.value) {
     // Сохраняем порядок на сервере.
     const ids = listEl.value ? [...listEl.value.children].map((row) => (row as HTMLElement).dataset.id ?? '') : []
+    // Шаг 1: вернуть DOM-узлы в порядок данных Vue (как их создал
+    // v-for). Drag переставлял узлы «за спиной» Vue — без возврата
+    // патч после обновления стора находил узлы не на местах и
+    // КЛОНИРОВАЛ их (дубли карточек).
+    if (listEl.value) {
+      for (const group of liquidGroups.value) {
+        const row = listEl.value.querySelector<HTMLElement>(
+          `.card[data-id="${CSS.escape(group.id)}"]`,
+        )
+        if (row) listEl.value.append(row)
+      }
+    }
+    // Шаг 2: ключи v-for меняются вместе с обновлением данных —
+    // пересоздание узлов вместо перемещения, конфликтов нет.
+    cardsEpoch.value++
     reorderPending.value = true
     try {
       await favoritesStore.reorderGroups(ids.filter(Boolean))
@@ -377,6 +386,10 @@ async function toggleEditing() {
   }
   isEditing.value = !isEditing.value
 }
+
+/** Эпоха карточек: инкремент пересобирает v-for (лечит дубли
+ *  после ручного DOM-перемещения при drag-n-drop). */
+const cardsEpoch = ref(0)
 
 /* Под указателем — отдельная плавающая копия. Оригинал резервирует место
    в списке. FLIP-анимация плавно сдвигает соседей при смене позиции. */
@@ -475,21 +488,24 @@ function onPointerMove(event: PointerEvent) {
   const others = [...listEl.value.children].filter(
     (row) => row !== drag!.row,
   ) as HTMLElement[]
+  const scrollTop = getPageScrollTop(pageScroller)
+  const scrollerEl = pageScroller.value
   // offsetTop соседей — без учёта текущей анимации: нет дрожания порогов.
   const next = others.find(
-    (row) => center < row.offsetTop - window.scrollY + row.offsetHeight / 2,
+    (row) => center < row.offsetTop - scrollTop + row.offsetHeight / 2,
   )
   placeRow(drag.row, next ?? null)
 
   // Автоскролл только внутри реально скроллируемой области: если
-  // scrollY уже 0 — вверх тянуть нечего, и WebView не дёргается.
+  // scrollTop уже 0 — вверх тянуть нечего, и WebView не дёргается.
   const edge = 80
-  const canScrollUp = window.scrollY > 0
-  const canScrollDown =
-    document.documentElement.scrollHeight > window.innerHeight + window.scrollY
-  if (event.clientY < edge && canScrollUp) window.scrollBy(0, -12)
+  const canScrollUp = scrollTop > 0
+  const maxScrollHeight = scrollerEl ? scrollerEl.scrollHeight : document.documentElement.scrollHeight
+  const viewportHeight = scrollerEl ? scrollerEl.clientHeight : window.innerHeight
+  const canScrollDown = maxScrollHeight > viewportHeight + scrollTop
+  if (event.clientY < edge && canScrollUp) scrollPageBy(pageScroller, 0, -12)
   else if (event.clientY > window.innerHeight - edge && canScrollDown) {
-    window.scrollBy(0, 12)
+    scrollPageBy(pageScroller, 0, 12)
   }
 }
 
@@ -549,19 +565,6 @@ function onListKeydown(event: KeyboardEvent) {
   announcePosition(row)
 }
 
-function goToCheckout() {
-  hapticFeedback()
-  router.push('/checkout')
-}
-
-function goBack() {
-  if (window.history.length > 1) {
-    router.back()
-  } else {
-    router.push('/')
-  }
-}
-
 function goHome() {
   router.push('/')
 }
@@ -580,28 +583,22 @@ function hapticFeedback() {
   window.Telegram?.WebApp?.HapticFeedback?.impactOccurred?.('light')
 }
 
-onMounted(async () => {
-  // Каталог нужен для карточек линеек: инициализируем, если ещё не загружен.
-  if (!catalogStore.allProducts.length || !catalogStore.categories.length) {
-    void catalogStore.initialize()
-  }
-  // Свежие остатки при каждом входе на экран.
-  void favoritesStore.fetchFavorites()
-  // iOS Telegram WebView игнорирует touch-action:none при активном
-  // нативном скролле: пока идёт drag, глушим touchmove на уровне
-  // документа ({passive:false}) — только это отменяет «резину»
-  // (окно «тянется вниз» вместо карточки).
+const pageScroller = usePageScroller()
+let interactionsBound = false
+
+function bindFavoritesInteractions() {
+  if (interactionsBound) return
+  interactionsBound = true
   document.addEventListener('touchmove', preventNativeTouchScroll, { passive: false })
-  // Свайп вниз по WebView в Telegram сворачивает мини-аппу — на экране
-  // сортировки это ломает drag. Отключаем на время экрана, возвращаем
-  // при уходе (API >= 8.0, безопасно на старых клиентах).
   const webapp = window.Telegram?.WebApp
   if (webapp?.disableVerticalSwipes) {
     webapp.disableVerticalSwipes()
   }
-})
+}
 
-onBeforeUnmount(() => {
+function unbindFavoritesInteractions() {
+  if (!interactionsBound) return
+  interactionsBound = false
   document.removeEventListener('touchmove', preventNativeTouchScroll)
   const webapp = window.Telegram?.WebApp
   if (webapp?.enableVerticalSwipes) {
@@ -614,6 +611,32 @@ onBeforeUnmount(() => {
     drag = null
   }
   document.body.classList.remove('is-dragging')
+}
+
+onMounted(async () => {
+  // Каталог нужен для карточек линеек: инициализируем, если ещё не загружен.
+  if (!catalogStore.allProducts.length || !catalogStore.categories.length) {
+    void catalogStore.initialize()
+  }
+  // Если избранное уже загружено на старте (< 30с назад), повторный запрос не делаем.
+  if (!favoritesStore.isLoaded || Date.now() - (favoritesStore.lastFetchedAt || 0) > 30_000) {
+    void favoritesStore.fetchFavorites()
+  }
+  bindFavoritesInteractions()
+})
+
+onPageActivated(() => {
+  bindFavoritesInteractions()
+  // Фоновая ревалидация избранного при возврате на экран из стека.
+  void favoritesStore.fetchFavorites()
+})
+
+onPageDeactivated(() => {
+  unbindFavoritesInteractions()
+})
+
+onBeforeUnmount(() => {
+  unbindFavoritesInteractions()
 })
 </script>
 
@@ -622,40 +645,22 @@ onBeforeUnmount(() => {
 .favorites-app {
   max-width: 430px;
   margin: auto;
-  min-height: 100svh;
-  padding-bottom: 110px;
+  min-height: calc(100dvh - var(--app-safe-top, 0px));
+  padding-bottom: calc(var(--nav-cart-height, 72px) + 24px + max(var(--tg-content-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
   background: #f5f6fa;
   color: #1c1c1c;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
   position: relative;
+  box-sizing: border-box;
 }
 
-.favorites-header {
-  background: white;
-  border-radius: 0 0 24px 24px;
-  padding: 24px 20px;
-  text-align: center;
-  position: relative;
-}
-
-.favorites-header h1 {
-  font-size: 21px;
-  margin: 0;
-}
-
-.back {
-  position: absolute;
-  left: 22px;
-  top: 24px;
-  font-size: 25px;
-  line-height: 24px;
-  width: 44px;
-  height: 44px;
-  margin: -10px 0 0 -10px;
-  border: 0;
-  background: transparent;
-  color: #1c1c1c;
-  cursor: pointer;
+.qnav-dock {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(22px + max(var(--tg-content-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+  width: min(calc(100% - 32px), 416px);
+  z-index: 40;
 }
 
 .toolbar {
@@ -673,9 +678,9 @@ button {
   width: 100%;
   min-height: 44px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--customer-radius-action, 18px);
   padding: 10px 16px;
-  background: linear-gradient(110deg, #e62c20, #a92520);
+  background: var(--customer-red-gradient);
   color: white;
   font-size: 13px;
   font-weight: 600;
@@ -698,8 +703,8 @@ button {
 }
 
 .card {
-  border-radius: 24px;
-  background: #fff;
+  border-radius: var(--customer-radius-card, 24px);
+  background: var(--customer-surface, #ffffff);
   overflow: hidden;
 }
 
@@ -901,8 +906,8 @@ button {
   z-index: 1000;
   margin: 0;
   pointer-events: none;
-  background: #fff;
-  border-radius: 24px;
+  background: var(--customer-surface, #ffffff);
+  border-radius: var(--customer-radius-card, 24px);
   transform-origin: center;
   box-shadow: 0 14px 34px #20283826;
   will-change: transform;
@@ -983,115 +988,6 @@ button {
     height: 70px;
   }
   .name {
-    font-size: 14px;
-  }
-}
-
-/* ===== Корзина: красный nav из макета ===== */
-/* ===== Кнопка корзины: 1в1 с HomeView ===== */
-.cart-cta {
-  position: fixed;
-  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-  left: 0;
-  right: 0;
-  z-index: 50;
-  padding: 0 1rem;
-  pointer-events: none;
-  transition: bottom 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-/* Figma: Red gradient */
-.cart-button {
-  width: 100%;
-  max-width: 345px;
-  height: 64px;
-  margin: 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.75rem;
-  padding: 0 2rem;
-  position: relative;
-  background: linear-gradient(90deg, #f50302 0%, #a90f0e 100%);
-  border: none;
-  border-radius: 528px;
-  color: #ffffff;
-  cursor: pointer;
-  pointer-events: auto;
-  -webkit-tap-highlight-color: transparent;
-  transition: transform 0.25s ease;
-}
-
-.cart-button:hover {
-  transform: translateY(-2px);
-}
-
-.cart-button:active {
-  transform: translateY(-1px);
-}
-
-.cart-button:focus-visible {
-  outline: 3px solid #ed0000;
-  outline-offset: 2px;
-}
-
-.cart-icon {
-  flex-shrink: 0;
-  color: #ffffff;
-  transition: transform 0.25s ease;
-}
-
-.cart-button:hover .cart-icon {
-  transform: scale(1.1);
-}
-
-.cart-text {
-  font-family: 'Montserrat', sans-serif;
-  font-size: 16px;
-  font-weight: 500;
-  color: #ffffff;
-}
-
-/* Появление снизу с отскоком — как на главной. */
-.cart-slide-enter-active {
-  transition: all 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-.cart-slide-leave-active {
-  transition: all 0.3s ease-out;
-}
-
-.cart-slide-enter-from,
-.cart-slide-leave-to {
-  transform: translateY(150%);
-  opacity: 0;
-}
-
-@media (max-width: 768px) {
-  .cart-cta {
-    padding: 0 0.75rem;
-  }
-  .cart-button {
-    max-width: 320px;
-    height: 56px;
-    padding: 0 1.5rem;
-  }
-  .cart-text {
-    font-size: 15px;
-  }
-}
-
-@media (max-width: 480px) {
-  .cart-cta {
-    padding: 0 0.5rem;
-  }
-  .cart-button {
-    max-width: 300px;
-    height: 52px;
-    padding: 0 1.25rem;
-    gap: 0.5rem;
-  }
-  .cart-text {
     font-size: 14px;
   }
 }

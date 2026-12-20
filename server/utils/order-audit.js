@@ -7,7 +7,7 @@ const ORDER_FIELDS = [
   'discount_percent', 'additional_cost', 'final_amount', 'profit',
   'payment_type', 'payment_account_id', 'paid_amount', 'paid_at',
   'payment_notes', 'card_amount_minor', 'cash_due_minor', 'completed_at',
-  'stock_deducted', 'promo_code_id', 'promo_code_text', 'is_wholesale',
+  'stock_deducted', 'is_wholesale',
   'wholesale_tier_id', 'wholesale_tier_label', 'wholesale_min_amount',
   'needs_manager_action', 'manager_action_type', 'manager_action_note',
   'manager_action_resolved_at', 'assembled_by_employee_id', 'assembled_at',

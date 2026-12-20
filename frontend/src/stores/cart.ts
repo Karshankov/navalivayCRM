@@ -6,6 +6,8 @@ import { useWholesaleStore } from './wholesale'
 import type { CustomerOrderItem } from '@/utils/customerOrders'
 import { hasTelegramMiniAppUserContext } from '@/utils/telegramMiniAppContext'
 
+export interface EditingOrderOptions { deliveryType: 'pickup' | 'delivery'; paymentMethod: 'cash' | 'card'; redeem: boolean }
+
 export interface CartItem {
   productId: string
   title: string
@@ -18,7 +20,6 @@ export interface CartItem {
   variantName?: string | null
   groupId?: string | null
   categoryId?: string | null
-  loyaltyUnitsApplied?: number
   /** Товар не приближает корзину к оптовому минимуму (прямые товары — всегда). */
   excludedFromWholesaleMin?: boolean
 }
@@ -26,15 +27,44 @@ export interface CartItem {
 export const useCartStore = defineStore('cart', () => {
   const items = ref<CartItem[]>([])
   const editingOrderId = ref<string | null>(null)
-  const editingPromoCode = ref('')
+  const editingOrderRevision = ref<number | null>(null)
+  const editingReservedStock = ref<Record<string, number>>({})
+  const editingOriginalItems = ref<Record<string, number>>({})
+  const editingPriceLayers = ref<Record<string, Array<{ quantity: number; price: number }>>>({})
+  const editingOptions = ref<EditingOrderOptions | null>(null)
+  const editingOriginalOptions = ref<EditingOrderOptions | null>(null)
 
   const totalItems = computed(() => {
     return items.value.reduce((sum, item) => sum + item.quantity, 0)
   })
 
-  const totalAmount = computed(() => {
-    return items.value.reduce((sum, item) => sum + item.priceRub * item.quantity, 0)
+  function itemTotal(item: CartItem): number {
+    const layers = editingOrderId.value ? editingPriceLayers.value[JSON.stringify([item.productId, item.variantId || null])] || [] : []
+    let remaining = item.quantity
+    let total = 0
+    for (const layer of layers) {
+      const count = Math.min(remaining, layer.quantity)
+      total += count * layer.price
+      remaining -= count
+      if (remaining <= 0) break
+    }
+    return Math.round((total + remaining * item.priceRub + Number.EPSILON) * 100) / 100
+  }
+  const totalAmount = computed(() => Math.round((items.value.reduce((sum, item) => sum + itemTotal(item), 0) + Number.EPSILON) * 100) / 100)
+
+  /** O(1) индекс количества по (productId, variantId) для списков вкусов. */
+  const quantityByKey = computed(() => {
+    const map = new Map<string, number>()
+    for (const item of items.value) {
+      const key = `${item.productId}::${item.variantId ?? ''}`
+      map.set(key, (map.get(key) ?? 0) + item.quantity)
+    }
+    return map
   })
+
+  function getItemQuantity(productId: string, variantId: string | null = null): number {
+    return quantityByKey.value.get(`${productId}::${variantId ?? ''}`) ?? 0
+  }
 
   /** Считаемые в оптовом минимуме единицы: штуки товаров без флага исключения. */
   const countableWholesaleUnits = computed(() => {
@@ -151,14 +181,7 @@ export const useCartStore = defineStore('cart', () => {
         // Migrate old items
         items.value = loadedItems.map((item: CartItem) => {
           const migrated = { ...item }
-          migrated.loyaltyUnitsApplied = Math.max(
-            0,
-            Math.min(
-              Math.floor(Number(migrated.loyaltyUnitsApplied || 0)),
-              Math.max(1, Math.floor(Number(migrated.quantity || 1))),
-            ),
-          )
-          
+
           if (!item.productTitle) {
             const titleParts = item.title.split(' - ')
             migrated.productTitle = titleParts.length > 1 ? titleParts[0] : item.title
@@ -212,9 +235,14 @@ export const useCartStore = defineStore('cart', () => {
   function loadEditState() {
     try {
       const storedOrderId = localStorage.getItem('navalivay_edit_order_id')
-      const storedPromoCode = localStorage.getItem('navalivay_edit_promo_code')
+      editingReservedStock.value = JSON.parse(localStorage.getItem('navalivay_edit_reserved_stock') || '{}')
+      editingOriginalItems.value = JSON.parse(localStorage.getItem('navalivay_edit_original_items') || '{}')
+      editingPriceLayers.value = JSON.parse(localStorage.getItem('navalivay_edit_price_layers') || '{}')
+      editingOptions.value = JSON.parse(localStorage.getItem('navalivay_edit_options') || 'null')
+      editingOriginalOptions.value = JSON.parse(localStorage.getItem('navalivay_edit_original_options') || 'null')
       editingOrderId.value = storedOrderId || null
-      editingPromoCode.value = storedPromoCode || ''
+      const revision = localStorage.getItem('navalivay_edit_order_revision')
+      editingOrderRevision.value = revision === null ? null : Number(revision)
     } catch (error) {
       console.error('[Cart] Failed to load edit state', error)
     }
@@ -236,10 +264,21 @@ export const useCartStore = defineStore('cart', () => {
         localStorage.removeItem('navalivay_edit_order_id')
       }
 
-      if (editingPromoCode.value) {
-        localStorage.setItem('navalivay_edit_promo_code', editingPromoCode.value)
+      if (editingOrderId.value && editingOptions.value) localStorage.setItem('navalivay_edit_options', JSON.stringify(editingOptions.value))
+      else localStorage.removeItem('navalivay_edit_options')
+      if (editingOrderId.value && editingOriginalOptions.value) localStorage.setItem('navalivay_edit_original_options', JSON.stringify(editingOriginalOptions.value))
+      else localStorage.removeItem('navalivay_edit_original_options')
+      if (editingOrderId.value) localStorage.setItem('navalivay_edit_price_layers', JSON.stringify(editingPriceLayers.value))
+      else localStorage.removeItem('navalivay_edit_price_layers')
+      if (editingOrderId.value) localStorage.setItem('navalivay_edit_original_items', JSON.stringify(editingOriginalItems.value))
+      else localStorage.removeItem('navalivay_edit_original_items')
+      if (editingOrderId.value) localStorage.setItem('navalivay_edit_reserved_stock', JSON.stringify(editingReservedStock.value))
+      else localStorage.removeItem('navalivay_edit_reserved_stock')
+
+      if (editingOrderId.value && editingOrderRevision.value !== null) {
+        localStorage.setItem('navalivay_edit_order_revision', String(editingOrderRevision.value))
       } else {
-        localStorage.removeItem('navalivay_edit_promo_code')
+        localStorage.removeItem('navalivay_edit_order_revision')
       }
     } catch (error) {
       console.error('[Cart] Failed to save edit state', error)
@@ -255,10 +294,6 @@ export const useCartStore = defineStore('cart', () => {
     
     if (existing) {
       existing.quantity += quantity
-      existing.loyaltyUnitsApplied = Math.min(
-        Math.max(0, Number(existing.loyaltyUnitsApplied || 0)),
-        existing.quantity,
-      )
     } else {
       let title = product.title
       const productTitle = product.title
@@ -292,7 +327,6 @@ export const useCartStore = defineStore('cart', () => {
           variantName: variantName || null,
           groupId: product.groupId || null,
           categoryId: product.categoryId || null,
-          loyaltyUnitsApplied: 0,
         excludedFromWholesaleMin: product.groupId == null
           || product.excludedFromWholesaleMin === true,
         })
@@ -308,10 +342,6 @@ export const useCartStore = defineStore('cart', () => {
     )
     if (item) {
       item.quantity = Math.max(1, quantity)
-      item.loyaltyUnitsApplied = Math.min(
-        Math.max(0, Number(item.loyaltyUnitsApplied || 0)),
-        item.quantity,
-      )
       saveToStorage()
     }
   }
@@ -336,13 +366,6 @@ export const useCartStore = defineStore('cart', () => {
           // Старые payload без флага: прямые товары (без линейки) не считаются.
           excludedFromWholesaleMin: item.cart_item.excludedFromWholesaleMin
             ?? (item.cart_item.groupId == null),
-          loyaltyUnitsApplied: Math.max(
-            0,
-            Math.min(
-              Math.floor(Number(item.loyalty_units_applied || item.cart_item.loyaltyUnitsApplied || 0)),
-              Math.max(1, Math.floor(Number(item.cart_item.quantity || 1))),
-            ),
-          ),
         }
       }
 
@@ -350,59 +373,57 @@ export const useCartStore = defineStore('cart', () => {
         ...item,
         excludedFromWholesaleMin: item.excludedFromWholesaleMin
           ?? (item.groupId == null),
-        loyaltyUnitsApplied: Math.max(
-          0,
-          Math.min(
-            Math.floor(
-              Number(
-                ("loyalty_units_applied" in item
-                  ? item.loyalty_units_applied
-                  : item.loyaltyUnitsApplied) || 0,
-              ),
-            ),
-            Math.max(1, Math.floor(Number(item.quantity || 1))),
-          ),
-        ),
       }
     })
+    const combined = new Map<string, CartItem>()
+    for (const item of items.value) {
+      const key = JSON.stringify([item.productId, item.variantId || null])
+      const existing = combined.get(key)
+      if (existing) existing.quantity += item.quantity
+      else combined.set(key, { ...item })
+    }
+    items.value = [...combined.values()]
     saveToStorage()
   }
 
-  function setLoyaltyUnits(productId: string, units: number, variantId?: string | null) {
-    const item = items.value.find(item =>
-      item.productId === productId &&
-      (!variantId || item.variantId === variantId)
-    )
-    if (!item) return
-    item.loyaltyUnitsApplied = Math.max(
-      0,
-      Math.min(Math.floor(Number(units || 0)), Math.max(1, item.quantity)),
-    )
-    saveToStorage()
-  }
-
-  function clearLoyaltySelections() {
-    items.value = items.value.map((item) => ({
-      ...item,
-      loyaltyUnitsApplied: 0,
-    }))
-    saveToStorage()
-  }
-
-  function startOrderEdit(orderId: string, options: { promoCode?: string | null } = {}) {
+  function startOrderEdit(orderId: string, options: { revision?: number | null; originalItems?: CustomerOrderItem[]; reservedItems?: CustomerOrderItem[]; options?: EditingOrderOptions } = {}) {
     editingOrderId.value = orderId
-    editingPromoCode.value = options.promoCode?.trim() || ''
+    editingOrderRevision.value = options.revision ?? null
+    editingOptions.value = options.options ? { ...options.options } : null
+    editingOriginalOptions.value = options.options ? { ...options.options } : null
+    editingReservedStock.value = {}
+    editingOriginalItems.value = {}
+    editingPriceLayers.value = {}
+    for (const item of options.originalItems || []) {
+      const key = JSON.stringify([item.product_id, item.variant_id || null])
+      editingOriginalItems.value[key] = (editingOriginalItems.value[key] || 0) + Number(item.quantity || 0)
+      ;(editingPriceLayers.value[key] ||= []).push({ quantity: Number(item.quantity || 0), price: Number(item.price_per_unit || 0) })
+    }
+    for (const item of options.reservedItems || []) {
+      const key = JSON.stringify([item.product_id, item.variant_id || null])
+      editingReservedStock.value[key] = (editingReservedStock.value[key] || 0) + Number(item.quantity || 0)
+    }
     saveEditState()
   }
 
-  function setEditingPromoCode(code: string) {
-    editingPromoCode.value = code.trim()
+  function updateEditingOptions(patch: Partial<EditingOrderOptions>) {
+    if (!editingOrderId.value) return
+    if (!editingOptions.value) {
+      editingOptions.value = { deliveryType: 'pickup', paymentMethod: 'cash', redeem: false, ...patch }
+    } else {
+      editingOptions.value = { ...editingOptions.value, ...patch }
+    }
     saveEditState()
   }
 
   function finishOrderEdit() {
     editingOrderId.value = null
-    editingPromoCode.value = ''
+    editingOrderRevision.value = null
+    editingReservedStock.value = {}
+    editingOriginalItems.value = {}
+    editingPriceLayers.value = {}
+    editingOptions.value = null
+    editingOriginalOptions.value = null
     saveEditState()
   }
 
@@ -417,19 +438,24 @@ export const useCartStore = defineStore('cart', () => {
   return {
     items,
     editingOrderId,
-    editingPromoCode,
+    editingOrderRevision,
+    editingReservedStock,
+    editingOriginalItems,
+    editingPriceLayers,
+    itemTotal,
+    editingOptions,
+    editingOriginalOptions,
+    updateEditingOptions,
     totalItems,
     totalAmount,
     countableWholesaleUnits,
+    getItemQuantity,
     addItem,
     updateQuantity,
     removeItem,
     clearCart,
     replaceItemsFromOrder,
-    setLoyaltyUnits,
-    clearLoyaltySelections,
     startOrderEdit,
-    setEditingPromoCode,
     finishOrderEdit,
     clearOrderEdit,
     syncItemPricesFromCatalog,

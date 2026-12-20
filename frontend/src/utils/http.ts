@@ -1,3 +1,5 @@
+import { withTelegramAuthHeaders } from './telegramAuth'
+
 export type FetchOptions = {
   method?: string
   headers?: Record<string, string>
@@ -7,7 +9,16 @@ export type FetchOptions = {
 export async function $fetch<T = any>(url: string, options: FetchOptions = {}): Promise<T> {
   const { method = 'GET', headers = {}, body } = options
 
-  const init: RequestInit = { method, headers: { ...headers } }
+  const isAdminApi = url.startsWith('/api/admin')
+  const mergedHeaders = isAdminApi
+    ? { ...headers }
+    : (withTelegramAuthHeaders(headers) as Record<string, string>)
+
+  const init: RequestInit = {
+    method,
+    headers: mergedHeaders,
+    credentials: 'include',
+  }
 
   // Handle body
   if (body !== undefined && body !== null) {

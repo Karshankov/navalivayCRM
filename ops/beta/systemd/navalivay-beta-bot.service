@@ -1,0 +1,21 @@
+[Unit]
+Description=NAVALIVAY CRM BETA Telegram Bot
+After=network.target navalivay-beta-server.service
+
+[Service]
+Type=simple
+User=navalivay-beta
+Group=navalivay-beta
+WorkingDirectory=/var/www/NAVALIVAY-BETA/current/server
+EnvironmentFile=/var/www/NAVALIVAY-BETA/shared/secrets/.env.beta
+Environment=NODE_OPTIONS=--max-old-space-size=256
+ExecStart=/usr/bin/node /var/www/NAVALIVAY-BETA/current/server/bot.js
+Restart=always
+RestartSec=5
+MemoryMax=300M
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=navalivay-beta-bot
+
+[Install]
+WantedBy=multi-user.target

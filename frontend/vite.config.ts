@@ -32,17 +32,19 @@ export default defineConfig(({ mode }) => {
       },
     },
     build: {
-      // Отключить кэширование
       manifest: false,
       rollupOptions: {
         output: {
-          // Добавляем timestamp к именам файлов для предотвращения кэширования
-          entryFileNames: `assets/[name]-[hash]-${Date.now()}.js`,
-          chunkFileNames: `assets/[name]-[hash]-${Date.now()}.js`,
-          assetFileNames: `assets/[name]-[hash]-${Date.now()}.[ext]`,
+          // Контентный [hash] стабилен между сборками для неизменённых чанков
+          // и позволяет браузеру кэшировать их с immutable.
+          entryFileNames: `assets/[name]-[hash].js`,
+          chunkFileNames: `assets/[name]-[hash].js`,
+          assetFileNames: `assets/[name]-[hash].[ext]`,
           manualChunks: {
-            vendor: ['vue', 'pinia'],
-            ui: ['@headlessui/vue', '@vueuse/core']
+            vendor: ['vue', 'pinia', 'vue-router'],
+            ui: ['@headlessui/vue', '@vueuse/core'],
+            lottie: ['lottie-web'],
+            embla: ['embla-carousel-vue', 'embla-carousel-autoplay']
           }
         }
       }

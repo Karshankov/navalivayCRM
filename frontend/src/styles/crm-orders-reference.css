@@ -15,10 +15,10 @@
 }
 .crm-orders-layout *, .crm-orders-page *, .crm-reference-sidebar *, .crm-reference-mobile-menu * { box-sizing: border-box; }
 .crm-orders-layout > div { background: transparent; }
-.crm-orders-layout .admin-layout-main { padding: 20px 36px 55px; }
+.crm-orders-layout .admin-layout-main { padding: 14px 28px 40px; }
 .crm-orders-page { min-width: 0; width: 100%; background: transparent; }
 .crm-orders-content { width: 100%; max-width: none; margin: 0; }
-.crm-orders-content > [role="status"] { margin-bottom: 16px; }
+.crm-orders-content > [role="status"] { margin-bottom: 10px; padding: 8px 14px; font-size: 12px; }
 .crm-orders-page button, .crm-orders-layout button, .crm-reference-sidebar button, .crm-reference-mobile-menu button { font-family: inherit; }
 .crm-orders-page button:focus-visible { outline: 2px solid #0958ff; outline-offset: 3px; }
 .crm-orders-page button:disabled { cursor: not-allowed; }
@@ -67,44 +67,77 @@
 .crm-reference-mobile-menu .sidebar-button--main-active > div > span:last-child:not(:first-child) { color: #eaf7ff; }
 .crm-reference-sidebar .sidebar-button--default:hover { background: #f2f6fd; box-shadow: none; transform: none; }
 .crm-reference-sidebar .sidebar-button:focus-visible { outline: 2px solid #0958ff; outline-offset: 2px; }
-/* Staff-shift state: preserve the live state and all its actions. */
+/* Staff-shift state: sleek compact single-line strip. */
 .crm-orders-page section[aria-label="Смена сотрудника"],
 .crm-orders-page section[aria-label="Учёт сотрудников выключен"] {
-  border: 0; border-radius: 16px; padding: 13px 18px; background: white;
-  color: #425778; font-size: 13px; box-shadow: 0 10px 35px #2038690a;
+  border: 1px solid #eaf0f9; border-radius: 13px; padding: 8px 14px; background: white;
+  color: #425778; font-size: 12px; box-shadow: 0 6px 20px #20386908;
 }
-.crm-orders-page section[aria-label="Смена сотрудника"] > div:first-child { gap: 16px; }
-.crm-orders-page section[aria-label="Смена сотрудника"] > div:first-child > div:first-child { font-size: 13px; color: #425778; }
+.crm-orders-page section[aria-label="Смена сотрудника"] > div:first-child { gap: 12px; }
+.crm-orders-page section[aria-label="Смена сотрудника"] > div:first-child > div:first-child { font-size: 12px; color: #425778; }
 .crm-orders-page .crm-shift-closed-label { color: #101f44; font-weight: 700; }
-.crm-orders-page section[aria-label="Смена сотрудника"] > div:first-child > div:first-child:not(.flex)::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 10px; border-radius: 50%; background: #18b86d; }
-.crm-orders-page section[aria-label="Смена сотрудника"] > div:first-child > div:last-child > button {
-  min-height: 0; padding: 13px 21px; border: 0; border-radius: 12px; background: linear-gradient(#f7faff, #e9f0fa);
-  color: #233e70; font-size: 13px; font-weight: 750; line-height: normal; box-shadow: none;
+.crm-orders-page section[aria-label="Смена сотрудника"] > div:first-child > div:first-child:not(.flex)::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: #18b86d; }
+.crm-orders-page section[aria-label="Смена сотрудника"] > div:first-child > div:last-child { align-items: center; gap: 8px; }
+.crm-orders-page section[aria-label="Смена сотрудника"] > div:first-child > div:last-child > button,
+.crm-orders-page section[aria-label="Смена сотрудника"] .crm-shift-financial-action > button {
+  min-height: 32px; padding: 6px 13px; border: 0; border-radius: 10px; background: linear-gradient(#f7faff, #e9f0fa);
+  color: #233e70; font-size: 12px; font-weight: 700; line-height: normal; box-shadow: none;
 }
-.crm-orders-page section[aria-label="Смена сотрудника"] > div:first-child > div:last-child > button.bg-gradient-to-r { background: var(--crm-reference-primary); color: white; box-shadow: 0 8px 16px #148cff30; }
+.crm-orders-page section[aria-label="Смена сотрудника"] > div:first-child > div:last-child > button.bg-gradient-to-r { background: var(--crm-reference-primary); color: white; box-shadow: 0 6px 14px #148cff28; }
+.crm-orders-page section[aria-label="Смена сотрудника"] .crm-shift-financial-action > button.crm-reference-button--danger { background: var(--crm-reference-danger); color: white; }
 /* Heading, search and toolbar */
-.crm-orders-heading { display: flex; align-items: center; gap: 26px; margin: 32px 0 18px; }
-.crm-orders-title-row { display: flex; align-items: center; gap: 12px; flex-shrink: 0; min-width: 0; }
-.crm-orders-title { flex-shrink: 0; margin: 0; font-size: 37px; font-weight: 700; letter-spacing: -.04em; line-height: normal; color: #081b4b; }
-
+.crm-orders-heading { display: flex; align-items: center; gap: 16px; margin: 12px 0 10px; }
+.crm-orders-title-row { display: flex; align-items: center; gap: 10px; flex-shrink: 0; min-width: 0; }
+.crm-orders-title { flex-shrink: 0; margin: 0; font-size: 26px; font-weight: 750; letter-spacing: -.035em; line-height: 1.1; color: #081b4b; }
+.crm-orders-cells-chip {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;
+  height: 36px; padding: 0 12px; border: 1px solid #dce8fa; border-radius: 10px;
+  background: #f4f7ff; color: #1d4ed8; font-size: 12px; font-weight: 700; cursor: pointer;
+  transition: background .15s, border-color .15s;
+}
+.crm-orders-cells-chip:hover { background: #e8efff; border-color: #bfd4fa; }
+.crm-orders-cells-chip strong { font-variant-numeric: tabular-nums; }
 .crm-orders-search { position: relative; flex: 1; min-width: 0; max-width: 680px; }
-.crm-orders-search-input { display: block; width: 100%; padding: 15px 18px 15px 40px; border: 1px solid #eaf0f9; border-radius: 12px; background: white; color: #081b4b; font: inherit; font-size: 13px; line-height: normal; caret-color: #0958ff; }
+.crm-orders-search-input { display: block; width: 100%; padding: 9px 14px 9px 36px; border: 1px solid #eaf0f9; border-radius: 10px; background: white; color: #081b4b; font: inherit; font-size: 13px; line-height: normal; caret-color: #0958ff; }
 .crm-orders-search-input::placeholder { color: #9ba8c0; opacity: 1; }
 .crm-orders-search-input:focus-visible { outline: 2px solid #0958ff; outline-offset: 2px; }
-.crm-orders-search-icon { position: absolute; left: 18px; top: 50%; width: 14px; height: 14px; transform: translateY(-50%); color: #9ba8c0; pointer-events: none; }
-.crm-orders-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 20px; }
+.crm-orders-search-icon { position: absolute; left: 14px; top: 50%; width: 14px; height: 14px; transform: translateY(-50%); color: #9ba8c0; pointer-events: none; }
+/* Поле сканера штрихкода клиента (выдал заказ → сканер → модалка выдачи) */
+.crm-scanner { position: relative; display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; max-width: 480px; padding: 0; }
+.crm-scanner-icon { width: 20px; height: 20px; flex-shrink: 0; color: #9ba8c0; }
+.crm-scanner-input { flex: 1; min-width: 0; height: 36px; padding: 0 12px; border: 1px solid #dce6f4; border-radius: 10px; background: white; color: #081b4b; font: inherit; font-size: 12.5px; line-height: normal; caret-color: #0958ff; }
+.crm-scanner-input::placeholder { color: #9ba8c0; }
+.crm-scanner-input:focus-visible { outline: 2px solid #0958ff; outline-offset: 2px; }
+.crm-scanner-camera-btn {
+  display: inline-grid; place-items: center; flex-shrink: 0;
+  width: 36px; height: 36px; padding: 0;
+  border: 1px solid #dce6f4; border-radius: 10px;
+  background: linear-gradient(#f7faff, #e9f0fa); color: #1759ed;
+  cursor: pointer; transition: background .15s, border-color .15s, filter .15s;
+}
+.crm-scanner-camera-btn svg { width: 18px; height: 18px; }
+.crm-scanner-camera-btn:hover:not(:disabled) { border-color: #b8cef5; filter: brightness(1.03); }
+.crm-scanner-camera-btn:disabled { opacity: .55; cursor: not-allowed; }
+.crm-scanner-status { font-size: 12px; font-weight: 600; color: #556380; white-space: nowrap; }
+@media (max-width: 720px) {
+  .crm-scanner { flex: 1 0 100%; max-width: none; }
+  .crm-scanner-input { height: 42px; font-size: 16px; }
+  .crm-scanner-camera-btn { width: 42px; height: 42px; }
+  .crm-scanner-status { white-space: normal; }
+}
+.crm-orders-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
 .crm-orders-toolbar-spacer { flex: 1; }
 .crm-orders-page .crm-reference-button,
 .crm-orders-other > button {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  min-height: 0; max-width: 100%; padding: 13px 21px; border: none; border-radius: 12px;
-  font-size: 13px; font-weight: 750; line-height: normal; white-space: nowrap; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 0; max-width: 100%; padding: 8px 13px; border: none; border-radius: 10px;
+  font-size: 12.5px; font-weight: 700; line-height: normal; white-space: nowrap; cursor: pointer;
   background: linear-gradient(#f7faff, #e9f0fa); color: #233e70; box-shadow: none;
 }
-.crm-orders-page .crm-reference-button--primary { background: var(--crm-reference-primary); color: white; box-shadow: 0 8px 16px #148cff30; }
+.crm-orders-page .crm-reference-button--primary { background: var(--crm-reference-primary); color: white; box-shadow: 0 6px 14px #148cff28; }
 .crm-orders-page .crm-reference-button--danger { background: var(--crm-reference-danger); color: white; }
 .crm-orders-page .crm-reference-button--gray { background: linear-gradient(#f7faff, #e9f0fa); color: #233e70; }
-.crm-reference-button > svg, .crm-orders-other > button > svg { width: 16px; height: 16px; flex-shrink: 0; }
+.crm-reference-button > svg, .crm-orders-other > button > svg { width: 15px; height: 15px; flex-shrink: 0; }
 .crm-orders-toolbar > button:hover, .crm-orders-disclosure > button:hover { filter: brightness(1.04); transform: none; }
 .crm-orders-disclosure { position: relative; max-width: 100%; }
 .crm-orders-menu { position: absolute; top: 100%; left: 0; z-index: 60; width: 320px; max-width: calc(100vw - 26px); max-height: min(65dvh, 560px); overflow-y: auto; margin-top: 8px; padding: 12px; border: 1px solid #eaf0f9; border-radius: 16px; background: white; box-shadow: 0 12px 35px #20386926; scrollbar-color: #8999b7 #f0f4fa; scrollbar-width: thin; }
@@ -126,7 +159,7 @@
 /* Kanban structure, including working drag/drop targets */
 .crm-orders-board { display: grid; grid-template-columns: 1fr 1.12fr 1fr; gap: 14px; }
 .crm-orders-column { min-width: 0; min-height: 575px; padding: 19px 14px 25px; border: none; border-radius: 19px; background: white; box-shadow: 0 12px 35px #20386908; }
-.crm-orders-column-header { margin: 0 6px 22px; padding: 0; border: none; }
+.crm-orders-column-header { position: sticky; top: 0; z-index: 5; margin: 0 6px 14px; padding: 4px 0 8px; border: none; background: white; }
 .crm-orders-column-header > div { gap: 8px; }
 .crm-orders-column-title { display: flex; align-items: center; gap: 8px; margin: 0; color: #081b4b; font-size: 17px; font-weight: 700; line-height: normal; }
 .crm-orders-column-header p { margin: 5px 0 0; color: #8898b5; font-size: 11px; line-height: normal; }
@@ -148,7 +181,7 @@
 .crm-orders-page .order-card-products > li:has(> button) { margin-bottom: 14px; }
 .crm-orders-page .order-card-products > li > button { min-height: 0; line-height: normal; }
 .crm-orders-toolbar > .crm-reference-button,
-.crm-orders-toolbar > .crm-orders-disclosure > button { min-height: 43px; }
+.crm-orders-toolbar > .crm-orders-disclosure > button { min-height: 36px; }
 .crm-orders-draw { min-height: 83px; }
 @media (max-width: 1120px) {
   .admin-reference-navigation .crm-reference-sidebar { width: 206px; flex-basis: 206px; }
@@ -160,26 +193,39 @@
 }
 @media (max-width: 700px) {
   .admin-reference-navigation .crm-reference-sidebar { display: none; }
-  .crm-orders-layout .admin-layout-main { padding: 13px 13px 84px; }
-  .crm-orders-heading { display: block; }
-  .crm-orders-title { font-size: 30px; }
-  .crm-orders-title-row { margin-bottom: 14px; }
-  .crm-orders-search { margin-top: 15px; }
+  .crm-orders-layout .admin-layout-main { padding: 12px 12px 84px; }
+  .crm-orders-heading { flex-wrap: wrap; align-items: center; gap: 10px; margin: 14px 0 12px; }
+  .crm-orders-title { font-size: 26px; }
+  .crm-orders-title-row { order: 1; margin-bottom: 0; }
+  .crm-orders-cells-chip { order: 2; margin-left: auto; height: 34px; }
+  .crm-scanner { order: 3; flex: 1 0 100%; }
+  .crm-orders-search { margin-top: 12px; }
   .crm-orders-toolbar-spacer { display: none; }
-  .crm-orders-toolbar { align-items: stretch; }
-  .crm-orders-toolbar > .crm-reference-button, .crm-orders-toolbar > .crm-orders-disclosure { flex: 1 1 auto; }
-  .crm-orders-disclosure > button { width: 100%; }
-  .crm-orders-page .crm-reference-button, .crm-orders-other > button { white-space: normal; }
-  .crm-orders-page .crm-orders-menu { position: fixed; top: auto; bottom: 16px; left: 13px; right: 13px; width: auto; max-width: none; max-height: calc(100dvh - 32px); }
-  .crm-orders-draw { padding: 18px; }
-  .crm-orders-page section[aria-label="Смена сотрудника"] > div:first-child > div:first-child { font-size: 11px; }
-  .crm-orders-column-body > .order-card { max-width: 520px; }
+  .crm-orders-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+  .crm-orders-toolbar > [data-test="orders-create"],
+  .crm-orders-toolbar > .crm-card-limit { grid-column: 1 / -1; }
+  .crm-orders-toolbar > .crm-reference-button,
+  .crm-orders-toolbar > .crm-orders-disclosure,
+  .crm-orders-toolbar > .crm-orders-other { width: 100%; min-width: 0; }
+  .crm-orders-disclosure > button { width: 100%; min-height: 40px; }
+  .crm-orders-toolbar > .crm-reference-button { min-height: 40px; }
+  .crm-orders-page .crm-reference-button, .crm-orders-other > button { white-space: nowrap; }
+  .crm-orders-page .crm-orders-menu { position: fixed; top: auto; bottom: 16px; left: 12px; right: 12px; width: auto; max-width: none; max-height: calc(100dvh - 32px); }
+  .crm-orders-draw { padding: 16px; }
+  .crm-orders-page section[aria-label="Смена сотрудника"] > div:first-child > div:first-child { font-size: 12px; }
+  .crm-orders-page section[aria-label="Смена сотрудника"] > div:first-child > div:last-child { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .crm-orders-page section[aria-label="Смена сотрудника"] > div:first-child > div:last-child > button,
+  .crm-orders-page section[aria-label="Смена сотрудника"] .crm-shift-financial-action,
+  .crm-orders-page section[aria-label="Смена сотрудника"] .crm-shift-financial-action > button { width: 100%; min-height: 36px; padding: 8px 10px; font-size: 11.5px; }
+  .crm-orders-column { padding: 15px 12px 18px; border-radius: 16px; }
+  .crm-orders-column-header { margin: 0 2px 10px; }
+  .crm-orders-column-body > .order-card { max-width: none; }
 }
 /* Compact, read-only server card allowance; clicking opens the existing modal. */
 .crm-orders-page .crm-card-limit {
-  position: relative; display: flex; align-items: center; gap: 9px; flex: 0 1 253px;
-  min-width: 0; max-width: 100%; padding: 7px 12px;
-  border: 1px solid #dce8fa; border-radius: 12px;
+  position: relative; display: flex; align-items: center; gap: 8px; flex: 0 1 210px;
+  min-width: 0; max-width: 100%; padding: 5px 10px;
+  border: 1px solid #dce8fa; border-radius: 10px;
   background: #f7fbff; color: #081b4b; text-align: left;
   cursor: pointer; transition: background .15s, border-color .15s;
 }

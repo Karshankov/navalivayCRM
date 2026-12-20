@@ -1,24 +1,23 @@
+import { pickupBarcode } from "../utils/pickup-barcode.js";
+import {
+  getBadWeatherSettings,
+  getPublicBadWeatherConfig,
+  calculateBadWeatherDiscount,
+} from "../utils/bad-weather-service.js";
+import { BAD_WEATHER_FEATURE_ENABLED } from "../../shared/feature-flags.js";
 import express from "express";
 import rateLimit from "express-rate-limit";
 import { db } from "../db.js";
+import {
+  isBetaEnv,
+  resolveManagerUsername,
+  resolveTelegramBotUsername,
+  resolveTelegramMiniAppShortName,
+} from "../utils/env-config.js";
 import { getCatalogRevision } from "../utils/catalog-revision.js";
 import { snapshotOrder, recordOrderAudit, verifiedRequestAuditActor } from "../utils/order-audit.js";
-import {
-  applyOrderLoyaltyReservations,
-  buildLoyaltyApplication,
-  releaseOrderLoyaltyReservations,
-} from "../loyalty.js";
-import {
-  isInsecureTelegramFallbackEnabled,
-  optionalTelegramMiniAppAuth,
-  requireTelegramMiniAppAuth,
-} from "../telegram-miniapp-auth.js";
-import {
-  normalizePromoCode,
-  releasePromoUsageForOrder,
-  reservePromoUsageForOrder,
-  validatePromoCode as validatePromoCodeForOrder,
-} from "../promo-code-service.js";
+import { isInsecureTelegramFallbackEnabled } from "../telegram-miniapp-auth.js";
+import { resolveMiniAppBlock, optionalMiniAppAccess, requireMiniAppAccess } from "../utils/miniapp-access.js";
 import {
   attachWholesaleCustomerContext,
   getWholesaleTierById,
@@ -64,6 +63,7 @@ import {
   assignLowestAvailablePickupCell,
   getActivePickupCellAssignment,
   releaseActivePickupCell,
+  restartPickupCellAssignmentCycle,
 } from "../utils/pickup-cells.js";
 import {
   activatePendingInviteBanForCustomer,
@@ -75,7 +75,15 @@ import {
   isReferralAuthorizationEnabled,
   markReferralAuthorized,
   recordReferralOutcome,
+  REFERRAL_MAX_ATTEMPTS,
 } from "../utils/referral-authorization.js";
+import {
+  attachReferralProgramTerms,
+  createReferralInviteLink,
+  getCustomerReferralOverview,
+  isReferralProgramActive,
+  redeemReferralInviteLink,
+} from "../utils/referral-program-service.js";
 import { getBusinessPeriodRange } from "../utils/business-time.js";
 import { queryTopSalesGroups } from "../utils/top-sales-groups.js";
 import { getPublicMarksByGroupIds, getPublicMarkByCode } from "../utils/significance-marks.js";
@@ -87,10 +95,39 @@ import {
 } from "../utils/catalog-discounts.js";
 import { STOREFRONT_FILTER_PROFILES } from "../utils/storefront-filters.js";
 import { resolveCatalogUnitPrice } from "../utils/order-line-pricing.js";
-import { resolveCoverImage } from "../services/image-thumbnail-service.js";
+import { resolveCoverImage, getCachedCoverUrl, getCachedProductThumbUrl } from "../services/image-thumbnail-service.js";
+import { getRateForOrder, getCustomerCashbackSummary, validateRedemption, revertAccrualForOrder, revertRedemptionForOrder, redeemForOrder } from "../utils/cashback-service.js";
 import { roundMoney } from "../utils/money.js";
+import { ensureCustomerClientNumber } from "../utils/client-number.js";
+
+// Ошибки списания кэшбэка — общие для создания и редактирования заказа.
+const CASHBACK_ERROR_CODES = new Set([
+  "invalid_amount",
+  "not_whole_ruble",
+  "cashback_frozen",
+  "insufficient_balance",
+  "redemption_cap_exceeded",
+  "below_min_redemption",
+]);
+
+function cashbackErrorPayload(code, payload) {
+  const messages = {
+    invalid_amount: "Некорректная сумма списания кэшбэка.",
+    not_whole_ruble: "Списать кэшбэк можно только целыми рублями.",
+    cashback_frozen: "Кэшбэк заморожен — списание недоступно.",
+    insufficient_balance: "На балансе недостаточно кэшбэка.",
+    redemption_cap_exceeded: payload?.capByn != null
+      ? `Кэшбэком можно оплатить не больше ${payload.capByn} BYN от этой суммы.`
+      : "Списание превышает допустимый процент от суммы заказа.",
+    below_min_redemption: payload?.minByn != null
+      ? `Минимальная сумма списания — ${payload.minByn} BYN.`
+      : "Сумма списания меньше минимальной.",
+  };
+  return { error: code, message: messages[code] || "Не удалось применить кэшбэк." };
+}
 import {
   getCardCustomerSnapshot,
+  getCardGlobalSettings,
   getCardLimitSnapshot,
   normalizeTelegramUsername as normalizeCardTelegramUsername,
   checkCardOrder,
@@ -100,15 +137,44 @@ import {
   fromMinorUnits,
   toMinorUnits,
 } from "../utils/card-payment-service.js";
+
+function formatCardCooldownMinsk(isoValue) {
+  if (!isoValue) return "";
+  const date = new Date(isoValue);
+  if (Number.isNaN(date.getTime())) return String(isoValue);
+  const timeFmt = new Intl.DateTimeFormat("ru-BY", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Europe/Minsk",
+  });
+  const dayKeyFmt = new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    timeZone: "Europe/Minsk",
+  });
+  const isToday = dayKeyFmt.format(date) === dayKeyFmt.format(new Date());
+  if (isToday) return timeFmt.format(date);
+  const dateFmt = new Intl.DateTimeFormat("ru-BY", {
+    day: "numeric",
+    month: "long",
+    timeZone: "Europe/Minsk",
+  });
+  return `${dateFmt.format(date)}, ${timeFmt.format(date)}`;
+}
 import {
   createProductReview,
   findCustomerByTelegram,
   findOwnedOrders,
   getPublicGroupReviews,
+  getPublicReviewsFeed,
   getReviewErrorMessage,
   getReviewPromptForCustomer,
+  getReviewRewardProgress,
+  notifyCustomerReviewMilestone,
   shouldDevBypassForCustomer,
   listQuickTags,
+  resolvePurchasedVariantName,
   serializeOrderDetail,
   serializeOrderHistoryCard,
   updateCustomerReviewPreferences,
@@ -182,14 +248,6 @@ function getNextNumber(table, field) {
   return (row?.maxNum || 0) + 1;
 }
 
-function throwPromoValidationError(result) {
-  const error = new Error(result?.error || "invalid_promo");
-  error.code = "invalid_promo";
-  error.promoError = result?.error || "invalid_promo";
-  error.userMessage = result?.message || "Недействительный промокод";
-  throw error;
-}
-
 async function fetchTelegramChat(telegramId) {
   if (!TELEGRAM_BOT_TOKEN || !telegramId) {
     return null;
@@ -223,7 +281,41 @@ function normalizeTelegramUsername(value) {
   return typeof value === "string" ? value.trim().replace(/^@+/, "") : "";
 }
 
-async function resolveTelegramUsernameStatus(telegramId) {
+const TELEGRAM_USERNAME_CACHE_TTL_MS = 5 * 60 * 1000;
+const telegramUsernameStatusCache = new Map();
+
+export function invalidateTelegramUsernameCache(telegramId) {
+  const key = String(telegramId || "").trim();
+  if (key) {
+    telegramUsernameStatusCache.delete(key);
+  } else {
+    telegramUsernameStatusCache.clear();
+  }
+}
+
+async function resolveTelegramUsernameStatus(
+  telegramId,
+  { allowCache = false, expectedUsername = null } = {},
+) {
+  const cacheKey = String(telegramId || "").trim();
+  if (allowCache && cacheKey) {
+    const cached = telegramUsernameStatusCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      const hasExpected = expectedUsername !== null && expectedUsername !== undefined;
+      const expectedNormalized = hasExpected
+        ? normalizeTelegramUsername(expectedUsername).toLowerCase()
+        : null;
+      const cachedNormalized = normalizeTelegramUsername(cached.value?.username).toLowerCase();
+      if (!hasExpected || (expectedNormalized !== "" && expectedNormalized === cachedNormalized)) {
+        return cached.value;
+      }
+      // Signed initData reports a removed or changed username: invalidate stale cache.
+      telegramUsernameStatusCache.delete(cacheKey);
+    } else if (cached) {
+      telegramUsernameStatusCache.delete(cacheKey);
+    }
+  }
+
   const dbCustomer = db
     .prepare("SELECT telegram_username, first_name, last_name FROM customers WHERE telegram_id = ?")
     .get(telegramId);
@@ -262,7 +354,8 @@ async function resolveTelegramUsernameStatus(telegramId) {
 
   try {
     const chat = await fetchTelegramChat(telegramId);
-    const username = normalizeTelegramUsername(chat?.username);
+    if (!chat || String(chat.id) !== String(telegramId)) throw new Error("Telegram chat identity mismatch");
+    const username = normalizeTelegramUsername(chat.username);
     const firstName = typeof chat?.first_name === "string" && chat.first_name.trim() !== ""
       ? chat.first_name.trim()
       : dbCustomer?.first_name || null;
@@ -287,7 +380,7 @@ async function resolveTelegramUsernameStatus(telegramId) {
       ? "Username подтвержден"
       : "Telegram пока не передал ваш username. Если вы только что его установили, закройте магазин и откройте заново - это обновит данные.";
 
-    return {
+    const result = {
       ok: true,
       status,
       hasUsername: Boolean(username),
@@ -296,6 +389,15 @@ async function resolveTelegramUsernameStatus(telegramId) {
       canRetryLive: true,
       message,
     };
+
+    if (status === "confirmed" && cacheKey) {
+      telegramUsernameStatusCache.set(cacheKey, {
+        value: result,
+        expiresAt: Date.now() + TELEGRAM_USERNAME_CACHE_TTL_MS,
+      });
+    }
+
+    return result;
   } catch (telegramError) {
     return {
       ok: true,
@@ -530,6 +632,7 @@ function findOwnedActiveOrder({ orderId = null, telegramId = "", telegramUsernam
       c.telegram_id AS customer_telegram_id,
       c.first_name AS customer_first_name,
       c.last_name AS customer_last_name,
+      c.client_number AS customer_client_number,
       COALESCE(o.telegram_username, c.telegram_username) AS resolved_telegram_username
     FROM orders o
     LEFT JOIN customers c ON c.id = o.customer_id
@@ -556,7 +659,8 @@ function findOwnedActiveOrder({ orderId = null, telegramId = "", telegramUsernam
         return true;
       }
 
-      if (!normalizedUsername) {
+      // A username can be reassigned; only legacy records without an ID may use it.
+      if (!normalizedUsername || candidate.customer_telegram_id) {
         return false;
       }
 
@@ -582,10 +686,6 @@ function restoreStockForOrderItems(orderItems) {
   }
 }
 
-function clearPromoUsageForOrder(order) {
-  releasePromoUsageForOrder(order);
-}
-
 function describeOrderItem(item) {
   const lineName = item.group_name || item.groupName || null;
   const baseTitle =
@@ -601,8 +701,6 @@ function describeOrderItem(item) {
 function buildManagerActionNote({
   previousItems,
   nextItems,
-  previousPromoCodeText,
-  nextPromoCodeText,
 }) {
   const previousMap = new Map();
   const nextMap = new Map();
@@ -634,14 +732,6 @@ function buildManagerActionNote({
     if (!nextMap.has(key)) {
       parts.push(`убрано: ${describeOrderItem(previousItem)} x${previousItem.quantity}`);
     }
-  }
-
-  if ((previousPromoCodeText || null) !== (nextPromoCodeText || null)) {
-    parts.push(
-      nextPromoCodeText
-        ? `промокод: ${nextPromoCodeText}`
-        : "промокод удалён",
-    );
   }
 
   return parts.slice(0, 4).join("; ") || "Клиент обновил заказ";
@@ -734,6 +824,13 @@ function loadCustomerOrderItems(orderId) {
 
 function serializeCustomerOrder(order) {
   const items = loadCustomerOrderItems(order.id);
+  const summary = order.customer_id ? getCustomerCashbackSummary(order.customer_id) : null;
+  const dueMinor = Math.round(Number(order.final_amount ?? 0) * 100);
+  const rate = !summary || summary.frozen ? 0 : getRateForOrder({
+    level: summary.level,
+    orderAmountMinor: dueMinor,
+    wholesale: Boolean(order.is_wholesale),
+  });
   const isActive = ACTIVE_CUSTOMER_ORDER_STATUSES.has(order.status);
   const pickupCell = getActivePickupCellAssignment(order.id);
   const wholesaleTier = order.wholesale_tier_id
@@ -745,6 +842,8 @@ function serializeCustomerOrder(order) {
     id: order.id,
     order_number: isActive ? pickupCell?.cell_number ?? null : order.order_number,
     status: order.status,
+    stock_deducted: Number(order.stock_deducted || 0),
+    audit_revision: Number(order.audit_revision || 0),
     pickup_cell_number: isActive ? pickupCell?.cell_number ?? null : null,
     delivery_type: order.delivery_type,
     delivery_address: order.delivery_address || null,
@@ -752,11 +851,15 @@ function serializeCustomerOrder(order) {
     notes: order.notes || null,
     total_amount: Number(order.total_amount || 0),
     discount_amount: Number(order.discount_amount || 0),
+    bad_weather_discount_amount: Number(order.bad_weather_discount_amount || 0),
+    cashback_redeemed_minor: Number(order.cashback_redeemed_minor || 0),
     final_amount: Number(order.final_amount || 0),
+    additional_cost: Number(order.additional_cost || 0),
+    manual_order_discount_amount: Number(order.discount_amount || 0),
+    manual_order_discount_percent: Number(order.discount_percent || 0),
     payment_type: order.payment_type || null,
     card_amount_minor: Number(order.card_amount_minor || 0),
     cash_due_minor: Number(order.cash_due_minor || 0),
-    promo_code_text: order.promo_code_text || null,
     is_wholesale: Number(order.is_wholesale || 0),
     wholesale_tier_id: order.wholesale_tier_id || null,
     wholesale_code: wholesaleTier?.code || null,
@@ -771,6 +874,9 @@ function serializeCustomerOrder(order) {
     telegram_username: normalizeTelegramUsername(
       order.resolved_telegram_username || order.telegram_username,
     ) || null,
+    client_number: order.customer_client_number || null,
+    pickup_barcode: order.delivery_type === "delivery" ? null : pickupBarcode(db, order.customer_id),
+    expected_cashback_minor: Math.max(0, Math.floor(dueMinor * rate / 100)),
     created_at: order.created_at,
     updated_at: order.updated_at,
     needs_manager_action: Number(order.needs_manager_action || 0),
@@ -784,7 +890,7 @@ function serializeCustomerOrder(order) {
 
 publicRouter.get(
   "/api/wholesale/context",
-  optionalTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  optionalMiniAppAccess,
   (req, res) => {
     const wholesaleContext = resolveWholesaleContextOrSendError(req, res);
     if (!wholesaleContext) {
@@ -813,8 +919,6 @@ publicRouter.get(
       wholesale_min_override: wholesaleContext.minOverride ?? null,
       restrictions: {
         hide_banners: true,
-        disable_loyalty: true,
-        disable_promos: true,
         replace_bottom_tab_bar: true,
       },
     });
@@ -828,7 +932,7 @@ publicRouter.get(
 function discountBlockedError(status) {
   return {
     error: "discount_blocked",
-    message: "Скидки и промокоды временно недоступны",
+    message: "Кэшбэк временно заморожен: списание и промокоды недоступны",
     block: {
       blocked: true,
       until: status.until,
@@ -905,6 +1009,10 @@ function upsertPublicCustomer({
     phone || null,
   );
 
+  // Постоянный номер клиента (для штрихкода). Выдаём сразу при создании,
+  // чтобы клиент мог показать штрихкод в любой момент. Идемпотентно.
+  ensureCustomerClientNumber(customerId, db);
+
   // Свежесозданный клиент: проверяем есть ли pending-бан по его @username
   // (превентивный бан, оформленный админом до первого визита). Если есть —
   // переносим в customer_blocks с реальным customer_id.
@@ -927,7 +1035,6 @@ function upsertPublicCustomer({
 function validatePublicOrderPreflight({
   items,
   customerId,
-  normalizedPromoCode,
   wholesaleContext,
   deliveryType,
   discountBlocked = false,
@@ -935,20 +1042,9 @@ function validatePublicOrderPreflight({
   const orderBuild = buildPublicOrderItems({
     items,
     customerId,
-    promoCodeText: normalizedPromoCode,
     wholesaleContext,
     discountBlocked,
   });
-
-  if (deliveryType === "delivery") {
-    const minDeliveryError = ensureMinDeliveryAmountSatisfied(orderBuild.totalAmount);
-    if (minDeliveryError) {
-      const error = new Error(minDeliveryError.message);
-      error.code = minDeliveryError.error;
-      error.payload = minDeliveryError;
-      throw error;
-    }
-  }
 
   const wholesaleMinError = validateWholesaleMinimum(
     orderBuild,
@@ -962,36 +1058,25 @@ function validatePublicOrderPreflight({
     throw error;
   }
 
-  if (normalizedPromoCode) {
-    const promoResult = validatePromoCodeForOrder(
-      normalizedPromoCode,
-      orderBuild.totalAmount,
-      {
-        expectedCustomerId: customerId || null,
-        isWholesale: Boolean(wholesaleContext),
-        requireCustomerForOwnedPromo: true,
-      },
-    );
-    if (!promoResult.valid) {
-      throwPromoValidationError(promoResult);
-    }
-  }
-
   return orderBuild;
 }
 
 function buildPublicOrderItems({
   items,
   customerId = null,
-  promoCodeText = null,
   existingOrderId = null,
   wholesaleContext = null,
   discountBlocked = false,
+  manualDiscounts = new Map(),
 }) {
   let totalAmount = 0;
   let totalCost = 0;
 
+  const seenItems = new Set();
   const preparedItems = items.map((item) => {
+    const key = JSON.stringify([item?.product_id || null, item?.variant_id || null]);
+    if (seenItems.has(key)) throw new Error("duplicate_order_item");
+    seenItems.add(key);
     const product = db
       .prepare("SELECT * FROM products WHERE id = ?")
       .get(item.product_id);
@@ -1000,7 +1085,7 @@ function buildPublicOrderItems({
     }
 
     const quantity = Number(item.quantity || 0);
-    if (!Number.isFinite(quantity) || quantity <= 0) {
+    if (!Number.isInteger(quantity) || quantity <= 0) {
       throw new Error("invalid_item_quantity");
     }
 
@@ -1014,9 +1099,10 @@ function buildPublicOrderItems({
       if (!variantData) {
         throw new Error(`Вариант не найден: ${item.variant_id}`);
       }
+      if (String(variantData.product_id) !== String(product.id)) throw new Error("variant_product_mismatch");
       stockToCheck = variantData.stock;
     } else if (product.has_variants) {
-      stockToCheck = null;
+      throw new Error("variant_required");
     }
 
     if (stockToCheck !== null && Number(stockToCheck) < quantity) {
@@ -1061,8 +1147,8 @@ function buildPublicOrderItems({
       }
     } else {
       // Скидка каталога применяется только в рознице: у опта своя цена.
-      // Базовую цену товара при этом не трогаем, на разнице между ней и
-      // проданной ценой держится блокировка бонусов в loyalty.js.
+      // Базовую цену товара при этом не трогаем — она нужна для расчёта
+      // отображения старой цены и статистики скидок.
       pricePerUnit = applyDiscountToPrice(
         pricePerUnit,
         resolveDiscountPrice({
@@ -1100,8 +1186,7 @@ function buildPublicOrderItems({
       base_price_per_unit: basePricePerUnit,
       catalog_discount_per_unit: roundMoney(basePricePerUnit - Number(pricePerUnit)),
       cost_per_unit: costPerUnit,
-      manual_discount_amount: 0,
-      loyalty_units_applied: Number(item.loyalty_units_applied || 0),
+      manual_discount_amount: roundMoney(Number(manualDiscounts.get(key) || 0)),
       excludedFromWholesaleMin,
     };
   });
@@ -1121,11 +1206,11 @@ function buildPublicOrderItems({
       base_price_per_unit: Number(item.base_price_per_unit || 0),
       catalog_discount_per_unit: Number(item.catalog_discount_per_unit || 0),
       cost_per_unit: Number(item.cost_per_unit || 0),
-      manual_discount_amount: 0,
+      manual_discount_amount: Number(item.manual_discount_amount || 0),
       loyalty_discount_amount: 0,
       loyalty_units_applied: 0,
-      discount_amount: 0,
-      total_price: Number(item.price_per_unit || 0) * Number(item.quantity || 0),
+      discount_amount: Number(item.manual_discount_amount || 0),
+      total_price: roundMoney(Number(item.price_per_unit || 0) * Number(item.quantity || 0) - Number(item.manual_discount_amount || 0)),
       total_cost: Number(item.cost_per_unit || 0) * Number(item.quantity || 0),
       excludedFromWholesaleMin: Boolean(item.excludedFromWholesaleMin),
     }));
@@ -1144,22 +1229,12 @@ function buildPublicOrderItems({
       totalCost,
       countableUnits,
       totalLoyaltyDiscount: 0,
-      application: {
-        items: finalizedItems,
-        total_loyalty_discount: 0,
-      },
     };
   }
 
-  const application = buildLoyaltyApplication({
-    customerId,
-    items: preparedItems,
-    promoCodeText,
-    existingOrderId,
-    discountBlocked,
-  });
-
-  const finalizedItems = application.items.map((item) => ({
+  // Штамповая лояльность удалена (заменена кэшбэком). Скидки каталога и
+  // менеджера применяются к цене, кэшбэк начисляется после выдачи.
+  const finalizedItems = preparedItems.map((item) => ({
     id: item.id,
     product_id: item.product_id,
     variant_id: item.variant_id || null,
@@ -1174,29 +1249,37 @@ function buildPublicOrderItems({
     catalog_discount_per_unit: Number(item.catalog_discount_per_unit || 0),
     cost_per_unit: Number(item.cost_per_unit || 0),
     manual_discount_amount: Number(item.manual_discount_amount || 0),
-    loyalty_discount_amount: Number(item.loyalty_discount_amount || 0),
-    loyalty_units_applied: Number(item.loyalty_units_applied || 0),
-    discount_amount: Number(item.discount_amount || 0),
-    total_price: Number(item.total_price || 0),
+    loyalty_discount_amount: 0,
+    loyalty_units_applied: 0,
+    discount_amount: Number(item.manual_discount_amount || 0),
+    total_price: roundMoney(Number(item.price_per_unit || 0) * Number(item.quantity || 0) - Number(item.manual_discount_amount || 0)),
     total_cost: Number(item.cost_per_unit || 0) * Number(item.quantity || 0),
+    excludedFromWholesaleMin: Boolean(item.excludedFromWholesaleMin),
   }));
+
+  // Считаемые позиции: штуки товаров без флага исключения.
+  const countableUnits = finalizedItems.reduce(
+    (sum, item) => (item.excludedFromWholesaleMin
+      ? sum
+      : sum + Number(item.quantity || 0)),
+    0,
+  );
 
   return {
     items: finalizedItems,
     totalAmount,
     totalCost,
-    totalLoyaltyDiscount: Number(application.total_loyalty_discount || 0),
-    application,
+    countableUnits,
+    totalLoyaltyDiscount: 0,
   };
 }
 
 // Create order (public endpoint)
 
-function requestUsesDiscountPrivileges({ items = [], promoCodeText = null } = {}) {
-  const hasLoyaltyUsage = (Array.isArray(items) ? items : []).some((item) =>
-    Number(item?.loyalty_units_applied || 0) > 0,
-  );
-  return hasLoyaltyUsage || Boolean(String(promoCodeText || "").trim());
+function requestUsesDiscountPrivileges({ cashbackRedeemByn = 0 } = {}) {
+  // Штампы и промокоды удалены — из «скидочных привилегий» осталось только
+  // списание кэшбэка: заморозка кэшбэка его блокирует.
+  return Number(cashbackRedeemByn || 0) > 0;
 }
 
 function resolveCustomerIdFromVerifiedAuth(req) {
@@ -1248,6 +1331,8 @@ publicRouter.get("/api/categories", (req, res) => {
       `
     SELECT g.id, g.categoryId, g.slug, g.name, 
            CASE WHEN g.cover_image IS NOT NULL AND g.cover_image != '' THEN 1 ELSE 0 END as hasCoverImage,
+           g.cover_image AS rawCoverImage,
+           g.cover_zoom, g.cover_shift, g.cover_offset_y, g.cover_manual,
            g.[order], g.hide_empty, g.parent_group_id, g.meta_label, g.meta_value,
            g.strength_tier,
            g.new_since,
@@ -1357,7 +1442,33 @@ publicRouter.get("/api/categories", (req, res) => {
   // только краткая форма — тексты сообщений клиенту наружу не уходят.
   const marksByGroupId = getPublicMarksByGroupIds(groupsRaw.map((group) => group.id));
 
-  const nodes = groupsRaw.map((group) => ({
+  // Сводка одобренных отзывов по группам одним запросом (убирает N+1 /api/groups/:id/reviews?limit=1).
+  const reviewStatsByGroupId = new Map();
+  try {
+    const reviewRows = db
+      .prepare(
+        `
+        SELECT group_id, COUNT(*) AS cnt, AVG(rating) AS avg_rating
+        FROM product_reviews
+        WHERE status = 'approved' AND group_id IS NOT NULL
+        GROUP BY group_id
+      `,
+      )
+      .all();
+    for (const row of reviewRows) {
+      reviewStatsByGroupId.set(String(row.group_id), {
+        count: Number(row.cnt || 0),
+        avg: row.avg_rating != null ? Math.round(Number(row.avg_rating) * 10) / 10 : null,
+      });
+    }
+  } catch {
+    // Таблица product_reviews может отсутствовать в минимальных тестовых БД.
+  }
+
+  const nodes = groupsRaw.map((group) => {
+    const revStats = reviewStatsByGroupId.get(String(group.id));
+    const directCover = group.hasCoverImage === 1 ? getCachedCoverUrl(group.rawCoverImage) : null;
+    return {
     id: group.id,
     categoryId: group.categoryId,
     slug: group.slug,
@@ -1365,9 +1476,16 @@ publicRouter.get("/api/categories", (req, res) => {
     order: group["order"],
     hasCoverImage: group.hasCoverImage === 1,
     mark: marksByGroupId.get(String(group.id)) || null,
-    // Готовый адрес обложки: витрина ставит его прямо в <img>, и картинку
-    // тянет сам браузер — лениво, параллельно и с кэшем.
-    coverImage: group.hasCoverImage === 1 ? `/api/category-groups/${group.id}/cover` : null,
+    reviewCount: revStats ? revStats.count : 0,
+    reviewAverageRating: revStats ? revStats.avg : null,
+    // Готовый адрес обложки: если превью уже в кэше — отдаём прямой /uploads/ URL без 302-редиректа.
+    coverImage: group.hasCoverImage === 1 ? (directCover || `/api/category-groups/${group.id}/cover`) : null,
+    /* Расположение обложки, подобранное в CRM. null значит автоподбор. */
+    coverZoom: group.cover_zoom ?? null,
+    coverShift: group.cover_shift ?? null,
+    coverOffsetY: group.cover_offset_y ?? null,
+    /* Ручной кадр: автоподбор для этой линейки не применяется. */
+    coverManual: group.cover_manual == null ? null : group.cover_manual === 1,
     hideEmpty: group.hide_empty === 1,
     parentId: group.parent_group_id || null,
     metaLabel: group.meta_label || null,
@@ -1378,7 +1496,8 @@ publicRouter.get("/api/categories", (req, res) => {
     productCount: groupCounts.get(group.id) || 0,
     totalProductCount: 0,
     children: [],
-  }));
+  };
+  });
 
   const nodesById = new Map(nodes.map((node) => [node.id, node]));
   const rootsByCategory = new Map();
@@ -1421,12 +1540,18 @@ publicRouter.get("/api/categories", (req, res) => {
         order: node.order,
         hasCoverImage: node.hasCoverImage,
         coverImage: node.coverImage,
+        coverZoom: node.coverZoom ?? null,
+        coverShift: node.coverShift ?? null,
+        coverOffsetY: node.coverOffsetY ?? null,
+        coverManual: node.coverManual ?? null,
         hideEmpty: node.hideEmpty,
         parentId: node.parentId,
         metaLabel: node.metaLabel || null,
         metaValue: node.metaValue || null,
         strengthTier: node.strengthTier || null,
         mark: node.mark || null,
+        reviewCount: node.reviewCount ?? 0,
+        reviewAverageRating: node.reviewAverageRating ?? null,
         // Линейка без остатка на витрину вообще не попадает, поэтому «кончился
         // товар, плашка снимается» отрабатывает само.
         isNew: node.isNew && node.totalProductCount > 0,
@@ -1904,12 +2029,14 @@ publicRouter.get("/api/products", (req, res) => {
               })
             : null;
           const variantPrice = applyDiscountToPrice(variantBase, variantDiscount);
+          const vImages = variantImagesByProduct.get(p.id)?.get(v.id) ?? [];
           return {
             ...v,
             priceRub: variantPrice,
             oldPriceRub: variantPrice < variantBase ? variantBase : null,
             hasDiscount: variantPrice < variantBase,
-            images: variantImagesByProduct.get(p.id)?.get(v.id) ?? [],
+            images: vImages,
+            thumb: vImages[0] ? getCachedProductThumbUrl(vImages[0]) : null,
           };
         });
         result.images =
@@ -1918,12 +2045,19 @@ publicRouter.get("/api/products", (req, res) => {
           result.variants[0].images.length > 0
             ? result.variants[0].images
             : [];
+        result.thumb =
+          result.variants.length > 0 && result.variants[0].thumb
+            ? result.variants[0].thumb
+            : result.images[0]
+              ? getCachedProductThumbUrl(result.images[0])
+              : null;
         result.isAvailable = result.variants.some(
           (v) => v.stock === null || v.stock > 0,
         );
       } else {
         const productImages = baseImagesByProduct.get(p.id) ?? [];
         result.images = productImages;
+        result.thumb = productImages[0] ? getCachedProductThumbUrl(productImages[0]) : null;
         result.needsCategoryImage =
           p.useCategoryImage && productImages.length === 0;
       }
@@ -2285,51 +2419,60 @@ publicRouter.get("/api/catalog/version", (req, res) => {
   }
 });
 
+function buildPublicSettings() {
+  const getSettingValue = (key, defaultValue = "") => {
+    const row = db
+      .prepare("SELECT value FROM settings WHERE key = ?")
+      .get(key);
+    return row?.value || defaultValue;
+  };
+
+  return {
+    manager_telegram: isBetaEnv()
+      ? resolveManagerUsername(process.env, getSettingValue("manager_telegram", "dmitriy_mityuk"))
+      : getSettingValue("manager_telegram", "dmitriy_mityuk"),
+    telegram_bot_username: resolveTelegramBotUsername(process.env, ""),
+    telegram_mini_app_short_name: (process.env.TELEGRAM_MINI_APP_SHORT_NAME || "")
+      .trim()
+      .replace(/^\/+|\/+$/g, ""),
+    min_delivery_amount: getSettingValue("min_delivery_amount", "0"),
+    min_delivery_banner_image: getSettingValue("min_delivery_banner_image", ""),
+    min_delivery_banner_button_text: getSettingValue("min_delivery_banner_button_text", "Понятно"),
+    min_delivery_banner_button_color: getSettingValue("min_delivery_banner_button_color", "#FFD700"),
+    delivery_conditions_image: getSettingValue("delivery_conditions_image", ""),
+    order_confirmation_text: getSettingValue(
+      "order_confirmation_text",
+      "Пожалуйста, проверьте заказ и подтвердите, что согласны с условиями оформления и заберёте заказ в выбранный срок.",
+    ),
+    order_agreement_main_text: getSettingValue(
+      "order_agreement_main_text",
+      "Нажав кнопку «Оформить заказ», вы автоматически соглашаетесь с условиями оформления заказа.",
+    ),
+    order_agreement_small_text: getSettingValue(
+      "order_agreement_small_text",
+      "Проверьте состав заказа перед отправкой.",
+    ),
+    order_redirect_telegram: getSettingValue("order_redirect_telegram", ""),
+    order_redirect_text_template: getSettingValue(
+      "order_redirect_text_template",
+      "Здравствуйте, хочу уточнить по покупке",
+    ),
+    bad_weather: BAD_WEATHER_FEATURE_ENABLED
+      ? getPublicBadWeatherConfig()
+      : {
+          enabled: false,
+          tiers: [],
+          screen_title: "",
+          screen_subtitle: "",
+          read_seconds: 0,
+        },
+  };
+}
+
 // Public settings (only specific settings that are safe to expose)
 publicRouter.get("/api/settings", (req, res) => {
   try {
-    const getSettingValue = (key, defaultValue = "") => {
-      const row = db
-        .prepare("SELECT value FROM settings WHERE key = ?")
-        .get(key);
-      return row?.value || defaultValue;
-    };
-
-    res.json({
-      manager_telegram: getSettingValue("manager_telegram", "dmitriy_mityuk"),
-      telegram_bot_username: (process.env.TELEGRAM_BOT_USERNAME || "")
-        .trim()
-        .replace(/^@/, ""),
-      /** Короткое имя Mini App из @BotFather (сегмент t.me/bot/NAME/…). Пусто = только main-ссылка. */
-      telegram_mini_app_short_name: (process.env.TELEGRAM_MINI_APP_SHORT_NAME || "")
-        .trim()
-        .replace(/^\/+|\/+$/g, ""),
-      // РњРёРЅРёРјР°Р»СЊРЅР°СЏ СЃСѓРјРјР° РґР»СЏ РґРѕСЃС‚Р°РІРєРё
-      min_delivery_amount: getSettingValue("min_delivery_amount", "0"),
-      min_delivery_banner_image: getSettingValue(
-        "min_delivery_banner_image",
-        "",
-      ),
-      min_delivery_banner_button_text: getSettingValue(
-        "min_delivery_banner_button_text",
-        "Понятно",
-      ),
-      min_delivery_banner_button_color: getSettingValue(
-        "min_delivery_banner_button_color",
-        "#FFD700",
-      ),
-      // Р‘Р°РЅРЅРµСЂ СѓСЃР»РѕРІРёР№ РґРѕСЃС‚Р°РІРєРё (fullscreen)
-      delivery_conditions_image: getSettingValue(
-        "delivery_conditions_image",
-        "",
-      ),
-      // Р РµРґРёСЂРµРєС‚ РІ Telegram РїРѕСЃР»Рµ Р·Р°РєР°Р·Р°
-      order_redirect_telegram: getSettingValue("order_redirect_telegram", ""),
-      order_redirect_text_template: getSettingValue(
-        "order_redirect_text_template",
-        "Здравствуйте, хочу уточнить по покупке",
-      ),
-    });
+    res.json(buildPublicSettings());
   } catch (error) {
     console.error("[public] Failed to get settings:", error);
     // Р’РѕР·РІСЂР°С‰Р°РµРј РґРµС„РѕР»С‚РЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ РІ СЃР»СѓС‡Р°Рµ РѕС€РёР±РєРё
@@ -2342,6 +2485,9 @@ publicRouter.get("/api/settings", (req, res) => {
       min_delivery_banner_button_text: "Понятно",
       min_delivery_banner_button_color: "#FFD700",
       delivery_conditions_image: "",
+      order_confirmation_text: "",
+      order_agreement_main_text: "Нажав кнопку «Оформить заказ», вы автоматически соглашаетесь с условиями оформления заказа.",
+      order_agreement_small_text: "Проверьте состав заказа перед отправкой.",
       order_redirect_telegram: "",
       order_redirect_text_template: "Здравствуйте, хочу уточнить по покупке",
     });
@@ -2356,7 +2502,7 @@ publicRouter.get("/api/settings", (req, res) => {
 publicRouter.get(
   "/api/card-payment/status",
   publicMiniAppReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -2391,107 +2537,21 @@ publicRouter.get(
 publicRouter.get(
   "/api/card-payment/tariffs",
   publicMiniAppReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
-  (req, res) => {
-    try {
-      const telegramId = String(req.telegramAuth?.telegramId || "").trim();
-      const account = resolveCardAccount(
-        telegramId,
-        normalizeCardTelegramUsername(req.telegramAuth?.telegramUsername),
-      );
-      if (!account?.enabled) {
-        return res.status(403).json({ error: "card_payment_not_allowed" });
-      }
-      const tariffs = db.prepare(`
-        SELECT id, title, limit_minor, per_order_limit_minor, cooldown_days,
-          transition_cost_text, position
-        FROM card_payment_tariffs
-        WHERE active = 1
-        ORDER BY position, id
-      `).all();
-      return res.json({
-        current_limit_minor: Number(account.max_order_minor || 0),
-        tariffs,
-      });
-    } catch (error) {
-      console.error("[public] Card payment tariffs error:", error);
-      return res.status(500).json({ error: "card_payment_tariffs_failed" });
-    }
-  },
+  requireMiniAppAccess,
+  (_req, res) => res.status(404).json({ error: "card_tariffs_disabled" }),
 );
 
 publicRouter.post(
   "/api/card-payment/requests",
   publicMiniAppMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
-  (req, res) => {
-    try {
-      const telegramId = String(req.telegramAuth?.telegramId || "").trim();
-      const username = normalizeCardTelegramUsername(req.telegramAuth?.telegramUsername);
-      const tariffId = String(req.body?.tariff_id || "").trim();
-      if (!telegramId || !tariffId) {
-        return res.status(400).json({ error: "invalid_request" });
-      }
-
-      const result = db.transaction(() => {
-        const account = resolveCardAccount(telegramId, username);
-        if (!account?.enabled) return { error: "card_payment_not_allowed" };
-        const lastRequest = db.prepare(`
-          SELECT created_at
-          FROM card_payment_limit_requests
-          WHERE telegram_id = ?
-          ORDER BY created_at DESC
-          LIMIT 1
-        `).get(telegramId);
-        if (lastRequest) {
-          const lastRequestTime = new Date(`${lastRequest.created_at.replace(" ", "T")}Z`).getTime();
-          if (Date.now() - lastRequestTime < 60 * 60 * 1000) {
-            return { error: "card_request_cooldown" };
-          }
-        }
-        const tariff = db.prepare(`
-          SELECT id, title, limit_minor, per_order_limit_minor, cooldown_days
-          FROM card_payment_tariffs
-          WHERE id = ? AND active = 1
-        `).get(tariffId);
-        if (!tariff) return { error: "card_tariff_not_found" };
-        const requestId = generateId("card_request");
-        db.prepare(`
-          INSERT INTO card_payment_limit_requests (
-            id, telegram_id, telegram_username, tariff_id, tariff_title,
-            current_limit_minor, requested_limit_minor, status
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, 'new')
-        `).run(
-          requestId,
-          telegramId,
-          username || null,
-          tariff.id,
-          tariff.title,
-          account.max_order_minor,
-          tariff.per_order_limit_minor ?? tariff.limit_minor,
-        );
-        return { request_id: requestId };
-      }).immediate();
-
-      if (result.error === "card_payment_not_allowed") {
-        return res.status(403).json({ error: result.error });
-      }
-      if (result.error === "card_request_cooldown") {
-        return res.status(429).json({ error: result.error });
-      }
-      if (result.error) return res.status(404).json({ error: result.error });
-      return res.status(201).json({ success: true, request_id: result.request_id });
-    } catch (error) {
-      console.error("[public] Submit card payment request error:", error);
-      return res.status(500).json({ error: "card_request_failed" });
-    }
-  },
+  requireMiniAppAccess,
+  (_req, res) => res.status(404).json({ error: "card_tariffs_disabled" }),
 );
 
 publicRouter.post(
   "/api/customer/bot-verify",
   publicMiniAppMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -2529,13 +2589,18 @@ publicRouter.get("/api/agreements", publicMiniAppReadLimiter, (req, res) => {
 publicRouter.get(
   "/api/telegram/username-status",
   publicMiniAppReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   async (req, res) => {
     try {
       res.set("Cache-Control", "no-store, max-age=0");
       res.set("Pragma", "no-cache");
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
-      return res.json(await resolveTelegramUsernameStatus(telegramId));
+      const status = await resolveTelegramUsernameStatus(telegramId);
+      const identity = { ...req.telegramAuth, telegramUsername: status.username };
+      const block = resolveMiniAppBlock(identity);
+      if (block) return res.status(403).json({ error: "customer_blocked", block });
+      if (req.telegramAuth.verified && status.username) activatePendingStaffAccess(identity);
+      return res.json(status);
     } catch (error) {
       console.error("[public] Failed to check telegram username status:", error);
       return res.status(500).json({
@@ -2612,7 +2677,7 @@ publicRouter.get(
 publicRouter.get(
   "/api/referral-authorization/status",
   publicMiniAppReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     const telegramId = String(req.telegramAuth?.telegramId || "").trim();
     if (req.telegramAuth?.verified) {
@@ -2623,20 +2688,435 @@ publicRouter.get(
         lastName: req.telegramAuth?.lastName || null,
       });
     }
-    return res.json(getReferralAuthorizationStatus(telegramId));
+
+    const startParam =
+      req.telegramAuth?.startParam ||
+      (typeof req.query?.start_param === "string" ? req.query.start_param.trim() : "") ||
+      null;
+
+    let linkResult = null;
+    if (startParam) {
+      try {
+        linkResult = redeemReferralInviteLink({
+          startParam,
+          identity: req.telegramAuth,
+          upsertCustomer: (identity) => {
+            const cid = upsertPublicCustomer({
+              telegramId: identity.telegramId,
+              telegramUsername: identity.telegramUsername || null,
+              firstName: identity.firstName || null,
+              lastName: identity.lastName || null,
+              phone: null,
+            });
+            return db.prepare("SELECT * FROM customers WHERE id = ?").get(cid);
+          },
+        });
+      } catch (error) {
+        console.error("[public] Referral invite link redemption failed:", error);
+      }
+    }
+
+    return res.set("Cache-Control", "no-store").json({
+      ...getReferralAuthorizationStatus(telegramId),
+      first_name: req.telegramAuth.firstName || null,
+      telegram_username: req.telegramAuth.telegramUsername || null,
+      referral_link_status: linkResult?.outcome || null,
+    });
+  },
+);
+
+// Единый однораундовый старт витрины Mini App:
+// access + username-status (с серверным повторным чтением после getChat)
+// + profile + settings + catalogRevision + activeOrder + favoriteIds.
+// Старые эндпоинты сохранены для повторных проверок и экрана реферала.
+publicRouter.get(
+  "/api/bootstrap",
+  publicMiniAppReadLimiter,
+  requireMiniAppAccess,
+  async (req, res) => {
+    res.set("Cache-Control", "no-store, max-age=0");
+    res.set("Pragma", "no-cache");
+    try {
+      const telegramId = String(req.telegramAuth?.telegramId || "").trim();
+      const recheckUsername = String(req.query?.recheck || "") === "1";
+
+      if (req.telegramAuth?.verified) {
+        activatePendingStaffAccess({
+          telegramId,
+          telegramUsername: req.telegramAuth?.telegramUsername || null,
+          firstName: req.telegramAuth?.firstName || null,
+          lastName: req.telegramAuth?.lastName || null,
+        });
+      }
+
+      let access = {
+        ...getReferralAuthorizationStatus(telegramId),
+        first_name: req.telegramAuth.firstName || null,
+        telegram_username: req.telegramAuth.telegramUsername || null,
+        referral_link_status: null,
+      };
+
+      if (access.blocked) {
+        return res.json({
+          access,
+          username: null,
+          profile: null,
+          settings: null,
+          catalogRevision: null,
+          activeOrder: null,
+          favorites: [],
+          reviewsFeed: null,
+          reviewPrompt: null,
+        });
+      }
+
+      const username = await resolveTelegramUsernameStatus(telegramId, {
+        allowCache: !recheckUsername,
+        expectedUsername: req.telegramAuth?.verified ? (req.telegramAuth.telegramUsername || "") : null,
+      });
+
+      const resolvedIdentity = {
+        ...req.telegramAuth,
+        telegramUsername: username.username || req.telegramAuth?.telegramUsername || null,
+      };
+      const blockAfterUsername = resolveMiniAppBlock(resolvedIdentity);
+      if (blockAfterUsername) {
+        return res.status(403).json({
+          error: "customer_blocked",
+          block: blockAfterUsername,
+        });
+      }
+
+      // getChat может активировать отложенные права сотрудника — перечитываем
+      // статус доступа прямо на сервере без второго раунда с клиента.
+      if (username.hasUsername) {
+        if (req.telegramAuth.verified && username.username) {
+          activatePendingStaffAccess(resolvedIdentity);
+        }
+        access = {
+          ...getReferralAuthorizationStatus(telegramId),
+          first_name: req.telegramAuth.firstName || null,
+          telegram_username: username.username || req.telegramAuth.telegramUsername || null,
+          referral_link_status: null,
+        };
+        if (access.blocked) {
+          return res.json({
+            access,
+            username,
+            profile: null,
+            settings: null,
+            catalogRevision: null,
+            activeOrder: null,
+            favorites: [],
+            reviewsFeed: null,
+            reviewPrompt: null,
+          });
+        }
+      }
+
+      // Погашаем реферальную ссылку только после проверки блокировок и подтверждённого username,
+      // чтобы заблокированный или без-юзернейма клиент не сжёг одноразовую ссылку и не обошёл блок.
+      const startParam =
+        req.telegramAuth?.startParam ||
+        (typeof req.query?.start_param === "string" ? req.query.start_param.trim() : "") ||
+        null;
+
+      let linkResult = null;
+      if (startParam && username.status === "confirmed" && username.hasUsername) {
+        try {
+          linkResult = redeemReferralInviteLink({
+            startParam,
+            identity: resolvedIdentity,
+            upsertCustomer: (identity) => {
+              const cid = upsertPublicCustomer({
+                telegramId: identity.telegramId,
+                telegramUsername: identity.telegramUsername || null,
+                firstName: identity.firstName || null,
+                lastName: identity.lastName || null,
+                phone: null,
+              });
+              return db.prepare("SELECT * FROM customers WHERE id = ?").get(cid);
+            },
+          });
+          access = {
+            ...getReferralAuthorizationStatus(telegramId),
+            first_name: req.telegramAuth.firstName || null,
+            telegram_username: username.username || req.telegramAuth.telegramUsername || null,
+            referral_link_status: linkResult?.outcome || null,
+          };
+          if (access.blocked) {
+            return res.json({
+              access,
+              username,
+              profile: null,
+              settings: null,
+              catalogRevision: null,
+              activeOrder: null,
+              favorites: [],
+              reviewsFeed: null,
+              reviewPrompt: null,
+            });
+          }
+        } catch (error) {
+          console.error("[public] Bootstrap referral invite link redemption failed:", error);
+        }
+      }
+
+      const settings = buildPublicSettings();
+      const gated =
+        username.status !== "confirmed" ||
+        !username.hasUsername ||
+        access.referral_link_status === "link_exhausted" ||
+        access.referral_link_status === "invalid_link" ||
+        access.referral_link_status === "program_disabled" ||
+        (access.enabled && access.required);
+
+      if (gated) {
+        return res.json({
+          access,
+          username,
+          profile: null,
+          settings,
+          catalogRevision: null,
+          activeOrder: null,
+          favorites: [],
+          reviewsFeed: null,
+          reviewPrompt: null,
+        });
+      }
+
+      const profile = buildCustomerProfilePayload(req, resolvedIdentity);
+      const catalogRevision = getCatalogRevision(db);
+      const normalizedTelegramUsername = normalizeTelegramUsername(resolvedIdentity.telegramUsername);
+      const activeOrderRow = findOwnedActiveOrder({
+        telegramId,
+        telegramUsername: normalizedTelegramUsername,
+      });
+      const activeOrder = activeOrderRow ? serializeCustomerOrder(activeOrderRow) : null;
+
+      const favoriteRows = telegramId
+        ? db
+            .prepare(
+              `
+              SELECT cf.product_id AS productId, cf.variant_id AS variantId, cf.added_group_id AS addedGroupId
+              FROM customer_favorites cf
+              JOIN customers c ON c.id = cf.customer_id
+              WHERE c.telegram_id = ?
+              ORDER BY cf.created_at DESC, cf.id DESC
+            `,
+            )
+            .all(telegramId)
+        : [];
+
+      const bootstrapCustomer =
+        telegramId || normalizedTelegramUsername
+          ? findCustomerByTelegram({ telegramId, telegramUsername: normalizedTelegramUsername })
+          : null;
+
+      let reviewsFeed = null;
+      try {
+        reviewsFeed = getPublicReviewsFeed({
+          limit: 20,
+          offset: 0,
+          groupId: null,
+          viewerCustomerId: bootstrapCustomer?.id || null,
+        });
+      } catch (error) {
+        console.warn("[public] Bootstrap reviewsFeed failed:", error);
+      }
+
+      let reviewPrompt = null;
+      try {
+        if (!bootstrapCustomer) {
+          reviewPrompt = {
+            show: false,
+            reason: "no_customer",
+            reward_progress: getReviewRewardProgress(null),
+          };
+        } else {
+          const devBypass = shouldDevBypassForCustomer(bootstrapCustomer);
+          reviewPrompt = getReviewPromptForCustomer(bootstrapCustomer, { devBypass });
+        }
+      } catch (error) {
+        console.warn("[public] Bootstrap reviewPrompt failed:", error);
+      }
+
+      return res.json({
+        access,
+        username,
+        profile,
+        settings,
+        catalogRevision,
+        activeOrder,
+        favorites: favoriteRows,
+        reviewsFeed,
+        reviewPrompt,
+        onboarding: {
+          gestures_seen: hasSeenOnboardingFlag(telegramId, "gestures_v2"),
+        },
+      });
+    } catch (error) {
+      console.error("[public] Failed to bootstrap mini app:", error);
+      return res.status(500).json({
+        error: "bootstrap_failed",
+        message: "Не удалось загрузить стартовые данные",
+      });
+    }
+  },
+);
+
+const ALLOWED_ONBOARDING_FLAGS = new Set(["gestures_v2"]);
+
+function hasSeenOnboardingFlag(telegramId, flagKey) {
+  const id = String(telegramId || "").trim();
+  if (!id || !ALLOWED_ONBOARDING_FLAGS.has(flagKey)) return false;
+  try {
+    const row = db
+      .prepare("SELECT 1 FROM onboarding_flags WHERE telegram_id = ? AND flag_key = ?")
+      .get(id, flagKey);
+    return Boolean(row);
+  } catch {
+    return false;
+  }
+}
+
+function markOnboardingFlagSeen(telegramId, flagKey) {
+  const id = String(telegramId || "").trim();
+  if (!id || !ALLOWED_ONBOARDING_FLAGS.has(flagKey)) return false;
+  db.prepare(`
+    INSERT OR IGNORE INTO onboarding_flags (telegram_id, flag_key, seen_at)
+    VALUES (?, ?, DATETIME('now'))
+  `).run(id, flagKey);
+  return true;
+}
+
+publicRouter.post(
+  "/api/onboarding/seen",
+  publicMiniAppMutationLimiter,
+  requireMiniAppAccess,
+  (req, res) => {
+    try {
+      const telegramId = String(req.telegramAuth?.telegramId || "").trim();
+      const key = String(req.body?.key || "").trim();
+      if (!telegramId) {
+        return res.status(401).json({ error: "telegram_identity_required" });
+      }
+      if (!ALLOWED_ONBOARDING_FLAGS.has(key)) {
+        return res.status(400).json({ error: "invalid_onboarding_key" });
+      }
+      markOnboardingFlagSeen(telegramId, key);
+      return res.json({ ok: true, key, seen: true });
+    } catch (error) {
+      console.error("[public] Mark onboarding seen failed:", error);
+      return res.status(500).json({ error: "onboarding_seen_failed" });
+    }
+  },
+);
+
+publicRouter.get(
+  "/api/referrals/me",
+  publicMiniAppReadLimiter,
+  requireMiniAppAccess,
+  (req, res) => {
+    try {
+      res.set("Cache-Control", "no-store");
+      const telegramId = String(req.telegramAuth?.telegramId || "").trim();
+      const customer = db
+        .prepare("SELECT id FROM customers WHERE telegram_id = ? AND deleted_at IS NULL")
+        .get(telegramId);
+      if (!customer) {
+        return res.json(getCustomerReferralOverview(null));
+      }
+      return res.json(getCustomerReferralOverview(customer.id));
+    } catch (error) {
+      console.error("[public] Failed to load customer referrals:", error);
+      return res.status(500).json({
+        error: "referrals_load_failed",
+        message: "Не удалось загрузить реферальные данные",
+      });
+    }
+  },
+);
+
+publicRouter.post(
+  "/api/referrals/invite-links",
+  publicMiniAppMutationLimiter,
+  requireMiniAppAccess,
+  (req, res) => {
+    try {
+      const telegramId = String(req.telegramAuth?.telegramId || "").trim();
+      const customer = db
+        .prepare("SELECT id FROM customers WHERE telegram_id = ? AND deleted_at IS NULL")
+        .get(telegramId);
+      if (!customer) {
+        return res.status(404).json({
+          error: "customer_not_found",
+          message: "Профиль клиента не найден",
+        });
+      }
+      const created = createReferralInviteLink(customer.id);
+      const botRow = db
+        .prepare("SELECT value FROM settings WHERE key = 'telegram_bot_username'")
+        .get();
+      const shortRow = db
+        .prepare("SELECT value FROM settings WHERE key = 'telegram_mini_app_short_name'")
+        .get();
+      const botUsername = resolveTelegramBotUsername(process.env, botRow?.value || "");
+      const shortName = resolveTelegramMiniAppShortName(process.env, shortRow?.value || "")
+        .replace(/^\/+|\/+$/g, "");
+      let url = "";
+      if (/^[A-Za-z0-9_]{5,32}$/.test(botUsername)) {
+        url = shortName
+          ? `https://t.me/${botUsername}/${shortName}?startapp=${encodeURIComponent(created.start_param)}&mode=compact`
+          : `https://t.me/${botUsername}?startapp=${encodeURIComponent(created.start_param)}`;
+      } else {
+        url = `${req.protocol}://${req.get("host")}/?startapp=${encodeURIComponent(created.start_param)}`;
+      }
+      return res.status(201).json({
+        id: created.id,
+        token: created.token,
+        start_param: created.start_param,
+        url,
+      });
+    } catch (error) {
+      if (error?.status) {
+        return res.status(error.status).json({
+          error: error.code || "invite_link_unavailable",
+          message: error.message,
+        });
+      }
+      console.error("[public] Failed to create referral invite link:", error);
+      return res.status(500).json({
+        error: "invite_link_create_failed",
+        message: "Не удалось создать пригласительную ссылку",
+      });
+    }
   },
 );
 
 publicRouter.post(
   "/api/referral-authorization/authorize",
   publicMiniAppMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   async (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
       let telegramUsername;
       try {
-        telegramUsername = await resolveVerifiedOrderUsername(req.telegramAuth, null);
+        const liveUsername = await resolveTelegramUsernameStatus(telegramId, {
+          allowCache: true,
+          expectedUsername: req.telegramAuth?.telegramUsername,
+        });
+        if (allowInsecureTelegramFallback && !req.telegramAuth?.verified && req.telegramAuth?.telegramUsername && liveUsername.status === "retry") {
+          liveUsername.status = "confirmed";
+          liveUsername.username = req.telegramAuth.telegramUsername;
+        }
+        if (liveUsername.status !== "confirmed" || !liveUsername.username) {
+          const error = new Error("Unable to verify Telegram username");
+          error.code = liveUsername.status === "missing" ? "telegram_username_required" : "telegram_username_not_verified";
+          throw error;
+        }
+        telegramUsername = normalizeTelegramUsername(liveUsername.username);
       } catch (usernameError) {
         if (
           usernameError?.code === "telegram_username_required"
@@ -2657,6 +3137,8 @@ publicRouter.post(
         firstName: req.telegramAuth?.firstName || null,
         lastName: req.telegramAuth?.lastName || null,
       };
+      const block = resolveMiniAppBlock({ ...identity, verified: req.telegramAuth?.verified });
+      if (block) return res.status(403).json({ error: "customer_blocked", block });
       if (req.telegramAuth?.verified) activatePendingStaffAccess(identity);
       const rawUsername = req.body?.inviter_username;
       const currentStatus = getReferralAuthorizationStatus(telegramId);
@@ -2672,23 +3154,6 @@ publicRouter.post(
           block: serializeBlock(block, "active"),
           attempts_used: currentStatus.attempts_used,
           attempts_remaining: 0,
-        });
-      }
-
-      const pendingBan = telegramUsername
-        ? getPendingBanForUsername(telegramUsername)
-        : null;
-      if (pendingBan) {
-        return res.status(403).json({
-          error: "customer_blocked",
-          block: serializeBlock(pendingBan, "pending"),
-        });
-      }
-      const activeBlock = getActiveBlockForTelegramId(telegramId);
-      if (activeBlock) {
-        return res.status(403).json({
-          error: "customer_blocked",
-          block: serializeBlock(activeBlock, "active"),
         });
       }
 
@@ -2722,7 +3187,7 @@ publicRouter.post(
             error: "customer_blocked",
             message: "Авторизация не пройдена",
             block: serializeBlock(block, "active"),
-            attempts_used: 3,
+            attempts_used: REFERRAL_MAX_ATTEMPTS,
             attempts_remaining: 0,
           });
         }
@@ -2781,6 +3246,13 @@ publicRouter.post(
           submittedUsername: rawUsername,
           orderId: null,
         });
+        if (isReferralProgramActive()) {
+          attachReferralProgramTerms({
+            inviteeCustomerId: customerId,
+            inviterCustomerId: finalInviter.inviter.id,
+            inviteLinkId: null,
+          });
+        }
         return { success: true, status: getReferralAuthorizationStatus(telegramId) };
       }).immediate();
 
@@ -2790,7 +3262,7 @@ publicRouter.post(
           error: "customer_blocked",
           message: "Авторизация не пройдена",
           block: serializeBlock(block, "active"),
-          attempts_used: 3,
+          attempts_used: REFERRAL_MAX_ATTEMPTS,
           attempts_remaining: 0,
         });
       }
@@ -2812,119 +3284,123 @@ publicRouter.post(
   },
 );
 
+function buildCustomerProfilePayload(req, authOverride = null) {
+  const auth = authOverride || req.telegramAuth || {};
+  const telegramId = String(auth.telegramId || "").trim();
+  const telegramUsername = normalizeTelegramUsername(auth.telegramUsername);
+
+  let customer = null;
+  if (telegramId) {
+    customer = db.prepare(`
+      SELECT id, telegram_id, telegram_username, first_name, last_name,
+             phone, total_orders, total_spent, photo_url, photo_updated_at,
+             created_at
+      FROM customers
+      WHERE telegram_id = ?
+    `).get(telegramId);
+  }
+
+  if (!customer && telegramUsername) {
+    customer = db.prepare(`
+      SELECT id, telegram_id, telegram_username, first_name, last_name,
+             phone, total_orders, total_spent, photo_url, photo_updated_at,
+             created_at
+      FROM customers
+      WHERE LOWER(COALESCE(telegram_username, '')) = LOWER(?)
+      LIMIT 1
+    `).get(telegramUsername);
+  }
+
+  if (!customer) {
+    return {
+      found: false,
+      telegram_id: telegramId || null,
+      first_name: null,
+      last_name: null,
+      telegram_username: telegramUsername || null,
+      photo_url: null,
+      total_orders: 0,
+      total_spent: 0,
+      member_since: null,
+    };
+  }
+
+  const initPhotoUrl = String(auth.photoUrl || "").trim();
+  warmCustomerPhotoFromInitData(customer.id, initPhotoUrl, db).catch(() => {});
+
+  const latestCustomer = db.prepare(`
+    SELECT photo_url, photo_updated_at
+    FROM customers
+    WHERE id = ?
+  `).get(customer.id);
+  const effectivePhotoUrl = latestCustomer?.photo_url || customer.photo_url;
+  const photoUpdatedAt = latestCustomer?.photo_updated_at || customer.photo_updated_at;
+
+  if (
+    TELEGRAM_BOT_TOKEN
+    && shouldRefreshCustomerPhoto({
+      photoUrl: effectivePhotoUrl,
+      photoUpdatedAt,
+    })
+  ) {
+    const refreshPromise = refreshCustomerPhotoIfStale(
+      { ...customer, photo_url: effectivePhotoUrl, photo_updated_at: photoUpdatedAt },
+      {
+        token: TELEGRAM_BOT_TOKEN,
+        fetchTelegramChat,
+        db,
+      },
+    ).catch((error) => {
+      console.warn(
+        "[customer-photo] Background refresh failed:",
+        error?.message || error,
+      );
+    });
+    refreshPromise.finally?.(() => {}).catch(() => {});
+    void refreshPromise;
+  }
+
+  const botVerified = isCustomerVerified(customer.telegram_id);
+  const storedPhotoUrl = db.prepare(
+    'SELECT photo_url FROM customers WHERE id = ?',
+  ).get(customer.id)?.photo_url || effectivePhotoUrl;
+
+  return {
+    found: true,
+    id: customer.id,
+    telegram_id: customer.telegram_id,
+    telegram_username: customer.telegram_username || null,
+    first_name: customer.first_name || null,
+    last_name: customer.last_name || null,
+    photo_url: resolvePublicCustomerPhotoUrl(
+      { id: customer.id, photo_url: storedPhotoUrl },
+      { hasDiskCache: hasCustomerPhotoOnDisk(customer.id) },
+    ),
+    total_orders: customer.total_orders || 0,
+    total_spent: customer.total_spent || 0,
+    member_since: customer.created_at || null,
+    bot_verified: botVerified,
+    cashback: getCustomerCashbackSummary(customer.id),
+    referral: (() => {
+      const ov = getCustomerReferralOverview(customer.id);
+      return {
+        count: ov.referrals.length,
+        total_earned_minor: ov.total_earned_minor,
+        can_invite: ov.can_invite,
+        cannot_invite_reason: ov.cannot_invite_reason,
+        program_status: ov.program_status,
+      };
+    })(),
+  };
+}
+
 publicRouter.get(
   "/api/customer/me",
   publicMiniAppReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   async (req, res) => {
     try {
-      const telegramId = String(req.telegramAuth?.telegramId || "").trim();
-      const telegramUsername = normalizeTelegramUsername(req.telegramAuth?.telegramUsername);
-
-      let customer = null;
-      if (telegramId) {
-        customer = db.prepare(`
-          SELECT id, telegram_id, telegram_username, first_name, last_name,
-                 phone, total_orders, total_spent, photo_url, photo_updated_at,
-                 created_at
-          FROM customers
-          WHERE telegram_id = ?
-        `).get(telegramId);
-      }
-
-      if (!customer && telegramUsername) {
-        customer = db.prepare(`
-          SELECT id, telegram_id, telegram_username, first_name, last_name,
-                 phone, total_orders, total_spent, photo_url, photo_updated_at,
-                 created_at
-          FROM customers
-          WHERE LOWER(COALESCE(telegram_username, '')) = LOWER(?)
-          LIMIT 1
-        `).get(telegramUsername);
-      }
-
-      if (!customer) {
-        return res.json({
-          found: false,
-          telegram_id: telegramId || null,
-          first_name: null,
-          last_name: null,
-          telegram_username: telegramUsername || null,
-          photo_url: null,
-          total_orders: 0,
-          total_spent: 0,
-          member_since: null,
-        });
-      }
-
-      const initPhotoUrl = String(req.telegramAuth?.photoUrl || "").trim();
-      // Прогрев фото в фоне: cacheCustomerPhotoToDisk качает картинку с t.me
-      // (до 8с таймаут) — это не должно держать ответ профиля.
-      warmCustomerPhotoFromInitData(customer.id, initPhotoUrl, db).catch(() => {});
-
-      const latestCustomer = db.prepare(`
-        SELECT photo_url, photo_updated_at
-        FROM customers
-        WHERE id = ?
-      `).get(customer.id);
-      const effectivePhotoUrl = latestCustomer?.photo_url || customer.photo_url;
-      const photoUpdatedAt = latestCustomer?.photo_updated_at || customer.photo_updated_at;
-
-      // Обновление фото — НЕ в пути ответа: Telegram getChat+getFile занимал
-      // 0.5-1.2 с, и мини-аппа ждала профиль, пока сервер ходит за аватаром.
-      // Отдаём текущее фото сразу; фоновое обновление подхватится следующим
-      // запросом. Отдельный маршрут /api/customer-photo/:id по-прежнему
-      // обновляет синхронно (там это и нужно: он сам картинка).
-      if (
-        TELEGRAM_BOT_TOKEN
-        && shouldRefreshCustomerPhoto({
-          photoUrl: effectivePhotoUrl,
-          photoUpdatedAt,
-        })
-      ) {
-        const refreshPromise = refreshCustomerPhotoIfStale(
-          { ...customer, photo_url: effectivePhotoUrl, photo_updated_at: photoUpdatedAt },
-          {
-            token: TELEGRAM_BOT_TOKEN,
-            fetchTelegramChat,
-            db,
-          },
-        ).catch((error) => {
-          console.warn(
-            "[customer-photo] Background refresh failed:",
-            error?.message || error,
-          );
-        });
-        // Не держать процесс и ответ на промисе фоновой задачи.
-        refreshPromise.finally?.(() => {}).catch(() => {});
-        void refreshPromise;
-      }
-
-      // bot_verified: клиент считается верифицированным, если у него есть
-      // bot_verified_at либо хотя бы один заказ (старые клиенты). Используем
-      // util чтобы логика была в одном месте — те же правила применяются
-      // на стороне бота при выдаче доступа.
-      const botVerified = isCustomerVerified(customer.telegram_id);
-      const storedPhotoUrl = db.prepare(
-        'SELECT photo_url FROM customers WHERE id = ?',
-      ).get(customer.id)?.photo_url || effectivePhotoUrl;
-
-      res.json({
-        found: true,
-        id: customer.id,
-        telegram_id: customer.telegram_id,
-        telegram_username: customer.telegram_username || null,
-        first_name: customer.first_name || null,
-        last_name: customer.last_name || null,
-        photo_url: resolvePublicCustomerPhotoUrl(
-          { id: customer.id, photo_url: storedPhotoUrl },
-          { hasDiskCache: hasCustomerPhotoOnDisk(customer.id) },
-        ),
-        total_orders: customer.total_orders || 0,
-        total_spent: customer.total_spent || 0,
-        member_since: customer.created_at || null,
-        bot_verified: botVerified,
-      });
+      res.json(buildCustomerProfilePayload(req));
     } catch (error) {
       console.error("[public] Failed to get customer profile:", error);
       res.status(500).json({
@@ -2938,7 +3414,7 @@ publicRouter.get(
 publicRouter.get(
   "/api/orders/my-active",
   publicMiniAppReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -2967,7 +3443,7 @@ publicRouter.get(
 publicRouter.get(
   "/api/reviews/prompt",
   publicMiniAppReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -2975,7 +3451,11 @@ publicRouter.get(
       const customer = findCustomerByTelegram({ telegramId, telegramUsername });
 
       if (!customer) {
-        return res.json({ show: false, reason: "no_customer" });
+        return res.json({
+          show: false,
+          reason: "no_customer",
+          reward_progress: getReviewRewardProgress(null),
+        });
       }
 
       const devBypass = shouldDevBypassForCustomer(customer);
@@ -2993,7 +3473,7 @@ publicRouter.get(
 publicRouter.get(
   "/api/orders/my-history",
   publicMiniAppReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -3039,7 +3519,7 @@ publicRouter.get(
 publicRouter.get(
   "/api/orders/:id/detail",
   publicMiniAppReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const { id } = req.params;
@@ -3070,9 +3550,22 @@ publicRouter.get(
       }
 
       const devBypass = shouldDevBypassForCustomer(customer);
-      return res.json(
-        serializeOrderDetail(order, customer.id, { devBypass }),
-      );
+      const items = loadCustomerOrderItems(order.id).map((item) => ({
+        id: item.id,
+        title: (item.variant_name?.trim() ? item.base_product_title : item.group_name)
+          || item.base_product_title
+          || item.product_title,
+        variant_name: resolvePurchasedVariantName({
+          variantName: item.variant_name,
+          productTitle: item.product_title,
+          baseProductTitle: item.base_product_title,
+          groupName: item.group_name,
+        }),
+        quantity: item.quantity,
+        total_price: item.total_price,
+        image: item.image,
+      }));
+      return res.json({ ...serializeOrderDetail(order, customer.id, { devBypass }), items });
     } catch (error) {
       console.error("[public] Failed to get order detail:", error);
       return res.status(500).json({
@@ -3086,7 +3579,7 @@ publicRouter.get(
 publicRouter.get(
   "/api/reviews/quick-tags",
   publicMiniAppReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const categoryKey = String(req.query.category_key || "").trim();
@@ -3112,7 +3605,7 @@ publicRouter.get(
 publicRouter.post(
   "/api/reviews",
   publicMiniAppMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   async (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -3150,7 +3643,34 @@ publicRouter.post(
         devBypass,
       });
 
-      return res.status(201).json({ ok: true, review });
+      const nextPrompt = getReviewPromptForCustomer(customer, { devBypass });
+      const rewardProgress = nextPrompt.reward_progress || getReviewRewardProgress(customer.id);
+      const justAwarded =
+        rewardProgress.submitted_count > 0 &&
+        rewardProgress.submitted_count % rewardProgress.target === 0;
+
+      const cashback = getCustomerCashbackSummary(customer.id);
+      if (justAwarded) {
+        void notifyCustomerReviewMilestone({
+          customerId: customer.id,
+          rewardProgress,
+          cashback,
+        }).catch((err) => {
+          console.warn("[public] review milestone notification failed:", err?.message || err);
+        });
+      }
+
+      return res.status(201).json({
+        ok: true,
+        review,
+        reward_progress: {
+          ...rewardProgress,
+          just_awarded: justAwarded,
+          awarded_minor: justAwarded ? rewardProgress.reward_minor : 0,
+        },
+        next_prompt: nextPrompt,
+        cashback,
+      });
     } catch (error) {
       const code = error?.code || "review_create_failed";
       const status =
@@ -3184,7 +3704,7 @@ publicRouter.post(
 publicRouter.patch(
   "/api/profile/review-preferences",
   publicMiniAppMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -3221,10 +3741,56 @@ publicRouter.patch(
   },
 );
 
+/**
+ * Общий поток отзывов: агрегат (средняя оценка, количество) и сами
+ * отзывы по всем товарам, свежие сверху. Питает плашку на главной и
+ * экран «все отзывы». Авторизация необязательна: гость видит те же
+ * отзывы, но без пометки «это ваш отзыв».
+ */
+publicRouter.get(
+  "/api/reviews/feed",
+  publicMiniAppReadLimiter,
+  optionalMiniAppAccess,
+  async (req, res) => {
+    try {
+      const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 50);
+      const offset = Math.max(Number(req.query.offset) || 0, 0);
+      // Отзывы по одной линейке — для карточки товара. Без параметра
+      // отдаём общий поток, как на главной.
+      const groupId = String(req.query.group_id || "").trim() || null;
+
+      const telegramId = String(req.telegramAuth?.telegramId || "").trim();
+      const telegramUsername = normalizeTelegramUsername(req.telegramAuth?.telegramUsername);
+      const viewer = telegramId || telegramUsername
+        ? findCustomerByTelegram({ telegramId, telegramUsername })
+        : null;
+
+      const initPhotoUrl = String(req.telegramAuth?.photoUrl || "").trim();
+      if (viewer) {
+        // Прогрев фото в фоне: не держать ответ (качает с t.me до 8с).
+        warmCustomerPhotoFromInitData(viewer.id, initPhotoUrl, db).catch(() => {});
+      }
+
+      return res.json(getPublicReviewsFeed({
+        limit,
+        offset,
+        groupId,
+        viewerCustomerId: viewer?.id || null,
+      }));
+    } catch (error) {
+      console.error("[public] Failed to get public reviews feed:", error);
+      return res.status(500).json({
+        error: "reviews_feed_failed",
+        message: "Не удалось загрузить отзывы",
+      });
+    }
+  },
+);
+
 publicRouter.get(
   "/api/groups/:groupId/reviews",
   publicMiniAppReadLimiter,
-  optionalTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  optionalMiniAppAccess,
   async (req, res) => {
     try {
       const { groupId } = req.params;
@@ -3266,7 +3832,7 @@ publicRouter.get(
 publicRouter.post(
   "/api/orders/:id/cancel-by-customer",
   publicMiniAppMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const { id } = req.params;
@@ -3289,7 +3855,9 @@ publicRouter.post(
       const tx = db.transaction(() => {
         const auditBefore = snapshotOrder(db, id);
         reverseCardOrder(id);
-        releaseOrderLoyaltyReservations(id);
+        // Кэшбэк: отмена клиентом откатывает начисление/списание (если были).
+        revertAccrualForOrder(id);
+        revertRedemptionForOrder(id);
 
         const updateFields = [
           "status = 'cancelled'",
@@ -3298,8 +3866,6 @@ publicRouter.post(
           "updated_at = DATETIME('now')",
         ];
         const updateValues = [order.status];
-
-        releasePromoUsageForOrder(order);
 
         const requiresManagerCleanup =
           order.status === "in_progress" ||
@@ -3364,10 +3930,59 @@ publicRouter.post(
   },
 );
 
+publicRouter.post(
+  "/api/orders/:id/cancellation-feedback",
+  publicMiniAppMutationLimiter,
+  requireMiniAppAccess,
+  (req, res) => {
+    const { reason, comment } = req.body || {};
+    const labels = {
+      cheaper: "Нашёл в другом месте дешевле",
+      today: "Не могу забрать сегодня",
+      other: "Другая причина",
+    };
+    const text = typeof comment === "string" ? comment.trim() : "";
+    if (!Object.hasOwn(labels, reason) || (reason === "other" && (!text || text.length > 300))) {
+      return res.status(400).json({ error: "invalid_feedback" });
+    }
+    try {
+      const [order] = findOwnedOrders({
+        orderId: req.params.id,
+        telegramId: String(req.telegramAuth?.telegramId || "").trim(),
+        telegramUsername: normalizeTelegramUsername(req.telegramAuth?.telegramUsername),
+        statuses: ["cancelled"],
+        limit: 1,
+      });
+      if (!order?.customer_id) return res.status(404).json({ error: "not_found" });
+      const customer = db.prepare("SELECT * FROM customers WHERE id = ?").get(order.customer_id);
+      if (!customer) return res.status(404).json({ error: "not_found" });
+      const customerName = [customer.first_name, customer.last_name].filter(Boolean).join(" ") || null;
+      const explanation = reason === "other" ? `${labels[reason]}: ${text}` : labels[reason];
+      const displayReason = reason === "other" ? text : labels[reason];
+      db.prepare(`
+        INSERT OR IGNORE INTO customer_feedbacks
+          (id, customer_id, telegram_username, customer_name, reason)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(`cancel_order_${order.id}`, customer.id, customer.telegram_username, customerName,
+        `Отмена заказа №${order.order_number}: ${explanation}`);
+      db.prepare(`
+        UPDATE orders
+           SET cancellation_reason = ?,
+               updated_at = DATETIME('now')
+         WHERE id = ?
+      `).run(displayReason, order.id);
+      return res.json({ success: true });
+    } catch (error) {
+      console.error("[public] Cancellation feedback error:", error);
+      return res.status(500).json({ error: "feedback_failed" });
+    }
+  },
+);
+
 publicRouter.put(
   "/api/orders/:id/modify-by-customer",
   publicMiniAppMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   async (req, res) => {
     try {
       const { id } = req.params;
@@ -3380,8 +3995,16 @@ publicRouter.put(
         delivery_address,
         notes,
         items,
-        promo_code,
+        updated_payment_method,
+        expected_audit_revision,
+        expected_final_amount,
       } = req.body || {};
+
+      if (!["pickup", "delivery"].includes(delivery_type)) return res.status(400).json({ error: "invalid_delivery_type" });
+      // Не блокируем редактирование из-за устаревшей ревизии, если заказ всё ещё
+      // в активном статусе и не оплачен (например, продавец успел нажать «Собрано»).
+      if (updated_payment_method !== undefined && !["cash", "card", "bank_transfer"].includes(updated_payment_method)) return res.status(400).json({ error: "invalid_payment_method" });
+      if (updated_payment_method !== undefined && ((delivery_type === "delivery") !== (updated_payment_method === "bank_transfer"))) return res.status(400).json({ error: "invalid_payment_method" });
 
       if (!Array.isArray(items) || items.length === 0) {
         return res.status(400).json({
@@ -3389,6 +4012,13 @@ publicRouter.put(
           message: "Товары обязательны",
         });
       }
+      const requestKeys = new Set();
+      for (const item of items) {
+        const key = JSON.stringify([item?.product_id || null, item?.variant_id || null]);
+        if (requestKeys.has(key)) return res.status(400).json({ error: "duplicate_order_item" });
+        requestKeys.add(key);
+      }
+      if (expected_final_amount !== undefined && (!Number.isFinite(Number(expected_final_amount)) || Number(expected_final_amount) < 0)) return res.status(400).json({ error: "invalid_amount" });
 
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
       const authTelegramUsername = normalizeTelegramUsername(req.telegramAuth?.telegramUsername);
@@ -3405,6 +4035,9 @@ publicRouter.put(
         });
       }
 
+      if (updated_payment_method === undefined && (delivery_type !== order.delivery_type || order.payment_type === "bank_transfer")) {
+        return res.status(409).json({ error: "update_required", message: "Обновите приложение, чтобы изменить способ получения." });
+      }
       const normalizedUsername = await resolveVerifiedOrderUsername(
         req.telegramAuth,
         telegram_username || order.resolved_telegram_username || order.telegram_username,
@@ -3415,21 +4048,6 @@ publicRouter.put(
           error: "telegram_username_required",
           message: "Укажите Telegram username",
         });
-      }
-
-      if (delivery_type === "delivery") {
-        if (!phone || !String(phone).trim()) {
-          return res.status(400).json({
-            error: "phone_required",
-            message: "Укажите телефон для доставки",
-          });
-        }
-        if (!delivery_address || !String(delivery_address).trim()) {
-          return res.status(400).json({
-            error: "address_required",
-            message: "Укажите адрес доставки",
-          });
-        }
       }
 
       const previousStatus = order.status;
@@ -3449,6 +4067,8 @@ publicRouter.put(
 
       let nextCardAmountMinor = 0;
       let nextCashDueMinor = 0;
+      let unchanged = false;
+      let nextPaymentType = null;
       const tx = db.transaction(() => {
         const auditBefore = snapshotOrder(db, id);
         // Re-check under the write transaction: the seller may have issued or
@@ -3459,9 +4079,7 @@ publicRouter.put(
         if (
           !freshOrder ||
           !ACTIVE_CUSTOMER_ORDER_STATUSES.has(freshOrder.status) ||
-          Number(freshOrder.paid_amount || 0) > 0 ||
-          freshOrder.updated_at !== order.updated_at ||
-          freshOrder.audit_revision !== order.audit_revision
+          Number(freshOrder.paid_amount || 0) > 0
         ) {
           const error = new Error("order_not_modifiable");
           error.code = "order_not_modifiable";
@@ -3478,57 +4096,95 @@ publicRouter.put(
           )
           .all(id);
 
+        const requestedPayment = updated_payment_method || (Number(order.card_amount_minor || 0) > 0 ? "card" : "cash");
+        const existingPayment = order.payment_type === "bank_transfer" ? "bank_transfer" : Number(order.card_amount_minor || 0) > 0 ? "card" : "cash";
+        const oldQuantities = new Map();
+        for (const oldItem of previousItems) {
+          const key = JSON.stringify([oldItem.product_id || null, oldItem.variant_id || null]);
+          oldQuantities.set(key, Number(oldQuantities.get(key) || 0) + Number(oldItem.quantity || 0));
+        }
+        const sameItems = items.length === oldQuantities.size && items.every(item => {
+          const key = JSON.stringify([item.product_id || null, item.variant_id || null]);
+          return Number(item.quantity) === oldQuantities.get(key);
+        });
+        if (updated_payment_method !== undefined && sameItems && delivery_type === order.delivery_type && requestedPayment === existingPayment) {
+          // Списание кэшбэка — тоже изменение заказа: клиент мог включить или
+          // выключить его, не трогая товары. Тогда «unchanged»-выход нельзя
+          // делать, иначе списание молча теряется (200 без эффекта).
+          const requestedRedeem = Number(req.body?.cashback_redeem_byn || 0);
+          const currentRedeem = Number(order.cashback_redeemed_minor || 0) / 100;
+          const redeemChanged = Math.abs(requestedRedeem - currentRedeem) > 1e-9;
+          if (expected_final_amount !== undefined && !redeemChanged && roundMoney(Number(expected_final_amount)) !== roundMoney(Number(order.final_amount || 0))) {
+            const error = new Error("Сумма заказа изменилась. Вернитесь в ассортимент и проверьте цены.");
+            error.code = "price_changed";
+            throw error;
+          }
+          if (!redeemChanged) {
+            unchanged = true;
+            nextPaymentType = existingPayment;
+            nextCardAmountMinor = Number(order.card_amount_minor || 0);
+            nextCashDueMinor = Number(order.cash_due_minor || 0);
+            return;
+          }
+        }
         if (order.stock_deducted) {
           restoreStockForOrderItems(previousItems);
         }
 
-        const normalizedPromoCode = normalizePromoCode(promo_code);
-        // Заморозка скидочной системы при редактировании заказа: заказ был
-        // оформлен до блокировки — его скидка сохраняется, но увеличить её
-        // или добавить/сменить промокод нельзя. Проверяем ДО release:
-        // новый набор позиций может применять бонусов не больше прежнего.
-        const modifyDiscountBlock = resolveDiscountBlockForRequest(req);
-        if (modifyDiscountBlock.blocked) {
-          const hadPromo = String(order.promo_code_text || "").trim();
-          if (normalizedPromoCode && (!hadPromo || normalizedPromoCode !== hadPromo)) {
-            const error = new Error("Скидки и промокоды временно недоступны");
-            error.code = "discount_blocked";
-            error.payload = discountBlockedError(modifyDiscountBlock);
-            throw error;
-          }
-          const previousLoyaltyTotal = previousItems.reduce(
-            (sum, item) => sum + Number(item.loyalty_units_applied || 0),
-            0,
-          );
-          const nextLoyaltyTotal = items.reduce(
-            (sum, item) => sum + Math.max(0, Math.floor(Number(item?.loyalty_units_applied || 0))),
-            0,
-          );
-          if (nextLoyaltyTotal > previousLoyaltyTotal) {
-            const error = new Error("Скидки и промокоды временно недоступны");
-            error.code = "discount_blocked";
-            error.payload = discountBlockedError(modifyDiscountBlock);
-            throw error;
-          }
+        // Preserve the manager's fixed line discount while the item remains.
+        const manualDiscounts = new Map();
+        for (const oldItem of previousItems) {
+          const key = JSON.stringify([oldItem.product_id || null, oldItem.variant_id || null]);
+          manualDiscounts.set(key, roundMoney(Number(manualDiscounts.get(key) || 0) + Math.max(0, Number(oldItem.manual_discount_amount || 0))));
         }
-        releaseOrderLoyaltyReservations(id);
         const orderBuild = buildPublicOrderItems({
           items,
           customerId: order.customer_id || null,
-          promoCodeText: normalizedPromoCode,
           existingOrderId: id,
           wholesaleContext,
+          manualDiscounts,
         });
 
-        if (delivery_type === "delivery") {
-          const minDeliveryError = ensureMinDeliveryAmountSatisfied(orderBuild.totalAmount);
-          if (minDeliveryError) {
-            const error = new Error(minDeliveryError.message);
-            error.code = minDeliveryError.error;
-            error.payload = minDeliveryError;
-            throw error;
+        // Keep each existing quantity at its original price. New units use
+        // the current catalog price, and remain separate rows for later edits.
+        const oldPriceLayers = new Map();
+        for (const oldItem of previousItems) {
+          const key = JSON.stringify([oldItem.product_id || null, oldItem.variant_id || null]);
+          const layers = oldPriceLayers.get(key) || [];
+          layers.push(oldItem);
+          oldPriceLayers.set(key, layers);
+        }
+        const repricedItems = [];
+        let repricedTotal = 0;
+        for (const item of orderBuild.items) {
+          const key = JSON.stringify([item.product_id || null, item.variant_id || null]);
+          let remaining = item.quantity;
+          let remainingDiscount = Number(item.manual_discount_amount || 0);
+          const layers = oldPriceLayers.get(key) || [];
+          const parts = [];
+          for (const layer of layers) {
+            const quantity = Math.min(remaining, Number(layer.quantity || 0));
+            if (quantity > 0) parts.push({ quantity, price: Number(layer.price_per_unit || 0), old: layer });
+            remaining -= quantity;
+            if (remaining <= 0) break;
+          }
+          if (remaining > 0) parts.push({ quantity: remaining, price: Number(item.price_per_unit), old: null });
+          for (const part of parts) {
+            const gross = roundMoney(part.quantity * part.price);
+            const discount = roundMoney(Math.min(remainingDiscount, gross));
+            remainingDiscount = roundMoney(Math.max(0, remainingDiscount - discount));
+            repricedTotal = roundMoney(repricedTotal + gross);
+            repricedItems.push({
+              ...item, id: generateId('oi'), quantity: part.quantity, price_per_unit: part.price,
+              base_price_per_unit: part.old?.base_price_per_unit ?? item.base_price_per_unit,
+              catalog_discount_per_unit: part.old?.catalog_discount_per_unit ?? item.catalog_discount_per_unit,
+              manual_discount_amount: discount, discount_amount: discount,
+              total_price: roundMoney(gross - discount), total_cost: roundMoney(part.quantity * Number(item.cost_per_unit || 0)),
+            });
           }
         }
+        orderBuild.items = repricedItems;
+        orderBuild.totalAmount = repricedTotal;
 
         const wholesaleMinError = validateWholesaleMinimum(
           orderBuild,
@@ -3542,43 +4198,86 @@ publicRouter.put(
           throw error;
         }
 
-        let nextPromoDiscount = 0;
-        let nextPromoCodeId = null;
-        let nextPromoResult = null;
-        if (normalizedPromoCode) {
-          nextPromoResult = validatePromoCodeForOrder(
-            normalizedPromoCode,
-            orderBuild.totalAmount,
-            {
-              excludeOrderId: id,
-              expectedCustomerId: order.customer_id || null,
-              isWholesale: Boolean(wholesaleContext),
-              requireCustomerForOwnedPromo: true,
-            },
-          );
-          if (!nextPromoResult.valid) {
-            throwPromoValidationError(nextPromoResult);
-            throw new Error(
-              nextPromoResult.message || "Недействительный промокод",
-            );
-          }
-          nextPromoDiscount = Number(nextPromoResult.calculated_discount || 0);
-          nextPromoCodeId = nextPromoResult.promo.id;
-        }
-
         // Клиент не может изменить установленную менеджером надбавку.
-        const nextFinalAmount = roundMoney(Math.max(
+        const manualOrderDiscount = Math.max(0, Number(order.discount_amount || 0));
+        const manualOrderPercent = Math.min(100, Math.max(0, Number(order.discount_percent || 0)));
+        const manualItemDiscount = orderBuild.items.reduce((sum, item) => sum + Number(item.manual_discount_amount || 0), 0);
+        const badWeatherSettingsOnEdit = getBadWeatherSettings();
+        const existingBadWeatherDiscount = Math.max(0, Number(order.bad_weather_discount_amount || 0));
+        const nextBadWeatherDiscount = !wholesaleContext
+          ? (BAD_WEATHER_FEATURE_ENABLED && badWeatherSettingsOnEdit.enabled
+            ? calculateBadWeatherDiscount(orderBuild.totalAmount, badWeatherSettingsOnEdit.tiers)
+            : (existingBadWeatherDiscount > 0
+              ? roundMoney(Math.min(orderBuild.totalAmount, existingBadWeatherDiscount))
+              : 0))
+          : 0;
+        const discountedSubtotal = Math.max(0, orderBuild.totalAmount - manualItemDiscount - Number(orderBuild.totalLoyaltyDiscount || 0) - manualOrderDiscount);
+        const nextBaseAmount = Math.max(
           0,
-          orderBuild.totalAmount -
-            nextPromoDiscount -
-            Number(orderBuild.totalLoyaltyDiscount || 0),
-        ) + Number(order.additional_cost || 0));
+          roundMoney(discountedSubtotal * (1 - manualOrderPercent / 100) + Number(order.additional_cost || 0) - nextBadWeatherDiscount),
+        );
+
+        // Кэшбэк при редактировании: сначала возвращаем прежнее списание,
+        // затем списываем заново по новым правилам. Клиент не может выйти
+        // за баланс и лимит процента — проверка та же, что при создании.
+        revertRedemptionForOrder(id);
+        let nextCashbackRedeem = 0;
+        const requestedNextRedeem = Number(req.body?.cashback_redeem_byn || 0);
+        // No-op for logging removal
+        if (requestedNextRedeem > 0 && order.customer_id && !wholesaleContext) {
+          const cashbackCheck = validateRedemption({
+            customerId: order.customer_id,
+            redemptionByn: requestedNextRedeem,
+            orderTotalByn: nextBaseAmount,
+          });
+          if (!cashbackCheck.ok) {
+            const error = new Error("Недействительное списание кэшбэка");
+            error.code = cashbackCheck.error;
+            error.payload = cashbackCheck;
+            throw error;
+          }
+          nextCashbackRedeem = requestedNextRedeem;
+        }
+        const nextFinalAmount = Math.max(0, roundMoney(nextBaseAmount - nextCashbackRedeem));
+        // Клиент присылает сумму, которую показал перед сохранением. Если
+        // пересчёт по актуальным ценам даёт другую — цена изменилась, пока
+        // он редактировал, и сохранять молча нельзя.
+        if (
+          expected_final_amount !== undefined &&
+          roundMoney(Number(expected_final_amount)) !== roundMoney(nextFinalAmount)
+        ) {
+          const error = new Error("Сумма заказа изменилась. Вернитесь в ассортимент и проверьте цены.");
+          error.code = "price_changed";
+          throw error;
+        }
         const nextProfit = roundMoney(nextFinalAmount - orderBuild.totalCost);
         const reservedCardOperation = db.prepare(`
           SELECT amount_minor
           FROM card_payment_operations
           WHERE order_id = ? AND operation_type = 'order' AND operation_status = 'reserved'
         `).get(id);
+        nextCardAmountMinor = 0;
+        if (updated_payment_method !== undefined) {
+          // Recalculate the pickup reservation atomically; rollback restores it on failure.
+          if (reservedCardOperation) reverseCardOrder(id);
+          if (requestedPayment === "card") {
+            const decision = checkCardOrder({ orderId: id, telegramId, telegramUsername: normalizedUsername, amountMinor: toMinorUnits(nextFinalAmount) });
+            if (!decision.ok) {
+              const error = new Error("Оплата картой недоступна для этой суммы.");
+              error.code = "card_limit_exceeded_on_edit";
+              error.payload = { error: error.code, message: error.message };
+              throw error;
+            }
+            nextCardAmountMinor = decision.cardAmountMinor;
+            const oldOperation = db.prepare("SELECT id FROM card_payment_operations WHERE id = ?").get(`card_${id}`);
+            if (oldOperation) {
+              db.prepare("UPDATE card_payment_operations SET operation_status = 'reserved', customer_telegram_id = ?, amount_minor = ?, business_date = ?, issued_at = NULL, reversed_at = NULL WHERE id = ?")
+                .run(telegramId, decision.cardAmountMinor, decision.businessDate, oldOperation.id);
+            } else reserveCheckedCardOrder(decision);
+          }
+          nextPaymentType = requestedPayment === "cash" ? null : requestedPayment;
+          nextCashDueMinor = requestedPayment === "cash" ? toMinorUnits(nextFinalAmount) : 0;
+        } else {
         nextCardAmountMinor = 0;
         if (reservedCardOperation) {
           const previousCardAmountMinor = Number(reservedCardOperation.amount_minor || 0);
@@ -3590,11 +4289,7 @@ publicRouter.put(
           // Проверки лимитов действуют только на РОСТ суммы: уменьшение
           // заказа свободно проходит всегда (резерв уменьшается тоже).
           const isOrderGrowing = nextOrderMinor > previousCardAmountMinor;
-          const editAccount = resolveCardAccount(
-            telegramId,
-            normalizeCardTelegramUsername(authTelegramUsername),
-          );
-          const personalLimitMinor = Number(editAccount?.max_order_minor || 0);
+          const personalLimitMinor = getCardGlobalSettings().max_order_minor;
           const editLimits = getCardLimitSnapshot();
           const shopRemainingMinor = Math.max(
             0,
@@ -3606,7 +4301,7 @@ publicRouter.put(
           let failureMessage = null;
           if (isOrderGrowing && nextOrderMinor > personalLimitMinor) {
             failureMessage =
-              `Заказ больше вашего лимита на оплату картой (${fromMinorUnits(personalLimitMinor).toFixed(2)} BYN). Уберите лишние товары или оплатите наличными.`;
+              `Лимит оплаты картой на один заказ — ${fromMinorUnits(personalLimitMinor).toFixed(2)} BYN. Уберите лишние товары или оплатите наличными.`;
           } else if (isOrderGrowing && nextOrderMinor > shopRemainingMinor) {
             failureMessage =
               "Дневной лимит оплаты картой исчерпан. Уберите лишние товары или оплатите наличными.";
@@ -3631,15 +4326,21 @@ publicRouter.put(
             : 0;
         }
         nextCashDueMinor = Math.max(0, toMinorUnits(nextFinalAmount) - nextCardAmountMinor);
-        const nextManagerActionNote = buildManagerActionNote({
+          nextPaymentType = nextCardAmountMinor > 0 ? "card" : null;
+        }
+        const itemChanges = buildManagerActionNote({
           previousItems,
           nextItems: orderBuild.items,
-          previousPromoCodeText: order.promo_code_text || null,
-          nextPromoCodeText: normalizedPromoCode,
         });
+        const deliveryLabel = (value) => value === "delivery" ? "Яндекс Доставка" : "самовывоз";
+        const paymentLabel = (value) => value === "bank_transfer" ? "доставка" : value === "card" ? "картой" : "наличными";
+        const nextManagerActionNote = [
+          delivery_type !== order.delivery_type ? `получение: ${deliveryLabel(order.delivery_type)} → ${deliveryLabel(delivery_type)}` : null,
+          requestedPayment !== existingPayment ? `оплата: ${paymentLabel(existingPayment)} → ${paymentLabel(requestedPayment)}` : null,
+          itemChanges === "Клиент обновил заказ" ? null : itemChanges,
+        ].filter(Boolean).join("; ") || "Клиент обновил заказ";
 
-        clearPromoUsageForOrder(order);
-        if (reservedCardOperation) {
+        if (reservedCardOperation && updated_payment_method === undefined) {
           if (nextCardAmountMinor > 0) {
             db.prepare(`
               UPDATE card_payment_operations
@@ -3656,8 +4357,8 @@ publicRouter.put(
           INSERT INTO order_items (
             id, order_id, product_id, product_title, group_name, base_product_title, base_product_id, variant_id, variant_name, quantity,
             price_per_unit, base_price_per_unit, catalog_discount_per_unit,
-            cost_per_unit, manual_discount_amount, loyalty_discount_amount, loyalty_units_applied, discount_amount, total_price, total_cost
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            cost_per_unit, manual_discount_amount, discount_amount, total_price, total_cost
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
 
         for (const item of orderBuild.items) {
@@ -3677,20 +4378,10 @@ publicRouter.put(
             item.catalog_discount_per_unit,
             item.cost_per_unit,
             item.manual_discount_amount,
-            item.loyalty_discount_amount,
-            item.loyalty_units_applied,
             item.discount_amount,
             item.total_price,
             item.total_cost,
           );
-        }
-
-        if (!wholesaleContext) {
-          applyOrderLoyaltyReservations({
-            customerId: order.customer_id || null,
-            orderId: id,
-            application: orderBuild.application,
-          });
         }
 
         db.prepare(
@@ -3705,11 +4396,10 @@ publicRouter.put(
               telegram_username = ?,
               total_amount = ?,
               discount_amount = ?,
-              discount_percent = 0,
+              discount_percent = ?,
+              bad_weather_discount_amount = ?,
               final_amount = ?,
               profit = ?,
-              promo_code_id = ?,
-              promo_code_text = ?,
               needs_manager_action = 1,
               manager_action_type = 'modified',
               manager_action_note = ?,
@@ -3722,6 +4412,7 @@ publicRouter.put(
               payment_type = ?,
               card_amount_minor = ?,
               cash_due_minor = ?,
+              cashback_redeemed_minor = ?,
               stock_deducted = 0,
               cancelled_at = NULL,
               updated_at = DATETIME('now')
@@ -3735,11 +4426,11 @@ publicRouter.put(
           delivery_type === "delivery" ? phone || null : null,
           normalizedUsername,
           orderBuild.totalAmount,
-          nextPromoDiscount,
+          manualOrderDiscount,
+          manualOrderPercent,
+          nextBadWeatherDiscount,
           nextFinalAmount,
           nextProfit,
-          nextPromoCodeId,
-          normalizedPromoCode,
           nextManagerActionNote,
           wholesaleContext ? 1 : 0,
           wholesaleContext?.tier?.id || null,
@@ -3755,9 +4446,10 @@ publicRouter.put(
                   ?? 0,
               ) || null
             : null,
-          nextCardAmountMinor > 0 ? "card" : null,
+          nextPaymentType,
           nextCardAmountMinor,
           nextCashDueMinor,
+          toMinorUnits(nextCashbackRedeem),
           id,
         );
 
@@ -3781,15 +4473,16 @@ publicRouter.put(
           );
         }
 
-        if (nextPromoCodeId && nextPromoResult) {
-          reservePromoUsageForOrder({
-            promoCodeId: nextPromoCodeId,
+        if (nextCashbackRedeem > 0 && order.customer_id) {
+          redeemForOrder({
             orderId: id,
-            customerId: order.customer_id || null,
-            discountApplied: nextPromoDiscount,
-            idFactory: () => generateId("pu"),
+            customerId: order.customer_id,
+            redemptionByn: nextCashbackRedeem,
           });
         }
+        // A changed order starts a new cycle, invalidating in-flight notifications
+        // that contain the previous amount, delivery method or pickup code.
+        restartPickupCellAssignmentCycle(id, "modified_by_customer");
         recordOrderStatusChange(id, auditBefore.order.status, "new", "Клиент изменил заказ");
         recordOrderAudit(db, {
           orderId: id, before: auditBefore,
@@ -3802,7 +4495,8 @@ publicRouter.put(
       return res.json({
         success: true,
         order_id: id,
-        payment_type: nextCardAmountMinor > 0 ? "card" : "cash",
+        unchanged,
+        payment_type: nextPaymentType || "cash",
         card_amount_minor: nextCardAmountMinor,
         cash_due_minor: nextCashDueMinor,
       });
@@ -3817,12 +4511,16 @@ publicRouter.put(
       if (error.payload?.error === "discount_blocked") {
         return res.status(403).json(error.payload);
       }
+      if (CASHBACK_ERROR_CODES.has(errorCode)) {
+        return res.status(400).json(cashbackErrorPayload(errorCode, error.payload));
+      }
       if (errorCode === "discount_blocked") {
         return res.status(403).json({
           error: "discount_blocked",
-          message: error.userMessage || "Скидки и промокоды временно недоступны",
+          message: error.userMessage || "Кэшбэк временно заморожен: списание недоступно",
         });
       }
+      if (errorCode === "price_changed") return res.status(409).json({ error: errorCode, message: error.message });
       if (
         errorCode === "order_not_modifiable"
       ) {
@@ -3832,13 +4530,12 @@ publicRouter.put(
         });
       }
       if (
+        errorCode === "invalid_item_quantity" ||
+        errorCode === "duplicate_order_item" ||
+        errorCode === "variant_required" ||
+        errorCode === "variant_product_mismatch" ||
         errorCode === "telegram_username_required" ||
         errorCode === "telegram_username_not_verified" ||
-        errorCode === "promo_and_loyalty_conflict" ||
-        errorCode === "invalid_promo" ||
-        errorCode === "loyalty_category_not_available" ||
-        errorCode === "loyalty_balance_not_enough" ||
-        errorCode === "loyalty_category_limit_exceeded" ||
         errorCode === "wholesale_price_unavailable" ||
         errorCode === "card_limit_exceeded_on_edit"
       ) {
@@ -3862,7 +4559,7 @@ publicRouter.put(
 publicRouter.post(
   "/api/orders",
   publicMiniAppMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   async (req, res) => {
     try {
       const {
@@ -3874,34 +4571,28 @@ publicRouter.post(
         delivery_address,
         notes,
         items,
-        promo_code,
         accepted_agreement_ids,
         inviter_username,
         payment_method = "cash",
       } = req.body || {};
 
-      if (!["cash", "card"].includes(payment_method)) {
+      if (!["pickup", "delivery"].includes(delivery_type)) return res.status(400).json({ error: "invalid_delivery_type" });
+      if (!["cash", "card", "bank_transfer"].includes(payment_method)) {
         return res.status(400).json({ error: "invalid_payment_method" });
+      }
+      if ((delivery_type === "delivery") !== (payment_method === "bank_transfer")) {
+        return res.status(400).json({ error: "invalid_payment_method" });
+      }
+      if (delivery_type === "delivery" && !String(delivery_address || "").trim()) {
+        return res.status(400).json({
+          error: "delivery_address_required",
+          message: "Введите улицу и дом для доставки",
+        });
       }
       if (!Array.isArray(items) || items.length === 0) {
         return res
           .status(400)
           .json({ error: "items_required", message: "Товары обязательны" });
-      }
-
-      // Соглашения: квик-валидация ДО основной транзакции (быстрый отказ
-      // без лишней работы — стоковые проверки, lookup'ы и т.п.). Реальный
-      // снимок и финальная проверка происходят ВНУТРИ db.transaction ниже,
-      // под write-lock'ом — это закрывает race между чтением agreements
-      // и INSERT в orders (admin не может в этот момент вставить новое
-      // обязательное соглашение).
-      const preliminaryAgreementsCheck = validateAcceptedAgreementIds(accepted_agreement_ids);
-      if (!preliminaryAgreementsCheck.ok) {
-        return res.status(400).json({
-          error: "agreements_required",
-          message: "Подтвердите согласие для оформления заказа",
-          missing: preliminaryAgreementsCheck.missing,
-        });
       }
 
       const verifiedTelegramUsername = await resolveVerifiedOrderUsername(
@@ -3977,34 +4668,17 @@ publicRouter.post(
         return;
       }
 
-      if (delivery_type === "delivery") {
-        if (!phone || !phone.trim()) {
-          return res.status(400).json({
-            error: "phone_required",
-            message: "Укажите телефон для доставки",
-          });
-        }
-        if (!delivery_address || !delivery_address.trim()) {
-          return res.status(400).json({
-            error: "address_required",
-            message: "Укажите адрес доставки",
-          });
-        }
-      }
-
-      const normalizedPromoCode = normalizePromoCode(promo_code);
       const preflightCustomerId = resolveCustomerIdFromVerifiedAuth(req);
-      // Заморозка скидочной системы: новый заказ можно оформить только без
-      // бонусов и промокода. Проверка и здесь, и внутри транзакции ниже —
-      // заблокировать могут между preflight и INSERT.
+      // Заморозка кэшбэка: новый заказ можно оформить без списания кэшбэка.
+      // Проверка и здесь, и внутри транзакции ниже — заблокировать могут
+      // между preflight и INSERT.
       const discountBlockStatus = resolveDiscountBlockForRequest(req);
-      if (discountBlockStatus.blocked && requestUsesDiscountPrivileges({ items, promoCodeText: normalizedPromoCode })) {
+      if (discountBlockStatus.blocked && requestUsesDiscountPrivileges({ cashbackRedeemByn: req.body?.cashback_redeem_byn })) {
         return res.status(403).json(discountBlockedError(discountBlockStatus));
       }
       const runBusinessPreflight = () => validatePublicOrderPreflight({
         items,
         customerId: preflightCustomerId,
-        normalizedPromoCode,
         wholesaleContext,
         deliveryType: delivery_type,
         discountBlocked: discountBlockStatus.blocked,
@@ -4027,17 +4701,6 @@ publicRouter.post(
       }
       const sendReferralFailure = (inspected) => {
         const nextStatus = db.transaction(() => {
-          const agreementsCheck = validateAcceptedAgreementIds(accepted_agreement_ids);
-          if (!agreementsCheck.ok) {
-            const error = new Error("Подтвердите согласие для оформления заказа");
-            error.code = "agreements_required";
-            error.payload = {
-              error: "agreements_required",
-              message: error.message,
-              missing: agreementsCheck.missing,
-            };
-            throw error;
-          }
           runBusinessPreflight();
           return recordReferralOutcome({
             identity: {
@@ -4065,7 +4728,7 @@ publicRouter.post(
             error: "customer_blocked",
             message: "Авторизация не пройдена",
             block: serializeBlock(block, "active"),
-            attempts_used: 3,
+            attempts_used: REFERRAL_MAX_ATTEMPTS,
             attempts_remaining: 0,
           });
         }
@@ -4106,15 +4769,7 @@ publicRouter.post(
       }
 
       const tx = db.transaction(() => {
-        // Финальная проверка соглашений: повторяем под write-lock на случай,
-        // если между preliminary-проверкой выше и стартом транзакции admin
-        // активировал новое обязательное соглашение. Возвращаем sentinel
-        // вместо throw — наружный код увидит violation и вернёт 400 без 500.
-        const finalAgreementsCheck = validateAcceptedAgreementIds(accepted_agreement_ids);
-        if (!finalAgreementsCheck.ok) {
-          return { agreementsViolation: finalAgreementsCheck.missing };
-        }
-        const acceptedAgreementsSnapshot = buildAcceptedSnapshot(accepted_agreement_ids);
+        const acceptedAgreementsSnapshot = null;
 
         // Повторная проверка уже под write-lock: параллельный запрос мог
         // успеть создать заказ между внешней проверкой и транзакцией.
@@ -4175,8 +4830,8 @@ publicRouter.post(
         // Повторная проверка заморозки внутри транзакции: блокировка могла
         // быть установлена между preflight и INSERT.
         const txDiscountBlock = resolveDiscountBlockForRequest(req);
-        if (txDiscountBlock.blocked && requestUsesDiscountPrivileges({ items, promoCodeText: normalizedPromoCode })) {
-          const error = new Error("Скидки и промокоды временно недоступны");
+        if (txDiscountBlock.blocked && requestUsesDiscountPrivileges({ cashbackRedeemByn: req.body?.cashback_redeem_byn })) {
+          const error = new Error("Кэшбэк временно заморожен: списание недоступно");
           error.code = "discount_blocked";
           error.payload = discountBlockedError(txDiscountBlock);
           throw error;
@@ -4184,20 +4839,9 @@ publicRouter.post(
         const orderBuild = buildPublicOrderItems({
           items,
           customerId: resolvedCustomerId,
-          promoCodeText: normalizedPromoCode,
           wholesaleContext,
           discountBlocked: txDiscountBlock.blocked,
         });
-
-        if (delivery_type === "delivery") {
-          const minDeliveryError = ensureMinDeliveryAmountSatisfied(orderBuild.totalAmount);
-          if (minDeliveryError) {
-            const error = new Error(minDeliveryError.message);
-            error.code = minDeliveryError.error;
-            error.payload = minDeliveryError;
-            throw error;
-          }
-        }
 
         const wholesaleMinError = validateWholesaleMinimum(
           orderBuild,
@@ -4211,44 +4855,50 @@ publicRouter.post(
           throw error;
         }
 
-        let createdPromoDiscount = 0;
-        let createdPromoCodeId = null;
-        let createdPromoResult = null;
-        if (normalizedPromoCode) {
-          createdPromoResult = validatePromoCodeForOrder(
-            normalizedPromoCode,
-            orderBuild.totalAmount,
-            {
-              expectedCustomerId: resolvedCustomerId || null,
-              isWholesale: Boolean(wholesaleContext),
-              requireCustomerForOwnedPromo: true,
-            },
-          );
-          if (!createdPromoResult.valid) {
-            throwPromoValidationError(createdPromoResult);
-            throw new Error(
-              createdPromoResult.message || "Недействительный промокод",
-            );
-          }
-          createdPromoDiscount = Number(createdPromoResult.calculated_discount || 0);
-          createdPromoCodeId = createdPromoResult.promo.id;
-        }
-
+        const badWeatherSettingsOnCreate = getBadWeatherSettings();
+        const createdBadWeatherDiscount = BAD_WEATHER_FEATURE_ENABLED && !wholesaleContext && badWeatherSettingsOnCreate.enabled
+          ? calculateBadWeatherDiscount(orderBuild.totalAmount, badWeatherSettingsOnCreate.tiers)
+          : 0;
         const createdFinalAmount = Math.max(
           0,
-          orderBuild.totalAmount - createdPromoDiscount - orderBuild.totalLoyaltyDiscount,
+          roundMoney(orderBuild.totalAmount - orderBuild.totalLoyaltyDiscount - createdBadWeatherDiscount),
         );
-        const createdProfit = createdFinalAmount - orderBuild.totalCost;
+
+        // Кэшбэк: списание кратное 1 BYN, в пределах баланса и лимита % от заказа.
+        // Опт — кэшбэк не списываем. Заморозка блокирует.
+        let createdCashbackRedeem = 0;
+        const requestedCashbackRedeem = Number(req.body?.cashback_redeem_byn || 0);
+        // No-op for logging removal
+        if (requestedCashbackRedeem > 0 && resolvedCustomerId && !wholesaleContext) {
+          const check = validateRedemption({
+            customerId: resolvedCustomerId,
+            redemptionByn: requestedCashbackRedeem,
+            orderTotalByn: createdFinalAmount,
+          });
+          if (!check.ok) {
+            const error = new Error("Недействительное списание кэшбэка");
+            error.code = check.error;
+            error.payload = check;
+            throw error;
+          }
+          createdCashbackRedeem = requestedCashbackRedeem;
+        }
+
+        const createdFinalWithCashback = Math.max(
+          0,
+          roundMoney(createdFinalAmount - createdCashbackRedeem),
+        );
+        const createdProfit = createdFinalWithCashback - orderBuild.totalCost;
         let cardPayment = {
           cardAmountMinor: 0,
-          cashDueMinor: toMinorUnits(createdFinalAmount),
+          cashDueMinor: payment_method === "bank_transfer" ? 0 : toMinorUnits(createdFinalWithCashback),
         };
         if (payment_method === "card") {
           const decision = checkCardOrder({
             orderId: createdOrderId,
             telegramId,
             telegramUsername: verifiedTelegramUsername,
-            amountMinor: toMinorUnits(createdFinalAmount),
+            amountMinor: toMinorUnits(createdFinalWithCashback),
           });
           if (!decision.ok) {
             const error = new Error(decision.reason || "card_payment_unavailable");
@@ -4263,9 +4913,9 @@ publicRouter.post(
           `
           INSERT INTO orders (
             id, order_number, customer_id, status, delivery_type, delivery_address,
-            total_amount, discount_amount, discount_percent, final_amount, profit, notes, phone, telegram_username,
-            promo_code_id, promo_code_text, is_wholesale, wholesale_tier_id, wholesale_tier_label, wholesale_min_amount, wholesale_min_quantity,
-            accepted_agreements, payment_type, card_amount_minor, cash_due_minor
+            total_amount, discount_amount, discount_percent, bad_weather_discount_amount, final_amount, profit, notes, phone, telegram_username,
+            is_wholesale, wholesale_tier_id, wholesale_tier_label, wholesale_min_amount, wholesale_min_quantity,
+            accepted_agreements, payment_type, card_amount_minor, cash_due_minor, cashback_redeemed_minor
           ) VALUES (
             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
           )
@@ -4278,15 +4928,14 @@ publicRouter.post(
           delivery_type,
           delivery_type === "delivery" ? delivery_address || null : null,
           orderBuild.totalAmount,
-          createdPromoDiscount,
           0,
-          createdFinalAmount,
+          0,
+          createdBadWeatherDiscount,
+          createdFinalWithCashback,
           createdProfit,
           notes || null,
           delivery_type === "delivery" ? phone || null : null,
           verifiedTelegramUsername || null,
-          createdPromoCodeId,
-          normalizedPromoCode,
           wholesaleContext ? 1 : 0,
           wholesaleContext?.tier?.id || null,
           wholesaleContext?.tier?.label || null,
@@ -4302,9 +4951,10 @@ publicRouter.post(
               ) || null
             : null,
           acceptedAgreementsSnapshot,
-          payment_method === "card" ? "card" : null,
+          payment_method === "cash" ? null : payment_method,
           cardPayment.cardAmountMinor,
           cardPayment.cashDueMinor,
+          toMinorUnits(createdCashbackRedeem),
         );
 
         if (payment_method === "card") {
@@ -4328,8 +4978,8 @@ publicRouter.post(
           INSERT INTO order_items (
             id, order_id, product_id, product_title, group_name, base_product_title, base_product_id, variant_id, variant_name, quantity,
             price_per_unit, base_price_per_unit, catalog_discount_per_unit,
-            cost_per_unit, manual_discount_amount, loyalty_discount_amount, loyalty_units_applied, discount_amount, total_price, total_cost
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            cost_per_unit, manual_discount_amount, discount_amount, total_price, total_cost
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
 
         for (const item of orderBuild.items) {
@@ -4349,29 +4999,17 @@ publicRouter.post(
             item.catalog_discount_per_unit,
             item.cost_per_unit,
             item.manual_discount_amount,
-            item.loyalty_discount_amount,
-            item.loyalty_units_applied,
             item.discount_amount,
             item.total_price,
             item.total_cost,
           );
         }
 
-        if (!wholesaleContext) {
-          applyOrderLoyaltyReservations({
+        if (createdCashbackRedeem > 0 && resolvedCustomerId) {
+          redeemForOrder({
+            orderId: createdOrderId,
             customerId: resolvedCustomerId,
-            orderId: createdOrderId,
-            application: orderBuild.application,
-          });
-        }
-
-        if (createdPromoCodeId && createdPromoResult) {
-          reservePromoUsageForOrder({
-            promoCodeId: createdPromoCodeId,
-            orderId: createdOrderId,
-            customerId: resolvedCustomerId || null,
-            discountApplied: createdPromoDiscount,
-            idFactory: () => generateId("pu"),
+            redemptionByn: createdCashbackRedeem,
           });
         }
 
@@ -4460,18 +5098,33 @@ publicRouter.post(
     } catch (error) {
       if (error.cardPaymentError) {
         const denied = error.cardPaymentError;
+        if (denied.reason === "card_payment_not_allowed") {
+          return res.status(403).json({
+            error: denied.reason,
+            message: "Оплата картой недоступна для вашего аккаунта. Вы можете оформить этот заказ за наличные.",
+          });
+        }
+        if (denied.reason === "active_card_order_exists") {
+          return res.status(409).json({
+            error: denied.reason,
+            message: "У вас уже есть активный заказ с оплатой картой. Дождитесь его выдачи или оформите новый за наличные.",
+          });
+        }
         if (denied.reason === "personal_limit_exceeded") {
           return res.status(409).json({
             error: denied.reason,
-            message: `Лимит оплаты картой для вашего аккаунта — ${(denied.personalLimitMinor / 100).toFixed(2)} BYN. Сумма заказа — ${(denied.orderAmountMinor / 100).toFixed(2)} BYN.`,
+            message: `Лимит оплаты картой на один заказ — ${(denied.personalLimitMinor / 100).toFixed(2)} BYN. Сумма заказа — ${(denied.orderAmountMinor / 100).toFixed(2)} BYN.`,
             personal_limit_minor: denied.personalLimitMinor,
             order_amount_minor: denied.orderAmountMinor,
           });
         }
         if (denied.reason === "personal_cooldown") {
+          const untilFormatted = formatCardCooldownMinsk(denied.cooldownUntil);
           return res.status(409).json({
             error: denied.reason,
-            message: `Оплата картой для вашего аккаунта будет доступна после ${denied.cooldownUntil}.`,
+            message: untilFormatted
+              ? `Оплата картой будет доступна после ${untilFormatted}.`
+              : "Оплата картой временно на паузе.",
             cooldown_until: denied.cooldownUntil,
           });
         }
@@ -4493,6 +5146,9 @@ publicRouter.post(
       if (error.payload?.error === "discount_blocked") {
         return res.status(403).json(error.payload);
       }
+      if (CASHBACK_ERROR_CODES.has(errorCode)) {
+        return res.status(400).json(cashbackErrorPayload(errorCode, error.payload));
+      }
       if (errorCode === "pickup_cells_full") {
         return res.status(409).json({
           error: "pickup_cells_full",
@@ -4502,17 +5158,16 @@ publicRouter.post(
       if (errorCode === "discount_blocked") {
         return res.status(403).json({
           error: "discount_blocked",
-          message: error.userMessage || "Скидки и промокоды временно недоступны",
+          message: error.userMessage || "Кэшбэк временно заморожен: списание недоступно",
         });
       }
       if (
+        errorCode === "invalid_item_quantity" ||
+        errorCode === "duplicate_order_item" ||
+        errorCode === "variant_required" ||
+        errorCode === "variant_product_mismatch" ||
         errorCode === "telegram_username_required" ||
         errorCode === "telegram_username_not_verified" ||
-        errorCode === "promo_and_loyalty_conflict" ||
-        errorCode === "invalid_promo" ||
-        errorCode === "loyalty_category_not_available" ||
-        errorCode === "loyalty_balance_not_enough" ||
-        errorCode === "loyalty_category_limit_exceeded" ||
         errorCode === "wholesale_price_unavailable"
       ) {
         return res.status(400).json({
@@ -4524,79 +5179,6 @@ publicRouter.post(
       return res.status(500).json({
         error: "create_failed",
         message: error.message || "Не удалось создать заказ",
-      });
-    }
-  },
-);
-
-
-
-// Validate promo code (public endpoint)
-//
-// Regular retail validation stays available without Telegram auth for CRM
-// tooling. Customer-bound wholesale prizes require a verified Mini App
-// identity before the UI may show a successful result.
-publicRouter.post(
-  "/api/promo/validate",
-  publicMiniAppReadLimiter,
-  optionalTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
-  (req, res) => {
-    try {
-      const { code, order_amount = 0, order_id, editing_order_id } = req.body;
-      const wholesaleContext = resolveWholesaleContextOrSendError(req, res);
-      if (!wholesaleContext && res.headersSent) {
-        return;
-      }
-      const expectedCustomerId = resolveCustomerIdFromVerifiedAuth(req);
-      // Заморозка скидочной системы: промокоды недоступны, пока активна.
-      const discountBlock = resolveDiscountBlockForRequest(req);
-      if (discountBlock.blocked) {
-        return res.json({
-          valid: false,
-          error: "discount_blocked",
-          message: "Скидки и промокоды временно недоступны",
-          block_until: discountBlock.until,
-        });
-      }
-      const result = validatePromoCodeForOrder(code, Number(order_amount), {
-        excludeOrderId:
-          typeof editing_order_id === "string" && editing_order_id.trim()
-            ? editing_order_id.trim()
-            : typeof order_id === "string" && order_id.trim()
-              ? order_id.trim()
-              : null,
-        expectedCustomerId,
-        isWholesale: Boolean(wholesaleContext),
-        requireCustomerForOwnedPromo: Boolean(wholesaleContext),
-      });
-
-      if (result.valid) {
-        res.json({
-          valid: true,
-          discount_type: result.discount_type,
-          discount_value: result.discount_value,
-          calculated_discount: result.calculated_discount,
-          description: result.description,
-          customer_description: result.customer_description,
-          manager_description: result.manager_description,
-          has_gift: result.has_gift,
-          valid_from_date: result.valid_from_date,
-          duration_days: result.duration_days,
-          effective_valid_until_date: result.effective_valid_until_date,
-        });
-      } else {
-        res.json({
-          valid: false,
-          error: result.error,
-          message: result.message,
-        });
-      }
-    } catch (error) {
-      console.error("[public] Validate promo error:", error);
-      res.status(500).json({
-        valid: false,
-        error: "failed",
-        message: "Ошибка проверки промокода",
       });
     }
   },
@@ -4672,7 +5254,7 @@ function resolveFavoritePricedRub({ productRow, variantRow, activeDiscounts }) {
 publicRouter.get(
   "/api/favorites",
   publicMiniAppReadLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     // Без кэша: express-ETag + HTTP-кэш WebView отдавали 304 со СТАРЫМ
     // списком после удаления — «линейки не убираются из избранного».
@@ -5020,7 +5602,7 @@ function resolveFavoriteTargetsFromRequest(body) {
 publicRouter.post(
   "/api/favorites",
   publicMiniAppMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -5115,7 +5697,7 @@ publicRouter.post(
 publicRouter.post(
   "/api/favorites/reorder",
   publicMiniAppMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -5169,7 +5751,7 @@ publicRouter.post(
 publicRouter.delete(
   "/api/favorites",
   publicMiniAppMutationLimiter,
-  requireTelegramMiniAppAuth({ allowInsecureFallback: allowInsecureTelegramFallback }),
+  requireMiniAppAccess,
   (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
@@ -5229,3 +5811,33 @@ publicRouter.delete(
   },
 );
 
+
+publicRouter.get(
+  "/api/cashback/me",
+  publicMiniAppReadLimiter,
+  requireMiniAppAccess,
+  (req, res) => {
+    const telegramId = String(req.telegramAuth?.telegramId || "").trim();
+    const customerId = db
+      .prepare("SELECT id FROM customers WHERE telegram_id = ?")
+      .get(telegramId)?.id;
+    if (!customerId) return res.json({ found: false });
+    return res.json({ found: true, ...getCustomerCashbackSummary(customerId) });
+  },
+);
+
+publicRouter.post(
+  "/api/cashback/validate-redemption",
+  publicMiniAppMutationLimiter,
+  requireMiniAppAccess,
+  (req, res) => {
+    const telegramId = String(req.telegramAuth?.telegramId || "").trim();
+    const customerId = db
+      .prepare("SELECT id FROM customers WHERE telegram_id = ?")
+      .get(telegramId)?.id;
+    if (!customerId) return res.status(404).json({ error: "customer_not_found" });
+    const { redemption_byn, order_total_byn } = req.body;
+    const result = validateRedemption({ customerId, redemptionByn: redemption_byn, orderTotalByn: order_total_byn });
+    return res.json(result);
+  },
+);

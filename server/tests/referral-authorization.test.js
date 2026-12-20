@@ -178,7 +178,7 @@ try {
   );
   blocks.unblockCustomerBlock(raceOrdinaryBlock.block.id);
   assert.equal(referral.getReferralAuthorizationStatus('905').blocked, false);
-  assert.equal(referral.getReferralAuthorizationStatus('905').attempts_remaining, 1);
+  assert.equal(referral.getReferralAuthorizationStatus('905').attempts_remaining, 13);
 
   const inviteBan = referral.createInviteBan({ customerId: 'eligible', reason: 'кого попало', bannedBy: 'admin' });
   db.prepare("UPDATE customers SET telegram_username = 'RenamedGood' WHERE id = 'eligible'").run();
@@ -237,11 +237,11 @@ try {
   assert.equal(referral.getReferralAuthorizationStatus('912').authorized, true);
   assert.equal(referral.listStaffAccessGrants().pending.length, 0);
 
-  // Дальнейший сценарий проверяет три неизвестных username с чистого счётчика.
+  // Дальнейший сценарий проверяет 15 неизвестных username с чистого счётчика.
   db.prepare("UPDATE referral_auth_states SET attempts_used = 0, status = 'pending' WHERE telegram_id = '900'").run();
 
   const wrong = referral.inspectInviter({ telegramId: '900', rawUsername: 'Unknown_User' });
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
+  for (let attempt = 1; attempt <= 15; attempt += 1) {
     const status = referral.recordReferralOutcome({ identity: identity(), rawUsername: 'Unknown_User', result: wrong });
     assert.equal(status.attempts_used, attempt);
   }

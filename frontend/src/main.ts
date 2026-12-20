@@ -1,5 +1,10 @@
 import 'virtual:uno.css'
 import '@/styles/navalivay-theme.css'
+import '@/assets/main.css'
+import '@/styles/catalog-expand.css'
+import '@/styles/tactile-motion.css'
+import '@/styles/dark-theme.css'
+import '@/assets/fly-to-cart.css'
 
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
@@ -20,17 +25,25 @@ function initTelegramChrome() {
 
 async function bootstrap() {
   applyDevTelegramMockIfNeeded()
-  await loadTelegramWebAppSdk()
-  initTelegramChrome()
+  const telegramReady = loadTelegramWebAppSdk().then(initTelegramChrome).catch(() => undefined)
 
   const app = createApp(App)
   app.use(createPinia())
   app.use(router)
 
-  await router.isReady()
-  await applyTelegramWholesaleStartParam(router)
-
   app.mount('#app')
+
+  if (
+    import.meta.env.PROD &&
+    typeof window !== 'undefined' &&
+    !window.location.pathname.startsWith('/admin') &&
+    'serviceWorker' in navigator
+  ) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {})
+  }
+
+  await Promise.all([telegramReady, router.isReady()])
+  await applyTelegramWholesaleStartParam(router)
 }
 
 void bootstrap()

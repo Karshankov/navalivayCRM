@@ -287,11 +287,62 @@ export interface Customer {
   discount_block?: DiscountBlockStatus;
 }
 
-/** Статус заморозки скидочной системы клиента. */
+/** Статус заморозки кэшбэка клиента (хранится в discount_blocked_until). */
 export interface DiscountBlockStatus {
   blocked: boolean;
   until: string | null;
   comment: string | null;
+}
+
+/** Кэшбэк клиента: баланс, уровень и ставка. */
+export interface CustomerCashbackSummary {
+  balanceMinor: number;
+  lifetimeSpentMinor?: number;
+  yearSpentMinor: number;
+  level: 1 | 2;
+  manualLevelOverride: number | null;
+  rate: number;
+  maxRate?: number;
+  nextLevelRate?: number | null;
+  frozen: boolean;
+  nextLevelAt: number | null;
+  orderTiers?: CashbackOrderTier[];
+}
+
+export interface CashbackLedgerEntry {
+  id: string;
+  order_id: string | null;
+  reason: string;
+  delta_minor: number;
+  balance_after_minor: number;
+  note: string | null;
+  created_at: string;
+}
+
+export interface CashbackLevelSetting {
+  level: number;
+  min_byn: number;
+  rate: number;
+}
+
+export interface CashbackOrderTier {
+  min_order_byn: number;
+  rate: number;
+}
+
+export interface CashbackSettings {
+  min_redemption_minor: number;
+  max_redemption_percent: number;
+  wholesale_rate: number;
+  stamp_conversion_minor: number;
+  level2_notify_enabled?: boolean;
+  level2_tier_prefix?: string;
+  level2_notify_message?: string;
+  manual_notify_enabled?: boolean;
+  manual_credit_notify_message?: string;
+  manual_debit_notify_message?: string;
+  levels: CashbackLevelSetting[];
+  order_tiers: CashbackOrderTier[];
 }
 
 export interface CustomerBlock {
@@ -383,10 +434,19 @@ export interface Order {
   status: "new" | "in_progress" | "completed" | "delivered" | "cancelled";
   delivery_type: "pickup" | "delivery";
   delivery_address: string | null;
+  delivery_paid_at?: string | null;
+  postponed_at?: string | null;
+  postponed_from_date?: string | null;
+  postponed_for_date?: string | null;
+  postponed_by_employee_id?: string | null;
   total_amount: number;
   discount_amount: number;
   discount_percent: number;
   additional_cost?: number;
+  /** Списание кэшбэка на заказе, целые копейки (0 — не списывали). */
+  cashback_redeemed_minor?: number;
+  bad_weather_discount_amount?: number;
+  cancellation_reason?: string | null;
   final_amount: number;
   profit: number;
   notes: string | null;
@@ -397,7 +457,7 @@ export interface Order {
   pickup_cell_number?: number | null;
   pickup_cell_assignment_id?: string | null;
   pickup_cell_assigned_at?: string | null;
-  payment_type?: "cash" | "card" | null;
+  payment_type?: "cash" | "card" | "bank_transfer" | null;
   customer_telegram_id?: string | null;
   customer_card_payment_enabled?: number;
   card_amount_minor?: number;
@@ -405,6 +465,7 @@ export interface Order {
   payment_account_id?: string | null;
   paid_amount?: number | null;
   paid_at?: string | null;
+  issued_at?: string | null;
   payment_notes?: string | null;
   telegram_username?: string;
   customer_name?: string;
@@ -415,11 +476,6 @@ export interface Order {
   needs_manager_action?: number;
   manager_action_type?: 'modified' | 'cancelled_by_customer' | null;
   manager_action_note?: string | null;
-  promo_code_id?: string | null;
-  promo_code_text?: string | null;
-  promo_has_gift?: number;
-  promo_manager_description?: string | null;
-  promo_customer_description?: string | null;
   is_wholesale?: number;
   wholesale_tier_id?: string | null;
   wholesale_tier_label?: string | null;
@@ -455,6 +511,44 @@ export interface Order {
     customer_id: string;
     access_authorization_source: string | null;
     access_authorized_by: string | null;
+  } | null;
+}
+
+/** Ответ поиска заказа по постоянному номеру клиента (штрихкод). */
+export interface ClientCodeLookup {
+  result: "ready" | "order_not_found" | "client_not_found" | "invalid_code";
+  reason?: string;
+  customer?: {
+    id: string;
+    client_number: string | null;
+    first_name: string | null;
+    last_name: string | null;
+    telegram_username: string | null;
+    phone: string | null;
+  } | null;
+  order?: {
+    id: string;
+    order_number: number;
+    status: string;
+    delivery_type: string;
+    pickup_cell_number: number | null;
+    total_amount: number;
+    final_amount: number;
+    amount_due: number;
+    payment_type: string | null;
+    card_amount_minor: number;
+    cash_due_minor: number;
+    created_at: string;
+    items: Array<{
+      id: string;
+      product_id: string | null;
+      product_title: string;
+      variant_id: string | null;
+      variant_name: string | null;
+      quantity: number;
+      price_per_unit: number;
+      total_price: number;
+    }>;
   } | null;
 }
 
@@ -505,95 +599,9 @@ export interface OrderItem {
   catalog_discount_per_unit?: number | null;
   cost_per_unit: number;
   manual_discount_amount?: number;
-  loyalty_discount_amount?: number;
-  loyalty_units_applied?: number;
   discount_amount: number;
   total_price: number;
   total_cost: number;
-}
-
-export interface CrmLoyaltyMapping {
-  id: string;
-  loyalty_category_id: string;
-  category_id: string | null;
-  group_id: string | null;
-  created_at: string;
-}
-
-export interface CrmLoyaltyCategory {
-  id: string;
-  key: string;
-  title: string;
-  description: string | null;
-  threshold: number;
-  discount_amount: number;
-  sort_order: number;
-  active: number;
-  mappings: CrmLoyaltyMapping[];
-}
-
-export interface CrmLoyaltyCustomer {
-  id: string;
-  telegram_username: string | null;
-  first_name: string | null;
-  last_name: string | null;
-  last_activity_at: string | null;
-  categories: Array<{
-    key: string;
-    balance: number;
-    available_bonus_count: number;
-  }>;
-}
-
-export interface CrmLoyaltyLedgerEntry {
-  id: string;
-  customer_id: string;
-  loyalty_category_id: string;
-  order_id: string | null;
-  order_item_id: string | null;
-  delta: number;
-  balance_after: number;
-  reason: string;
-  created_at: string;
-  category_key: string;
-  category_title: string;
-}
-
-export interface PromoCode {
-  id: string;
-  code: string;
-  description: string | null;
-  customer_description?: string | null;
-  manager_description?: string | null;
-  has_gift?: number;
-  is_wheel_template?: number;
-  is_wheel_generated?: number;
-  wheel_owner_customer_id?: string | null;
-  discount_type: 'fixed' | 'percent';
-  discount_value: number;
-  min_order_amount: number;
-  max_uses: number;
-  current_uses: number;
-  valid_from_date?: string | null;
-  duration_days?: number | null;
-  effective_valid_until_date?: string | null;
-  valid_from: string | null;
-  valid_until: string | null;
-  active: number;
-  created_at: string;
-}
-
-export interface PromoUsage {
-  id: string;
-  promo_code_id: string;
-  order_id: string;
-  customer_id: string | null;
-  discount_applied: number;
-  used_at: string;
-  order_number?: number;
-  order_amount?: number;
-  customer_name?: string;
-  telegram_username?: string;
 }
 
 export interface Procurement {
@@ -756,8 +764,103 @@ export interface CashTransaction {
   created_at: string;
 }
 
+export interface CustomersOverviewQuickBucket {
+  newCustomers: number;
+  referrals: number;
+  buyers: number;
+  revenue: number;
+  profit: number;
+  deltaNewPct?: number | null;
+  deltaRevenuePct?: number | null;
+}
+
+export interface CustomersOverviewComparison {
+  label: string;
+  previousNewCustomers: number;
+  previousReferrals: number;
+  previousRevenue: number;
+  previousProfit: number;
+  newCustomersDeltaPct: number | null;
+  referralsDeltaPct: number | null;
+  revenueDeltaPct: number | null;
+  profitDeltaPct: number | null;
+}
+
+export interface CustomersOverviewPayload {
+  period: string;
+  quickSummary: {
+    today: CustomersOverviewQuickBucket;
+    month: CustomersOverviewQuickBucket;
+  };
+  comparison?: CustomersOverviewComparison;
+  summary: {
+    newCustomers: number;
+    directCustomers: number;
+    referralCustomers: number;
+    referralByLink: number;
+    referralByUsername: number;
+    buyers: number;
+    conversionRate: number;
+    repeatBuyers: number;
+    repeatRate: number;
+    ordersCount: number;
+    revenue: number;
+    profit: number;
+    averageCheck: number;
+    marginPercent: number;
+    totalShopRevenue: number;
+    totalShopProfit: number;
+    revenueSharePercent: number;
+  };
+  referrals: {
+    count: number;
+    byLink: number;
+    byUsername: number;
+    buyers: number;
+    conversionRate: number;
+    ordersCount: number;
+    revenue: number;
+    profit: number;
+    rewardsPaidByn: number;
+    netProfitAfterRewards: number;
+    allReferralsRevenue: number;
+    allReferralsProfit: number;
+    allReferralsOrdersCount: number;
+  };
+  timeseries: Array<{
+    key: string;
+    label: string;
+    newCustomers: number;
+    referrals: number;
+    revenue: number;
+    profit: number;
+  }>;
+  topInviters: Array<{
+    inviterId: string | null;
+    username: string | null;
+    name: string;
+    invitedCount: number;
+    buyersCount: number;
+    revenue: number;
+    profit: number;
+    rewardsByn: number;
+  }>;
+  recentCustomers: Array<{
+    id: string;
+    telegramId: string | null;
+    username: string | null;
+    name: string;
+    joinedAt: string;
+    source: "referral_link" | "referral_username" | "staff" | "direct";
+    inviterUsername: string | null;
+    ordersCount: number;
+    revenue: number;
+    profit: number;
+  }>;
+}
+
 export interface CardAccountProfile {
-  source: "linked" | "pending" | "new";
+  source: "linked" | "pending" | "new" | "default";
   telegram_id: string | null;
   telegram_username: string | null;
   enabled: boolean;
@@ -767,12 +870,19 @@ export interface CardAccountProfile {
   tariff_title: string | null;
   cooldown_started_at: string | null;
   cooldown_until: string | null;
+  cooldown_minutes_left?: number;
   cooldown_days_left: number;
+  cooldown_hours?: number;
   cooldown_days: number;
+  has_active_card_order?: boolean;
   last_issued_at: string | null;
 }
 
 export interface CardPaymentAdminSnapshot {
+  global_settings?: {
+    max_order_minor: number;
+    cooldown_hours: number;
+  };
   limits: {
     business_date: string;
     month_key: string;
@@ -802,6 +912,8 @@ export interface CardPaymentAdminSnapshot {
     max_order_minor: number;
     monthly_limit_minor: number;
     cooldown_started_at: string | null;
+    cooldown_until?: string | null;
+    cooldown_hours?: number;
     last_issued_at: string | null;
     tariff_id: string | null;
     tariff_title: string | null;
@@ -1761,7 +1873,7 @@ async function fetchAPI<T>(
   if (!response.ok) {
     const payload = await response.json().catch(() => ({ error: "unknown" }));
     // Prefer the human-readable message; fall back to the slug. Attach
-    // both `code` (machine-readable, e.g. `in_use_by_wheel`) and `status`
+    // both `code` (machine-readable) and `status`
     // so callers can branch on specific outcomes.
     const message = payload.message || payload.error || "Request failed";
     const err = new Error(message) as Error & { code?: string; status?: number };
@@ -2469,6 +2581,41 @@ export const useCrmStore = defineStore("crm", () => {
   // Dashboard
   const dashboardStats = ref<DashboardStats | null>(null);
   const loadingDashboard = ref(false);
+  const customersOverview = ref<CustomersOverviewPayload | null>(null);
+  const loadingCustomersOverview = ref(false);
+
+  async function fetchCustomersOverview(
+    period: "today" | "week" | "month" | "year" | "custom" = "today",
+    offset: number = 0,
+    options: { from?: string; to?: string } = {},
+  ) {
+    if (period === "custom" && (!options.from || !options.to)) {
+      return;
+    }
+    loadingCustomersOverview.value = true;
+    try {
+      const params = new URLSearchParams({
+        period,
+        offset: String(offset),
+      });
+      if (period === "custom") {
+        params.append("from", options.from!);
+        params.append("to", options.to!);
+      }
+      customersOverview.value = await fetchAPI<CustomersOverviewPayload>(
+        `${API_BASE}/dashboard-customers?${params.toString()}`,
+        { headers: dashboardHeaders() },
+      );
+    } catch (error: any) {
+      if (error?.data?.error === "dashboard_locked") {
+        dashboardToken.value = "";
+        dashboardLocked.value = true;
+      }
+      throw error;
+    } finally {
+      loadingCustomersOverview.value = false;
+    }
+  }
 
   async function fetchDashboard(
     period: "today" | "week" | "month" | "year" | "custom" = "today",
@@ -4007,6 +4154,75 @@ export const useCrmStore = defineStore("crm", () => {
     return result.template;
   }
 
+  // ===== Кэшбэк =====
+
+  async function fetchCashbackSettings(): Promise<CashbackSettings> {
+    return await fetchAPI<CashbackSettings>(`${API_BASE}/cashback/settings`);
+  }
+
+  async function saveCashbackSettings(
+    patch: Partial<CashbackSettings> & { min_redemption_byn?: number; stamp_conversion_byn?: number },
+  ): Promise<CashbackSettings> {
+    return await fetchAPI<CashbackSettings>(`${API_BASE}/cashback/settings`, {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    });
+  }
+
+  async function fetchCustomerCashback(
+    customerId: string,
+    cursor: string | null = null,
+    limit = 50,
+  ): Promise<{ summary: CustomerCashbackSummary; ledger: CashbackLedgerEntry[]; nextCursor: string | null }> {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (cursor) query.set("before", cursor);
+    return await fetchAPI<{ summary: CustomerCashbackSummary; ledger: CashbackLedgerEntry[]; nextCursor: string | null }>(
+      `${API_BASE}/customers/${encodeURIComponent(customerId)}/cashback?${query}`,
+    );
+  }
+
+  /** Ручное начисление (+) или списание (−) кэшбэка. */
+  async function adjustCustomerCashback(
+    customerId: string,
+    amountByn: number,
+    note: string = "",
+    requestId?: string,
+  ): Promise<{ summary: CustomerCashbackSummary }> {
+    return await fetchAPI<{ summary: CustomerCashbackSummary }>(
+      `${API_BASE}/customers/${encodeURIComponent(customerId)}/cashback/adjust`,
+      { method: "POST", body: JSON.stringify({ amount_byn: amountByn, note, request_id: requestId }) },
+    );
+  }
+
+  /** Ручной уровень: 1–2 или "auto" (по сумме розничных покупок). */
+  async function setCustomerCashbackLevel(
+    customerId: string,
+    level: number | "auto",
+  ): Promise<{ summary: CustomerCashbackSummary }> {
+    return await fetchAPI<{ summary: CustomerCashbackSummary }>(
+      `${API_BASE}/customers/${customerId}/cashback/level`,
+      { method: "PUT", body: JSON.stringify({ level }) },
+    );
+  }
+
+  async function fetchStampsMigrationStatus(): Promise<{
+    migrated_at: string | null;
+    preview: { stamps: number; customers: number; conversionByn: number; totalByn: number };
+  }> {
+    return await fetchAPI(`${API_BASE}/cashback/migration-status`);
+  }
+
+  async function migrateStampsToCashback(): Promise<{
+    ok: boolean;
+    error?: string;
+    migrated?: number;
+    skippedWholesaleOnly?: number;
+    totalMinor?: number;
+    conversionByn?: number;
+    migratedAt?: string;
+  }> {
+    return await fetchAPI(`${API_BASE}/cashback/migrate-stamps`, { method: "POST" });
+  }
   // ===== Универсальные блокировки клиентов (новый API) =====
   async function createCustomerBlock(payload: CreateCustomerBlockPayload) {
     const result = await fetchAPI<{
@@ -4439,8 +4655,6 @@ export const useCrmStore = defineStore("crm", () => {
       price_per_unit?: number;
       discount_amount?: number;
       manual_discount_amount?: number;
-      loyalty_discount_amount?: number;
-      loyalty_units_applied?: number;
       variant_name?: string | null;
     }>;
   }) {
@@ -4469,6 +4683,30 @@ export const useCrmStore = defineStore("crm", () => {
     orders.value = orders.value.map((item, i) => (i === index ? order : item));
   }
 
+  async function markDeliveryOrderPaid(orderId: string) {
+    const response = await fetchAPI<Order & { auto_notification?: any }>(
+      `${API_BASE}/orders/${encodeURIComponent(orderId)}/delivery-paid`,
+      { method: "POST" },
+    );
+    const idx = orders.value.findIndex((o) => o.id === orderId);
+    if (idx !== -1) {
+      orders.value[idx] = { ...orders.value[idx], ...response };
+    }
+    return response;
+  }
+
+  async function postponeOrderToTomorrow(orderId: string) {
+    const response = await fetchAPI<Order & { auto_notification?: any }>(
+      `${API_BASE}/orders/${encodeURIComponent(orderId)}/postpone-tomorrow`,
+      { method: "POST" },
+    );
+    const idx = orders.value.findIndex((o) => o.id === orderId);
+    if (idx !== -1) {
+      orders.value[idx] = { ...orders.value[idx], ...response };
+    }
+    return response;
+  }
+
   async function updateOrder(
     id: string,
     data: {
@@ -4476,6 +4714,7 @@ export const useCrmStore = defineStore("crm", () => {
       status?: string;
       delivery_address?: string | null;
       notes?: string | null;
+      cashback_redeemed_minor?: 0;
       discount_amount?: number;
       discount_percent?: number;
       additional_cost?: number;
@@ -4486,8 +4725,6 @@ export const useCrmStore = defineStore("crm", () => {
         price_per_unit?: number;
         discount_amount?: number;
         manual_discount_amount?: number;
-        loyalty_discount_amount?: number;
-        loyalty_units_applied?: number;
         variant_name?: string | null;
       }>;
       payment_type?: "cash" | "card";
@@ -4524,12 +4761,20 @@ export const useCrmStore = defineStore("crm", () => {
     return order;
   }
 
+  async function lookupClientCode(code: string) {
+    return fetchAPI<ClientCodeLookup>(`${API_BASE}/client-code`, {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    });
+  }
+
   async function issueOrder(
     id: string,
     data: {
-      payment_type: "cash" | "card";
+      payment_type: "cash" | "card" | "bank_transfer";
       payment_account_id?: string;
       amount: number;
+      pickup_barcode?: string;
       payment_notes?: string;
       actor_employee_id?: string;
       actor_pin?: string;
@@ -4549,6 +4794,7 @@ export const useCrmStore = defineStore("crm", () => {
         payment_type: data.payment_type,
         payment_account_id: data.payment_account_id,
         amount: data.amount,
+        pickup_barcode: data.pickup_barcode,
         payment_notes: data.payment_notes,
         actor_employee_id: data.actor_employee_id,
         actor_pin: data.actor_pin,
@@ -5039,6 +5285,14 @@ export const useCrmStore = defineStore("crm", () => {
     return cardPaymentAdminSnapshot.value;
   }
 
+  async function updateCardGlobalSettings(payload: { max_order?: number; cooldown_hours?: number }) {
+    cardPaymentAdminSnapshot.value = await fetchAPI<CardPaymentAdminSnapshot>(
+      `${API_BASE}/card-payments/settings`,
+      { method: "PUT", body: JSON.stringify(payload) },
+    );
+    return cardPaymentAdminSnapshot.value;
+  }
+
   async function adjustCardDailyLimit(delta: number) {
     cardPaymentAdminSnapshot.value = await fetchAPI<CardPaymentAdminSnapshot>(
       `${API_BASE}/card-payments/daily-adjust`,
@@ -5051,6 +5305,14 @@ export const useCrmStore = defineStore("crm", () => {
     cardPaymentAdminSnapshot.value = await fetchAPI<CardPaymentAdminSnapshot>(
       `${API_BASE}/card-payments/manual`,
       { method: "POST", body: JSON.stringify({ amount, note }) },
+    );
+    return cardPaymentAdminSnapshot.value;
+  }
+
+  async function deleteManualCardPayment(id: string) {
+    cardPaymentAdminSnapshot.value = await fetchAPI<CardPaymentAdminSnapshot>(
+      `${API_BASE}/card-payments/manual/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
     );
     return cardPaymentAdminSnapshot.value;
   }
@@ -5588,153 +5850,6 @@ export const useCrmStore = defineStore("crm", () => {
     return payload.url as string;
   }
 
-  // Promo Codes
-  const promoCodes = ref<PromoCode[]>([]);
-  const promoCodesLoading = ref(false);
-  const promoCodesTotal = ref(0);
-
-  async function fetchPromoCodes(params?: {
-    search?: string;
-    filter?: string;
-    source?: 'regular' | 'wheel' | 'all';
-    limit?: number;
-    offset?: number;
-    append?: boolean;
-  }) {
-    promoCodesLoading.value = true;
-    try {
-      const query = new URLSearchParams();
-      if (params?.search) query.set('search', params.search);
-      if (params?.filter) query.set('filter', params.filter);
-      if (params?.source) query.set('source', params.source);
-      if (params?.limit) query.set('limit', String(params.limit));
-      if (params?.offset) query.set('offset', String(params.offset));
-      const qs = query.toString();
-      const data = await fetchAPI<{ promo_codes: PromoCode[]; total: number }>(`${API_BASE}/promo-codes${qs ? `?${qs}` : ''}`);
-      if (params?.append) {
-        const existingIds = new Set(promoCodes.value.map((promo) => promo.id));
-        const nextPromos = data.promo_codes.filter((promo) => !existingIds.has(promo.id));
-        promoCodes.value = [...promoCodes.value, ...nextPromos];
-      } else {
-        promoCodes.value = data.promo_codes;
-      }
-      promoCodesTotal.value = data.total;
-      return data;
-    } finally {
-      promoCodesLoading.value = false;
-    }
-  }
-
-  async function createPromoCode(data: Partial<PromoCode>) {
-    const promo = await fetchAPI<PromoCode>(`${API_BASE}/promo-codes`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
-    });
-    promoCodes.value = [promo, ...promoCodes.value];
-    promoCodesTotal.value++;
-    return promo;
-  }
-
-  async function updatePromoCode(id: string, data: Partial<PromoCode>) {
-    const promo = await fetchAPI<PromoCode>(`${API_BASE}/promo-codes/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
-    });
-    const idx = promoCodes.value.findIndex((p) => p.id === id);
-    if (idx !== -1) promoCodes.value[idx] = promo;
-    return promo;
-  }
-
-  async function deletePromoCode(id: string) {
-    await fetchAPI(`${API_BASE}/promo-codes/${id}`, { method: 'DELETE' });
-    promoCodes.value = promoCodes.value.filter((p) => p.id !== id);
-    promoCodesTotal.value = Math.max(promoCodesTotal.value - 1, 0);
-  }
-
-  async function fetchPromoUsage(id: string) {
-    return await fetchAPI<PromoUsage[]>(`${API_BASE}/promo-codes/${id}/usage`);
-  }
-
-  // Loyalty
-  const loyaltyCategories = ref<CrmLoyaltyCategory[]>([]);
-  const loyaltyCustomers = ref<CrmLoyaltyCustomer[]>([]);
-  const loyaltyLedger = ref<CrmLoyaltyLedgerEntry[]>([]);
-  const loyaltyLoading = ref(false);
-
-  async function fetchLoyaltyCategories() {
-    loyaltyLoading.value = true;
-    try {
-      const data = await fetchAPI<{ categories: CrmLoyaltyCategory[] }>(
-        `${API_BASE}/loyalty/categories`,
-      );
-      loyaltyCategories.value = data.categories || [];
-      return loyaltyCategories.value;
-    } finally {
-      loyaltyLoading.value = false;
-    }
-  }
-
-  async function updateLoyaltyCategory(
-    id: string,
-    data: {
-      threshold: number;
-      discount_amount: number;
-      title: string;
-      description?: string | null;
-      active: boolean;
-    },
-  ) {
-    const category = await fetchAPI<CrmLoyaltyCategory>(
-      `${API_BASE}/loyalty/categories/${id}`,
-      {
-        method: "PATCH",
-        body: JSON.stringify(data),
-      },
-    );
-    const index = loyaltyCategories.value.findIndex((item) => item.id === id);
-    if (index !== -1) {
-      loyaltyCategories.value[index] = category;
-    }
-    return category;
-  }
-
-  async function updateLoyaltyMappings(
-    id: string,
-    data: { category_ids: string[]; group_ids: string[] },
-  ) {
-    const category = await fetchAPI<CrmLoyaltyCategory>(
-      `${API_BASE}/loyalty/categories/${id}/mappings`,
-      {
-        method: "PUT",
-        body: JSON.stringify(data),
-      },
-    );
-    const index = loyaltyCategories.value.findIndex((item) => item.id === id);
-    if (index !== -1) {
-      loyaltyCategories.value[index] = category;
-    }
-    return category;
-  }
-
-  async function fetchLoyaltyCustomers(search = "") {
-    const query = new URLSearchParams();
-    if (search.trim()) query.set("search", search.trim());
-    const data = await fetchAPI<{ customers: CrmLoyaltyCustomer[] }>(
-      `${API_BASE}/loyalty/customers?${query.toString()}`,
-    );
-    loyaltyCustomers.value = data.customers || [];
-    return loyaltyCustomers.value;
-  }
-
-  async function fetchLoyaltyLedger(customerId: string) {
-    const data = await fetchAPI<{ entries: CrmLoyaltyLedgerEntry[] }>(
-      `${API_BASE}/loyalty/customers/${customerId}/ledger`,
-    );
-    loyaltyLedger.value = data.entries || [];
-    return loyaltyLedger.value;
-  }
 
   // Low stock
   const lowStockProducts = ref<any[]>([]);
@@ -6115,6 +6230,9 @@ export const useCrmStore = defineStore("crm", () => {
     dashboardStats,
     loadingDashboard,
     fetchDashboard,
+    customersOverview,
+    loadingCustomersOverview,
+    fetchCustomersOverview,
     dashboardTimeseries,
     loadingTimeseries,
     fetchDashboardTimeseries,
@@ -6223,11 +6341,20 @@ export const useCrmStore = defineStore("crm", () => {
     fetchCustomer,
     updateCustomer,
 
-    // Заморозка скидочной системы
+    // Заморозка кэшбэка
     blockCustomerDiscount,
     unblockCustomerDiscount,
     fetchDiscountBlockTemplate,
     saveDiscountBlockTemplate,
+
+    // Кэшбэк: настройки, баланс клиента, перенос штампов
+    fetchCashbackSettings,
+    saveCashbackSettings,
+    fetchCustomerCashback,
+    adjustCustomerCashback,
+    setCustomerCashbackLevel,
+    fetchStampsMigrationStatus,
+    migrateStampsToCashback,
 
     // Универсальные блокировки (новый API: pre-ban по @username + срок)
     createCustomerBlock,
@@ -6272,8 +6399,11 @@ export const useCrmStore = defineStore("crm", () => {
     fetchDeliveredOrders,
     createOrder,
     updateOrder,
+    markDeliveryOrderPaid,
+    postponeOrderToTomorrow,
     resolveManagerAction,
     issueOrder,
+    lookupClientCode,
 
     // Procurements
     procurements,
@@ -6322,11 +6452,13 @@ export const useCrmStore = defineStore("crm", () => {
     loadingCardPaymentAdmin,
     fetchCardPaymentAdmin,
     setCardMonthlyLimit,
+    updateCardGlobalSettings,
     adjustCardDailyLimit,
     searchCardProfile,
     setCardAccountCooldownDays,
     clearCardAccountCooldown,
     addManualCardPayment,
+    deleteManualCardPayment,
     saveCardAccount,
     updateCardAccount,
     setCardPermissionByTelegramId,
@@ -6371,26 +6503,6 @@ export const useCrmStore = defineStore("crm", () => {
     deletePosProduct,
     uploadPosProductImage,
 
-    // Promo Codes
-    promoCodes,
-    promoCodesLoading,
-    promoCodesTotal,
-    fetchPromoCodes,
-    createPromoCode,
-    updatePromoCode,
-    deletePromoCode,
-    fetchPromoUsage,
-
-    // Loyalty
-    loyaltyCategories,
-    loyaltyCustomers,
-    loyaltyLedger,
-    loyaltyLoading,
-    fetchLoyaltyCategories,
-    updateLoyaltyCategory,
-    updateLoyaltyMappings,
-    fetchLoyaltyCustomers,
-    fetchLoyaltyLedger,
 
     // Low stock
     lowStockProducts,

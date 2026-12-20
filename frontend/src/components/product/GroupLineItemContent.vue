@@ -65,46 +65,28 @@
               </svg>
             </button>
           </div>
-          <div class="group-variant-actions">
-            <template
-              v-if="variant.id && getVariantQuantity(variant.id) > 0"
-            >
-              <button
-                type="button"
-                class="group-qty-btn group-qty-btn-minus"
-                :class="{
-                  'is-first':
-                    variant.id && getVariantQuantity(variant.id) === 1,
-                }"
-                @click.stop="decrementVariantQuantity(product, variant)"
-                aria-label="Убавить количество"
-              >
-                <MinusIcon class="group-qty-icon" />
-              </button>
-              <span class="group-qty-field">{{
-                variant.id ? getVariantQuantity(variant.id) : 0
-              }}</span>
-              <button
-                type="button"
-                class="group-qty-btn group-qty-btn-plus"
-                :class="{
-                  'is-disabled': isVariantAtStockLimit(variant),
-                }"
-                @click.stop="handleVariantIncrement(product, variant)"
-                aria-label="Добавить еще"
-              >
-                <PlusIcon class="group-qty-icon" />
-              </button>
-            </template>
+          <div class="group-qty-actions" :class="{ 'has-quantity': getVariantQuantity(variant.id) > 0 }">
+            <div class="group-qty-reveal" :inert="getVariantQuantity(variant.id) === 0">
+              <div class="group-qty-reveal-inner">
+                <button
+                  type="button"
+                  class="group-qty-btn group-qty-btn-minus"
+                  @click.stop="decrementVariantQuantity(product, variant, $event)"
+                  aria-label="Убавить количество"
+                >
+                  <svg class="group-qty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14" /></svg>
+                </button>
+                <span class="group-qty-field">{{ getVariantQuantity(variant.id) }}</span>
+              </div>
+            </div>
             <button
-              v-else
               type="button"
-              class="group-qty-btn group-qty-btn-add"
-              :class="{ 'is-disabled': !canAddVariant(variant) }"
-              @click.stop="handleVariantAdd(product, variant)"
-              aria-label="Добавить в корзину"
+              class="group-qty-btn group-qty-btn-plus"
+              :disabled="!canAddVariant(variant)"
+              @click.stop="handleVariantIncrement(product, variant, $event)"
+              :aria-label="getVariantQuantity(variant.id) > 0 ? 'Добавить еще' : 'Добавить в корзину'"
             >
-              <PlusIcon class="group-qty-icon" />
+              <svg class="group-qty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
             </button>
           </div>
         </div>
@@ -128,46 +110,36 @@
             <span v-if="priceDropPercent(product) > 0" class="group-price-drop">-{{ priceDropPercent(product) }}%</span>
           </span>
         </div>
-        <div class="group-product-actions">
-          <template v-if="getQuantity(product.id) > 0">
-            <button
-              type="button"
-              class="group-qty-btn group-qty-btn-minus"
-              :class="{ 'is-first': getQuantity(product.id) === 1 }"
-              @click.stop="decrementQuantity(product)"
-              aria-label="Убавить количество"
-            >
-              <MinusIcon class="group-qty-icon" />
-            </button>
-            <span class="group-qty-field">{{
-              getQuantity(product.id)
-            }}</span>
-            <button
-              type="button"
-              class="group-qty-btn group-qty-btn-plus"
-              :class="{ 'is-disabled': isAtStockLimit(product) }"
-              @click.stop="handleIncrement(product)"
-              aria-label="Добавить еще"
-            >
-              <PlusIcon class="group-qty-icon" />
-            </button>
-          </template>
+        <div class="group-qty-actions" :class="{ 'has-quantity': getQuantity(product.id) > 0 }">
+          <div class="group-qty-reveal" :inert="getQuantity(product.id) === 0">
+            <div class="group-qty-reveal-inner">
+              <button
+                type="button"
+                class="group-qty-btn group-qty-btn-minus"
+                @click.stop="decrementQuantity(product, $event)"
+                aria-label="Убавить количество"
+              >
+                <svg class="group-qty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14" /></svg>
+              </button>
+              <span class="group-qty-field">{{ getQuantity(product.id) }}</span>
+            </div>
+          </div>
           <button
-            v-else
             type="button"
-            class="group-qty-btn group-qty-btn-add"
-            :class="{ 'is-disabled': !canAdd(product) }"
-            @click.stop="handleAdd(product)"
-            aria-label="Добавить в корзину"
+            class="group-qty-btn group-qty-btn-plus"
+            :disabled="!canAdd(product)"
+            @click.stop="handleIncrement(product, $event)"
+            :aria-label="getQuantity(product.id) > 0 ? 'Добавить еще' : 'Добавить в корзину'"
           >
-            <PlusIcon class="group-qty-icon" />
+            <svg class="group-qty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
           </button>
         </div>
       </li>
     </ul>
 
-    <!-- Модальное окно для просмотра цвета -->
+    <!-- Модальное окно для просмотра цвета (ленивый монтаж) -->
     <ColorPreviewModal
+      v-if="hasOpenedColorPreview || colorPreviewOpen"
       :is-open="colorPreviewOpen"
       :image-url="colorPreviewImage"
       :title="colorPreviewTitle"
@@ -177,9 +149,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
-import { PlusIcon, MinusIcon } from "@heroicons/vue/24/outline";
+import { computed, nextTick, ref } from "vue";
 import { useCartStore } from "@/stores/cart";
+import { useCatalogStore } from "@/stores/catalog";
+import { useCartFlight } from "@/composables/useCartFlight";
 import type { Product, ProductVariant } from "@/stores/catalog";
 import ColorPreviewModal from "@/components/product/ColorPreviewModal.vue";
 import {
@@ -214,9 +187,17 @@ const emit = defineEmits<{
 }>();
 
 const cartStore = useCartStore();
+const { addItemWithFlight, notifyArrivalFrom, eventSource } = useCartFlight();
+
+/** Миниатюра для полёта: обложка этой линейки/подгруппы, не категории. */
+const catalogStore = useCatalogStore();
+const flyCover = computed(
+  () => props.node.coverImage || catalogStore.getGroupImage(props.node.id) || null,
+);
 
 // Состояние для модального окна просмотра цвета
 const colorPreviewOpen = ref(false);
+const hasOpenedColorPreview = ref(false);
 const colorPreviewImage = ref<string | null>(null);
 const colorPreviewTitle = ref("");
 
@@ -273,9 +254,11 @@ function priceDropPercent(item: Product | ProductVariant): number {
   return discountPercent(oldPriceOf(item), Number(item.priceRub ?? 0));
 }
 
+const RU_PRICE_FORMATTER = new Intl.NumberFormat("ru-RU");
+
 function formatPrice(value?: number | null) {
   if (value === null || value === undefined) return "—";
-  return value.toLocaleString("ru-RU");
+  return RU_PRICE_FORMATTER.format(value);
 }
 
 function getVariantColorStyle(variant: ProductVariant): Record<string, string> {
@@ -312,6 +295,7 @@ function showColorPreview(variant: ProductVariant) {
   if (!imageUrl) return;
   colorPreviewImage.value = imageUrl;
   colorPreviewTitle.value = variant.name;
+  hasOpenedColorPreview.value = true;
   colorPreviewOpen.value = true;
 }
 
@@ -321,49 +305,24 @@ function closeColorPreview() {
 
 // Функции для работы с обычными товарами
 function getQuantity(productId: string): number {
-  const item = cartStore.items.find((item) => item.productId === productId);
-  return item ? item.quantity : 0;
+  return typeof cartStore.getItemQuantity === "function"
+    ? cartStore.getItemQuantity(productId, null)
+    : (cartStore.items.find((item) => item.productId === productId)?.quantity ?? 0);
 }
 
 function canAdd(product?: Product | null): boolean {
   if (!product) return false;
-  if (product.isAvailable === false) return false;
+  const reserved = cartStore.editingReservedStock[JSON.stringify([product.id, null])] || 0;
+  if (product.isAvailable === false && reserved <= 0) return false;
   if (typeof product.stock === "number") {
-    const stock = Math.max(product.stock, 0);
+    const stock = Math.max(product.stock, 0) + reserved;
     if (stock === 0) return false;
     return getQuantity(product.id) < stock;
   }
   return true;
 }
 
-function isAtStockLimit(product?: Product | null): boolean {
-  if (!product) return true;
-  if (product.isAvailable === false) return true;
-  if (typeof product.stock === "number") {
-    const stock = Math.max(product.stock, 0);
-    if (stock === 0) return true;
-    return getQuantity(product.id) >= stock;
-  }
-  return false;
-}
-
-function handleAdd(product?: Product | null) {
-  if (!product) return;
-  if (!canAdd(product)) {
-    if (
-      product.isAvailable === false ||
-      (typeof product.stock === "number" && product.stock <= 0)
-    ) {
-      emit("showToast", "Товара нет в наличии", "error");
-    } else {
-      emit("showToast", "В наличии больше нет", "error");
-    }
-    return;
-  }
-  cartStore.addItem(product, 1);
-}
-
-function handleIncrement(product?: Product | null) {
+function handleIncrement(product?: Product | null, event?: MouseEvent) {
   if (!product) return;
   if (!canAdd(product)) {
     if (
@@ -379,26 +338,51 @@ function handleIncrement(product?: Product | null) {
   const currentQty = getQuantity(product.id);
   if (currentQty > 0) {
     cartStore.updateQuantity(product.id, currentQty + 1);
+    notifyArrivalFrom(eventSource(event), product, null, flyCover.value);
   } else {
-    cartStore.addItem(product, 1);
+    addItemWithFlight(product, 1, null, eventSource(event), flyCover.value);
   }
 }
 
-function decrementQuantity(product?: Product | null) {
+function restoreQuantityFocus(event: MouseEvent) {
+  const button = event.currentTarget;
+  if (!(button instanceof HTMLElement) || document.activeElement !== button) return;
+  const plus = button.closest(".group-qty-reveal")?.nextElementSibling;
+  if (plus instanceof HTMLButtonElement) void nextTick(() => plus.focus());
+}
+
+function decrementQuantity(product: Product, event: MouseEvent) {
   if (!product) return;
   const currentQty = getQuantity(product.id);
   if (currentQty > 1) {
     cartStore.updateQuantity(product.id, currentQty - 1);
   } else if (currentQty === 1) {
     cartStore.removeItem(product.id);
+    restoreQuantityFocus(event);
   }
 }
 
 // Функции для работы с вариантами
+const variantQtyById = computed(() => {
+  const map = new Map<string, number>();
+  for (const item of cartStore.items) {
+    if (item.variantId) {
+      map.set(item.variantId, (map.get(item.variantId) ?? 0) + item.quantity);
+    }
+  }
+  return map;
+});
+
 function getVariantQuantity(variantId?: string): number {
   if (!variantId) return 0;
-  const item = cartStore.items.find((item) => item.variantId === variantId);
-  return item ? item.quantity : 0;
+  return variantQtyById.value.get(variantId) ?? 0;
+}
+
+function reservedVariantStock(variantId?: string) {
+  if (!variantId) return 0;
+  return Object.entries(cartStore.editingReservedStock).reduce((sum, [key, count]) => {
+    try { return JSON.parse(key)[1] === variantId ? sum + count : sum; } catch { return sum; }
+  }, 0);
 }
 
 function canAddVariant(variant?: {
@@ -407,28 +391,14 @@ function canAddVariant(variant?: {
   isAvailable?: boolean;
 } | null) {
   if (!variant || !variant.id) return false;
-  if (variant.isAvailable === false) return false;
+  const reserved = reservedVariantStock(variant.id);
+  if (variant.isAvailable === false && reserved <= 0) return false;
   if (typeof variant.stock === "number") {
-    const stock = Math.max(variant.stock, 0);
+    const stock = Math.max(variant.stock, 0) + reserved;
     if (stock === 0) return false;
     return getVariantQuantity(variant.id) < stock;
   }
   return true;
-}
-
-function isVariantAtStockLimit(variant?: {
-  id?: string;
-  stock?: number | null;
-  isAvailable?: boolean;
-} | null) {
-  if (!variant || !variant.id) return true;
-  if (variant.isAvailable === false) return true;
-  if (typeof variant.stock === "number") {
-    const stock = Math.max(variant.stock, 0);
-    if (stock === 0) return true;
-    return getVariantQuantity(variant.id) >= stock;
-  }
-  return false;
 }
 
 // Проверяет, есть ли вариант в наличии (stock > 0)
@@ -438,36 +408,19 @@ function isVariantInStock(variant?: {
   isAvailable?: boolean;
 } | null) {
   if (!variant) return false;
-  if (variant.isAvailable === false) return false;
+  const reserved = reservedVariantStock(variant.id);
+  if (variant.isAvailable === false && reserved <= 0) return false;
   if (typeof variant.stock === "number") {
-    return variant.stock > 0;
+    return variant.stock + reserved > 0;
   }
   // Если stock не указан, считаем что в наличии
   return true;
 }
 
-function handleVariantAdd(
-  product?: Product | null,
-  variant?: { id?: string; stock?: number | null; isAvailable?: boolean } | null,
-) {
-  if (!product || !variant?.id) return;
-  if (!canAddVariant(variant)) {
-    if (
-      variant.isAvailable === false ||
-      (typeof variant.stock === "number" && variant.stock <= 0)
-    ) {
-      emit("showToast", "Товара нет в наличии", "error");
-    } else {
-      emit("showToast", "В наличии больше нет", "error");
-    }
-    return;
-  }
-  cartStore.addItem(product, 1, variant.id);
-}
-
 function handleVariantIncrement(
   product?: Product | null,
   variant?: { id?: string; stock?: number | null; isAvailable?: boolean } | null,
+  event?: MouseEvent,
 ) {
   if (!product || !variant?.id) return;
   if (!canAddVariant(variant)) {
@@ -484,14 +437,16 @@ function handleVariantIncrement(
   const currentQty = getVariantQuantity(variant.id);
   if (currentQty > 0) {
     cartStore.updateQuantity(product.id, currentQty + 1, variant.id);
+    notifyArrivalFrom(eventSource(event), product, variant.id, flyCover.value);
   } else {
-    cartStore.addItem(product, 1, variant.id);
+    addItemWithFlight(product, 1, variant.id, eventSource(event), flyCover.value);
   }
 }
 
 function decrementVariantQuantity(
-  product?: Product | null,
-  variant?: { id?: string } | null,
+  product: Product,
+  variant: { id?: string },
+  event: MouseEvent,
 ) {
   if (!product || !variant?.id) return;
   const currentQty = getVariantQuantity(variant.id);
@@ -499,6 +454,7 @@ function decrementVariantQuantity(
     cartStore.updateQuantity(product.id, currentQty - 1, variant.id);
   } else if (currentQty === 1) {
     cartStore.removeItem(product.id, variant.id);
+    restoreQuantityFocus(event);
   }
 }
 </script>
@@ -563,10 +519,10 @@ function decrementVariantQuantity(
 .group-variant-title {
   font-family: "Montserrat", sans-serif;
   font-style: normal;
-  font-weight: 700;
-  font-size: 16px;
-  line-height: 20px;
-  color: #191919;
+  font-weight: 500;
+  font-size: 13.2px;
+  line-height: 17px;
+  color: #3a3a3a;
   /* Длинные названия вариантов переносятся по словам на новую строку —
      целиком, без обрезки и без уменьшения шрифта. */
   overflow-wrap: break-word;
@@ -591,8 +547,8 @@ function decrementVariantQuantity(
 .group-price-drop {
   margin-left: 6px;
   padding: 1px 6px;
-  border-radius: 999px;
-  background: linear-gradient(106.76deg, #f50302 -2.64%, #a90f0e 85.78%);
+  border-radius: var(--customer-radius-pill, 999px);
+  background: var(--customer-red-gradient);
   font-size: 11px;
   font-weight: 800;
   line-height: 14px;
@@ -637,78 +593,6 @@ function decrementVariantQuantity(
   flex-shrink: 0;
 }
 
-.group-variant-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-/* ========== Кнопки +/- согласно Figma ========== */
-.group-qty-btn {
-  width: 40px;
-  height: 40px;
-  border-radius: 512px;
-  border: none;
-  background: #f5f7fa;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  flex-shrink: 0;
-}
-
-.group-qty-btn:hover:not(:disabled):not(.is-disabled) {
-  background: #e6e9ed;
-}
-
-.group-qty-btn.is-disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.group-qty-btn.is-first {
-  opacity: 0.4;
-}
-
-.group-qty-btn-minus {
-  background: #f5f7fa;
-}
-
-.group-qty-btn-plus,
-.group-qty-btn-add {
-  background: #f5f7fa;
-}
-
-.group-qty-icon {
-  width: 18px;
-  height: 18px;
-  color: #191919;
-  stroke-width: 2;
-}
-
-.group-qty-field {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  width: 40px;
-  height: 40px;
-  background: #ffffff;
-  border: 1px solid #e6e9ed;
-  border-radius: 12px;
-  font-family:
-    "SF Pro Display",
-    -apple-system,
-    BlinkMacSystemFont,
-    sans-serif;
-  font-style: normal;
-  font-weight: 500;
-  font-size: 16px;
-  line-height: 19px;
-  color: #191919;
-}
-
 /* ========== Список обычных товаров ========== */
 .group-product-list {
   list-style: none;
@@ -748,10 +632,10 @@ function decrementVariantQuantity(
 .group-product-title {
   font-family: "Montserrat", sans-serif;
   font-style: normal;
-  font-weight: 700;
-  font-size: 16px;
-  line-height: 20px;
-  color: #191919;
+  font-weight: 500;
+  font-size: 13.2px;
+  line-height: 17px;
+  color: #3a3a3a;
   /* Длинные названия товаров переносятся по словам на новую строку —
      целиком, без обрезки и без уменьшения шрифта. */
   overflow-wrap: break-word;
@@ -766,12 +650,64 @@ function decrementVariantQuantity(
   color: #191919;
 }
 
-.group-product-actions {
+.group-qty-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--customer-radius-pill, 999px);
+  border: none;
+  background: #f5f7fa;
   display: flex;
-  flex-direction: row;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 120ms ease, opacity 120ms ease;
   flex-shrink: 0;
+}
+
+.group-qty-btn {
+  position: relative;
+}
+
+.group-qty-btn::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  height: 44px;
+  transform: translateY(-50%);
+}
+
+.group-qty-btn:hover:not(:disabled) {
+  background: #e6e9ed;
+}
+
+.group-qty-icon {
+  width: 18px;
+  height: 18px;
+  color: #191919;
+  stroke-width: 2;
+}
+
+/* Число просто стоит между кнопками: ни рамки, ни подложки.
+   Ширина фиксированная — иначе правый «+» сдвигался бы при смене
+   разряда, а он обязан стоять на одном месте. */
+.group-qty-field {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 32px;
+  height: 40px;
+  font-family:
+    "SF Pro Display",
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  font-style: normal;
+  font-weight: 600;
+  font-size: 16px;
+  line-height: 19px;
+  color: #191919;
 }
 
 /* Адаптивные стили */
@@ -793,11 +729,6 @@ function decrementVariantQuantity(
   .group-product-row,
   .group-variant-row {
     padding: 12px 0;
-  }
-
-  .group-product-title,
-  .group-variant-title {
-    font-size: 15px;
   }
 
   .group-product-price,
@@ -829,12 +760,6 @@ function decrementVariantQuantity(
     padding: 10px 0;
   }
 
-  .group-product-title,
-  .group-variant-title {
-    font-size: 14px;
-    line-height: 18px;
-  }
-
   .group-product-price,
   .group-variant-price {
     font-size: 14px;
@@ -858,11 +783,6 @@ function decrementVariantQuantity(
     height: 14px;
   }
 
-  .group-variant-actions,
-  .group-product-actions {
-    gap: 6px;
-  }
-
   .group-variant-color {
     width: 28px;
     height: 28px;
@@ -877,12 +797,6 @@ function decrementVariantQuantity(
   .group-product-row,
   .group-variant-row {
     padding: 8px 0;
-  }
-
-  .group-product-title,
-  .group-variant-title {
-    font-size: 13px;
-    line-height: 16px;
   }
 
   .group-product-price,
@@ -908,11 +822,6 @@ function decrementVariantQuantity(
     height: 12px;
   }
 
-  .group-variant-actions,
-  .group-product-actions {
-    gap: 4px;
-  }
-
   .group-variant-color {
     width: 24px;
     height: 24px;
@@ -922,4 +831,55 @@ function decrementVariantQuantity(
     font-size: 10px;
   }
 }
+.group-qty-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 0;
+  border-radius: 10px;
+  background: #f1f3f7;
+}
+
+.group-qty-actions .group-qty-btn {
+  border-radius: 10px;
+  background: transparent;
+}
+
+.group-qty-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.group-qty-reveal {
+  max-width: 0;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+  transition: max-width 160ms cubic-bezier(.22, .75, .24, 1);
+}
+
+.has-quantity .group-qty-reveal {
+  max-width: 72px;
+}
+
+.group-qty-reveal-inner {
+  display: flex;
+  width: max-content;
+  align-items: center;
+  opacity: 0;
+  transform: translateX(4px);
+  transition: opacity 125ms ease, transform 160ms cubic-bezier(.22, .75, .24, 1);
+}
+
+.has-quantity .group-qty-reveal-inner {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .group-qty-reveal,
+  .group-qty-reveal-inner {
+    transition: none;
+  }
+}
+
 </style>

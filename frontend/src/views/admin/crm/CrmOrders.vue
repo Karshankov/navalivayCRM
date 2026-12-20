@@ -21,31 +21,62 @@
         <div class="crm-orders-title-row">
           <h1 class="crm-orders-title">Заказы</h1>
         </div>
-        <div class="crm-orders-search">
-          <input
-            v-model="searchQuery"
-            type="search"
-            placeholder="Ячейка 7, заказ #10456 или клиент..."
-            class="crm-orders-search-input"
-            aria-label="Поиск по ячейке, заказу или клиенту"
-            @input="handleSearch"
-          />
-          <svg
-            v-if="!searchQuery"
-            class="crm-orders-search-icon"
-            aria-hidden="true"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
-            />
+        <!-- Поле сканера штрихкода клиента: USB-сканер «печатает» номер и
+             жмёт Enter — открываем модалку выдачи. Работает и ручной ввод. -->
+        <form class="crm-scanner" data-test="client-code-scanner" @submit.prevent="submitClientCode">
+          <svg class="crm-scanner-icon" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M3 5h2M3 9h2M3 13h2M3 17h2M7 3v18M11 7v10M14 7v10M17 7v10M20 7v10" />
           </svg>
-        </div>
+          <input
+            ref="clientCodeInputRef"
+            v-model="clientCodeValue"
+            @input="onBarcodeInput"
+            type="text"
+            inputmode="text"
+            autocomplete="off"
+            placeholder="Сканируйте штрихкод клиента"
+            class="crm-scanner-input"
+            aria-label="Штрихкод клиента"
+            :disabled="isLookingUpClientCode"
+          />
+          <button
+            type="button"
+            class="crm-scanner-camera-btn"
+            data-test="orders-camera-scan"
+            title="Сканировать штрихкод камерой"
+            aria-label="Сканировать штрихкод камерой"
+            :disabled="isLookingUpClientCode"
+            @click="cameraScannerOpen = true"
+          >
+            <CameraIcon aria-hidden="true" />
+          </button>
+          <span v-if="isLookingUpClientCode" class="crm-scanner-status" aria-live="polite">Ищем заказ…</span>
+          <span v-else-if="lastClientCodeMessage" class="crm-scanner-status" role="status">{{ lastClientCodeMessage }}</span>
+        </form>
+
+        <button
+          type="button"
+          class="crm-orders-cells-chip"
+          data-test="orders-cells-chip"
+          :aria-label="pickupCellsLoaded
+            ? `Ячейки: занято ${pickupCells.occupied} из ${pickupCells.capacity}`
+            : loadingPickupCells ? 'Ячейки: загружаются' : 'Ячейки: данные недоступны'"
+          title="Показать занятые ячейки самовывоза"
+          @click="openPickupCellsModal()"
+        >
+          <span>Ячейки</span>
+          <strong v-if="pickupCellsLoaded">{{ pickupCells.occupied }}/{{ pickupCells.capacity }}</strong>
+          <strong v-else-if="loadingPickupCells">…/…</strong>
+          <strong v-else>—/—</strong>
+        </button>
+
+        <CrmWeatherWidget v-if="BAD_WEATHER_FEATURE_ENABLED" />
+        <CrmBadWeatherToggle
+          v-if="BAD_WEATHER_FEATURE_ENABLED"
+          @toggled="onBadWeatherToggled"
+          @error="(msg) => showOrderToast({ kind: 'error', message: msg })"
+        />
 
       </div>
 
@@ -62,16 +93,6 @@
             <span>Создать заказ</span>
           </button>
 
-          <!-- Заблокировать клиента -->
-          <button
-            @click="openBlockModal()"
-            class="crm-reference-button crm-reference-button--danger"
-            data-test="orders-block"
-            title="Заблокировать клиента по @username"
-          >
-            <NoSymbolIcon class="h-4 w-4" />
-            <span>Заблокировать клиента</span>
-          </button>
           <!-- Клиент: единый хаб действий -->
           <button
             @click="openCustomerHub()"
@@ -86,14 +107,10 @@
           <div class="crm-orders-disclosure" ref="moreDropdownRef" @keydown.esc.stop="moreDropdownOpen = false; moreDropdownRef?.querySelector('button')?.focus()">
             <button type="button" class="crm-reference-button crm-reference-button--gray" data-test="orders-actions-toggle" aria-controls="crm-orders-actions" :aria-expanded="moreDropdownOpen" @click.stop="moreDropdownOpen = !moreDropdownOpen">
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" d="M4 7h16M4 12h16M4 17h16" /></svg>
-              <span>Действия с заказами</span>
+              <span>Действия</span>
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="m6 9 6 6 6-6" /></svg>
             </button>
             <div v-if="moreDropdownOpen" id="crm-orders-actions" class="crm-orders-menu crm-orders-actions-menu" @click.stop>
-              <button type="button" class="inline-flex items-center gap-2" data-test="orders-find-inviter" @click="openFindInviter">
-                <svg class="h-4 w-4 shrink-0" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3" /><path stroke-linecap="round" d="M3 20v-2a6 6 0 0 1 10-4M17 4v6M14 7h6" /><circle cx="17" cy="17" r="3" /><path stroke-linecap="round" d="m19 19 3 3" /></svg>
-                <span>Найти пригласившего</span>
-              </button>
           <CrmButton
             variant="secondary"
             size="sm"
@@ -101,31 +118,6 @@
           >
             <span>Оплата картой и лимиты</span>
           </CrmButton>
-
-        <button
-          type="button"
-          class="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-100"
-          :aria-label="pickupCellsLoaded
-            ? `Ячейки: занято ${pickupCells.occupied} из ${pickupCells.capacity}`
-            : loadingPickupCells ? 'Ячейки: загружаются' : 'Ячейки: данные недоступны'"
-          @click="openPickupCellsModal(); moreDropdownOpen = false"
-        >
-          <span>Ячейки</span>
-          <span v-if="pickupCellsLoaded">{{ pickupCells.occupied }}/{{ pickupCells.capacity }}</span>
-          <span v-else-if="loadingPickupCells">…/…</span>
-          <span v-else>—/—</span>
-        </button>
-          <!-- Заметка на клиента -->
-          <button
-            @click="openNoteModal(); moreDropdownOpen = false"
-            class="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-700 shadow-sm transition-all duration-200 hover:bg-sky-100"
-            title="Заметка на клиента по @username"
-          >
-            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 8h10M7 12h6m-6 8l-2 4 4-2h8a2 2 0 002-2V6a2 2 0 00-2-2H7a2 2 0 00-2 2v12z" />
-            </svg>
-            <span>Заметка на клиента</span>
-          </button>
 
           <!-- Отмененные -->
           <button
@@ -621,8 +613,22 @@
               <div class="flex items-center justify-between">
                 <div>
                   <div class="flex items-center gap-2">
-                    <h2 class="crm-orders-column-title">
-                      <span aria-hidden="true">{{ column.key === 'action_required' ? '◷' : column.key === 'new' ? '⬡' : '◎' }}</span>
+                    <h2 class="crm-orders-column-title inline-flex items-center gap-1.5">
+                      <SparklesIcon
+                        v-if="column.key === 'new'"
+                        class="h-4 w-4 shrink-0 text-amber-500"
+                        aria-hidden="true"
+                      />
+                      <BuildingStorefrontIcon
+                        v-else-if="column.key === 'in_progress'"
+                        class="h-4 w-4 shrink-0 text-blue-600"
+                        aria-hidden="true"
+                      />
+                      <TruckIcon
+                        v-else
+                        class="h-4 w-4 shrink-0 text-rose-500"
+                        aria-hidden="true"
+                      />
                       {{ column.label }}
                     </h2>
                   </div>
@@ -644,8 +650,9 @@
                     +{{ unseenOrdersCount }}
                   </span>
                   <span
-                    v-if="column.key === 'action_required' && crmStore.actionRequiredCount > 0"
+                    v-if="column.key === 'new' && crmStore.actionRequiredCount > 0"
                     class="inline-flex items-center rounded-full bg-orange-100 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-orange-700"
+                    title="Изменённые или отменённые заказы"
                   >
                     +{{ crmStore.actionRequiredCount }}
                   </span>
@@ -665,9 +672,9 @@
               @drop.prevent="onDrop(column.key)"
             >
               <div v-if="column.orders.length === 0" class="crm-orders-empty">
-                <span class="crm-orders-empty-symbol" aria-hidden="true">{{ column.key === 'in_progress' ? '⬡' : '▤' }}</span>
+                <span class="crm-orders-empty-symbol" aria-hidden="true">{{ column.key === 'delivery' ? '⇢' : column.key === 'in_progress' ? '⬡' : '▤' }}</span>
                 <b>Нет заказов в этом статусе</b>
-                <span>{{ column.key === 'action_required' ? 'Здесь появятся заказы, требующие вашего внимания' : column.key === 'in_progress' ? 'Здесь появятся собранные заказы, готовые к выдаче клиенту' : 'Здесь появятся новые заказы, которые необходимо собрать' }}</span>
+                <span>{{ column.key === 'delivery' ? 'Здесь появятся собранные заказы, готовые к доставке' : column.key === 'in_progress' ? 'Здесь появятся собранные заказы, готовые к выдаче клиенту' : 'Здесь появятся новые заказы, которые необходимо собрать' }}</span>
               </div>
 
               <article
@@ -791,36 +798,6 @@
                     </svg>
                     <span class="leading-snug">{{ order.customer_notes }}</span>
                   </div>
-                  <div
-                    v-if="
-                      order.delivery_type === 'delivery' &&
-                      order.delivery_address
-                    "
-                    class="flex items-start gap-1 text-xs font-medium text-rose-600"
-                  >
-                    <svg
-                      class="mt-0.5 h-4 w-4 flex-shrink-0"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M12 11c1.66 0 3-1.34 3-3S13.66 5 12 5s-3 1.34-3 3 1.34 3 3 3z"
-                      />
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M12 22s8-4.438 8-11a8 8 0 10-16 0c0 6.562 8 11 8 11z"
-                      />
-                    </svg>
-                    <span class="leading-snug">{{
-                      order.delivery_address
-                    }}</span>
-                  </div>
                   <p v-if="order.notes" class="text-xs text-gray-500">
                     {{ order.notes }}
                   </p>
@@ -921,6 +898,13 @@
                       size="xs"
                     />
                   </div>
+                  <div
+                    v-if="order.status === 'cancelled' && order.cancellation_reason"
+                    class="rounded-xl bg-red-50/90 px-3 py-2 text-xs text-red-800 ring-1 ring-inset ring-red-100"
+                    data-test="order-card-cancellation-reason"
+                  >
+                    <span class="font-semibold">Причина отмены:</span> {{ order.cancellation_reason }}
+                  </div>
                   <!-- Сумма, способ оплаты и существующие действия заказа -->
                   <div class="order-card-finance">
                     <div class="order-card-footer">
@@ -936,8 +920,9 @@
                           <span v-if="getOrderTotalDiscount(order) > 0" class="order-card-original-total">{{ formatCurrency(order.total_amount) }}</span>
                           <span>{{ formatCurrency(order.final_amount) }}</span>
                         </button>
-                        <span v-if="order.payment_type === 'card'" class="order-card-payment order-card-payment--card">Оплата картой</span>
-                        <span v-else-if="order.payment_type === 'cash'" class="order-card-payment order-card-payment--cash">Оплата наличными</span>
+                        <span v-if="order.delivery_type !== 'delivery' && order.payment_type === 'card'" class="order-card-payment order-card-payment--card">Оплата картой</span>
+                        <span v-else-if="order.delivery_type !== 'delivery' && order.payment_type === 'cash'" class="order-card-payment order-card-payment--cash">Оплата наличными</span>
+                        <span v-else-if="order.delivery_type !== 'delivery' && order.payment_type === 'bank_transfer'" class="order-card-payment order-card-payment--transfer">Оплата переводом</span>
                       </div>
                   <!-- Кнопки resolve для action_required -->
                   <div v-if="order.needs_manager_action" class="order-card-controls">
@@ -949,11 +934,11 @@
                     </button>
                     <button
                       v-if="order.manager_action_type === 'modified'"
-                      @click.stop="deferClick(() => { void handleResolveAction(order) })"
-                      :disabled="resolvingOrderId === order.id"
-                      type="button" class="order-card-button bg-orange-600 text-white hover:bg-orange-700 disabled:opacity-60"
+                      @click.stop="deferClick(() => { void handleResolveAndAssemble(order) })"
+                      :disabled="resolvingOrderId === order.id || updatingOrderId === order.id"
+                      type="button" class="order-card-button admin-link-button admin-link-button--compact admin-link-button--primary disabled:opacity-60"
                     >
-                      {{ resolvingOrderId === order.id ? 'Обработка...' : 'Принять изменения' }}
+                      {{ resolvingOrderId === order.id || updatingOrderId === order.id ? 'Назначаем ячейку...' : nextStatusLabel('new') }}
                     </button>
                     <button
                       v-else-if="order.manager_action_type === 'cancelled_by_customer'"
@@ -967,13 +952,40 @@
                   <!-- Обычные кнопки -->
                   <div v-else class="order-card-controls">
                     <button
+                      v-if="order.delivery_type !== 'delivery' && order.status === 'in_progress' && !order.postponed_for_date"
+                      type="button"
+                      class="order-card-button order-card-button--postpone"
+                      data-test="order-postpone-btn"
+                      :disabled="updatingOrderId === order.id"
+                      aria-label="Перенести заказ на завтрашний день"
+                      @click.stop="deferClick(() => { void handlePostponeOrder(order) })"
+                    >
+                      <span class="order-card-postpone-tooltip" role="tooltip">Перенести заказ на завтрашний день</span>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="3" y="4" width="16" height="15" rx="2.5" />
+                        <path d="M8 2v4M14 2v4M3 9h16" />
+                        <circle cx="17.5" cy="17.5" r="4.5" fill="#eef1f6" />
+                        <path d="M17.5 15.5v2.2l1.5.9" />
+                      </svg>
+                    </button>
+                    <button
                       @click.stop="viewOrder(order.id)"
                       type="button" class="order-card-button order-card-button--details"
                     >
                       Подробнее
                     </button>
                     <button
-                      v-if="canAdvance(order)"
+                      v-if="order.delivery_type === 'delivery' && order.status === 'in_progress' && !order.delivery_paid_at"
+                      @click.stop="deferClick(() => { void handleMarkDeliveryPaid(order) })"
+                      :disabled="updatingOrderId === order.id"
+                      type="button"
+                      data-test="order-delivery-paid-btn"
+                      class="order-card-button order-card-button--delivery-paid"
+                    >
+                      {{ updatingOrderId === order.id ? 'Отмечаем…' : 'Оплатили' }}
+                    </button>
+                    <button
+                      v-else-if="canAdvance(order)"
                       @click.stop="deferClick(() => { void advanceOrder(order) })"
                       :disabled="updatingOrderId === order.id"
                       type="button" class="order-card-button admin-link-button admin-link-button--compact"
@@ -988,64 +1000,34 @@
                       class="mt-1 space-y-0.5 text-xs"
                     >
                       <div
+                        v-if="getOrderBadWeatherDiscount(order) > 0"
+                        class="flex items-center gap-1 text-rose-600"
+                        data-test="order-bad-weather-discount"
+                      >
+                        <span class="text-gray-500">Плохая погода:</span>
+                        <span class="font-medium">-{{ formatCurrency(getOrderBadWeatherDiscount(order)) }}</span>
+                      </div>
+                      <div
+                        v-if="getOrderCashbackRedeemed(order) > 0"
+                        class="flex items-center gap-1 text-amber-600"
+                      >
+                        <span class="text-gray-500">Кэшбэк:</span>
+                        <span class="font-medium">-{{ formatCurrency(getOrderCashbackRedeemed(order)) }}</span>
+                      </div>
+                      <div
                         v-if="getOrderOrderLevelDiscount(order) > 0"
                         class="flex items-center gap-1 text-emerald-600"
                       >
                         <span class="text-gray-500">На заказ:</span>
                         <span class="font-medium">-{{ formatCurrency(getOrderOrderLevelDiscount(order)) }}</span>
                       </div>
-                      <div
-                        v-if="getOrderLoyaltyDiscount(order) > 0"
-                        class="flex items-center gap-1 text-emerald-600"
-                      >
-                        <span class="text-gray-500">За покупки:</span>
-                        <span class="font-medium">-{{ formatCurrency(getOrderLoyaltyDiscount(order)) }}</span>
-                      </div>
                     </div>
-                    <span
-                      v-if="order.promo_code_text"
-                      class="inline-flex items-center rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-medium text-blue-700"
-                    >ПРОМО: {{ order.promo_code_text }}</span>
-                    <span
-                      v-if="order.promo_has_gift"
-                      class="ml-1 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-700"
-                    >
-                      Подарок по промокоду
-                    </span>
                     <span
                       v-if="order.is_wholesale"
                       class="ml-1 inline-flex items-center rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-semibold text-violet-700"
                     >
                       ОПТ{{ order.wholesale_tier_label ? `: ${order.wholesale_tier_label}` : '' }}
                     </span>
-                    <div
-                      v-if="order.promo_manager_description"
-                      :title="order.promo_manager_description"
-                      class="mt-1.5 flex gap-1.5 rounded-md border border-amber-200/85 bg-amber-50/90 px-2 py-1.5"
-                    >
-                      <svg
-                        class="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                        aria-hidden="true"
-                      >
-                        <path
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          stroke-width="2"
-                          d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                        />
-                      </svg>
-                      <div class="min-w-0 flex-1">
-                        <p class="text-[10px] font-semibold leading-none text-amber-900/80">
-                          К заказу (промо)
-                        </p>
-                        <p class="mt-1 text-[11px] leading-snug text-amber-900/90">
-                          {{ order.promo_manager_description }}
-                        </p>
-                      </div>
-                    </div>
                     <p
                       v-if="order.is_wholesale && order.wholesale_min_amount"
                       class="mt-1 text-[11px] text-violet-700"
@@ -1055,6 +1037,67 @@
                     <div class="order-card-metadata" data-test="order-card-metadata">
                       <span data-test="order-number">#{{ order.order_number }}</span>
                       <span data-test="order-created-at">{{ formatDate(order.created_at) }}</span>
+                    </div>
+                    <!-- Плашка переноса самовывоза на завтра / сегодня -->
+                    <div
+                      v-if="order.delivery_type !== 'delivery' && order.postponed_for_date"
+                      class="order-card-postponed-banner"
+                      :class="{ 'order-card-postponed-banner--today': order.postponed_for_date <= minskTodayKey }"
+                      data-test="order-postponed-banner"
+                    >
+                      {{ formatPostponedBannerText(order.postponed_for_date) }}
+                    </div>
+                    <!-- Блок Яндекс.Доставки и статус оплаты -->
+                    <div
+                      v-if="order.delivery_type === 'delivery'"
+                      class="order-card-delivery-stack"
+                      data-test="order-delivery-stack"
+                    >
+                      <div
+                        class="order-card-delivery-banner"
+                        data-test="order-delivery-banner"
+                        :title="order.delivery_address || 'Адрес не указан'"
+                      >
+                        <div class="order-card-delivery-pin" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 1 1 13 0c0 5.4-6.5 11-6.5 11z" />
+                            <circle cx="12" cy="10" r="2.4" />
+                          </svg>
+                        </div>
+                        <div class="order-card-delivery-info">
+                          <span class="order-card-delivery-service">Яндекс.Доставка</span>
+                          <span class="order-card-delivery-street" data-test="order-delivery-address">{{ order.delivery_address || 'Адрес не указан' }}</span>
+                        </div>
+                        <svg
+                          class="order-card-delivery-route"
+                          viewBox="0 0 160 54"
+                          fill="none"
+                          aria-hidden="true"
+                        >
+                          <defs>
+                            <linearGradient :id="'delivery-route-grad-' + order.id" x1="0" y1="0" x2="1" y2="0">
+                              <stop offset="0%" stop-color="#ffffff" stop-opacity="0.15" />
+                              <stop offset="45%" stop-color="#ffffff" stop-opacity="0.65" />
+                              <stop offset="100%" stop-color="#ffffff" stop-opacity="1" />
+                            </linearGradient>
+                          </defs>
+                          <path
+                            d="M4 46 C 24 30, 42 46, 62 34 C 82 22, 98 20, 114 28 C 128 35, 138 26, 146 15"
+                            :stroke="'url(#delivery-route-grad-' + order.id + ')'"
+                            stroke-width="1.8"
+                            stroke-dasharray="4 4.5"
+                            stroke-linecap="round"
+                          />
+                          <circle cx="149" cy="12" r="3.4" stroke="#ffffff" stroke-width="2" fill="none" />
+                        </svg>
+                      </div>
+                      <div
+                        class="order-card-delivery-status"
+                        :class="order.delivery_paid_at ? 'order-card-delivery-status--paid' : 'order-card-delivery-status--unpaid'"
+                        data-test="delivery-payment-status"
+                      >
+                        {{ order.delivery_paid_at ? 'Заказ оплачен' : 'Заказ не оплачен' }}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1066,140 +1109,15 @@
     </div>
 
     <!-- Оплата и выдача -->
-    <AdminModal
+    <OrderIssueModal
       :isOpen="paymentModalOpen && !!paymentOrder"
-      :title="
-        paymentOrder
-          ? `Выдача заказа #${paymentOrder.order_number}`
-          : 'Выдача заказа'
-      "
-      :description="paymentOrder ? paymentModalDescription : undefined"
-      size="lg"
-      reference-design
-      :showActions="false"
-      :isLoading="isIssuing"
-      :persistent="isIssuing"
-      :initialFocus="cashReceivedInput"
+      :order="paymentOrder"
+      :scannedBarcode="scannedBarcode"
+      :requestShiftRequired="requestIssueShiftRequired"
       @close="closePaymentModal"
-      @cancel="closePaymentModal"
-    >
-      <form class="issue-payment" data-test="issue-payment-form" novalidate @submit.prevent="submitIssuePayment">
-        <fieldset class="issue-payment-method" :disabled="isIssuing">
-          <legend>Тип оплаты</legend>
-          <div class="issue-payment-method-buttons">
-            <button
-              type="button"
-              data-test="issue-payment-cash"
-              :class="paymentMethod === 'cash' ? 'issue-payment-method-button issue-payment-method-button--active' : 'issue-payment-method-button'"
-              @click="setPaymentMethod('cash')"
-            >
-              <BanknotesIcon class="h-5 w-5 shrink-0" aria-hidden="true" />
-              <span>Наличными</span>
-            </button>
-            <button
-              type="button"
-              data-test="issue-payment-card"
-              :class="paymentMethod === 'card' ? 'issue-payment-method-button issue-payment-method-button--active' : 'issue-payment-method-button'"
-              @click="setPaymentMethod('card')"
-            >
-              <CreditCardIcon class="h-5 w-5 shrink-0" aria-hidden="true" />
-              <span>По карте</span>
-            </button>
-          </div>
-        </fieldset>
-
-        <!-- Подсчёт сдачи: вводим, сколько дал клиент, сразу после
-             открытия окна — курсор уже в поле, кликать не нужно. -->
-        <div
-          v-if="paymentMethod === 'cash'"
-          class="issue-payment-cash"
-          data-test="change-calculator"
-        >
-          <label for="issue-payment-received">Клиент дал, BYN</label>
-          <input
-            id="issue-payment-received"
-            ref="cashReceivedInput"
-            v-model.number="cashReceived"
-            type="number"
-            min="0"
-            step="0.01"
-            inputmode="decimal"
-            placeholder="0"
-            :disabled="isIssuing"
-          />
-          <div v-if="cashReceived > 0" class="issue-payment-change">
-            <p
-              v-if="changeDue >= 0"
-              class="issue-payment-change-due"
-              data-test="change-due"
-            >
-              Сдача: {{ formatCurrency(changeDue) }}
-            </p>
-            <p v-else class="issue-payment-change-shortfall" role="alert" data-test="change-shortfall">
-              Не хватает {{ formatCurrency(-changeDue) }}
-            </p>
-            <p
-              v-if="convenientChangeHint"
-              class="issue-payment-change-hint"
-              data-test="convenient-change-hint"
-            >
-              {{ convenientChangeHint }}
-            </p>
-          </div>
-        </div>
-
-        <!-- Смешанная оплата: карта + наличная доплата. -->
-        <div
-          v-if="paymentMethod === 'card' && paymentOrder?.card_amount_minor"
-          class="issue-payment-split"
-        >
-          <div><span>По карте</span><strong>{{ formatCurrency(paymentOrder.card_amount_minor / 100) }}</strong></div>
-          <div v-if="paymentOrder.cash_due_minor">
-            <span>Наличными</span>
-            <strong>{{ formatCurrency(paymentOrder.cash_due_minor / 100) }}</strong>
-          </div>
-        </div>
-
-        <div class="issue-payment-total" aria-live="polite">
-          <span>К оплате</span>
-          <strong data-test="issue-payment-amount">{{ formatCurrency(paymentAmount) }}</strong>
-        </div>
-
-        <div class="issue-payment-actions">
-          <button
-            type="button"
-            @click="closePaymentModal"
-            class="issue-payment-cancel"
-            :disabled="isIssuing"
-          >
-            Отмена
-          </button>
-          <button
-            type="submit"
-            class="issue-payment-submit"
-            :disabled="isIssuing || paymentAmount <= 0"
-            @click.prevent="submitIssuePayment"
-          >
-            <svg
-              v-if="isIssuing"
-              class="h-4 w-4 animate-spin"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-              aria-hidden="true"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-              />
-            </svg>
-            {{ isIssuing ? 'Выдаём…' : 'Подтвердить и выдать' }}
-          </button>
-        </div>
-      </form>
-    </AdminModal>
+      @issued="handleOrderIssued"
+      @toast="showOrderToast"
+    />
 
     <CardPaymentsModal
       :isOpen="cardPaymentsModalOpen"
@@ -1427,6 +1345,14 @@
       @changed="handleDiscountBlockChanged"
     />
 
+    <CustomerCashbackModal
+      :is-open="showCashbackModal"
+      :customer-id="cashbackCustomerId"
+      :username="cashbackUsername"
+      @close="showCashbackModal = false; maybeReopenCustomerHub()"
+      @changed="handleCashbackChanged"
+    />
+
     <AdminModal
       :is-open="showInviterMessageModal"
       title="Написать пригласившему"
@@ -1507,6 +1433,10 @@
           </div>
         </fieldset>
         <p v-if="discountPercent > 0" class="crm-order-price-hint">Сохранена скидка {{ discountPercent }}% на товары после скидки в BYN.</p>
+        <p v-if="discountOrder && getOrderCashbackRedeemed(discountOrder) > 0" class="crm-order-price-hint">
+          Списано кэшбэка: −{{ formatCurrency(getOrderCashbackRedeemed(discountOrder)) }} (учитывается в итоге, здесь не редактируется).
+          <button type="button" class="crm-order-price-reset-inline" :disabled="isApplyingDiscount" @click="removeCashback">Убрать списание кэшбэка</button>
+        </p>
         <div class="crm-order-price-result" aria-live="polite" aria-atomic="true">
           <div><span>Итого к оплате</span><strong data-test="order-price-preview">{{ orderPriceValidation ? '—' : formatCurrency(orderPriceFinal) }}</strong></div>
           <p v-if="!orderPriceValidation && Number(additionalCost) > 0">Включая добавочную стоимость +{{ formatCurrency(Number(additionalCost)) }}</p>
@@ -1586,8 +1516,12 @@
             <div class="mt-1 text-sm font-medium text-gray-800">
               {{ order.customer_name || "Без имени" }}
             </div>
-            <div class="mt-0.5 text-xs text-gray-500">
-              {{ order.notes || "Причина не указана" }}
+            <div
+              v-if="order.cancellation_reason"
+              class="mt-1 text-xs text-red-700"
+              data-test="cancelled-order-reason"
+            >
+              Причина отмены: <span class="font-medium">{{ order.cancellation_reason }}</span>
             </div>
           </div>
           <div class="flex items-center gap-2">
@@ -1627,7 +1561,7 @@
               id="pickup-cell-capacity"
               v-model.number="pickupCellCapacityInput"
               type="number"
-              inputmode="numeric"
+              inputmode="text"
               min="1"
               max="100"
               class="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
@@ -1690,19 +1624,10 @@
       </div>
     </AdminModal>
 
-    <!-- «Заканчивается в рознице, есть на складе»: список и быстрый переход
-         к перемещению. Окна не открываются одновременно — фокус-ловушки
-         HeadlessUI конфликтуют. -->
-
-    <AdminStockTransferModal
-      :isOpen="transferModalOpen"
-      :initialSource="transferInitialSource"
-      :initialItems="transferSeeds"
-      :openInCreate="transferOpenInCreate"
-      @close="handleTransferClose"
-      @saved="handleTransferSaved"
-      @completed="handleTransferCompleted"
-      @cancelled="handleTransferCancelled"
+    <BarcodeCameraScannerModal
+      :isOpen="cameraScannerOpen"
+      @close="cameraScannerOpen = false"
+      @detected="handleCameraBarcodeDetected"
     />
 
     <p class="crm-orders-icon-credit">Uicons by <a href="https://www.flaticon.com/uicons" target="_blank" rel="noopener noreferrer">Flaticon</a></p>
@@ -1772,18 +1697,23 @@ import CustomerNoteModal from "@/components/admin/CustomerNoteModal.vue";
 import CustomerSettingsModal from "@/components/admin/crm/CustomerSettingsModal.vue";
 import CustomerInviteBanModal from "@/components/admin/CustomerInviteBanModal.vue";
 import DiscountBlockModal from "@/components/admin/DiscountBlockModal.vue";
+import CustomerCashbackModal from "@/components/admin/CustomerCashbackModal.vue";
 import { copyText } from '@/utils/copyText';
 import CustomerHubModal, { type CustomerHubAction, type CustomerHubActionContext, type CustomerHubInviter, type HubInviterAction } from "@/components/admin/crm/CustomerHubModal.vue";
 import FindInviterModal, { type InviterAction } from "@/components/admin/crm/FindInviterModal.vue";
 import FinancialDayCloseModal from "@/components/admin/crm/FinancialDayCloseModal.vue";
 import { lookupCrmInviter, type InviterLookupResult } from "@/utils/crmInviterLookup";
-import { LockClosedIcon, NoSymbolIcon, UserCircleIcon, BanknotesIcon, CreditCardIcon } from "@heroicons/vue/24/outline";
+import { BuildingStorefrontIcon, CameraIcon, LockClosedIcon, NoSymbolIcon, SparklesIcon, TruckIcon, UserCircleIcon } from "@heroicons/vue/24/outline";
+import OrderIssueModal from "@/components/admin/crm/OrderIssueModal.vue";
 import { buildAutoNotifyToast } from "@/utils/auto-notify-message";
 import CrmProfitPasswordField from "@/components/crm/CrmProfitPasswordField.vue";
 import StaffShiftBar from "@/components/admin/staff/StaffShiftBar.vue";
+import CrmWeatherWidget from "@/components/admin/crm/CrmWeatherWidget.vue";
+import CrmBadWeatherToggle from "@/components/admin/crm/CrmBadWeatherToggle.vue";
 import CardPaymentsModal from "@/components/admin/crm/CardPaymentsModal.vue";
-import AdminStockTransferModal from "@/components/admin/AdminStockTransferModal.vue";
+import BarcodeCameraScannerModal from "@/components/admin/crm/BarcodeCameraScannerModal.vue";
 import { getBusinessDateParts } from "@/utils/businessTime";
+import { BAD_WEATHER_FEATURE_ENABLED } from "../../../../../shared/feature-flags.js";
 
 /** Отдаёт клик браузеру сразу — меньше [Violation] 'click' handler took Nms */
 function deferClick(fn: () => void | Promise<void>) {
@@ -1850,55 +1780,6 @@ function openReviews() {
   router.push("/admin/crm/reviews");
 }
 
-/**
- * «Заканчивается в рознице, есть на складе»: значок в заголовке, список позиций
- * и быстрый переход к заявке на перемещение.
- */
-type TransferSeed = {
-  productId: string;
-  variantId: string | null;
-  title: string;
-  categoryName?: string | null;
-  groupName?: string | null;
-  available: number;
-  quantity: number;
-};
-
-const transferModalOpen = ref(false);
-const transferOpenInCreate = ref(false);
-const transferInitialSource = ref<"warehouse" | "retail">("warehouse");
-const transferSeeds = ref<TransferSeed[]>([]);
-/** Второй вход: посмотреть все перемещения, включая незакрытые черновики. */
-function openTransfersList() {
-  transferSeeds.value = [];
-  transferInitialSource.value = "warehouse";
-  transferOpenInCreate.value = false;
-  transferModalOpen.value = true;
-}
-
-function handleTransferClose() {
-  transferModalOpen.value = false;
-  transferSeeds.value = [];
-  transferOpenInCreate.value = false;
-}
-
-function handleTransferSaved(details: { number: number }) {
-  showOrderToast({
-    kind: "success",
-    message: `Заявка №${details.number} сохранена. Остатки пока не изменились.`,
-  });
-}
-
-function handleTransferCompleted(details: { quantity: number; destination: "retail" | "warehouse" }) {
-  showOrderToast({
-    kind: "success",
-    message: `Перемещено ${details.quantity} шт ${details.destination === "warehouse" ? "на склад" : "в розницу"}`,
-  });
-}
-
-function handleTransferCancelled(details: { number: number }) {
-  showOrderToast({ kind: "success", message: `Заявка №${details.number} отменена` });
-}
 
 const showCreateModal = ref(false);
 const showFindInviterModal = ref(false);
@@ -1985,7 +1866,11 @@ async function runLookupInviterAction() {
     maybeReopenCustomerHub();
   }
 }
-onUnmounted(() => { lookupActionRevision += 1; pendingLookupAction.value = null; });
+onUnmounted(() => {
+  if (minskTodayTimer) {
+    clearInterval(minskTodayTimer);
+    minskTodayTimer = null;
+  } lookupActionRevision += 1; pendingLookupAction.value = null; });
 
 // Единый хаб действий с клиентом: тулбар и карточка заказа открывают одну
 // модалку (из карточки заказа — с предзаполнением клиента).
@@ -2005,6 +1890,10 @@ const customerSettingsPrefill = ref<{ username: string | null } | null>(null);
 const showDiscountBlockModal = ref(false);
 const discountBlockCustomerId = ref('');
 const lastHubDiscountBlock = ref<{ blocked: boolean; until: string | null; comment: string | null } | null>(null);
+// Кэшбэк из хаба: баланс, история и ручные операции.
+const showCashbackModal = ref(false);
+const cashbackCustomerId = ref<string | null>(null);
+const cashbackUsername = ref<string | null>(null);
 // Хаб возвращается после закрытия под-модалки действия: HeadlessUI не умеет
 // стек диалогов, поэтому закрываем хаб → открываем действие → возвращаемся.
 const customerHubReturnAfterAction = ref(false);
@@ -2048,13 +1937,20 @@ function isHubOpenForOrder(order: { id: string; telegram_username?: string | nul
 
 function rememberHubCustomer(payload: { username: string; customerId: string | null; customerName: string | null }) {
   lastHubCustomer.value = payload;
+  const previous = customerHubPrefill.value;
+  if (previous) {
+    const sameCustomer = previous.customerId && payload.customerId
+      ? previous.customerId === payload.customerId
+      : Boolean(previous.username && payload.username && previous.username.replace(/^@+/, '').toLowerCase() === payload.username.replace(/^@+/, '').toLowerCase());
+    customerHubPrefill.value = { ...payload, orderId: sameCustomer ? previous.orderId : null };
+  }
 }
 
 function maybeReopenCustomerHub() {
   if (!customerHubReturnAfterAction.value) return;
   if (showCustomerHubModal.value || showBlockModal.value || showInviteBanModal.value || showNoteModal.value ||
       showCustomerSettingsModal.value || showInviterMessageModal.value || showFindInviterModal.value ||
-      showDiscountBlockModal.value || lookupActionBusy.value) return;
+      showDiscountBlockModal.value || showCashbackModal.value || lookupActionBusy.value) return;
   customerHubReturnAfterAction.value = false;
   customerHubContactOrderId.value = null;
   // Клиент искали вручную — возвращаемся к нему, а не к пустому поиску.
@@ -2110,6 +2006,15 @@ async function handleCustomerHubAction(action: CustomerHubAction, context: Custo
     discountBlockCustomerId.value = context.customerId || '';
     lastHubDiscountBlock.value = context.discountBlock ?? null;
     showDiscountBlockModal.value = true;
+  } else if (action === 'cashback') {
+    if (!context.customerId) {
+      showOrderToast({ kind: 'error', message: 'Нет данных клиента для кэшбэка.' });
+      maybeReopenCustomerHub();
+      return;
+    }
+    cashbackCustomerId.value = context.customerId;
+    cashbackUsername.value = context.username || null;
+    showCashbackModal.value = true;
   } else if (action === 'invite-ban') {
     inviteBanCustomerId.value = context.customerId;
     inviteBanUsername.value = context.username;
@@ -2226,6 +2131,10 @@ function handleDiscountBlockChanged() {
   // для повторной правки, снятие закрывает её само (emit close).
   // Статус на кнопке хаба обновится при переоткрытии.
   lastHubDiscountBlock.value = null;
+}
+
+function handleCashbackChanged() {
+  // Баланс обновился — хаб перечитает карточку при возврате.
 }
 
 function openInviterMessage(target: { customerId: string | null; username: string }) {
@@ -2353,15 +2262,14 @@ function handleBlockNotifyResult(payload: { ok: boolean; error?: string; text?: 
 
 const paymentModalOpen = ref(false);
 const paymentOrder = ref<Order | null>(null);
-const paymentMethod = ref<"cash" | "card">("cash");
-const selectedAccountId = ref("");
-const paymentAmount = ref(0);
-const paymentNotes = ref("");
-// Подсчёт сдачи: сколько наличных дал клиент.
-const cashReceived = ref(0);
-// Поле «Клиент дал» — курсор встаёт сюда сразу при открытии окна.
-const cashReceivedInput = ref<HTMLInputElement | null>(null);
-const isIssuing = ref(false);
+
+// --- Сканер штрихкода клиента (поиск заказа по номеру клиента) ---
+const clientCodeValue = ref("");
+const scannedBarcode = ref("");
+const clientCodeInputRef = ref<HTMLInputElement | null>(null);
+const isLookingUpClientCode = ref(false);
+const lastClientCodeMessage = ref("");
+let clientCodeLookupSeq = 0;
 const dragOrder = ref<Order | null>(null);
 const activeDropColumn = ref<string | null>(null);
 const updatingOrderId = ref<string | null>(null);
@@ -2561,6 +2469,23 @@ function hideDotaOverlay() {
   dotaOverlayActive.value = false;
 }
 
+function normalizeScannedBarcode(raw: string): string {
+  const trimmed = raw.trim();
+  if (/^[qQйЙ]\d{12}$/.test(trimmed)) return `Q${trimmed.slice(1)}`;
+  if (/^\d{12}$/.test(trimmed)) return trimmed;
+  return "";
+}
+
+function onBarcodeInput(event: Event) {
+  const code = normalizeScannedBarcode((event.target as HTMLInputElement).value);
+  if (code) submitClientCodeLookup(code);
+}
+
+function submitClientCodeLookup(code: string) {
+  clientCodeValue.value = code;
+  submitClientCode();
+}
+
 function handleGlobalKeydown(event: KeyboardEvent) {
   // Ignore if user is typing in an input, textarea, select, or contenteditable
   const target = event.target as HTMLElement | null;
@@ -2580,16 +2505,18 @@ function handleGlobalKeydown(event: KeyboardEvent) {
 
     // Append digit to buffer
     dotaKeyBuffer += event.key;
-    // Keep max 2 digits for cell numbers (e.g. up to 99 or specific 2-digit cell numbers)
-    if (dotaKeyBuffer.length > 2) {
-      dotaKeyBuffer = dotaKeyBuffer.slice(-2);
+    if (dotaKeyTimer) clearTimeout(dotaKeyTimer);
+    if (dotaKeyBuffer.length === 12) {
+      const code = dotaKeyBuffer;
+      dotaKeyBuffer = "";
+      searchQuery.value = "";
+      handleSearch();
+      hideDotaOverlay();
+      submitClientCodeLookup(code);
+      return;
     }
 
-    if (dotaKeyTimer) {
-      clearTimeout(dotaKeyTimer);
-    }
-
-    // Set search query immediately for responsive Dota-style feel
+    // Set search query immediately
     searchQuery.value = dotaKeyBuffer;
     handleSearch();
     triggerDotaOverlay();
@@ -2729,15 +2656,21 @@ function copyToastValue(value: string) {
   });
 }
 
-function getOrderLoyaltyDiscount(order: Order) {
-  return (order.items || []).reduce(
-    (sum, item) => sum + Number(item.loyalty_discount_amount || 0),
-    0,
-  );
+function getOrderOrderLevelDiscount(order: Order) {
+  // Скидка менеджера на заказ = общее уменьшение минус списание кэшбэка и скидка за плохую погоду,
+  // чтобы не показывать одно и то же дважды.
+  return Math.max(0, getOrderTotalDiscount(order) - getOrderCashbackRedeemed(order) - getOrderBadWeatherDiscount(order));
 }
 
-function getOrderOrderLevelDiscount(order: Order) {
-  return Math.max(0, getOrderTotalDiscount(order) - getOrderLoyaltyDiscount(order));
+function getOrderBadWeatherDiscount(order: Order) {
+  return Number(order.bad_weather_discount_amount || 0);
+}
+
+function onBadWeatherToggled(payload: { enabled: boolean; message: string; recalculatedCount: number }) {
+  showOrderToast({ kind: 'success', message: payload.message });
+  if (payload.recalculatedCount > 0) {
+    void refreshOrders({ skipNotify: true });
+  }
 }
 
 function getOrderTotalDiscount(order: Order) {
@@ -2745,6 +2678,11 @@ function getOrderTotalDiscount(order: Order) {
     0,
     Number(order.total_amount || 0) + Number(order.additional_cost || 0) - Number(order.final_amount || 0),
   );
+}
+
+/** Списание кэшбэка на заказе (BYN). 0 — кэшбэк не использовали. */
+function getOrderCashbackRedeemed(order: Order) {
+  return Number(order.cashback_redeemed_minor || 0) / 100;
 }
 
 function handleNewOrders(newOrders: Order[]) {
@@ -2820,10 +2758,17 @@ const orderPriceValidation = computed(() => {
     return "Добавочная стоимость: неотрицательная сумма с точностью до копеек.";
   return "";
 });
-const orderPriceFinal = computed(() => Math.round((
-  Math.max(0, orderPriceSubtotal.value - Number(discountAmount.value))
-  * (1 - discountPercent.value / 100) + Number(additionalCost.value)
-) * 100) / 100);
+const orderPriceFinal = computed(() => {
+  // Списание кэшбэка не редактируется в модалке — просто вычитается,
+  // как на сервере (PATCH сохраняет cashback_redeemed_minor в final).
+  const order = discountOrder.value;
+  const cashback = order ? getOrderCashbackRedeemed(order) : 0;
+  const badWeather = order ? getOrderBadWeatherDiscount(order) : 0;
+  return Math.max(0, Math.round((
+    Math.max(0, orderPriceSubtotal.value - Number(discountAmount.value))
+    * (1 - discountPercent.value / 100) + Number(additionalCost.value) - badWeather - cashback
+  ) * 100) / 100);
+});
 
 // Cancel order modal state
 const cancelModalOpen = ref(false);
@@ -2866,11 +2811,50 @@ async function handleResolveAction(order: Order) {
   }
 }
 
+async function handleResolveAndAssemble(order: Order) {
+  if (resolvingOrderId.value || updatingOrderId.value) return false;
+  resolvingOrderId.value = order.id;
+  try {
+    const resolved = await crmStore.resolveManagerAction(order.id);
+    resolvingOrderId.value = null;
+    return await advanceOrder({
+      ...order,
+      ...resolved,
+      status: "new",
+      needs_manager_action: 0,
+    });
+  } catch (error: any) {
+    if (error?.code === "shift_required") {
+      void staffShiftBarRef.value?.requestShiftRequired(
+        `Собрать заказ #${order.order_number}`,
+        () => handleResolveAndAssemble(order),
+      );
+      return false;
+    }
+    if (error?.outcomeUnknown) {
+      showOrderToast({
+        kind: "error",
+        message: `Заказ #${order.order_number}: ответ не получен. Обновите доску перед повтором.`,
+      });
+      void refreshOrders({ skipNotify: true });
+      return false;
+    }
+    console.error("[CRM] Resolve and assemble failed:", error);
+    showOrderToast({
+      kind: "error",
+      message: error?.message || "Не удалось собрать изменённый заказ",
+    });
+    return false;
+  } finally {
+    resolvingOrderId.value = null;
+  }
+}
+
 // Cancelled orders modal
 const cancelledModalOpen = ref(false);
 
 type KanbanColumnConfig = {
-  key: "action_required" | "new" | "in_progress";
+  key: "new" | "in_progress" | "delivery";
   label: string;
   description: string;
   filter: (order: Order) => boolean;
@@ -2883,33 +2867,50 @@ const deliveredStatuses: Array<Order["status"]> = ["delivered", "completed"];
 
 const kanbanConfig: KanbanColumnConfig[] = [
   {
-    key: "action_required",
-    label: "Требует действий",
-    description: "Измененные или отмененные покупателем",
-    filter: (order) => order.needs_manager_action === 1,
-    badgeClass: "bg-orange-100 text-orange-700",
-  },
-  {
     key: "new",
     label: "Новые",
     description: "Необходимо собрать заказ",
-    filter: (order) => order.status === "new" && !order.needs_manager_action,
+    filter: (order) =>
+      order.needs_manager_action === 1 || order.status === "new",
     badgeClass: "bg-amber-100 text-amber-700",
   },
   {
     key: "in_progress",
-    label: "Собран",
+    label: "Самовывоз",
     description: "Ожидает выдачи клиенту",
-    filter: (order) => order.status === "in_progress" && !order.needs_manager_action,
+    filter: (order) =>
+      order.status === "in_progress" &&
+      order.delivery_type !== "delivery" &&
+      !order.needs_manager_action,
     badgeClass: "bg-blue-100 text-blue-700",
+  },
+  {
+    key: "delivery",
+    label: "Доставка",
+    description: "Собранные заказы на доставку",
+    filter: (order) =>
+      order.status === "in_progress" &&
+      order.delivery_type === "delivery" &&
+      !order.needs_manager_action,
+    badgeClass: "bg-rose-100 text-rose-700",
   },
 ];
 
 const kanbanColumns = computed(() =>
-  kanbanConfig.map((column) => ({
-    ...column,
-    orders: orders.value.filter(column.filter),
-  })),
+  kanbanConfig.map((column) => {
+    const filtered = orders.value.filter(column.filter);
+    if (column.key === "new") {
+      filtered.sort(
+        (a, b) =>
+          (b.needs_manager_action === 1 ? 1 : 0) -
+          (a.needs_manager_action === 1 ? 1 : 0),
+      );
+    }
+    return {
+      ...column,
+      orders: filtered,
+    };
+  }),
 );
 
 function orderCompletedAt(order: Order): string | null {
@@ -3129,11 +3130,139 @@ function canAdvance(order: Order) {
   return nextStatusMap[order.status] !== null;
 }
 
+const minskTodayKey = ref(computeMinskTodayKey());
+let minskTodayTimer: ReturnType<typeof setInterval> | null = null;
+
+function computeMinskTodayKey(): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Europe/Minsk",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date());
+    const map: Record<string, string> = {};
+    for (const part of parts) {
+      if (part.type !== "literal") map[part.type] = part.value;
+    }
+    return `${map.year}-${map.month}-${map.day}`;
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+function formatPostponedBannerText(forDate: string): string {
+  if (!forDate) return "";
+  if (forDate <= minskTodayKey.value) {
+    return "Заказ должны забрать сегодня";
+  }
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(forDate).trim());
+  const shortDate = match ? `${match[3]}.${match[2]}` : forDate;
+  return `Заказ перенесён на завтра, ${shortDate}`;
+}
+
+async function handlePostponeOrder(order: Order) {
+  if (updatingOrderId.value || order.postponed_for_date) return;
+  updatingOrderId.value = order.id;
+  try {
+    const updated = await crmStore.postponeOrderToTomorrow(order.id);
+    markOrderSeen(order.id);
+    const toast = buildAutoNotifyToast(updated.auto_notification, {
+      actionDescription: `Заказ #${order.order_number} перенесён на завтра`,
+    });
+    showOrderToast(toast);
+  } catch (error: any) {
+    showOrderToast({
+      kind: "error",
+      message: error?.data?.message || error?.message || "Не удалось перенести заказ на завтра",
+    });
+  } finally {
+    updatingOrderId.value = null;
+  }
+}
+
+async function handleMarkDeliveryPaid(order: Order) {
+  if (updatingOrderId.value) return;
+  updatingOrderId.value = order.id;
+  try {
+    const updated = await crmStore.markDeliveryOrderPaid(order.id);
+    markOrderSeen(order.id);
+    const toast = buildAutoNotifyToast(updated.auto_notification, {
+      actionDescription: `Заказ #${order.order_number} отмечен как оплаченный`,
+    });
+    showOrderToast(toast);
+  } catch (error: any) {
+    showOrderToast({
+      kind: "error",
+      message: error?.data?.message || error?.message || "Не удалось отметить оплату доставки",
+    });
+  } finally {
+    updatingOrderId.value = null;
+  }
+}
+
+async function issueDeliveryOrderDirectly(order: Order): Promise<boolean> {
+  if (updatingOrderId.value) return false;
+  const amount = Math.max(0, Number(order.final_amount ?? order.total_amount ?? 0));
+  if (amount > 0 && cashAccounts.value.length === 0) {
+    try {
+      await crmStore.fetchCashAccounts();
+    } catch {
+      /* handled below */
+    }
+  }
+  const defaultAccount =
+    cashAccounts.value.find((account) => account.is_default === 1) ||
+    cashAccounts.value[0] ||
+    null;
+  if (amount > 0 && !defaultAccount) {
+    showOrderToast({
+      kind: "error",
+      message: "Счёт кассы по умолчанию не найден. Проверьте раздел «Финансы».",
+    });
+    return false;
+  }
+
+  updatingOrderId.value = order.id;
+  try {
+    const result = await crmStore.issueOrder(order.id, {
+      payment_type: "bank_transfer",
+      payment_account_id: amount > 0 ? defaultAccount?.id : undefined,
+      amount,
+    });
+    markOrderSeen(order.id);
+    const toast = buildAutoNotifyToast(result.auto_notification, {
+      actionDescription: `Заказ #${order.order_number}: выдан`,
+    });
+    showOrderToast(toast);
+    void loadPickupCells();
+    return true;
+  } catch (error: any) {
+    if (error?.code === "shift_required") {
+      await staffShiftBarRef.value?.requestShiftRequired(
+        `Выдать заказ #${order.order_number}`,
+        () => issueDeliveryOrderDirectly(order),
+      );
+      return false;
+    }
+    showOrderToast({
+      kind: "error",
+      message: error?.data?.message || error?.message || `Не удалось выдать заказ #${order.order_number}`,
+    });
+    return false;
+  } finally {
+    updatingOrderId.value = null;
+  }
+}
+
 async function advanceOrder(order: Order) {
   const nextStatus = nextStatusMap[order.status];
   if (!nextStatus || updatingOrderId.value) return false;
 
   if (nextStatus === "delivered") {
+    if (order.delivery_type === "delivery") {
+      return issueDeliveryOrderDirectly(order);
+    }
     await openPaymentModal(order);
     return true;
   }
@@ -3187,8 +3316,13 @@ function viewOrder(id: string) {
 function canDropTo(columnKey: string, order: Order) {
   // Нельзя перетаскивать заказы, требующие действий менеджера
   if (order.needs_manager_action) return false;
-  // Из "Новые" в "Собран"
-  if (columnKey === "in_progress") return order.status === "new";
+  // Из "Новые" в "Собран" (самовывоз) или "Доставка" (доставка)
+  if (columnKey === "in_progress") {
+    return order.status === "new" && order.delivery_type !== "delivery";
+  }
+  if (columnKey === "delivery") {
+    return order.status === "new" && order.delivery_type === "delivery";
+  }
   return false;
 }
 
@@ -3228,188 +3362,91 @@ function onDrop(columnKey: string) {
   });
 }
 
-// Описание под заголовком окна: кто получает заказ и откуда.
-const paymentModalDescription = computed(() => {
-  const order = paymentOrder.value;
-  if (!order) return undefined;
-  const parts = [order.customer_name || "клиент без имени"];
-  if (order.pickup_cell_number) parts.push(`ячейка ${order.pickup_cell_number}`);
-  else parts.push("самовывоз");
-  return parts.join(" · ");
-});
-
-// Переключение типа оплаты: при возврате к наличным курсор снова
-// в поле «Клиент дал» — кассир продолжает ввод без клика по полю.
-function setPaymentMethod(method: "cash" | "card") {
-  paymentMethod.value = method;
-  if (method === "cash") {
-    void nextTick(() => cashReceivedInput.value?.focus());
-  }
-}
-
-// Enter в поле «Клиент дал» отправляет форму и выдаёт заказ —
-// тот же путь, что и кнопка «Подтвердить и выдать».
-function submitIssuePayment() {
-  deferClick(() => {
-    void submitPayment();
-  });
-}
-
-async function openPaymentModal(order: Order) {
-  paymentOrder.value = order;
-  paymentAmount.value = order.final_amount;
-  paymentMethod.value = order.payment_type === "card" ? "card" : "cash";
-  paymentNotes.value = order.payment_notes || "";
-  cashReceived.value = 0;
-
-  // Счёт кассы больше не выбирается вручную: всегда используем счёт
-  // по умолчанию (у магазина это «Касса»). Подгружаем список тихо,
-  // чтобы дефолт был актуален, но окно выбора в UI не показываем.
+function speak(text: string) {
   try {
-    if (cashAccounts.value.length === 0) {
-      await crmStore.fetchCashAccounts();
-    }
-    const defaultAccount =
-      cashAccounts.value.find((account) => account.is_default === 1) ||
-      cashAccounts.value[0] ||
-      null;
-    selectedAccountId.value = defaultAccount ? defaultAccount.id : "";
-  } catch (error) {
-    console.error("[CRM] Failed to preload default cash account:", error);
-    selectedAccountId.value = "";
+    if (!("speechSynthesis" in window)) return;
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "ru-RU";
+    u.rate = 1.1;
+    window.speechSynthesis.speak(u);
+  } catch {
+    /* озвучка не критична — при недоступности просто молчим */
   }
+}
 
+const cameraScannerOpen = ref(false);
+
+function handleCameraBarcodeDetected(rawCode: string) {
+  cameraScannerOpen.value = false;
+  clientCodeValue.value = rawCode;
+  void submitClientCode();
+}
+
+// Сканирование штрихкода клиента (или ручной ввод номера).
+// Результат: если есть собранный заказ — открываем модалку выдачи и
+// озвучиваем «Заказ номер …».
+async function submitClientCode() {
+  const raw = clientCodeValue.value.trim();
+  if (!raw || isLookingUpClientCode.value || paymentModalOpen.value) return;
+  const code = normalizeScannedBarcode(raw);
+  if (!code) {
+    lastClientCodeMessage.value = "Отсканируйте штрихкод из заказа";
+    clientCodeValue.value = "";
+    return;
+  }
+  const seq = ++clientCodeLookupSeq;
+  isLookingUpClientCode.value = true;
+  lastClientCodeMessage.value = "";
+  try {
+    const lookup = await crmStore.lookupClientCode(code);
+    if (seq !== clientCodeLookupSeq) return;
+    if (lookup.result === "ready" && lookup.order) {
+      const orderForIssue = lookup.order;
+      lastClientCodeMessage.value = "";
+      // Загружаем полный обогащённый заказ для модалки выдачи (items, поля).
+      let fullOrder: Order;
+      try {
+        fullOrder = await crmStore.fetchOrder(orderForIssue.id);
+      } catch {
+        // Если полный заказ не подгрузился — открываем по данным лукапа.
+        fullOrder = orderForIssue as unknown as Order;
+      }
+      await openPaymentModal(fullOrder, code);
+      speak(`Заказ номер ${orderForIssue.pickup_cell_number ?? ""}, к оплате ${orderForIssue.final_amount ?? 0} рублей. Проверьте заказ на месте.`);
+    } else {
+      lastClientCodeMessage.value = "Заказ не найден.";
+      speak("Заказ не найден.");
+    }
+  } catch {
+    if (seq !== clientCodeLookupSeq) return;
+    lastClientCodeMessage.value = "Не удалось найти заказ по коду. Повторите попытку.";
+    speak("Не удалось найти заказ по коду.");
+  } finally {
+    if (seq === clientCodeLookupSeq) {
+      isLookingUpClientCode.value = false;
+      clientCodeValue.value = "";
+    }
+  }
+}
+
+async function openPaymentModal(order: Order, barcode = "") {
+  scannedBarcode.value = barcode;
+  paymentOrder.value = order;
   paymentModalOpen.value = true;
 }
 
 function closePaymentModal() {
-  if (isIssuing.value) return;
   paymentModalOpen.value = false;
   paymentOrder.value = null;
-  paymentNotes.value = "";
-  cashReceived.value = 0;
 }
 
-// Сдача = сколько дал клиент − сумма к оплате.
-const changeDue = computed(() => {
-  const received = Number(cashReceived.value) || 0;
-  if (received <= 0) return 0;
-  return roundMoneyTo2(received - (Number(paymentAmount.value) || 0));
-});
-
-function roundMoneyTo2(value: number): number {
-  return Math.round((value + Number.EPSILON) * 100) / 100;
+function handleOrderIssued() {
+  void loadPickupCells();
 }
 
-// Подсказка «удобной сдачи»: если клиент доплатит немного, сдача
-// станет круглой. Например, заказ 32р, клиент дал 50 — доплата 2р
-// даст сдачу ровно 20р. Ищем ближайшую круглую сдачу (кратно 5/10).
-const convenientChangeHint = computed(() => {
-  const received = Number(cashReceived.value) || 0;
-  const total = Number(paymentAmount.value) || 0;
-  if (received <= 0 || total <= 0 || changeDue.value < 0) return "";
-  // Кандидаты круглой сдачи: 1, 2, 5, 10, 20, 50, 100 …
-  const roundSteps = [5, 10, 20, 50, 100, 200, 500];
-  let bestHint = "";
-  let bestExtra = Infinity;
-  for (const step of roundSteps) {
-    // Клиенту нужно доплатить extra, чтобы сдача стала ровно step.
-    const extra = roundMoneyTo2(total + step - received);
-    if (extra > 0 && extra < bestExtra && extra <= 10) {
-      bestExtra = extra;
-      bestHint = `Если клиент даст ещё ${formatCurrency(extra)} — сдача будет ровно ${formatCurrency(step)}`;
-    }
-  }
-  return bestHint;
-});
-
-async function submitPayment() {
-  if (!paymentOrder.value || paymentAmount.value <= 0) return false;
-  // Счёт кассы не выбирается: всегда дефолтный. Если его не удалось
-  // подгрузить — пробуем ещё раз перед выдачей.
-  if (!selectedAccountId.value) {
-    try {
-      await crmStore.fetchCashAccounts();
-      const defaultAccount =
-        cashAccounts.value.find((account) => account.is_default === 1) ||
-        cashAccounts.value[0] ||
-        null;
-      selectedAccountId.value = defaultAccount ? defaultAccount.id : "";
-    } catch (error) {
-      console.error("[CRM] Failed to load cash account on submit:", error);
-    }
-  }
-  if (
-    (paymentMethod.value === "cash" ||
-      (paymentOrder.value.cash_due_minor || 0) > 0) &&
-    !selectedAccountId.value
-  ) {
-    showOrderToast({
-      kind: "error",
-      message: "Счёт кассы по умолчанию не найден. Проверьте раздел «Финансы».",
-    });
-    return false;
-  }
-  isIssuing.value = true;
-  // Сохраняем номер и тип доставки заранее: после issueOrder чистим
-  // paymentOrder, а тост строим уже после.
-  const orderNumber = paymentOrder.value.order_number;
-  const deliveryType = paymentOrder.value.delivery_type;
-  try {
-    const result = await crmStore.issueOrder(paymentOrder.value.id, {
-      payment_type: paymentMethod.value,
-      payment_account_id: selectedAccountId.value || undefined,
-      amount: paymentAmount.value,
-      payment_notes: paymentNotes.value || undefined,
-    });
-    paymentModalOpen.value = false;
-    paymentOrder.value = null;
-    paymentNotes.value = "";
-    // Тост по итогу авто-уведомления клиенту (Костя 10.05.2026).
-    const toast = buildAutoNotifyToast(result.auto_notification, {
-      actionDescription: `Заказ #${orderNumber}: ${orderStatusLabel("delivered", deliveryType).toLowerCase()}`,
-    });
-    showOrderToast(toast);
-    void loadPickupCells();
-    return true;
-  } catch (error: any) {
-    if (error?.code === "shift_required" && paymentOrder.value) {
-      const retryState = {
-        order: paymentOrder.value,
-        amount: paymentAmount.value,
-        accountId: selectedAccountId.value,
-        notes: paymentNotes.value,
-      };
-      paymentModalOpen.value = false;
-      await staffShiftBarRef.value?.requestShiftRequired(
-        `Выдать заказ #${orderNumber}`,
-        async () => {
-          paymentOrder.value = retryState.order;
-          paymentAmount.value = retryState.amount;
-          selectedAccountId.value = retryState.accountId;
-          paymentNotes.value = retryState.notes;
-          return submitPayment();
-        },
-      );
-      return false;
-    }
-    console.error("[CRM] Failed to issue order:", error);
-    if (error?.outcomeUnknown) {
-      paymentModalOpen.value = false;
-      paymentOrder.value = null;
-      showOrderToast({
-        kind: "error",
-        message: `Заказ #${orderNumber}: ответ не получен. Проверьте доску и оплату перед повтором.`,
-      });
-      void refreshOrders({ skipNotify: true });
-      return false;
-    }
-    const errorMessage = error?.message || "Не удалось выдать заказ";
-    showOrderToast({ kind: "error", message: `Заказ #${orderNumber}: ${errorMessage}` });
-    return false;
-  } finally {
-    isIssuing.value = false;
-  }
+async function requestIssueShiftRequired(actionLabel: string, retry: () => Promise<boolean>) {
+  await staffShiftBarRef.value?.requestShiftRequired(actionLabel, retry);
 }
 
 function openPasswordModal() {
@@ -3602,12 +3639,20 @@ async function contactClient(orderId: string) {
 }
 
 onMounted(async () => {
+  // Сканер штрихкода сразу готов к работе (USB-сканер «печатает» в поле).
+  await nextTick(() => clientCodeInputRef.value?.focus());
   void refreshToolbarCardLimit();
   cardLimitTimer = setInterval(() => { void refreshToolbarCardLimit(); }, 30_000);
+  minskTodayTimer = setInterval(() => { minskTodayKey.value = computeMinskTodayKey(); }, 60_000);
   void refreshUserbotStatus();
   userbotStatusTimer = setInterval(() => {
     void refreshUserbotStatus();
   }, 30_000);
+  await refreshOrders({ skipNotify: true, trigger: 'initial', showBoardLoader: true });
+  void loadPickupCells();
+  if (cashAccounts.value.length === 0) {
+    await crmStore.fetchCashAccounts();
+  }
   unsubscribeOrderActivity = crmStore.subscribeOrderActivity((activitySince) => {
     queueBoardRefresh(activitySince);
   });
@@ -3638,6 +3683,10 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  if (minskTodayTimer) {
+    clearInterval(minskTodayTimer);
+    minskTodayTimer = null;
+  }
   cardLimitDisposed = true;
   if (cardLimitTimer) {
     clearInterval(cardLimitTimer);
@@ -3870,6 +3919,22 @@ async function removeDiscount() {
   discountAmount.value = 0;
   discountPercent.value = 0;
   return applyDiscount();
+}
+
+async function removeCashback() {
+  if (!discountOrder.value || isApplyingDiscount.value) return false;
+  isApplyingDiscount.value = true;
+  try {
+    await crmStore.updateOrder(discountOrder.value.id, { cashback_redeemed_minor: 0 });
+    // Reload local order data from store
+    const updatedOrder = crmStore.orders.find(o => o.id === discountOrder.value?.id);
+    if (updatedOrder) discountOrder.value = updatedOrder;
+    showOrderToast({ kind: 'success', message: 'Списание кэшбэка отменено' });
+  } catch (error: any) {
+    showOrderToast({ kind: 'error', message: error?.message || 'Не удалось убрать кэшбэк' });
+  } finally {
+    isApplyingDiscount.value = false;
+  }
 }
 
 // Cancel order modal functions
@@ -4119,6 +4184,7 @@ async function confirmCancelOrder() {
 .crm-order-price-primary { border: 1px solid transparent; background: linear-gradient(100deg, #05b8ff, #185dff); color: #fff; box-shadow: 0 6px 14px #148cff24; }
 .crm-order-price-secondary { border: 1px solid #dce8fa; background: linear-gradient(#f7faff, #e9f0fa); color: #233e70; }
 .crm-order-price-reset { border: 1px solid #ffd4dc; background: #fff4f6; color: #c92b4f; }
+.crm-order-price-reset-inline { display: block; margin-top: 8px; font-size: 13px; color: #c92b4f; text-decoration: underline; cursor: pointer; }
 .crm-order-price :is(input, button):focus-visible { outline: 2px solid #0958ff; outline-offset: 3px; }
 .crm-order-price button:not(:disabled):hover { filter: brightness(1.04); }
 .crm-order-price :disabled { opacity: .6; cursor: not-allowed; }
@@ -4126,47 +4192,214 @@ async function confirmCancelOrder() {
 </style>
 
 <style scoped>
-/* Окно «Оплата и выдача» — эталонный стиль страницы «Заказы»:
-   Inter, ink #081b4b, крупная табличная типографика, панели на белом. */
-.issue-payment { min-width: 0; color: #081b4b; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; }
-.issue-payment *, .issue-payment *::before, .issue-payment *::after { box-sizing: border-box; }
-.issue-payment-method { min-width: 0; margin: 0 0 22px; padding: 0; border: 0; }
-.issue-payment-method legend { margin-bottom: 10px; color: #081b4b; font-size: 12px; font-weight: 800; letter-spacing: .02em; }
-.issue-payment-method-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.issue-payment-method-button { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 48px; padding: 13px 14px; border: 1px solid #dce8fa; border-radius: 13px; background: linear-gradient(#f7faff, #e9f0fa); color: #233e70; font: inherit; font-size: 14px; font-weight: 750; cursor: pointer; box-shadow: none; transition: filter 160ms ease-out, background-color 160ms ease-out; }
-.issue-payment-method-button svg { width: 20px; height: 20px; }
-.issue-payment-method-button:hover:not(:disabled) { filter: brightness(1.04); }
-.issue-payment-method-button--active { border-color: #0958ff; background: #eaf3ff; color: #0a3dbd; box-shadow: 0 8px 18px #148cff26; }
-.issue-payment-cash { min-width: 0; padding: 16px; border: 1px solid #e3ecf9; border-radius: 14px; background: #fff; }
-.issue-payment-cash label { display: block; margin-bottom: 10px; color: #081b4b; font-size: 12px; font-weight: 800; letter-spacing: .02em; }
-.issue-payment-cash input { display: block; width: 100%; min-width: 0; padding: 13px 15px; border: 1px solid #dce8fa; border-radius: 11px; background: #f7fbff; color: #081b4b; font: inherit; font-size: 22px; font-weight: 750; font-variant-numeric: tabular-nums; caret-color: #0958ff; }
-.issue-payment-cash input::placeholder { color: #9ba8c0; opacity: 1; }
-.issue-payment-cash input:disabled { opacity: .6; cursor: not-allowed; }
-.issue-payment-change { margin-top: 12px; }
-.issue-payment-change-due { margin: 0; color: #0d9663; font-size: 25px; font-weight: 850; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
-.issue-payment-change-shortfall { display: inline-block; margin: 0; padding: 9px 13px; border: 1px solid #ffd4dc; border-radius: 10px; background: #fff4f6; color: #c92b4f; font-size: 14px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.issue-payment-change-hint { margin: 8px 0 0; color: #66799e; font-size: 11px; line-height: 1.5; }
-.issue-payment-split { display: grid; gap: 10px; margin: 0 0 22px; padding: 16px; border: 1px solid #e3ecf9; border-radius: 14px; background: #fff; }
-.issue-payment-split > div { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
-.issue-payment-split span { color: #66799e; font-size: 12px; font-weight: 600; }
-.issue-payment-split strong { font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.issue-payment-total { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; margin-top: 22px; padding: 22px; border: 1px solid #dce8fa; border-radius: 16px; background: linear-gradient(140deg, #fff, #edf6ff); }
-.issue-payment-total span { color: #425778; font-size: 13px; font-weight: 700; }
-.issue-payment-total strong { color: #081b4b; font-size: 34px; font-weight: 900; letter-spacing: -.04em; line-height: 1; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.issue-payment-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 22px; }
-.issue-payment-actions button { min-height: 48px; padding: 13px 22px; border: 0; border-radius: 12px; font: inherit; font-size: 14px; font-weight: 750; cursor: pointer; }
-.issue-payment-cancel { border: 1px solid #dce8fa; background: linear-gradient(#f7faff, #e9f0fa); color: #233e70; }
-.issue-payment-submit { display: inline-flex; align-items: center; justify-content: center; gap: 9px; background: linear-gradient(100deg, #05b8ff, #185dff); color: #fff; box-shadow: 0 8px 16px #148cff30; }
-.issue-payment-submit svg { width: 17px; height: 17px; }
-.issue-payment :is(input, button):focus-visible { outline: 2px solid #0958ff; outline-offset: 3px; }
-.issue-payment button:not(:disabled):hover { filter: brightness(1.05); }
-.issue-payment :disabled { opacity: .6; cursor: not-allowed; }
-@media (max-width: 640px) {
-  .issue-payment-method-button { font-size: 13px; }
-  .issue-payment-cash input { font-size: 16px; }
-  .issue-payment-change-due { font-size: 21px; }
-  .issue-payment-total strong { font-size: 27px; }
-  .issue-payment-actions { flex-direction: column-reverse; align-items: stretch; }
-  .issue-payment-actions button { width: 100%; }
+.order-card-button--postpone {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  min-width: 34px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: #eef1f6;
+  color: #182230;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.order-card-button--postpone:hover:not(:disabled) {
+  background: #e2e7f0;
+}
+
+.order-card-button--postpone svg {
+  width: 18px;
+  height: 18px;
+}
+
+.order-card-postpone-tooltip {
+  position: absolute;
+  bottom: calc(100% + 9px);
+  left: 50%;
+  transform: translateX(-50%) translateY(4px);
+  padding: 6px 11px;
+  border-radius: 9px;
+  background: #2f333a;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.24);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+  z-index: 30;
+}
+
+.order-card-postpone-tooltip::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 5px solid transparent;
+  border-top-color: #2f333a;
+}
+
+.order-card-button--postpone:hover .order-card-postpone-tooltip,
+.order-card-button--postpone:focus-visible .order-card-postpone-tooltip {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.order-card-postponed-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 30px;
+  margin-top: 10px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, #ff3447 0%, #f0283d 100%);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  box-shadow: 0 4px 12px rgba(240, 40, 61, 0.22);
+}
+
+.order-card-postponed-banner--today {
+  background: linear-gradient(100deg, #003cff 0%, #0077ff 52%, #00b2ff 100%);
+  box-shadow: 0 4px 12px rgba(0, 96, 255, 0.24);
+}
+
+.order-card-delivery-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.order-card-delivery-banner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: linear-gradient(100deg, #003cff 0%, #0077ff 52%, #00b2ff 100%);
+  color: #ffffff;
+  overflow: hidden;
+  box-shadow: 0 6px 16px rgba(0, 96, 255, 0.22);
+}
+
+.order-card-delivery-pin {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+
+.order-card-delivery-pin svg {
+  width: 22px;
+  height: 22px;
+}
+
+.order-card-delivery-info {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.order-card-delivery-service {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.order-card-delivery-street {
+  margin-top: 2px;
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.order-card-delivery-route {
+  position: absolute;
+  right: 12px;
+  bottom: 8px;
+  width: 148px;
+  height: 50px;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.92;
+}
+
+.order-card-delivery-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 28px;
+  padding: 5px 12px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  color: #ffffff;
+  text-align: center;
+}
+
+.order-card-delivery-status--unpaid {
+  background: linear-gradient(90deg, #cf1729 0%, #ec1d34 100%);
+  box-shadow: 0 4px 10px rgba(220, 28, 46, 0.2);
+}
+
+.order-card-delivery-status--paid {
+  background: linear-gradient(90deg, #059669 0%, #10b981 100%);
+  box-shadow: 0 4px 10px rgba(16, 185, 129, 0.22);
+}
+
+.order-card-button--delivery-paid {
+  border: 0;
+  border-radius: 10px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 750;
+  color: #ffffff;
+  background: linear-gradient(100deg, #f59e0b, #ea580c);
+  box-shadow: 0 6px 14px rgba(234, 88, 12, 0.25);
+  cursor: pointer;
+  transition: filter 0.15s ease, transform 0.12s ease;
+}
+
+.order-card-button--delivery-paid:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.order-card-button--delivery-paid:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 </style>

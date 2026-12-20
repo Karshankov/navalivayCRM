@@ -1,3 +1,4 @@
+import { getDeliverySettings } from './delivery-settings.js';
 /**
  * Бот в Telegram Business-режиме — серверный движок.
  *
@@ -24,6 +25,7 @@ import {
   getLatestPickupCellAssignment,
 } from './pickup-cells.js';
 import { db } from '../db.js';
+import { resolveTelegramBotUsername, resolveTelegramMiniAppShortName } from './env-config.js';
 import { isCustomerAccessAuthorized } from './referral-authorization.js';
 import { getActiveBlockForCustomerId } from './customer-blocks.js';
 import {
@@ -40,10 +42,16 @@ import {
 export const BOT_STATUS_EVENTS = Object.freeze([
   'order_accepted',
   'order_assembled',
+  'delivery_paid',
   'order_issued',
   'order_cancelled',
+  'pickup_reminder_2045',
+  'pickup_postponed_tomorrow',
+  'pickup_postponed_cancelled',
   'price_list',
   'welcome',
+  'referral_joined',
+  'referral_rewarded',
 ]);
 
 /** TTL верификационного кода — 30 дней. После истечения клиент должен снова
@@ -599,6 +607,10 @@ export function normalizeCustomerOrderTerminology(value) {
     },
   );
   return normalized.replace(
+    /ячейк(а|и|у|е|ой|ою|ам|ами|ах)?(?:\s+номер\s+|\s*[:#№]\s*|\s+)(\d+)/gi,
+    (match, ending = '', num) =>
+      `${keepCase(customerTermByEnding[String(ending).toLowerCase()] || 'заказ', match.slice(0, 6))} №${num}`,
+  ).replace(
     /ячейк(а|и|у|е|ой|ою|ам|ами|ах)?/gi,
     (match, ending = '') => keepCase(
       customerTermByEnding[String(ending).toLowerCase()] || 'заказ',
@@ -608,7 +620,7 @@ export function normalizeCustomerOrderTerminology(value) {
     /(номер\s+(?:(?:вашего|этого|нашего|данного)\s+)?заказа)(?:\s*[:#№]\s*|\s+)(\d+)/gi,
     '$1 №$2',
   ).replace(
-    /(заказ)(?:\s+номер\s+|\s*[:#№]\s*|\s+)(\d+)/gi,
+    /(заказ)(?:\s+номер\s+|\s*[#№]\s*|\s+)(\d+)(?!\s*(?:[.,]\d|BYN|руб))/gi,
     '$1 №$2',
   )
     .replace(
@@ -698,28 +710,105 @@ export function buildOrderVariables(orderOrId, { storeName, pickupCell = null } 
   const customerName =
     fullName ||
     (customer?.telegram_username ? `@${customer.telegram_username}` : 'клиент');
+  const clientNumber = customer?.client_number || '';
   const finalAmount = Number(order.final_amount ?? order.total_amount ?? 0);
   const totalAmount = Number(order.total_amount ?? 0);
   const paymentMethod =
-    order.payment_type === 'card' && Number(order.card_amount_minor || 0) > 0
+    order.payment_type === 'bank_transfer'
+      ? 'По реквизитам'
+      : order.payment_type === 'card' && Number(order.card_amount_minor || 0) > 0
       ? 'По карте'
       : 'Наличными';
   const resolvedPickupCell =
     pickupCell ||
     getActivePickupCellAssignment(order.id) ||
     getLatestPickupCellAssignment(order.id);
+  let cashbackMinor = 0;
+  try {
+    const cashbackRow = db
+      .prepare(
+        `SELECT COALESCE(SUM(delta_minor), 0) AS total_minor
+         FROM cashback_ledger
+         WHERE order_id = ? AND reason = 'order_issue' AND delta_minor > 0`,
+      )
+      .get(String(order.id));
+    cashbackMinor = Math.max(0, Number(cashbackRow?.total_minor || 0));
+  } catch {
+    cashbackMinor = 0;
+  }
+  const cashbackValue = (cashbackMinor / 100).toFixed(2).replace(/\.00$/, '');
+
+  let cashbackBalanceValue = '0';
+  try {
+    if (customer?.id) {
+      const balRow = db
+        .prepare('SELECT balance_minor FROM cashback_balances WHERE customer_id = ?')
+        .get(String(customer.id));
+      const cashbackBalanceMinor = Math.max(0, Number(balRow?.balance_minor || 0));
+      cashbackBalanceValue = (cashbackBalanceMinor / 100).toFixed(2).replace(/\.00$/, '');
+    }
+  } catch {
+    cashbackBalanceValue = '0';
+  }
+
+  let requiredAmountValue = '';
+  let rewardAmountValue = '';
+  let reviewCountValue = '10';
+  let rewardBynValue = '3';
+  try {
+    const refRows = db
+      .prepare("SELECT key, value FROM settings WHERE key IN ('referral_required_amount_minor', 'referral_reward_minor')")
+      .all();
+    for (const r of refRows) {
+      const v = Math.round(Number(r?.value || 0)) / 100;
+      const formatted = Number.isInteger(v) ? String(v) : v.toFixed(2).replace(/\.00$/, '');
+      if (r.key === 'referral_required_amount_minor' && v > 0) requiredAmountValue = formatted;
+      if (r.key === 'referral_reward_minor' && v > 0) rewardAmountValue = formatted;
+    }
+    const revRows = db
+      .prepare("SELECT key, value FROM review_settings WHERE key IN ('review_reward_target', 'review_reward_minor')")
+      .all();
+    for (const r of revRows) {
+      if (r.key === 'review_reward_target' && Number(r.value) > 0) {
+        reviewCountValue = String(Math.round(Number(r.value)));
+      }
+      if (r.key === 'review_reward_minor' && Number(r.value) > 0) {
+        const v = Math.round(Number(r.value)) / 100;
+        rewardBynValue = Number.isInteger(v) ? String(v) : v.toFixed(2).replace(/\.00$/, '');
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+
   return {
     // В сообщениях клиенту «номер заказа» — короткий номер места выдачи.
     // Постоянный orders.order_number намеренно не отдаём в шаблонизатор.
     order_number: resolvedPickupCell?.cell_number ?? '',
+    client_number: clientNumber,
     final_amount: Number.isFinite(finalAmount) ? finalAmount.toFixed(2).replace(/\.00$/, '') : '0',
     total_amount: Number.isFinite(totalAmount) ? totalAmount.toFixed(2).replace(/\.00$/, '') : '0',
+    cashback: cashbackValue,
+    cashback_amount: cashbackValue,
+    cashback_balance: cashbackBalanceValue,
     customer_name: customerName || 'клиент',
     customer_username: customer?.telegram_username || '',
     customer_telegram_id: customer?.telegram_id || '',
+    verification_code: customer?.bot_verification_code || '',
     payment_method: paymentMethod,
+    delivery_address: String(order.delivery_address || '').trim(),
+    postponed_date: (() => {
+      const raw = String(order.postponed_for_date || '').trim();
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+      return match ? `${match[3]}.${match[2]}` : raw;
+    })(),
     pickup_cell_number: resolvedPickupCell?.cell_number ?? '',
     store_name: storeName || 'НАВАЛИВАЙ',
+    referral_username: '',
+    required_amount: requiredAmountValue,
+    reward_amount: rewardAmountValue,
+    review_count: reviewCountValue,
+    reward_byn: rewardBynValue,
   };
 }
 
@@ -1117,6 +1206,108 @@ export function countAutoReplyHits() {
  * у клиента нет telegram_id и т.п.). bot.js принимает решение, отправлять
  * или нет.
  */
+export function buildMiniAppStartUrl(startParam) {
+  const botRow = db.prepare("SELECT value FROM settings WHERE key = 'telegram_bot_username'").get();
+  const shortRow = db.prepare("SELECT value FROM settings WHERE key = 'telegram_mini_app_short_name'").get();
+  const botUsername = resolveTelegramBotUsername(process.env, botRow?.value || '');
+  const shortName = resolveTelegramMiniAppShortName(process.env, shortRow?.value || '').replace(/^\/+|\/+$/g, '');
+  if (!/^[A-Za-z0-9_]{5,32}$/.test(botUsername)) return '';
+  const encoded = encodeURIComponent(String(startParam || '').trim());
+  if (!encoded) return '';
+  return shortName
+    ? `https://t.me/${botUsername}/${shortName}?startapp=${encoded}&mode=compact`
+    : `https://t.me/${botUsername}?startapp=${encoded}`;
+}
+
+function buildEditOrderMiniAppUrl() {
+  return buildMiniAppStartUrl('edit_order');
+}
+
+export function buildReferralsMiniAppUrl() {
+  return buildMiniAppStartUrl('referrals');
+}
+
+export function buildBalanceMiniAppUrl() {
+  return buildMiniAppStartUrl('balance');
+}
+
+export function replaceNotificationActionLinks(text) {
+  let result = String(text ?? '');
+  if (/\{referrals_link\}/i.test(result)) {
+    const referralsUrl = buildReferralsMiniAppUrl();
+    const safeUrl = referralsUrl ? escapeTelegramHtml(referralsUrl) : '';
+    result = result.replace(/href=(["']?)\{referrals_link\}\1/gi, `href="${safeUrl}"`);
+    const linkHtml = safeUrl
+      ? `<a href="${safeUrl}">Посмотреть моих рефералов</a>`
+      : '';
+    result = result.replace(/\{referrals_link\}/gi, linkHtml);
+  }
+  if (/\{balance_link\}/i.test(result)) {
+    const balanceUrl = buildBalanceMiniAppUrl();
+    const safeUrl = balanceUrl ? escapeTelegramHtml(balanceUrl) : '';
+    result = result.replace(/href=(["']?)\{balance_link\}\1/gi, `href="${safeUrl}"`);
+    const linkHtml = safeUrl
+      ? `<a href="${safeUrl}">Посмотреть свой баланс</a>`
+      : '';
+    result = result.replace(/\{balance_link\}/gi, linkHtml);
+  }
+  if (/\{edit_order_link\}/i.test(result)) {
+    const editOrderUrl = buildEditOrderMiniAppUrl();
+    const safeUrl = editOrderUrl ? escapeTelegramHtml(editOrderUrl) : '';
+    result = result.replace(/href=(["']?)\{edit_order_link\}\1/gi, `href="${safeUrl}"`);
+    const editOrderLinkHtml = safeUrl
+      ? `<a href="${safeUrl}">Изменить этот заказ</a>`
+      : '';
+    result = result.replace(/\{edit_order_link\}/gi, editOrderLinkHtml);
+  }
+  if (/\{app_link\}/i.test(result)) {
+    const balanceUrl = buildBalanceMiniAppUrl();
+    result = result.replace(/\{app_link\}/gi, escapeTelegramHtml(balanceUrl || ''));
+  }
+  return result;
+}
+
+export function renderReferralNotificationMessage({
+  event,
+  referralUsername = '',
+  referralName = '',
+  requiredAmount = '',
+  rewardAmount = '',
+} = {}) {
+  if (event !== 'referral_joined' && event !== 'referral_rewarded') {
+    return { ok: false, reason: 'invalid_event' };
+  }
+  const template = getStatusTemplate(event);
+  if (!template || !template.is_active) {
+    return { ok: false, reason: 'template_inactive_or_missing' };
+  }
+  const cleanUsername = String(referralUsername || '').trim().replace(/^@+/, '');
+  const formattedUsername = cleanUsername
+    ? `@${cleanUsername}`
+    : (String(referralName || '').trim() || 'друг');
+  const variables = {
+    referral_username: formattedUsername,
+    referral_name: String(referralName || '').trim() || formattedUsername,
+    required_amount: String(requiredAmount || ''),
+    reward_amount: String(rewardAmount || ''),
+    cashback: String(rewardAmount || ''),
+    cashback_amount: String(rewardAmount || ''),
+  };
+  const templateBody = convertLegacyTelegramMarkup(template.body);
+  let text = renderTemplate(templateBody, variables, { escapeValues: true });
+  text = replaceNotificationActionLinks(text);
+  if (!text.trim()) {
+    return { ok: false, reason: 'template_empty' };
+  }
+  return {
+    ok: true,
+    text,
+    parseMode: TELEGRAM_HTML_PARSE_MODE,
+    templateId: template.id,
+    templateEvent: event,
+  };
+}
+
 export function prepareStatusNotification({ orderId, event, storeName, pickupCell = null } = {}) {
   if (!BOT_STATUS_EVENTS.includes(event)) {
     return { ok: false, reason: 'invalid_event' };
@@ -1146,7 +1337,26 @@ export function prepareStatusNotification({ orderId, event, storeName, pickupCel
     }
     pickupCell = activePickupCell;
   }
-  const template = getStatusTemplate(event);
+  let template = getStatusTemplate(event);
+  let deliveryDetails = null;
+  if (
+    order.delivery_type === 'delivery' &&
+    ['order_accepted', 'order_assembled', 'delivery_paid', 'order_issued'].includes(event)
+  ) {
+    const settings = getDeliverySettings();
+    const deliveryMap = {
+      order_accepted: { enabled: settings.accepted_enabled, body: settings.accepted_text, details: null },
+      order_assembled: { enabled: settings.assembled_enabled, body: settings.assembled_text, details: settings.payment_details || null },
+      delivery_paid: { enabled: settings.paid_enabled, body: settings.paid_text, details: null },
+      order_issued: { enabled: settings.issued_enabled, body: settings.issued_text, details: null },
+    };
+    const cfg = deliveryMap[event];
+    if (!cfg || !cfg.enabled || !cfg.body) {
+      return { ok: false, reason: 'template_inactive_or_missing' };
+    }
+    template = { id: null, event, body: cfg.body, is_active: 1 };
+    deliveryDetails = cfg.details;
+  }
   if (!template || !template.is_active) {
     return { ok: false, reason: 'template_inactive_or_missing' };
   }
@@ -1156,8 +1366,20 @@ export function prepareStatusNotification({ orderId, event, storeName, pickupCel
   }
   // Теги задаёт доверенный менеджер в шаблоне, а данные клиента экранируем:
   // имя вида "<b>Иван</b>" не должно превращаться в чужую разметку.
-  const templateBody = convertLegacyTelegramMarkup(template.body);
+  const templateBody = convertLegacyTelegramMarkup(template.body).replace(/\{payment_details\}/gi, '{payment_details}');
+  if (deliveryDetails !== null) variables.payment_details = deliveryDetails;
   let text = renderTemplate(templateBody, variables, { escapeValues: true });
+  text = replaceNotificationActionLinks(text);
+  if (/\{edit_order_link\}/i.test(text)) {
+    const editOrderUrl = buildEditOrderMiniAppUrl();
+    const editOrderLinkHtml = editOrderUrl
+      ? `<a href="${escapeTelegramHtml(editOrderUrl)}">Изменить этот заказ</a>`
+      : '';
+    text = text.replace(/\{edit_order_link\}/gi, editOrderLinkHtml);
+  }
+  if (deliveryDetails !== null && !/\{payment_details\}/i.test(template.body)) text += `\n\n${escapeTelegramHtml(deliveryDetails)}`;
+  // Telegram rejects long messages; never attempt an oversized delivery notification.
+  if (order.delivery_type === 'delivery' && text.length > 4096) return { ok: false, reason: 'template_too_long' };
   // Пустой редактируемый шаблон остаётся ошибкой.
   if (!text.trim()) {
     return { ok: false, reason: 'template_empty' };
@@ -1174,14 +1396,13 @@ export function prepareStatusNotification({ orderId, event, storeName, pickupCel
     }
   }
   if (
-    event === 'order_assembled' &&
+    event === 'order_assembled' && order.delivery_type !== 'delivery' &&
     !/\{(?:order_number|pickup_cell_number)\}/i.test(String(template.body || ''))
   ) {
     const cellNumber = Number(variables.pickup_cell_number || 0);
     if (!cellNumber) {
       return { ok: false, reason: 'pickup_cell_inactive' };
     }
-    text = `${text.trim()}\n\nВаш номер для получения: заказ №${cellNumber}.`;
   }
   // Старые редактируемые шаблоны могли содержать прежний внутренний термин.
   // Клиенту он не показывается: во внешнем общении это всегда «заказ».

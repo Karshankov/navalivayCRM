@@ -12,7 +12,6 @@ const { issueToken } = await import('../auth.js');
 const { adminRouter } = await import('../routes/admin.js');
 const { publicRouter } = await import('../routes/public.js');
 const { saveDiscount, resolveDiscountPrice, applyDiscountToPrice } = await import('../utils/catalog-discounts.js');
-const { isPositionLoyaltyStampBlocked } = await import('../loyalty.js');
 
 let failed = 0;
 let server;
@@ -141,25 +140,6 @@ try {
   equal(applyDiscountToPrice(20, 25), 20, 'скидка дороже базовой цены игнорируется');
   equal(applyDiscountToPrice(20, null), 20, 'без скидки остаётся базовая цена');
   equal(applyDiscountToPrice(20, 0), 0, 'нулевая цена допустима, это подарок');
-
-  console.log('\n--- бонусы ---');
-  // Скидка живёт отдельно от цены товара, поэтому продажа по ней выглядит как
-  // продажа дешевле каталога, и штамп не начисляется.
-  equal(
-    isPositionLoyaltyStampBlocked({ product_id: 'p_plain', price_per_unit: 15 }),
-    true,
-    'за позицию со скидкой штамп не начисляется',
-  );
-  equal(
-    isPositionLoyaltyStampBlocked({ product_id: 'p_plain', price_per_unit: 20 }),
-    false,
-    'за позицию по обычной цене штамп начисляется',
-  );
-  equal(
-    db.prepare('SELECT priceRub FROM products WHERE id = ?').get('p_plain').priceRub,
-    20,
-    'базовая цена товара скидкой не переписана',
-  );
 
   const app = express();
   app.use(express.json());

@@ -42,13 +42,24 @@
     />
     <meta property="og:image" content="/logo-navalivay.png" />
 
-    <!-- Google Fonts - Montserrat -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- Единый локальный шрифт витрины Montserrat: preload для быстрого первого экрана -->
     <link
-      href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
+      rel="preload"
+      href="/fonts/montserrat.woff"
+      as="font"
+      type="font/woff"
+      crossorigin
     />
+
+    <!-- Inter используется только в CRM (/admin): не блокируем старт витрины внешним Google Fonts -->
+    <script>
+      if (window.location.pathname.startsWith('/admin')) {
+        var l = document.createElement('link');
+        l.rel = 'stylesheet';
+        l.href = 'https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap';
+        document.head.appendChild(l);
+      }
+    </script>
 
     <!-- Telegram WebApp optimization -->
     <meta name="theme-color" content="#DC2626" />
@@ -60,6 +71,23 @@
     />
 
     <script src="/clear-cache.js"></script>
+    <script>
+      (function () {
+        if (window.location.pathname.startsWith('/admin') || (window.Telegram && window.Telegram.WebApp)) return;
+        var hasTgContext =
+          (window.location.hash || '').indexOf('tgWebAppData') !== -1 ||
+          (window.location.search || '').indexOf('tgWebAppData') !== -1 ||
+          /\bTelegram\b|\btgios\b/i.test(navigator.userAgent || '');
+        if (!hasTgContext) return;
+        var s = document.createElement('script');
+        s.src = 'https://telegram.org/js/telegram-web-app.js?59';
+        s.async = true;
+        s.dataset.telegramWebAppSdk = '1';
+        s.onload = function () { s.dataset.sdkState = 'loaded'; };
+        s.onerror = function () { s.dataset.sdkState = 'error'; };
+        document.head.appendChild(s);
+      })();
+    </script>
     <title>НАВАЛИВАЙ - все для вейпинга</title>
   </head>
   <body>

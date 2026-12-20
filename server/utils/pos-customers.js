@@ -1,4 +1,5 @@
 import { db } from '../db.js';
+import { ensureCustomerClientNumber } from './client-number.js';
 
 /**
  * Ядро логики POS-клиентов и поиска по базе клиентов.
@@ -133,12 +134,18 @@ export function searchCustomers({ q, limit = 20, includeRecent = false, posOnly 
       .all(safeLimit);
   }
 
-  // Эскейпим LIKE-метасимволы (`%`, `_`, `\`) чтобы пользовательский ввод
+  // Эскейпим LIKE-метасимволы (`%`, `_`, `\`) чтобы пользовательный ввод
   // вроде `_` или `%` не превращался в wildcard и не вытаскивал всех.
   const escapedQuery = query.replace(/[\\%_]/g, (ch) => '\\' + ch);
   const like = `%${escapedQuery}%`;
   const digits = phoneDigitsOnly(query);
   const digitsLike = `%${digits}%`; // digits — только цифры, эскейп не нужен
+
+  // Постоянный номер клиента (штрихкод): ищем и по нему, чтобы клиента можно
+  // было найти по коду, даже если сканер сломался и имя/телефон неизвестны.
+  // Номер хранится строкой с ведущими нулями ('0042'), поэтому ищем и по
+  // полной строке, и по «голым» цифрам (как ввёл продавец: «42»).
+  const clientNumberLike = `%${escapedQuery}%`;
 
   // blocked_count подзапросом — чтобы UI кассы мог рисовать ⚠ предупреждение
   // о заблокированном клиенте без отдельного fetch'а карточки.
@@ -160,11 +167,16 @@ export function searchCustomers({ q, limit = 20, includeRecent = false, posOnly 
             AND c.phone IS NOT NULL
             AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(c.phone, '+', ''), '-', ''), ' ', ''), '(', ''), ')', ''), '.', '') LIKE ?
           )
+          OR (
+            ? != ''
+            AND c.client_number IS NOT NULL
+            AND c.client_number LIKE ? ESCAPE '\\'
+          )
         ) ${deletedFilter} ${posFilter}
         ORDER BY (c.last_visit_at IS NULL), c.last_visit_at DESC, c.created_at DESC
         LIMIT ?`,
     )
-    .all(like, like, like, like, digits, digitsLike, safeLimit);
+    .all(like, like, like, like, digits, digitsLike, escapedQuery, clientNumberLike, safeLimit);
 
   return rows;
 }
@@ -347,6 +359,10 @@ export function createOrMergePosCustomer({ name, phone, createdBy } = {}) {
     const customer = db
       .prepare('SELECT * FROM customers WHERE id = ?')
       .get(customerId);
+    // Постоянный номер клиента для штрихкода. Выдаём сразу при создании
+    // в кассе. Идемпотентно: если уже есть — вернёт существующий.
+    ensureCustomerClientNumber(customer.id, db);
+
     // У свежесозданного blocked_count всегда 0 — но возвращаем через хелпер
     // для консистентности типа возвращаемого значения.
     return { customer: attachBlockedCount(customer), merged: false };

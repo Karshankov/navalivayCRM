@@ -1,3 +1,4 @@
+import { pickupBarcode } from "./pickup-barcode.js";
 /**
  * Автоматическая отправка статусных уведомлений клиенту при смене статуса
  * заказа. Раньше менеджер должен был вручную нажать кнопку «Отправить
@@ -19,6 +20,7 @@ import {
 } from './business-bot.js';
 import {
   sendViaUserbot,
+  sendPhotoViaUserbot,
   isUserbotAvailable,
   resolveUsernameViaUserbot,
 } from './userbot-client.js';
@@ -29,12 +31,15 @@ import {
 } from './auto-notify-retry.js';
 import { db } from '../db.js';
 import { isCustomerAccessAuthorized } from './referral-authorization.js';
+import { assertOutgoingRecipientAllowed } from './beta-guard.js';
 import {
   getActivePickupCellAssignment,
   getLatestPickupCellAssignment,
 } from './pickup-cells.js';
+import { renderBarcodePhoto } from './barcode-image.js';
 
 export const ORDER_ACCEPTED_EVENT = 'order_accepted';
+export const DELIVERY_PAID_EVENT = 'delivery_paid';
 
 function getNotificationPickupCell(orderId, event) {
   if ([ORDER_ACCEPTED_EVENT, 'order_assembled'].includes(event)) {
@@ -49,6 +54,10 @@ function isNotificationContextCurrent(orderId, event, assignmentId = null) {
   const allowedStatuses = {
     [ORDER_ACCEPTED_EVENT]: new Set(['new', 'in_progress']),
     order_assembled: new Set(['in_progress']),
+    [DELIVERY_PAID_EVENT]: new Set(['in_progress']),
+    pickup_reminder_2045: new Set(['in_progress']),
+    pickup_postponed_tomorrow: new Set(['in_progress']),
+    pickup_postponed_cancelled: new Set(['cancelled']),
     order_issued: new Set(['completed', 'delivered']),
     order_cancelled: new Set(['cancelled']),
   };
@@ -258,6 +267,16 @@ export async function executeAutoNotify({ orderId, event, fromRetry = false } = 
     }
   }
 
+  const outgoingGuard = assertOutgoingRecipientAllowed(prepared.chatId, {
+    db,
+    channel: 'auto_notify',
+    context: `${event}:${orderId}`,
+  });
+  if (!outgoingGuard.allowed) {
+    safeLog({ outcome: 'skipped', reason: outgoingGuard.reason });
+    return { sent: false, skipped: true, reason: outgoingGuard.reason, event };
+  }
+
   const activeBlock = getActiveBlockForCustomerId(prepared.customerId);
   if (activeBlock) {
     safeLog({ outcome: 'skipped', reason: 'customer_blocked' });
@@ -312,15 +331,50 @@ export async function executeAutoNotify({ orderId, event, fromRetry = false } = 
     return { sent: false, skipped: true, reason: 'pickup_cell_inactive', event };
   }
 
-  const ubResult = await sendViaUserbot({
-    chatId: prepared.chatId,
-    text: prepared.text,
-    parseMode: prepared.parseMode,
-    orderId,
-    username: prepared.customerUsername || null,
-    verified: true,
-    auto: true,
-  });
+  let ubResult = null;
+  let sentAsSingleBarcodePhoto = false;
+
+  if (event === 'order_assembled' && prepared.text.length <= 1024) {
+    let barcodePhoto = null;
+    try {
+      const orderRow = db.prepare("SELECT customer_id, delivery_type FROM orders WHERE id = ?").get(orderId);
+      if (orderRow?.customer_id && orderRow.delivery_type !== 'delivery' && orderRow.customer_id === prepared.customerId) {
+        barcodePhoto = await renderBarcodePhoto(pickupBarcode(db, orderRow.customer_id), {
+          label: 'Штрих-код для получения',
+        });
+      }
+    } catch (err) {
+      console.warn('[auto-notify] barcode photo render failed, falling back to text:', err?.message || err);
+    }
+    if (barcodePhoto) {
+      ubResult = await sendPhotoViaUserbot({
+        chatId: prepared.chatId,
+        photo: barcodePhoto,
+        caption: prepared.text,
+        parseMode: prepared.parseMode,
+        orderId,
+        auto: true,
+      });
+      if (ubResult.ok) {
+        sentAsSingleBarcodePhoto = true;
+      } else if (ubResult.outcome !== 'ambiguous' && ubResult.outcome !== 'unreachable') {
+        console.warn('[auto-notify] barcode photo send failed, falling back to text:', ubResult.error);
+        ubResult = null;
+      }
+    }
+  }
+
+  if (!ubResult) {
+    ubResult = await sendViaUserbot({
+      chatId: prepared.chatId,
+      text: prepared.text,
+      parseMode: prepared.parseMode,
+      orderId,
+      username: prepared.customerUsername || null,
+      verified: true,
+      auto: true,
+    });
+  }
 
   if (ubResult.ok) {
     // Журнал API хранит template_event и цикл ячейки; журнал userbot этого
@@ -330,6 +384,13 @@ export async function executeAutoNotify({ orderId, event, fromRetry = false } = 
       via: 'userbot',
       telegram_message_id: ubResult.telegram_message_id ?? null,
     });
+    if (event === 'order_assembled' && !sentAsSingleBarcodePhoto) {
+      await sendAssembledBarcodePhoto({
+        prepared,
+        chatId: prepared.chatId,
+        orderId,
+      });
+    }
     return {
       sent: true,
       event,
@@ -390,6 +451,40 @@ export async function executeAutoNotify({ orderId, event, fromRetry = false } = 
     event,
     via: 'userbot',
   };
+}
+
+/**
+ * Best-effort отправка PNG со штрихкодом клиента после сообщения «заказ
+ * собран». Фото — вторично и НЕ пишет в bot_status_log (иначе ломается
+ * дедупликация "был ли статус уже отправлен"). Никогда не бросает.
+ *
+ * @param {object} args
+ * @param {object} args.prepared — результат prepareStatusNotification
+ * @param {string} args.chatId
+ * @param {string} args.orderId
+ */
+async function sendAssembledBarcodePhoto({ prepared, chatId, orderId }) {
+  let png;
+  try {
+    const order = db.prepare("SELECT customer_id, delivery_type FROM orders WHERE id = ?").get(orderId);
+    if (!order?.customer_id || order.delivery_type === "delivery" || order.customer_id !== prepared.customerId) return;
+    png = await renderBarcodePhoto(pickupBarcode(db, order.customer_id), { label: 'Штрих-код для получения' });
+  } catch (err) {
+    console.warn('[auto-notify] barcode render failed:', err?.message || err);
+    return;
+  }
+  const caption = "Код для получения. Покажите штрихкод продавцу.";
+  const photoResult = await sendPhotoViaUserbot({
+    chatId,
+    photo: png,
+    caption,
+    orderId,
+    auto: true,
+  });
+  if (!photoResult.ok) {
+    // Фото — вторично, не эскалируем в ретрай: текст уже ушёл.
+    console.warn('[auto-notify] barcode photo not sent:', photoResult.error);
+  }
 }
 
 /**
@@ -465,4 +560,35 @@ export async function autoNotifyOrderAccepted({ orderId } = {}) {
  */
 export async function autoNotifyOrderAcceptedAfterRecipientWarmup({ orderId } = {}) {
   return autoNotifyOrderAccepted({ orderId });
+}
+
+/**
+ * Сообщение 3 для доставки: менеджер нажал «Оплатили» в колонке Доставка.
+ */
+export async function autoNotifyDeliveryPaid({ orderId } = {}) {
+  if (!orderId) {
+    return { sent: false, skipped: true, reason: 'order_id_required' };
+  }
+  return executeAutoNotify({ orderId, event: DELIVERY_PAID_EVENT });
+}
+
+export async function autoNotifyPickupReminder2045({ orderId } = {}) {
+  if (!orderId) {
+    return { sent: false, skipped: true, reason: 'order_id_required' };
+  }
+  return executeAutoNotify({ orderId, event: 'pickup_reminder_2045' });
+}
+
+export async function autoNotifyPickupPostponed({ orderId } = {}) {
+  if (!orderId) {
+    return { sent: false, skipped: true, reason: 'order_id_required' };
+  }
+  return executeAutoNotify({ orderId, event: 'pickup_postponed_tomorrow' });
+}
+
+export async function autoNotifyPickupPostponedCancelled({ orderId } = {}) {
+  if (!orderId) {
+    return { sent: false, skipped: true, reason: 'order_id_required' };
+  }
+  return executeAutoNotify({ orderId, event: 'pickup_postponed_cancelled' });
 }

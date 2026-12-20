@@ -1,0 +1,343 @@
+.rz-settings-wrap {
+  width: 100%;
+  min-width: 0;
+  max-width: 1450px;
+  margin: 0 auto;
+}
+
+.rz-settings-tab-panel,
+.rz-settings-embedded {
+  width: 100%;
+  min-width: 0;
+}
+
+.rz-settings-hero {
+  background: linear-gradient(115deg, #273447, #4d5a6c);
+  border-radius: 19px;
+  box-shadow: 0 9px 22px rgba(30, 41, 59, 0.08);
+  padding: 24px 29px;
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  color: #fff;
+  min-height: 103px;
+}
+
+.rz-settings-hero-icon {
+  width: 46px;
+  height: 46px;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 13px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.rz-settings-hero-icon svg {
+  width: 23px;
+  height: 23px;
+}
+
+.rz-settings-hero h1 {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.7px;
+  line-height: 1.2;
+  margin: 0 0 5px;
+  color: #fff;
+}
+
+.rz-settings-hero p {
+  margin: 0;
+  color: #d0d7e1;
+  font-size: 13px;
+}
+
+.rz-settings-hero-tag {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #cbd5e1;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.rz-settings-hero-tag::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #a7b5ca;
+}
+
+.rz-settings-tabs-shell {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  padding: 18px 0 14px;
+  background: #f6f7f9;
+}
+
+.rz-settings-tabs {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  background: #fff;
+  border: 1px solid #e6eaf0;
+  border-radius: 13px;
+  padding: 6px;
+  box-shadow: 0 2px 5px rgba(27, 43, 66, 0.06);
+}
+
+.rz-settings-tab {
+  border: 0;
+  background: transparent;
+  color: #64738b;
+  white-space: nowrap;
+  padding: 10px 14px;
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  flex: 1 0 auto;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.rz-settings-tab svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+
+.rz-settings-tab:hover {
+  background: #f2f6fc;
+  color: #243b66;
+}
+
+.rz-settings-tab[aria-selected="true"] {
+  color: #fff;
+  background: linear-gradient(110deg, #08a9f3, #185dff);
+  box-shadow: 0 3px 10px rgba(23, 99, 255, 0.16);
+}
+
+.rz-settings-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin: 6px 1px 18px;
+  gap: 12px;
+}
+
+.rz-settings-heading h2 {
+  margin: 0 0 3px;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.55px;
+  line-height: 1.25;
+  color: #17243c;
+}
+
+.rz-settings-heading p {
+  margin: 0;
+  color: #758299;
+  font-size: 13px;
+}
+
+.rz-settings-crumb {
+  font-size: 11px;
+  color: #8d99ad;
+  white-space: nowrap;
+}
+
+.rz-settings-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 17px;
+  align-items: start;
+}
+
+.rz-settings-panel {
+  background: #fff;
+  border: 1px solid #e8ebf0;
+  border-radius: 15px;
+  padding: 23px 25px;
+  min-width: 0;
+  box-shadow: 0 2px 4px rgba(23, 36, 60, 0.02);
+}
+
+.rz-settings-panel--wide {
+  grid-column: 1 / -1;
+}
+
+.rz-settings-panel-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin-bottom: 20px;
+}
+
+.rz-settings-panel-icon {
+  display: grid;
+  place-items: center;
+  width: 37px;
+  height: 37px;
+  background: #edf4ff;
+  color: #326ee8;
+  border-radius: 10px;
+  flex: none;
+}
+
+.rz-settings-panel-icon svg {
+  width: 19px;
+  height: 19px;
+}
+
+.rz-settings-panel-head h3 {
+  margin: 0 0 3px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.25px;
+  color: #17243c;
+}
+
+.rz-settings-panel-head p {
+  color: #758299;
+  font-size: 12px;
+  margin: 0;
+}
+
+.rz-settings-field {
+  display: block;
+  margin: 0 0 16px;
+}
+
+.rz-settings-field > span {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: #38465d;
+  margin-bottom: 7px;
+}
+
+.rz-settings-hint {
+  display: block;
+  margin: -3px 0 8px;
+  font-size: 12px;
+  color: #758299;
+}
+
+.rz-settings-control {
+  position: relative;
+}
+
+.rz-settings-control input {
+  padding-right: 44px;
+}
+
+.rz-settings-eye {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 0;
+  background: transparent;
+  color: #8290a6;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  width: 33px;
+  height: 33px;
+  cursor: pointer;
+}
+
+.rz-settings-eye:hover {
+  background: #f0f4fa;
+}
+
+.rz-settings-eye svg {
+  width: 17px;
+  height: 17px;
+}
+
+.rz-settings-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  border-top: 1px solid #edf0f4;
+  padding-top: 17px;
+  margin-top: 20px;
+}
+
+.rz-settings-primary {
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 39px;
+  background: linear-gradient(110deg, #132035, #34435a);
+  color: #fff;
+  cursor: pointer;
+}
+
+.rz-settings-primary:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.rz-settings-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.rz-settings-embedded .delivery-settings,
+.rz-settings-embedded .crm-cashback-page {
+  width: 100%;
+  max-width: 100%;
+  padding: 0;
+  margin: 0;
+}
+
+@media (max-width: 1150px) {
+  .rz-settings-hero-tag {
+    display: none;
+  }
+  .rz-settings-cards {
+    grid-template-columns: 1fr;
+  }
+  .rz-settings-crumb {
+    display: none;
+  }
+}
+
+@media (max-width: 680px) {
+  .rz-settings-hero {
+    padding: 17px;
+    min-height: 84px;
+    gap: 11px;
+  }
+  .rz-settings-hero h1 {
+    font-size: 22px;
+  }
+  .rz-settings-hero-icon {
+    width: 38px;
+    height: 38px;
+  }
+  .rz-settings-heading h2 {
+    font-size: 20px;
+  }
+  .rz-settings-panel {
+    padding: 18px;
+  }
+}

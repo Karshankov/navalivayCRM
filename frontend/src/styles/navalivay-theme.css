@@ -2,10 +2,52 @@
    НАВАЛИВАЙ - Глобальная тема и переменные
    ============================================ */
 
-/* Google Fonts - Bebas Neue */
-@import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Roboto:wght@400;500;700;900&display=swap');
+/* Legacy fallback font import for older utility components. */
+/* Внешний Google Fonts Roboto убран из критического пути витрины. */
+
+/* Customer display font: local Bebas Neue is available offline in the Mini App. */
+@font-face {
+  font-family: "Bebas Neue";
+  src: url("/fonts/BebasNeue.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+}
 
 :root {
+  /* ===== Customer Mini App design tokens =====
+     Core customer UI uses one calm surface system. Legacy NAVALIVAY
+     tokens remain below for admin/older utilities and are not the
+     source of truth for customer screens. */
+  --customer-bg: #f5f7fa;
+  --customer-surface: #ffffff;
+  --customer-surface-elevated: #ffffff;
+  --customer-control-bg: #f1f3f7;
+  --customer-control-hover: #e7ebf2;
+  --customer-divider: #f0f2f5;
+  --customer-divider-strong: #dce1e8;
+  --customer-ink: #191919;
+  --customer-muted: #5c6470;
+  --customer-subtle: #8a93a0;
+  --customer-border: #e6e9ed;
+  --customer-badge-bg: #f5f7fa;
+  --customer-skeleton-bg: #eceff4;
+  --customer-red-start: #f50302;
+  --customer-red-end: #a90f0e;
+  --customer-red-gradient: linear-gradient(106.76deg, #f50302 -2.64%, #a90f0e 85.78%);
+  --customer-success: #1f9d55;
+  --customer-danger: #dc2626;
+  --customer-radius-card: 24px;
+  --customer-radius-card-small: 20px;
+  --customer-radius-control: 14px;
+  --customer-radius-action: 18px;
+  --customer-radius-input: 12px;
+  --customer-radius-pill: 999px;
+  --customer-shadow-card: 0 8px 24px rgba(31, 41, 55, 0.08);
+  --customer-shadow-modal: 0 24px 48px rgba(25, 25, 25, 0.12);
+  --customer-font-heading: "Montserrat", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --customer-font-body: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
+
   /* ===== Цветовая палитра НАВАЛИВАЙ ===== */
   
   /* Основные цвета */
@@ -43,6 +85,30 @@
   --text-5xl: 3rem;       /* 48px */
   --text-6xl: 3.75rem;    /* 60px */
   --text-7xl: 4.5rem;     /* 72px */
+}
+
+.customer-page-surface {
+  background: var(--customer-bg, #f5f7fa);
+  color: var(--customer-ink, #191919);
+}
+
+html[data-theme="dark"] {
+  --app-page-background: #0b0c0f;
+  --customer-bg: #0b0c0f;
+  --customer-surface: #16181d;
+  --customer-surface-elevated: #1e2128;
+  --customer-control-bg: #22262f;
+  --customer-control-hover: #2b303b;
+  --customer-divider: rgba(255, 255, 255, 0.07);
+  --customer-divider-strong: rgba(255, 255, 255, 0.13);
+  --customer-ink: #f3f4f6;
+  --customer-muted: #9ca3af;
+  --customer-subtle: #6b7280;
+  --customer-border: rgba(255, 255, 255, 0.08);
+  --customer-badge-bg: #22262f;
+  --customer-skeleton-bg: #1e2128;
+  --customer-shadow-card: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --customer-shadow-modal: 0 24px 48px rgba(0, 0, 0, 0.55);
 }
 
 /* ===== Глобальные стили ===== */
@@ -83,9 +149,9 @@ button {
 }
 
 body {
-  font-family: var(--font-body);
-  background: var(--navalivay-bg-gray);
-  color: var(--navalivay-black);
+  font-family: var(--customer-font-body, -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif);
+  background: var(--customer-bg, #f5f7fa);
+  color: var(--customer-ink, #191919);
   overflow-x: hidden;
 }
 
@@ -131,29 +197,27 @@ body {
   position: relative;
   overflow: hidden;
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease;
   box-shadow: var(--navalivay-shadow);
 }
 
 .btn-navalivay::before {
   content: '';
   position: absolute;
-  top: 0;
-  left: -100%;
-  width: 100%;
-  height: 100%;
+  inset: 0;
   background: var(--navalivay-red);
-  transition: left 0.3s ease;
+  transform: translate3d(-100%, 0, 0);
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
   z-index: 0;
 }
 
 .btn-navalivay:hover {
   box-shadow: var(--navalivay-shadow-hover);
-  transform: translate(-2px, -2px);
+  transform: translate3d(-2px, -2px, 0);
 }
 
 .btn-navalivay:hover::before {
-  left: 0;
+  transform: translate3d(0, 0, 0);
 }
 
 .btn-navalivay span {
@@ -172,7 +236,7 @@ body {
   border: 4px solid var(--navalivay-black);
   border-radius: 0;
   box-shadow: var(--navalivay-shadow);
-  transition: all 0.3s ease;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease;
   position: relative;
   overflow: hidden;
 }
@@ -219,7 +283,7 @@ body {
   border: 4px solid var(--navalivay-black);
   border-radius: 0;
   box-shadow: var(--navalivay-shadow);
-  transition: all 0.3s ease;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .input-navalivay:focus {

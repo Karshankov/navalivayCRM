@@ -2,6 +2,19 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { $fetch } from '@/utils/http'
 
+export interface BadWeatherTier {
+  min_order_byn: number
+  discount_byn: number
+}
+
+export interface BadWeatherPublicConfig {
+  enabled: boolean
+  tiers: BadWeatherTier[]
+  screen_title: string
+  screen_subtitle: string
+  read_seconds: number
+}
+
 export interface PublicSettings {
   manager_telegram: string
   /** Имя бота без @ для ссылок t.me/...?startapp= */
@@ -15,9 +28,15 @@ export interface PublicSettings {
   min_delivery_banner_button_color: string
   // Баннер условий доставки (fullscreen)
   delivery_conditions_image: string
+  // Текст перед финальным подтверждением заказа
+  order_confirmation_text: string
+  order_agreement_main_text: string
+  order_agreement_small_text: string
   // Редирект в Telegram после заказа
   order_redirect_telegram: string
   order_redirect_text_template: string
+  // Акция «Плохая погода»
+  bad_weather?: BadWeatherPublicConfig
 }
 
 export const useSettingsStore = defineStore('settings', () => {
@@ -31,6 +50,9 @@ export const useSettingsStore = defineStore('settings', () => {
     min_delivery_banner_button_text: 'Понятно',
     min_delivery_banner_button_color: '#FFD700',
     delivery_conditions_image: '',
+    order_confirmation_text: 'Пожалуйста, проверьте заказ и подтвердите, что согласны с условиями оформления и заберёте заказ в выбранный срок.',
+    order_agreement_main_text: 'Нажав кнопку «Оформить заказ», вы автоматически соглашаетесь с условиями оформления заказа.',
+    order_agreement_small_text: 'Проверьте состав заказа перед отправкой.',
     order_redirect_telegram: '',
     order_redirect_text_template: 'Здравствуйте, хочу уточнить по покупке'
   })
@@ -55,6 +77,15 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
+  function hydrateFromBootstrap(data: PublicSettings | null | undefined): boolean {
+    if (!data || typeof data.telegram_bot_username !== 'string') {
+      return false
+    }
+    settings.value = data
+    error.value = null
+    return true
+  }
+
   return {
     // State
     settings,
@@ -62,6 +93,7 @@ export const useSettingsStore = defineStore('settings', () => {
     error,
     
     // Actions
-    fetchSettings
+    fetchSettings,
+    hydrateFromBootstrap
   }
 })

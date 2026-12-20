@@ -1,5 +1,6 @@
 import { computed, ref } from "vue";
 import { hasDiscountForProduct } from "@/components/product/groupPrice";
+import { withTelegramAuthHeaders } from "@/utils/telegramAuth";
 
 export type StrengthTier = "very_strong" | "strong" | "light";
 export type StorefrontFiltersProfile = "none" | "liquids" | "snus_plates";
@@ -30,6 +31,19 @@ const STRENGTH_LABELS: Record<StrengthTier, string> = {
 
 export function getStrengthLabel(tier: StrengthTier): string {
   return STRENGTH_LABELS[tier];
+}
+
+const TOP_SALES_CACHE_TTL_MS = 300_000;
+const topSalesCache = new Map<string, { items: TopSalesItem[]; updatedAt: number }>();
+
+export function setPreloadedTopSales(categoryId: string, limit: number, items: TopSalesItem[]): void {
+  topSalesCache.set(`${categoryId}:${limit}`, { items, updatedAt: Date.now() });
+}
+
+export function hasCachedTopSales(categoryId: string, limit = 5): boolean {
+  if (import.meta.env.MODE === "test") return false;
+  const cached = topSalesCache.get(`${categoryId}:${limit}`);
+  return Boolean(cached && Date.now() - cached.updatedAt < TOP_SALES_CACHE_TTL_MS);
 }
 
 export function useCategoryFilters() {
@@ -76,7 +90,19 @@ export function useCategoryFilters() {
     return count;
   }
 
+  let topRequest = 0;
+
   async function loadTopSales(categoryId: string, limit = 5) {
+    const cacheKey = `${categoryId}:${limit}`;
+    const cached = import.meta.env.MODE !== "test" ? topSalesCache.get(cacheKey) : undefined;
+    if (cached && Date.now() - cached.updatedAt < TOP_SALES_CACHE_TTL_MS) {
+      topSales.value = cached.items;
+      topSalesError.value = null;
+      topSalesLoading.value = false;
+      return;
+    }
+
+    const request = ++topRequest;
     topSalesLoading.value = true;
     topSalesError.value = null;
     try {
@@ -84,12 +110,16 @@ export function useCategoryFilters() {
         category: categoryId,
         limit: String(limit),
       });
-      const response = await fetch(`/api/top-sales-groups?${params.toString()}`);
+      const response = await fetch(`/api/top-sales-groups?${params.toString()}`, {
+        credentials: "include",
+        headers: withTelegramAuthHeaders(),
+      });
       if (!response.ok) {
         throw new Error("failed_to_load_top_sales");
       }
       const data = await response.json();
-      topSales.value = Array.isArray(data.items)
+      if (request !== topRequest) return;
+      const mapped: TopSalesItem[] = Array.isArray(data.items)
         ? data.items.map((row: Record<string, unknown>) => ({
             groupId: String(row.groupId),
             rank: Number(row.rank ?? 0),
@@ -97,16 +127,24 @@ export function useCategoryFilters() {
               typeof row.groupName === "string" ? row.groupName : undefined,
           }))
         : [];
+      topSales.value = mapped;
+      if (import.meta.env.MODE !== "test") {
+        topSalesCache.set(cacheKey, { items: mapped, updatedAt: Date.now() });
+      }
     } catch (error) {
+      if (request !== topRequest) return;
       topSales.value = [];
       topSalesError.value =
         error instanceof Error ? error.message : "unknown_error";
     } finally {
-      topSalesLoading.value = false;
+      if (request === topRequest) topSalesLoading.value = false;
     }
   }
 
   function resetFilters() {
+    topRequest++;
+    topSales.value = [];
+    topSalesLoading.value = false;
     searchQuery.value = "";
     topActive.value = false;
     discountActive.value = false;
@@ -184,6 +222,7 @@ export function useCategoryFilters() {
 
       collected.push({
         ...group,
+        ...(useDiscount ? { products: group.products?.filter(hasDiscountForProduct) } : {}),
         children: [],
       });
     };

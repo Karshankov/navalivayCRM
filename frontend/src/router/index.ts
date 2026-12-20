@@ -1,6 +1,8 @@
-import { createRouter, createWebHistory } from "vue-router";
-import HomeView from "../views/HomeView.vue";
+import { createRouter, createWebHistory, START_LOCATION } from "vue-router";
+import { waitForStartupAccess } from "@/utils/startupAccess";
 import { useAdminStore } from "@/stores/admin";
+import { useCartStore } from "@/stores/cart";
+import { useActiveOrderStore } from "@/stores/activeOrder";
 
 const requireAdminAuth = (to: any, from: any, next: any) => {
   const adminStore = useAdminStore();
@@ -47,6 +49,11 @@ function reloadRouteOnce(targetPath: string) {
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
+  scrollBehavior(to, from, savedPosition) {
+    if (!to.path.startsWith("/admin")) return false;
+    if (savedPosition) return savedPosition;
+    return { top: 0 };
+  },
   routes: [
     {
       path: "/opt/:code/:secret",
@@ -57,7 +64,7 @@ const router = createRouter({
     {
       path: "/",
       name: "home",
-      component: HomeView,
+      component: () => import("../views/HomeView.vue"),
     },
     {
       path: "/category/:slug",
@@ -113,21 +120,6 @@ const router = createRouter({
       name: "order-detail",
       component: () => import("../views/OrderDetailView.vue"),
       props: true,
-    },
-    {
-      path: "/wheel",
-      name: "wheel",
-      component: () => import("../views/WheelView.vue"),
-    },
-    {
-      path: "/wheel/how-it-works",
-      name: "wheel-how-to",
-      component: () => import("../views/WheelHowToView.vue"),
-    },
-    {
-      path: "/wheel/my-prizes",
-      name: "wheel-my-prizes",
-      component: () => import("../views/WheelMyPrizesView.vue"),
     },
     {
       path: "/admin",
@@ -199,21 +191,21 @@ const router = createRouter({
           beforeEnter: requireAdminAuth,
         },
         {
-          path: "crm/loyalty",
-          name: "CrmLoyalty",
-          component: () => import("@/views/admin/crm/CrmLoyalty.vue"),
-          beforeEnter: requireAdminAuth,
-        },
-        {
-          path: "crm/wheel",
-          name: "CrmWheel",
-          component: () => import("@/views/admin/crm/CrmWheel.vue"),
+          path: "crm/delivery",
+          name: "CrmDelivery",
+          component: () => import("@/views/admin/crm/CrmDelivery.vue"),
           beforeEnter: requireAdminAuth,
         },
         {
           path: "crm/reviews",
           name: "CrmReviews",
           component: () => import("@/views/admin/crm/CrmReviews.vue"),
+          beforeEnter: requireAdminAuth,
+        },
+        {
+          path: "crm/cashback",
+          name: "CrmCashback",
+          component: () => import("@/views/admin/crm/CrmCashback.vue"),
           beforeEnter: requireAdminAuth,
         },
       ],
@@ -227,6 +219,38 @@ const router = createRouter({
 });
 
 const visitLogger = typeof window !== "undefined" ? createVisitLogger() : null;
+
+router.beforeEach(async (to, from) => {
+  if (to.path.startsWith("/admin")) return;
+  if (from !== START_LOCATION && from.path.startsWith("/admin")) {
+    window.location.assign(to.fullPath);
+    return false;
+  } else if (from === START_LOCATION) await waitForStartupAccess();
+  const cart = useCartStore();
+  if (to.name === "my-order") {
+    cart.clearOrderEdit();
+    return;
+  }
+  const activeOrderStore = useActiveOrderStore();
+  const active = activeOrderStore.order;
+
+  if (activeOrderStore.status === "ready") {
+    if (from === START_LOCATION && active && cart.editingOrderId) cart.clearOrderEdit();
+    if (cart.editingOrderId && (!active || active.id !== cart.editingOrderId || !active.can_edit)) {
+      cart.clearOrderEdit();
+    }
+  }
+
+  if (active && cart.editingOrderId !== active.id) return { name: "my-order" };
+
+  if (activeOrderStore.status === "error") {
+    // A temporary network error must not send a shopper away from the catalog
+    // or wipe an in-progress edit session for a known active order.
+    if (to.name === "home" || to.name === "category" || to.name === "product") return;
+    if (cart.editingOrderId && active && cart.editingOrderId === active.id) return;
+    return { name: "my-order" };
+  }
+});
 
 router.onError((error, to) => {
   const fallbackPath = typeof window !== "undefined" ? window.location.pathname : "/";
@@ -292,9 +316,11 @@ function createVisitLogger() {
         action: resolveAction(fullPath),
       };
 
+      const { withTelegramAuthHeaders } = await import("@/utils/telegramAuth");
       await fetch("/api/visits/log", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        headers: withTelegramAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(payload),
       });
 

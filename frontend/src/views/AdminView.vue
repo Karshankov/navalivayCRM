@@ -33,6 +33,60 @@
               </div>
               
               <div v-else class="space-y-6">
+                <!-- Тумблер переключения: Финансы / Клиенты -->
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                  <div
+                    class="inline-flex items-center rounded-2xl bg-white p-1.5 shadow-sm border border-[#eaf0f9]"
+                    role="tablist"
+                    aria-label="Режим обзора"
+                    data-test="overview-mode-toggle"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      :aria-selected="overviewMode === 'finance'"
+                      data-test="overview-mode-finance"
+                      class="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all duration-200 cursor-pointer"
+                      :class="overviewMode === 'finance'
+                        ? 'bg-gradient-to-r from-[#05b8ff] to-[#185dff] text-white shadow-md'
+                        : 'text-[#233e70] hover:bg-[#f2f6fd]'"
+                      @click="overviewMode = 'finance'"
+                    >
+                      <ChartBarIcon class="w-4 h-4" aria-hidden="true" />
+                      <span>Финансы</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      :aria-selected="overviewMode === 'customers'"
+                      data-test="overview-mode-customers"
+                      class="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all duration-200 cursor-pointer"
+                      :class="overviewMode === 'customers'
+                        ? 'bg-gradient-to-r from-[#05b8ff] to-[#185dff] text-white shadow-md'
+                        : 'text-[#233e70] hover:bg-[#f2f6fd]'"
+                      @click="overviewMode = 'customers'"
+                    >
+                      <UsersIcon class="w-4 h-4" aria-hidden="true" />
+                      <span>Клиенты</span>
+                    </button>
+                  </div>
+                </div>
+
+                <CrmCustomersOverview
+                  v-if="overviewMode === 'customers'"
+                  :data="customersOverview"
+                  :loading="loadingCustomersOverview"
+                  :period="overviewPeriod"
+                  :offset="overviewOffset"
+                  :custom-from="customRangeFrom"
+                  :custom-to="customRangeTo"
+                  @update:period="overviewPeriod = $event"
+                  @update:offset="overviewOffset = $event"
+                  @update:custom-from="customRangeFrom = $event"
+                  @update:custom-to="customRangeTo = $event"
+                />
+
+                <template v-else>
             <!-- Main Dashboard Card -->
             <section class="relative overflow-hidden rounded-3xl bg-gradient-to-r from-slate-900 via-blue-900 to-indigo-600 text-white shadow-2xl">
               <Transition name="dash-fade" mode="out-in">
@@ -399,7 +453,7 @@
                   </div>
 
                   <div class="space-y-6">
-                    <div class="card-base relative overflow-hidden rounded-3xl border border-blue-100/60 bg-white p-6 shadow-lg">">
+                    <div class="card-base relative overflow-hidden rounded-3xl border border-blue-100/60 bg-white p-6 shadow-lg">
                       <div class="mb-5 flex flex-col items-start gap-3 sm:flex-row sm:items-center">
                         <span class="rounded-xl bg-brand-primary/20 p-2 text-brand-dark">
                           <ClipboardDocumentCheckIcon class="h-6 w-6" />
@@ -428,7 +482,7 @@
                       </div>
                     </div>
 
-                    <div class="card-base relative overflow-hidden rounded-3xl border border-blue-100/60 bg-white p-6 shadow-lg">">
+                    <div class="card-base relative overflow-hidden rounded-3xl border border-blue-100/60 bg-white p-6 shadow-lg">
                       <div class="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
                         <span class="rounded-xl bg-brand-primary/20 p-2 text-brand-dark">
                           <TruckIcon class="h-6 w-6" />
@@ -456,23 +510,366 @@
                 Нет данных для выбранного периода.
               </div>
             </Transition>
+                </template>
 
           </div>
 
           </template>
-          <template v-else-if="activeTab === 'banners'">
-            <div class="space-y-6">
-              <AdminBannersList
-                :banners="adminStore.banners"
-                :isLoading="adminStore.isLoading"
-                @create="handleCreateBanner"
-                @edit="handleEditBanner"
-                @delete="handleDeleteBanner"
-                @batchDelete="handleBatchDeleteBanners"
-                @batchToggle="handleBatchToggleBannerStatus"
-                @reorder="handleReorderBanners"
-                @toggleStatus="handleToggleBannerStatus"
-              />
+          <!-- Settings -->
+          <template v-else-if="activeTab === 'settings' || activeTab === 'reminders'">
+            <div class="rz-settings-wrap">
+              <header class="rz-settings-hero">
+                <div class="rz-settings-hero-icon" aria-hidden="true">
+                  <Cog6ToothIcon />
+                </div>
+                <div>
+                  <h1>Настройки</h1>
+                  <p>Параметры системы</p>
+                </div>
+                <div class="rz-settings-hero-tag">Администрирование</div>
+              </header>
+
+              <div class="rz-settings-tabs-shell">
+                <div class="rz-settings-tabs" role="tablist" aria-label="Категории настроек">
+                  <button
+                    v-for="stab in settingsTabs"
+                    :key="stab.id"
+                    :id="`settings-tab-${stab.id}`"
+                    type="button"
+                    role="tab"
+                    class="rz-settings-tab"
+                    :aria-selected="settingsSubTab === stab.id"
+                    :aria-controls="`settings-panel-${stab.id}`"
+                    @click="selectSettingsTab(stab.id)"
+                  >
+                    <component :is="stab.icon" />
+                    <span>{{ stab.label }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <section
+                class="rz-settings-tab-panel"
+                role="tabpanel"
+                :id="`settings-panel-${settingsSubTab}`"
+                :aria-labelledby="`settings-tab-${settingsSubTab}`"
+              >
+                <div class="rz-settings-heading">
+                  <div>
+                    <h2>{{ currentSettingsTab.title }}</h2>
+                    <p>{{ currentSettingsTab.description }}</p>
+                  </div>
+                  <div class="rz-settings-crumb">Настройки / {{ currentSettingsTab.label }}</div>
+                </div>
+
+                <!-- 1. Общие -->
+                <div v-if="settingsSubTab === 'general'" class="rz-settings-cards">
+                  <section class="rz-settings-panel rz-settings-panel--wide">
+                    <div class="rz-settings-panel-head">
+                      <div class="rz-settings-panel-icon" aria-hidden="true"><UsersIcon /></div>
+                      <div>
+                        <h3>Настройки менеджера</h3>
+                        <p>Контакт для связи с покупателями</p>
+                      </div>
+                    </div>
+
+                    <form @submit.prevent="handleManagerSettingsUpdate">
+                      <label class="rz-settings-field">
+                        <span>Telegram username (без @)</span>
+                        <small class="rz-settings-hint">Используется для переадресации покупателей при оформлении заказов</small>
+                        <input
+                          v-model="managerForm.telegram"
+                          type="text"
+                          required
+                          class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm font-medium text-gray-900 transition focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                          :placeholder="adminStore.settings.manager_telegram || 'Rez0nsky'"
+                        />
+                      </label>
+
+                      <div class="rz-settings-actions">
+                        <button
+                          type="submit"
+                          :disabled="adminStore.isLoading"
+                          class="rz-settings-primary"
+                        >
+                          {{ adminStore.isLoading ? 'Сохранение...' : 'Сохранить настройки' }}
+                        </button>
+                      </div>
+                    </form>
+                  </section>
+
+                  <section class="rz-settings-panel rz-settings-panel--wide">
+                    <div class="rz-settings-panel-head">
+                      <div class="rz-settings-panel-icon" aria-hidden="true"><ClipboardDocumentCheckIcon /></div>
+                      <div>
+                        <h3>Соглашение перед оформлением заказа</h3>
+                        <p>Эти тексты показываются клиенту перед финальной отправкой заказа.</p>
+                      </div>
+                    </div>
+
+                    <form @submit.prevent="handleOrderAgreementSettingsUpdate" class="space-y-4">
+                      <label class="rz-settings-field" for="order-agreement-main-text">
+                        <span>Основной текст</span>
+                        <textarea
+                          id="order-agreement-main-text"
+                          v-model="orderAgreementForm.mainText"
+                          rows="5"
+                          maxlength="4000"
+                          required
+                          class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                          placeholder="Основной текст соглашения"
+                        ></textarea>
+                      </label>
+                      <label class="rz-settings-field" for="order-agreement-small-text">
+                        <span>Мелкий текст</span>
+                        <textarea
+                          id="order-agreement-small-text"
+                          v-model="orderAgreementForm.smallText"
+                          rows="3"
+                          maxlength="2000"
+                          class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                          placeholder="Дополнительный мелкий текст"
+                        ></textarea>
+                      </label>
+                      <div class="rz-settings-actions">
+                        <button
+                          type="submit"
+                          :disabled="orderAgreementSaving"
+                          class="rz-settings-primary"
+                        >
+                          {{ orderAgreementSaving ? 'Сохранение...' : 'Сохранить соглашение' }}
+                        </button>
+                      </div>
+                    </form>
+                  </section>
+
+                  <div class="rz-settings-panel--wide space-y-4">
+                    <AdminSignificanceMarksSection />
+                    <AdminBetaSection />
+                  </div>
+                </div>
+
+                <!-- 2. Пароли и ключи (все пароли в одной вкладке) -->
+                <div v-else-if="settingsSubTab === 'security'" class="rz-settings-cards">
+                  <section class="rz-settings-panel">
+                    <div class="rz-settings-panel-head">
+                      <div class="rz-settings-panel-icon" aria-hidden="true"><ShieldCheckIcon /></div>
+                      <div>
+                        <h3>Смена пароля администратора</h3>
+                        <p>Для обновления пароля введите старый и подтвердите новый.</p>
+                      </div>
+                    </div>
+
+                    <form @submit.prevent="handlePasswordChange">
+                      <label class="rz-settings-field">
+                        <span>Текущий пароль</span>
+                        <div class="rz-settings-control">
+                          <input
+                            v-model="passwordForm.currentPassword"
+                            :type="passwordVisibility.adminCurrent ? 'text' : 'password'"
+                            required
+                            autocomplete="off"
+                            class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm font-medium text-gray-900 transition focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                          />
+                          <button
+                            type="button"
+                            class="rz-settings-eye"
+                            :aria-label="passwordVisibility.adminCurrent ? 'Скрыть значение' : 'Показать значение'"
+                            @click="passwordVisibility.adminCurrent = !passwordVisibility.adminCurrent"
+                          >
+                            <EyeSlashIcon v-if="passwordVisibility.adminCurrent" />
+                            <EyeIcon v-else />
+                          </button>
+                        </div>
+                      </label>
+
+                      <label class="rz-settings-field">
+                        <span>Новый пароль</span>
+                        <div class="rz-settings-control">
+                          <input
+                            v-model="passwordForm.newPassword"
+                            :type="passwordVisibility.adminNew ? 'text' : 'password'"
+                            required
+                            autocomplete="off"
+                            class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm font-medium text-gray-900 transition focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                          />
+                          <button
+                            type="button"
+                            class="rz-settings-eye"
+                            :aria-label="passwordVisibility.adminNew ? 'Скрыть значение' : 'Показать значение'"
+                            @click="passwordVisibility.adminNew = !passwordVisibility.adminNew"
+                          >
+                            <EyeSlashIcon v-if="passwordVisibility.adminNew" />
+                            <EyeIcon v-else />
+                          </button>
+                        </div>
+                      </label>
+
+                      <label class="rz-settings-field">
+                        <span>Подтверждение</span>
+                        <div class="rz-settings-control">
+                          <input
+                            v-model="passwordForm.confirmPassword"
+                            :type="passwordVisibility.adminConfirm ? 'text' : 'password'"
+                            required
+                            autocomplete="off"
+                            class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm font-medium text-gray-900 transition focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                          />
+                          <button
+                            type="button"
+                            class="rz-settings-eye"
+                            :aria-label="passwordVisibility.adminConfirm ? 'Скрыть значение' : 'Показать значение'"
+                            @click="passwordVisibility.adminConfirm = !passwordVisibility.adminConfirm"
+                          >
+                            <EyeSlashIcon v-if="passwordVisibility.adminConfirm" />
+                            <EyeIcon v-else />
+                          </button>
+                        </div>
+                      </label>
+
+                      <div class="rz-settings-actions">
+                        <button
+                          type="submit"
+                          :disabled="adminStore.isLoading"
+                          class="rz-settings-primary"
+                        >
+                          {{ adminStore.isLoading ? 'Изменяем пароль...' : 'Обновить пароль' }}
+                        </button>
+                      </div>
+                    </form>
+                  </section>
+
+                  <section class="rz-settings-panel">
+                    <div class="rz-settings-panel-head">
+                      <div class="rz-settings-panel-icon" aria-hidden="true"><KeyIcon /></div>
+                      <div>
+                        <h3>Лицензионный ключ</h3>
+                        <p>Обновление лицензионного ключа доступа к аналитике</p>
+                      </div>
+                    </div>
+
+                    <form @submit.prevent="handleProfitPasswordUpdate">
+                      <label class="rz-settings-field">
+                        <span>Текущий ключ</span>
+                        <div class="rz-settings-control">
+                          <input
+                            v-model="profitPasswordForm.current"
+                            :type="passwordVisibility.keyCurrent ? 'text' : 'password'"
+                            required
+                            autocomplete="off"
+                            class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm font-medium text-gray-900 transition focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                          />
+                          <button
+                            type="button"
+                            class="rz-settings-eye"
+                            :aria-label="passwordVisibility.keyCurrent ? 'Скрыть значение' : 'Показать значение'"
+                            @click="passwordVisibility.keyCurrent = !passwordVisibility.keyCurrent"
+                          >
+                            <EyeSlashIcon v-if="passwordVisibility.keyCurrent" />
+                            <EyeIcon v-else />
+                          </button>
+                        </div>
+                      </label>
+
+                      <label class="rz-settings-field">
+                        <span>Новый ключ</span>
+                        <div class="rz-settings-control">
+                          <input
+                            v-model="profitPasswordForm.next"
+                            :type="passwordVisibility.keyNew ? 'text' : 'password'"
+                            required
+                            autocomplete="off"
+                            class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm font-medium text-gray-900 transition focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                          />
+                          <button
+                            type="button"
+                            class="rz-settings-eye"
+                            :aria-label="passwordVisibility.keyNew ? 'Скрыть значение' : 'Показать значение'"
+                            @click="passwordVisibility.keyNew = !passwordVisibility.keyNew"
+                          >
+                            <EyeSlashIcon v-if="passwordVisibility.keyNew" />
+                            <EyeIcon v-else />
+                          </button>
+                        </div>
+                      </label>
+
+                      <label class="rz-settings-field">
+                        <span>Подтверждение</span>
+                        <div class="rz-settings-control">
+                          <input
+                            v-model="profitPasswordForm.confirm"
+                            :type="passwordVisibility.keyConfirm ? 'text' : 'password'"
+                            required
+                            autocomplete="off"
+                            class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm font-medium text-gray-900 transition focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                          />
+                          <button
+                            type="button"
+                            class="rz-settings-eye"
+                            :aria-label="passwordVisibility.keyConfirm ? 'Скрыть значение' : 'Показать значение'"
+                            @click="passwordVisibility.keyConfirm = !passwordVisibility.keyConfirm"
+                          >
+                            <EyeSlashIcon v-if="passwordVisibility.keyConfirm" />
+                            <EyeIcon v-else />
+                          </button>
+                        </div>
+                      </label>
+
+                      <p
+                        v-if="profitPasswordErrorMessage"
+                        class="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700"
+                      >
+                        {{ profitPasswordErrorMessage }}
+                      </p>
+                      <p
+                        v-else-if="profitPasswordSuccessMessage"
+                        class="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-700"
+                      >
+                        {{ profitPasswordSuccessMessage }}
+                      </p>
+
+                      <div class="rz-settings-actions">
+                        <button
+                          type="submit"
+                          class="rz-settings-primary"
+                          :disabled="profitPasswordSaving"
+                        >
+                          {{ profitPasswordSaving ? 'Сохраняем...' : 'Обновить ключ' }}
+                        </button>
+                      </div>
+                    </form>
+                  </section>
+                </div>
+
+                <!-- 3. Доставка -->
+                <div v-else-if="settingsSubTab === 'delivery'" class="rz-settings-embedded">
+                  <CrmDelivery />
+                </div>
+
+                <!-- 4. Кешбек -->
+                <div v-else-if="settingsSubTab === 'cashback'" class="rz-settings-embedded">
+                  <CrmCashback />
+                </div>
+                <div v-else-if="BAD_WEATHER_FEATURE_ENABLED && settingsSubTab === 'bad_weather'" class="rz-settings-embedded">
+                  <CrmBadWeather />
+                </div>
+
+                <!-- 5. Реферальная программа -->
+                <div v-else-if="settingsSubTab === 'referral'" class="space-y-6">
+                  <AdminReferralSettingsSection />
+                </div>
+
+                <!-- 6. Уведомления -->
+                <div v-else-if="settingsSubTab === 'notifications'" class="space-y-6">
+                  <AutoRepliesPanel />
+                  <AdminBotSection />
+                </div>
+
+                <!-- 7. Напоминания -->
+                <div v-else-if="settingsSubTab === 'reminders'" class="rz-settings-embedded">
+                  <AdminReminders />
+                </div>
+              </section>
             </div>
           </template>
 
@@ -539,334 +936,10 @@
             </div>
           </template>
 
-          <!-- Reminders (Напоминания) -->
-          <template v-else-if="activeTab === 'reminders'">
-            <AdminReminders />
-          </template>
-
-          <!-- Settings -->
-          <template v-else-if="activeTab === 'settings'">
-            <div class="space-y-6">
-              <AdminSectionHero
-                title="Настройки"
-                :description="currentTabDescription"
-                :icon="Cog6ToothIcon"
-                tone="slate"
-              />
-
-              <div class="mx-auto w-full max-w-7xl space-y-6">
-                <div class="grid gap-6 lg:grid-cols-2">
-                <section class="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
-                  <div class="space-y-1">
-                    <h3 class="text-lg font-semibold text-gray-900">Смена пароля администратора</h3>
-                    <p class="text-sm text-gray-600">Для обновления пароля введите старый и подтвердите новый.</p>
-                  </div>
-
-                  <form @submit.prevent="handlePasswordChange" class="mt-6 space-y-4">
-                    <div class="space-y-2">
-                      <label class="text-sm font-medium text-gray-700">Текущий пароль</label>
-                      <input
-                        v-model="passwordForm.currentPassword"
-                        type="password"
-                        required
-                        class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900 transition focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200"
-                      />
-                    </div>
-                    <div class="space-y-2">
-                      <label class="text-sm font-medium text-gray-700">Новый пароль</label>
-                      <input
-                        v-model="passwordForm.newPassword"
-                        type="password"
-                        required
-                        class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900 transition focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200"
-                      />
-                    </div>
-                    <div class="space-y-2">
-                      <label class="text-sm font-medium text-gray-700">Подтверждение</label>
-                      <input
-                        v-model="passwordForm.confirmPassword"
-                        type="password"
-                        required
-                        class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900 transition focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      :disabled="adminStore.isLoading"
-                      class="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-slate-900 via-slate-800 to-slate-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:from-slate-800 hover:via-slate-700 hover:to-slate-600 focus:outline-none focus:ring-2 focus:ring-slate-400 focus:ring-offset-2 focus:ring-offset-white disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {{ adminStore.isLoading ? 'Изменяем пароль...' : 'Обновить пароль' }}
-                    </button>
-                  </form>
-                </section>
-
-                <section class="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
-                  <div class="space-y-1">
-                    <h3 class="text-lg font-semibold text-gray-900">Лицензионный ключ</h3>
-                  </div>
-
-                  <form @submit.prevent="handleProfitPasswordUpdate" class="mt-6 space-y-4">
-                    <div class="space-y-2">
-                      <label class="text-sm font-medium text-gray-700">Текущий ключ</label>
-                      <input
-                        v-model="profitPasswordForm.current"
-                        type="password"
-                        required
-                        class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900 transition focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-200"
-                      />
-                    </div>
-                    <div class="space-y-2">
-                      <label class="text-sm font-medium text-gray-700">Новый ключ</label>
-                      <input
-                        v-model="profitPasswordForm.next"
-                        type="password"
-                        required
-                        class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900 transition focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-200"
-                      />
-                    </div>
-                    <div class="space-y-2">
-                      <label class="text-sm font-medium text-gray-700">Подтверждение</label>
-                      <input
-                        v-model="profitPasswordForm.confirm"
-                        type="password"
-                        required
-                        class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900 transition focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-200"
-                      />
-                    </div>
-                    <p
-                      v-if="profitPasswordErrorMessage"
-                      class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700"
-                    >
-                      {{ profitPasswordErrorMessage }}
-                    </p>
-                    <p
-                      v-else-if="profitPasswordSuccessMessage"
-                      class="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-700"
-                    >
-                      {{ profitPasswordSuccessMessage }}
-                    </p>
-                    <button
-                      type="submit"
-                      class="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-slate-900 via-slate-800 to-slate-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:from-slate-800 hover:via-slate-700 hover:to-slate-600 focus:outline-none focus:ring-2 focus:ring-slate-400 focus:ring-offset-2 focus:ring-offset-white disabled:cursor-not-allowed disabled:opacity-60"
-                      :disabled="profitPasswordSaving"
-                    >
-                      {{ profitPasswordSaving ? 'Сохраняем...' : 'Обновить ключ' }}
-                    </button>
-                  </form>
-                </section>
-              </div>
-
-              <section class="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
-                <div class="space-y-1">
-                  <h3 class="text-lg font-semibold text-gray-900">Настройки менеджера</h3>
-                </div>
-
-                <form @submit.prevent="handleManagerSettingsUpdate" class="mt-6 space-y-4">
-                  <div class="space-y-2">
-                    <label class="text-sm font-medium text-gray-700">
-                      Telegram username (без @)
-                      <span class="mt-1 block text-xs font-normal text-gray-500">Используется для переадресации покупателей при оформлении заказов</span>
-                    </label>
-                    <input
-                      v-model="managerForm.telegram"
-                      type="text"
-                      required
-                      class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900 transition focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200"
-                      :placeholder="adminStore.settings.manager_telegram || 'Rez0nsky'"
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    :disabled="adminStore.isLoading"
-                    class="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-slate-900 via-slate-800 to-slate-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:from-slate-800 hover:via-slate-700 hover:to-slate-600 focus:outline-none focus:ring-2 focus:ring-slate-400 focus:ring-offset-2 focus:ring-offset-white disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {{ adminStore.isLoading ? 'Сохранение...' : 'Сохранить настройки' }}
-                  </button>
-                </form>
-              </section>
-
-              <!-- Настройки доставки (раздел свёрнут — почти не используется) -->
-              <section class="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm col-span-full">
-                <details class="group">
-                  <summary class="flex cursor-pointer list-none items-start justify-between gap-3 rounded-lg p-1 -m-1 hover:bg-gray-50">
-                    <div class="space-y-1">
-                      <h3 class="text-lg font-semibold text-gray-900">Настройки доставки</h3>
-                      <p class="text-sm text-gray-500">Минимальная сумма заказа, баннеры и редирект в Telegram. Раздел старый, оставлен на случай если понадобится.</p>
-                    </div>
-                    <span
-                      class="mt-1 inline-flex h-6 w-6 flex-shrink-0 items-center justify-center text-gray-400 transition-transform group-open:rotate-180"
-                      aria-hidden="true"
-                    >
-                      <svg class="h-4 w-4" viewBox="0 0 12 12" fill="none">
-                        <path d="M2 4l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-                      </svg>
-                    </span>
-                  </summary>
-
-                <form @submit.prevent="handleDeliverySettingsUpdate" class="mt-6 space-y-6">
-                  <!-- Минимальная сумма для доставки -->
-                  <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div class="space-y-2">
-                      <label class="text-sm font-medium text-gray-700">
-                        Минимальная сумма для доставки (BYN)
-                        <span class="mt-1 block text-xs font-normal text-gray-500">Если сумма заказа меньше - доставка недоступна</span>
-                      </label>
-                      <input
-                        v-model="deliverySettingsForm.min_delivery_amount"
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900 transition focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200"
-                        placeholder="45"
-                      />
-                    </div>
-
-                    <div class="space-y-2">
-                      <label class="text-sm font-medium text-gray-700">
-                        Telegram для редиректа после заказа (без @)
-                        <span class="mt-1 block text-xs font-normal text-gray-500">Покупатель будет перенаправлен сюда после оформления</span>
-                      </label>
-                      <input
-                        v-model="deliverySettingsForm.order_redirect_telegram"
-                        type="text"
-                        class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900 transition focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200"
-                        placeholder="Rez0nsky"
-                      />
-                    </div>
-                  </div>
-
-                  <!-- Шаблон текста для редиректа -->
-                  <div class="space-y-2">
-                    <label class="text-sm font-medium text-gray-700">
-                      Шаблон текста сообщения
-                      <span class="mt-1 block text-xs font-normal text-gray-500">Используйте {order_number} для подстановки номера заказа</span>
-                    </label>
-                    <input
-                      v-model="deliverySettingsForm.order_redirect_text_template"
-                      type="text"
-                      class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900 transition focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200"
-                      placeholder="Здравствуйте, хочу уточнить по покупке"
-                    />
-                  </div>
-
-                  <!-- Баннер минимальной суммы -->
-                  <div class="border-t border-gray-200 pt-6">
-                    <h4 class="text-sm font-semibold text-gray-900 mb-4">Баннер минимальной суммы</h4>
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                      <div class="space-y-2">
-                        <label class="text-sm font-medium text-gray-700">
-                          Картинка баннера
-                          <span class="mt-1 block text-xs font-normal text-gray-500">Рекомендуемый размер: 640×400 px (соотношение 16:10)</span>
-                        </label>
-                        <div class="flex items-center gap-3">
-                          <div v-if="deliverySettingsForm.min_delivery_banner_image" class="relative w-20 h-20 rounded-lg overflow-hidden border border-gray-200">
-                            <img :src="deliverySettingsForm.min_delivery_banner_image" class="w-full h-full object-cover" />
-                            <button
-                              type="button"
-                              @click="deliverySettingsForm.min_delivery_banner_image = ''"
-                              class="absolute top-1 right-1 w-5 h-5 bg-red-500 text-white rounded-full flex items-center justify-center text-xs hover:bg-red-600"
-                            >
-                              &times;
-                            </button>
-                          </div>
-                          <label class="cursor-pointer inline-flex items-center gap-2 px-3 py-2 text-sm font-medium text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition">
-                            <input type="file" accept="image/*" class="hidden" @change="uploadDeliveryBannerImage" />
-                            {{ deliverySettingsForm.min_delivery_banner_image ? 'Заменить' : 'Загрузить' }}
-                          </label>
-                        </div>
-                      </div>
-
-                      <div class="space-y-4">
-                        <div class="space-y-2">
-                          <label class="text-sm font-medium text-gray-700">Текст кнопки</label>
-                          <input
-                            v-model="deliverySettingsForm.min_delivery_banner_button_text"
-                            type="text"
-                            class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900 transition focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200"
-                            placeholder="Понятно"
-                          />
-                        </div>
-                        <div class="space-y-2">
-                          <label class="text-sm font-medium text-gray-700">Цвет кнопки</label>
-                          <div class="flex items-center gap-2">
-                            <input
-                              v-model="deliverySettingsForm.min_delivery_banner_button_color"
-                              type="color"
-                              class="w-10 h-10 rounded-lg border border-gray-300 cursor-pointer"
-                            />
-                            <input
-                              v-model="deliverySettingsForm.min_delivery_banner_button_color"
-                              type="text"
-                              class="flex-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900 transition focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-200"
-                              placeholder="#FFD700"
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Баннер условий доставки (fullscreen) -->
-                  <div class="border-t border-gray-200 pt-6">
-                    <h4 class="text-sm font-semibold text-gray-900 mb-4">Баннер условий доставки (полноэкранный)</h4>
-                    <div class="space-y-2">
-                      <label class="text-sm font-medium text-gray-700">
-                        Картинка условий доставки
-                        <span class="mt-1 block text-xs font-normal text-gray-500">Показывается после выбора доставки (если сумма достаточна)</span>
-                        <span class="mt-1 block text-xs font-normal text-gray-500">Рекомендуемый размер: 720×1280 px (соотношение 9:16, вертикальный для Telegram)</span>
-                      </label>
-                      <div class="flex items-center gap-3">
-                        <div v-if="deliverySettingsForm.delivery_conditions_image" class="relative w-32 h-20 rounded-lg overflow-hidden border border-gray-200">
-                          <img :src="deliverySettingsForm.delivery_conditions_image" class="w-full h-full object-cover" />
-                          <button
-                            type="button"
-                            @click="deliverySettingsForm.delivery_conditions_image = ''"
-                            class="absolute top-1 right-1 w-5 h-5 bg-red-500 text-white rounded-full flex items-center justify-center text-xs hover:bg-red-600"
-                          >
-                            &times;
-                          </button>
-                        </div>
-                        <label class="cursor-pointer inline-flex items-center gap-2 px-3 py-2 text-sm font-medium text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition">
-                          <input type="file" accept="image/*" class="hidden" @change="uploadDeliveryConditionsImage" />
-                          {{ deliverySettingsForm.delivery_conditions_image ? 'Заменить' : 'Загрузить' }}
-                        </label>
-                      </div>
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    :disabled="deliverySettingsSaving"
-                    class="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-slate-900 via-slate-800 to-slate-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:from-slate-800 hover:via-slate-700 hover:to-slate-600 focus:outline-none focus:ring-2 focus:ring-slate-400 focus:ring-offset-2 focus:ring-offset-white disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {{ deliverySettingsSaving ? 'Сохранение...' : 'Сохранить настройки доставки' }}
-                  </button>
-                </form>
-                </details>
-              </section>
-
-              <AdminAgreementsSection />
-              <AdminSignificanceMarksSection />
-              <AutoRepliesPanel />
-            </div>
-          </div>
-          </template>
+          <!-- Settings handled above together with reminders -->
           </template>
         </template>
       </AdminLayout>
-
-    <!-- Banner Modal - УЛУЧШЕННОЕ -->
-    <AdminModal 
-      :isOpen="showBannerModal" 
-      :title="modalTitle" 
-      size="lg"
-      :showActions="false"
-      @cancel="showBannerModal = false" 
-      @close="showBannerModal = false"
-    >
-      <AdminBannerForm :banner="editingBanner" @submit="handleBannerFormSubmit" @cancel="showBannerModal = false" />
-    </AdminModal>
 
     <!-- Category Modal - УЛУЧШЕННОЕ -->
     <AdminModal 
@@ -1110,6 +1183,8 @@
       <AdminCategoryGroupForm
         :key="groupFormRenderKey"
         :editing-group="editingGroup || undefined"
+        :preview-category-slug="activeGroupCategory?.slug"
+        :liquid-preview="resolveCategoryDisplayMode(activeGroupCategory, adminStore.products) === 'liquid'"
         :is-submitting="groupFormSubmitting"
         :available-groups="groupFormOptions"
         :wholesale-tiers="resolvedWholesaleTiers"
@@ -1233,6 +1308,16 @@
       </div>
     </AdminModal>
 
+    <!-- Глобальная модалка выдачи заказа по скану Q-штрихкода из любого раздела CRM -->
+    <OrderIssueModal
+      :isOpen="globalIssueModalOpen && !!globalIssueOrder"
+      :order="globalIssueOrder"
+      :scannedBarcode="globalIssueBarcode"
+      topmost
+      @close="closeGlobalIssueModal"
+      @toast="handleGlobalIssueToast"
+    />
+
     <!-- Global Toast for Admin actions -->
     <Transition
       enter-active-class="transition-all duration-300 ease-out"
@@ -1256,12 +1341,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed, watch, reactive, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, computed, watch, reactive, nextTick, defineAsyncComponent } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { storeToRefs } from 'pinia'
-import { ChevronUpIcon, ChevronDownIcon, PencilSquareIcon, TrashIcon, PlusIcon, ArrowTrendingUpIcon, CurrencyDollarIcon, ChartBarIcon, BoltIcon, TruckIcon, ClipboardDocumentCheckIcon, SparklesIcon, LockOpenIcon, Cog6ToothIcon, PhotoIcon } from '@heroicons/vue/24/outline'
+import { ChevronUpIcon, ChevronDownIcon, PencilSquareIcon, TrashIcon, PlusIcon, ArrowTrendingUpIcon, CurrencyDollarIcon, ChartBarIcon, BoltIcon, TruckIcon, ClipboardDocumentCheckIcon, SparklesIcon, LockOpenIcon, Cog6ToothIcon, PhotoIcon, ShieldCheckIcon, KeyIcon, BanknotesIcon, BellIcon, UsersIcon, ChatBubbleLeftRightIcon, EyeIcon, EyeSlashIcon, AdjustmentsHorizontalIcon, CloudIcon } from '@heroicons/vue/24/outline'
+import './admin-settings-tabs.css'
 import { useAdminStore, type Category, type CategoryGroup, type Product } from '@/stores/admin'
-import { useCrmStore } from '@/stores/crm'
+import { useCrmStore, type Order } from '@/stores/crm'
+import OrderIssueModal from '@/components/admin/crm/OrderIssueModal.vue'
 import { formatChartValueCompact } from '@/utils/chartValue'
 import AdminBannersList from '@/components/admin/AdminBannersList.vue'
 import AdminCategoriesList from '@/components/admin/AdminCategoriesList.vue'
@@ -1275,15 +1362,22 @@ import AdminProductsTable from '@/components/admin/AdminProductsTable.vue'
 import AdminReminders from '@/components/admin/AdminReminders.vue'
 import AdminStockTransferModal from '@/components/admin/AdminStockTransferModal.vue'
 import InventoryCheckModal from '@/components/admin/InventoryCheckModal.vue'
+import { resolveCategoryDisplayMode } from '@/utils/categoryDisplayMode'
 import AdminCategoryGroupForm from '@/components/admin/AdminCategoryGroupForm.vue'
 import AdminGroupMinStockEditor from '@/components/admin/AdminGroupMinStockEditor.vue'
 import AdminCategoryGroupOrderModal from '@/components/admin/AdminCategoryGroupOrderModal.vue'
 import ProductDiscountModal from '@/components/admin/ProductDiscountModal.vue'
 import AdminWholesaleLinksPanel from '@/components/admin/AdminWholesaleLinksPanel.vue'
 import IncompleteGroupsPanel from '@/components/admin/IncompleteGroupsPanel.vue'
-import AdminAgreementsSection from '@/components/admin/AdminAgreementsSection.vue'
+import AdminBotSection from '@/components/admin/AdminBotSection.vue'
+import AdminBetaSection from '@/components/admin/AdminBetaSection.vue'
 import AutoRepliesPanel from '@/components/admin/bot/AutoRepliesPanel.vue'
 import AdminSignificanceMarksSection from '@/components/admin/AdminSignificanceMarksSection.vue'
+import AdminReferralSettingsSection from '@/components/admin/AdminReferralSettingsSection.vue'
+const CrmDelivery = defineAsyncComponent(() => import('@/views/admin/crm/CrmDelivery.vue'))
+const CrmCashback = defineAsyncComponent(() => import('@/views/admin/crm/CrmCashback.vue'))
+const CrmBadWeather = defineAsyncComponent(() => import('@/views/admin/crm/CrmBadWeather.vue'))
+const CrmCustomersOverview = defineAsyncComponent(() => import('@/components/admin/crm/CrmCustomersOverview.vue'))
 import CashierLockScreen from '@/components/admin/CashierLockScreen.vue'
 import ProfitAccessGate from '@/components/admin/ProfitAccessGate.vue'
 import '@/styles/crm-reference-page.css'
@@ -1291,12 +1385,14 @@ import CountUp from '@/components/CountUp.vue'
 import CountUpCurrency from '@/components/CountUpCurrency.vue'
 import { adminTabs, crmLinks, adminTabOptions, type AdminTabId } from '@/constants/adminNavigation'
 import { formatBusinessDate, formatBusinessPeriodLabel, formatBusinessPeriodTitle, getBusinessYear } from '@/utils/businessTime'
+import { BAD_WEATHER_FEATURE_ENABLED } from '../../../shared/feature-flags.js'
 
 const router = useRouter()
 const route = useRoute()
 const adminStore = useAdminStore()
 const crmStore = useCrmStore()
-const { dashboardStats, loadingDashboard, profitUnlocked, verifyingProfitAccess, dashboardTimeseries, loadingTimeseries, dashboardToken, dashboardLocked } = storeToRefs(crmStore)
+const { dashboardStats, loadingDashboard, customersOverview, loadingCustomersOverview, profitUnlocked, verifyingProfitAccess, dashboardTimeseries, loadingTimeseries, dashboardToken, dashboardLocked } = storeToRefs(crmStore)
+const overviewMode = ref<'finance' | 'customers'>('finance')
 
 // Раздел «Обзор» закрыт отдельно: с 10:00 до 16:00 по Минску обычный ключ CRM
 // сюда не пускает, нужен пароль владельца. В остальное время всё как раньше.
@@ -1655,8 +1751,13 @@ async function ensureTabData(tab: AdminTabId) {
     }
   }
 
-  if (tab === 'settings' && !dataLoaded.settings) {
-    loaders.push({ key: 'settings', loader: () => adminStore.fetchSettings() })
+  if (tab === 'settings') {
+    if (!dataLoaded.settings) {
+      loaders.push({ key: 'settings', loader: () => adminStore.fetchSettings() })
+    }
+    if (!dataLoaded.banners) {
+      loaders.push({ key: 'banners', loader: () => adminStore.fetchBanners() })
+    }
   }
 
   const success = await runDataLoaders(loaders)
@@ -1782,8 +1883,34 @@ const getInitialTab = (): AdminTabId => {
 }
 
 const activeTab = ref<AdminTabId>(getInitialTab())
+type SettingsSubTabId = 'general' | 'security' | 'delivery' | 'cashback' | 'bad_weather' | 'referral' | 'notifications' | 'reminders'
+const settingsTabs: Array<{ id: SettingsSubTabId; label: string; icon: any; title: string; description: string }> = [
+  { id: 'general', label: 'Общие', icon: AdjustmentsHorizontalIcon, title: 'Общие настройки', description: 'Менеджер, соглашение перед заказом, пометки и сборка' },
+  { id: 'security', label: 'Пароли и ключи', icon: ShieldCheckIcon, title: 'Пароли и ключи', description: 'Пароль администратора и лицензионный ключ' },
+  { id: 'delivery', label: 'Доставка', icon: TruckIcon, title: 'Настройки доставки', description: 'Сообщения и реквизиты для Яндекс Доставки' },
+  { id: 'cashback', label: 'Кешбек', icon: BanknotesIcon, title: 'Настройки кешбека', description: 'Уровни начисления, лимиты и миграция' },
+  ...(BAD_WEATHER_FEATURE_ENABLED
+    ? [{ id: 'bad_weather' as const, label: 'Плохая погода', icon: CloudIcon, title: 'Плохая погода', description: 'Автоскидки, промо-экран и уведомления клиентам' }]
+    : []),
+  { id: 'referral', label: 'Реферальная программа', icon: UsersIcon, title: 'Реферальная программа', description: 'Условия приглашения друзей и вознаграждения' },
+  { id: 'notifications', label: 'Уведомления', icon: ChatBubbleLeftRightIcon, title: 'Уведомления и бот', description: 'Telegram-уведомления клиентам и быстрые ответы' },
+  { id: 'reminders', label: 'Напоминания', icon: BellIcon, title: 'Напоминания', description: 'Автосообщения по расписанию' },
+]
+const settingsSubTab = ref<SettingsSubTabId>(activeTab.value === 'reminders' ? 'reminders' : 'general')
+const currentSettingsTab = computed(() => settingsTabs.find((t) => t.id === settingsSubTab.value) || settingsTabs[0])
+const passwordVisibility = reactive({
+  adminCurrent: false,
+  adminNew: false,
+  adminConfirm: false,
+  keyCurrent: false,
+  keyNew: false,
+  keyConfirm: false,
+})
+function selectSettingsTab(id: SettingsSubTabId) {
+  settingsSubTab.value = id
+}
 const layoutTab = computed<AdminTabId>({
-  get: () => activeTab.value,
+  get: () => (activeTab.value === 'reminders' ? 'settings' : activeTab.value),
   set: (value: AdminTabId) => {
     activeTab.value = value
     const query = value === 'dashboard' ? {} : { tab: value }
@@ -1817,16 +1944,13 @@ watch(isCrmRoute, (crm) => {
 
 const passwordForm = ref({ currentPassword: '', newPassword: '', confirmPassword: '' })
 const managerForm = ref({ telegram: '' })
-const deliverySettingsForm = ref({
-  min_delivery_amount: '0',
-  min_delivery_banner_image: '',
-  min_delivery_banner_button_text: 'Понятно',
-  min_delivery_banner_button_color: '#FFD700',
-  delivery_conditions_image: '',
-  order_redirect_telegram: '',
-  order_redirect_text_template: 'Здравствуйте, хочу уточнить по покупке'
+// Соглашение перед оформлением заказа: два текста, которые клиент
+// видит на экране подтверждения в чекауте.
+const orderAgreementForm = ref({
+  mainText: 'Нажав кнопку «Оформить заказ», вы автоматически соглашаетесь с условиями оформления заказа.',
+  smallText: 'Проверьте состав заказа перед отправкой.',
 })
-const deliverySettingsSaving = ref(false)
+const orderAgreementSaving = ref(false)
 const profitPasswordForm = ref<{ current: string; next: string; confirm: string }>({
   current: '',
   next: '',
@@ -2188,6 +2312,24 @@ watch([overviewPeriod, overviewOffset, profitUnlocked, customRangeFrom, customRa
     showToast('Не удалось обновить показатели дашборда', 'error', 4000)
   }
 })
+
+watch([overviewMode, overviewPeriod, overviewOffset, dashboardReady, customRangeFrom, customRangeTo], async ([mode, p, off, ready]) => {
+  if (!adminStore.isAuthenticated || !ready || mode !== 'customers') {
+    return
+  }
+  if (p === 'custom' && !isCustomRangeReady.value) {
+    return
+  }
+  try {
+    await crmStore.fetchCustomersOverview(p as any, off as number, {
+      from: p === 'custom' ? customRangeFrom.value : undefined,
+      to: p === 'custom' ? customRangeTo.value : undefined,
+    })
+  } catch (error) {
+    console.error('❌ Failed to load customers overview:', error)
+    showToast('Не удалось загрузить аналитику клиентов', 'error', 4000)
+  }
+}, { immediate: true })
 
 // Dashboard initialization moved to handleLogin and watch
 
@@ -2983,7 +3125,7 @@ function pluralProducts(count: number): string {
   return 'товарам'
 }
 
-async function handleGroupFormSubmit(payload: { name: string; slug?: string; coverImage?: string | null; hideEmpty?: boolean; parentId?: string | null; metaLabel?: string | null; metaValue?: string | null; minStockThreshold?: number | null; totalControl?: boolean; isNew?: boolean; newDays?: number; discount?: { price: number | null; untilDate: string | null }; wholesalePrices?: Record<string, number | null>; linePrice?: number | string; waiveDescription?: boolean; waiveMinStock?: boolean; waiveWholesale?: boolean; waiveStrengthTier?: boolean; strengthTier?: string | null; significanceMarkId?: string | null; posPublication?: any }) {
+async function handleGroupFormSubmit(payload: { name: string; slug?: string; coverImage?: string | null; coverZoom?: number | null; coverShift?: number | null; coverOffsetY?: number | null; coverManual?: boolean | null; hideEmpty?: boolean; parentId?: string | null; metaLabel?: string | null; metaValue?: string | null; minStockThreshold?: number | null; totalControl?: boolean; isNew?: boolean; newDays?: number; discount?: { price: number | null; untilDate: string | null }; wholesalePrices?: Record<string, number | null>; linePrice?: number | string; waiveDescription?: boolean; waiveMinStock?: boolean; waiveWholesale?: boolean; waiveStrengthTier?: boolean; strengthTier?: string | null; significanceMarkId?: string | null; posPublication?: any }) {
   const categoryId = groupFormCategoryId.value || activeGroupCategory.value?.id || null
   if (!categoryId) {
     showToast('Сначала выберите категорию', 'error')
@@ -3004,6 +3146,13 @@ async function handleGroupFormSubmit(payload: { name: string; slug?: string; cov
         name: payload.name,
         slug: payload.slug,
         coverImage: payload.coverImage ?? null,
+        /* Расположение обложки: подобранное сотрудником в превью.
+           Поля перечисляются здесь поимённо — без этих строк они
+           терялись и настройка не доходила до сервера. */
+        coverZoom: payload.coverZoom ?? null,
+        coverShift: payload.coverShift ?? null,
+        coverOffsetY: payload.coverOffsetY ?? null,
+        coverManual: payload.coverManual ?? null,
         hideEmpty: payload.hideEmpty,
         parentId: payload.parentId ?? null,
         metaLabel: payload.metaLabel ?? null,
@@ -3038,6 +3187,10 @@ async function handleGroupFormSubmit(payload: { name: string; slug?: string; cov
         name: payload.name,
         slug: payload.slug,
         coverImage: payload.coverImage ?? null,
+        coverZoom: payload.coverZoom ?? null,
+        coverShift: payload.coverShift ?? null,
+        coverOffsetY: payload.coverOffsetY ?? null,
+        coverManual: payload.coverManual ?? null,
         hideEmpty: payload.hideEmpty,
         parentId: payload.parentId ?? null,
         metaLabel: payload.metaLabel ?? null,
@@ -3314,61 +3467,7 @@ async function handleManagerSettingsUpdate() {
   }
 }
 
-// Delivery settings handlers
-async function handleDeliverySettingsUpdate() {
-  deliverySettingsSaving.value = true
-  try {
-    await adminStore.updateSettings({
-      min_delivery_amount: deliverySettingsForm.value.min_delivery_amount,
-      min_delivery_banner_image: deliverySettingsForm.value.min_delivery_banner_image,
-      min_delivery_banner_button_text: deliverySettingsForm.value.min_delivery_banner_button_text,
-      min_delivery_banner_button_color: deliverySettingsForm.value.min_delivery_banner_button_color,
-      delivery_conditions_image: deliverySettingsForm.value.delivery_conditions_image,
-      order_redirect_telegram: deliverySettingsForm.value.order_redirect_telegram,
-      order_redirect_text_template: deliverySettingsForm.value.order_redirect_text_template
-    })
-    showToast('Настройки доставки успешно сохранены!', 'success')
-  } catch (error) {
-    console.error('Failed to update delivery settings:', error)
-    showToast('Ошибка при сохранении настроек доставки', 'error')
-  } finally {
-    deliverySettingsSaving.value = false
-  }
-}
 
-async function uploadDeliveryBannerImage(event: Event) {
-  const input = event.target as HTMLInputElement
-  if (!input.files?.length) return
-  
-  try {
-    const urls = await adminStore.uploadFiles(input.files, 'settings')
-    if (urls && urls.length > 0) {
-      deliverySettingsForm.value.min_delivery_banner_image = urls[0]
-      showToast('Изображение загружено', 'success')
-    }
-  } catch (error) {
-    console.error('Failed to upload banner image:', error)
-    showToast('Ошибка при загрузке изображения', 'error')
-  }
-  input.value = ''
-}
-
-async function uploadDeliveryConditionsImage(event: Event) {
-  const input = event.target as HTMLInputElement
-  if (!input.files?.length) return
-  
-  try {
-    const urls = await adminStore.uploadFiles(input.files, 'settings')
-    if (urls && urls.length > 0) {
-      deliverySettingsForm.value.delivery_conditions_image = urls[0]
-      showToast('Изображение загружено', 'success')
-    }
-  } catch (error) {
-    console.error('Failed to upload conditions image:', error)
-    showToast('Ошибка при загрузке изображения', 'error')
-  }
-  input.value = ''
-}
 
 async function handlePasswordChange() {
   if (!passwordForm.value.currentPassword || !passwordForm.value.newPassword || !passwordForm.value.confirmPassword) {
@@ -3407,10 +3506,188 @@ async function handlePasswordChange() {
   }
 }
 
+// --- Глобальный сканер штрихкодов выдачи (префикс Q + 12 цифр) по всей CRM ---
+const globalIssueModalOpen = ref(false)
+const globalIssueOrder = ref<Order | null>(null)
+const globalIssueBarcode = ref('')
+const isGlobalBarcodeLookingUp = ref(false)
+let qScanBuffer = ''
+let qScanTimer: ReturnType<typeof setTimeout> | null = null
+let swallowTrailingEnterUntil = 0
+let qInputBurst: {
+  target: HTMLInputElement | HTMLTextAreaElement
+  chars: string
+  prevValue: string
+  lastTime: number
+} | null = null
+
+function closeGlobalIssueModal() {
+  globalIssueModalOpen.value = false
+  globalIssueOrder.value = null
+  globalIssueBarcode.value = ''
+}
+
+function handleGlobalIssueToast(payload: { kind: 'success' | 'error' | 'warning'; message: string }) {
+  showToast(payload.message, payload.kind === 'error' ? 'error' : 'success', 3500)
+}
+
+function speakGlobalIssue(text: string) {
+  try {
+    if (!('speechSynthesis' in window)) return
+    window.speechSynthesis.cancel()
+    const u = new SpeechSynthesisUtterance(text)
+    u.lang = 'ru-RU'
+    u.rate = 1.1
+    window.speechSynthesis.speak(u)
+  } catch {
+    /* озвучка не критична */
+  }
+}
+
+async function openGlobalOrderByBarcode(code: string) {
+  if (isGlobalBarcodeLookingUp.value || globalIssueModalOpen.value) return
+  isGlobalBarcodeLookingUp.value = true
+  try {
+    const lookup = await crmStore.lookupClientCode(code)
+    if (lookup.result === 'ready' && lookup.order) {
+      let fullOrder: Order
+      try {
+        fullOrder = await crmStore.fetchOrder(lookup.order.id)
+      } catch {
+        fullOrder = lookup.order as unknown as Order
+      }
+      globalIssueBarcode.value = code
+      globalIssueOrder.value = fullOrder
+      globalIssueModalOpen.value = true
+      speakGlobalIssue(
+        `Заказ номер ${lookup.order.pickup_cell_number ?? ''}, к оплате ${lookup.order.final_amount ?? 0} рублей. Проверьте заказ на месте.`,
+      )
+    } else {
+      showToast('Заказ не найден', 'error', 3500)
+      speakGlobalIssue('Заказ не найден.')
+    }
+  } catch {
+    showToast('Не удалось найти заказ по штрихкоду', 'error', 3500)
+    speakGlobalIssue('Не удалось найти заказ по коду.')
+  } finally {
+    isGlobalBarcodeLookingUp.value = false
+  }
+}
+
+function resetQScanBuffer() {
+  qScanBuffer = ''
+  if (qScanTimer) {
+    clearTimeout(qScanTimer)
+    qScanTimer = null
+  }
+}
+
+function handleGlobalPickupBarcodeKeydown(event: KeyboardEvent) {
+  if (!adminStore.isAuthenticated || isLocked.value) return
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+
+  // Гасим завершающий Enter от сканера даже если модалка выдачи уже успела открыться.
+  if (event.key === 'Enter' && Date.now() < swallowTrailingEnterUntil) {
+    event.preventDefault()
+    event.stopPropagation()
+    swallowTrailingEnterUntil = 0
+    return
+  }
+
+  // Если модалка уже открыта, всё равно перехватываем повторный Q-скан,
+  // чтобы цифры не попали в поле «Клиент дал» (новая модалка не откроется, т.к. openGlobalOrderByBarcode проверит флаг).
+  // Модификаторы (Shift/CapsLock) от сканера перед заглавной Q не должны сбрасывать буфер.
+  if (
+    event.key === 'Shift' ||
+    event.key === 'CapsLock' ||
+    event.key === 'NumLock' ||
+    event.key === 'ScrollLock'
+  ) {
+    return
+  }
+
+  const isQKey = event.code === 'KeyQ' || /^[qQйЙ]$/.test(event.key)
+  const isDigitKey = /^[0-9]$/.test(event.key)
+  const target = event.target as HTMLElement | null
+  const isEditable =
+    target &&
+    (target.tagName === 'INPUT' ||
+      target.tagName === 'TEXTAREA' ||
+      target.tagName === 'SELECT' ||
+      target.isContentEditable)
+
+  if (isEditable) {
+    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+      const now = Date.now()
+      if (isQKey) {
+        qInputBurst = { target, chars: 'Q', prevValue: target.value, lastTime: now }
+        return
+      }
+      if (
+        isDigitKey &&
+        qInputBurst &&
+        qInputBurst.target === target &&
+        now - qInputBurst.lastTime <= 250
+      ) {
+        qInputBurst.chars += event.key
+        qInputBurst.lastTime = now
+        if (qInputBurst.chars.length === 13) {
+          const code = qInputBurst.chars
+          const restoredValue = qInputBurst.prevValue
+          qInputBurst = null
+          event.preventDefault()
+          event.stopPropagation()
+          swallowTrailingEnterUntil = now + 500
+          // Восстанавливаем исходное значение поля (например «Себестоимость»), чтобы скан в него не попал.
+          if (target.value !== restoredValue) {
+            target.value = restoredValue
+            target.dispatchEvent(new Event('input', { bubbles: true }))
+            target.dispatchEvent(new Event('change', { bubbles: true }))
+          }
+          void openGlobalOrderByBarcode(code)
+        }
+        return
+      }
+      qInputBurst = null
+    }
+    return
+  }
+
+  if (isQKey && !qScanBuffer) {
+    event.preventDefault()
+    event.stopPropagation()
+    qScanBuffer = 'Q'
+    if (qScanTimer) clearTimeout(qScanTimer)
+    qScanTimer = setTimeout(resetQScanBuffer, 1200)
+    return
+  }
+
+  if (qScanBuffer && isDigitKey) {
+    event.preventDefault()
+    event.stopPropagation()
+    qScanBuffer += event.key
+    if (qScanTimer) clearTimeout(qScanTimer)
+    if (qScanBuffer.length === 13) {
+      const code = qScanBuffer
+      resetQScanBuffer()
+      swallowTrailingEnterUntil = Date.now() + 300
+      void openGlobalOrderByBarcode(code)
+      return
+    }
+    qScanTimer = setTimeout(resetQScanBuffer, 1200)
+    return
+  }
+
+  if (qScanBuffer) {
+    resetQScanBuffer()
+  }
+}
+
 let adminViewDisposed = false
 
 // Init
 onMounted(async () => {
+  window.addEventListener('keydown', handleGlobalPickupBarcodeKeydown, true)
   // Check lock state
   const savedLockState = localStorage.getItem(LOCK_STATE_KEY)
   if (savedLockState === 'true') {
@@ -3430,6 +3707,8 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('keydown', handleGlobalPickupBarcodeKeydown, true)
+  resetQScanBuffer()
   adminViewDisposed = true
   // Останавливаем realtime и polling при выходе из админки
   crmStore.stopRealtime()
@@ -3484,7 +3763,7 @@ watch(() => adminStore.settings.manager_telegram, () => {
 })
 
 watch(() => adminStore.settings, () => {
-  updateDeliverySettingsForm()
+  updateOrderAgreementForm()
 }, { deep: true })
 
 function updateManagerForm() {
@@ -3492,15 +3771,26 @@ function updateManagerForm() {
   managerForm.value.telegram = currentValue
 }
 
-function updateDeliverySettingsForm() {
+function updateOrderAgreementForm() {
   const s = adminStore.settings
-  deliverySettingsForm.value.min_delivery_amount = s.min_delivery_amount || '0'
-  deliverySettingsForm.value.min_delivery_banner_image = s.min_delivery_banner_image || ''
-  deliverySettingsForm.value.min_delivery_banner_button_text = s.min_delivery_banner_button_text || 'Понятно'
-  deliverySettingsForm.value.min_delivery_banner_button_color = s.min_delivery_banner_button_color || '#FFD700'
-  deliverySettingsForm.value.delivery_conditions_image = s.delivery_conditions_image || ''
-  deliverySettingsForm.value.order_redirect_telegram = s.order_redirect_telegram || ''
-  deliverySettingsForm.value.order_redirect_text_template = s.order_redirect_text_template || 'Здравствуйте, хочу уточнить по покупке'
+  orderAgreementForm.value.mainText = s.order_agreement_main_text || 'Нажав кнопку «Оформить заказ», вы автоматически соглашаетесь с условиями оформления заказа.'
+  orderAgreementForm.value.smallText = s.order_agreement_small_text || 'Проверьте состав заказа перед отправкой.'
+}
+
+async function handleOrderAgreementSettingsUpdate() {
+  orderAgreementSaving.value = true
+  try {
+    await adminStore.updateSettings({
+      order_agreement_main_text: orderAgreementForm.value.mainText.trim(),
+      order_agreement_small_text: orderAgreementForm.value.smallText.trim(),
+    })
+    showToast('Соглашение перед оформлением заказа сохранено!', 'success')
+  } catch (error) {
+    console.error('Failed to update order agreement settings:', error)
+    showToast('Ошибка при сохранении соглашения', 'error')
+  } finally {
+    orderAgreementSaving.value = false
+  }
 }
 
 function closeCrossSellModal() {
@@ -3514,7 +3804,6 @@ function closeCrossSellModal() {
 function handleManageCrossSell(category: Category) {
   void openCrossSellModal(category)
 }
-
 async function openCrossSellModal(category: Category) {
   activeCrossSellCategory.value = category
   crossSellSearch.value = ''

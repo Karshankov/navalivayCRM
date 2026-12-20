@@ -1,8 +1,8 @@
 <template>
   <AdminModal
     :is-open="isOpen"
-    title="Блокировка скидочной системы"
-    description="Заморозка бонусов и промокодов на выбранный срок. Накопленные бонусы не сгорают."
+    title="Заморозка кэшбэка"
+    description="Пока кэшбэк заморожен, он не начисляется и не списывается. Накопленный баланс не сгорает."
     size="md"
     reference-design
     :is-loading="submitting"
@@ -12,7 +12,7 @@
     <form class="crm-restriction-form" @submit.prevent="submit">
       <fieldset class="crm-restriction-fields" :disabled="submitting">
         <section v-if="status?.blocked" class="crm-restriction-section discount-block__status">
-          <p class="crm-restriction-hint">Сейчас заморожено до</p>
+          <p class="crm-restriction-hint">Кэшбэк заморожен до</p>
           <p class="discount-block__status-date">
             <strong>{{ formattedActiveUntil }}</strong>
           </p>
@@ -38,7 +38,7 @@
             id="discount-block-comment"
             v-model.trim="formComment"
             rows="2"
-            placeholder="Например: перепроверка накопления бонусов"
+            placeholder="Например: перепроверка накопления кэшбэка"
           />
         </section>
 
@@ -195,7 +195,7 @@ watch(
       formTemplate.value = template
       initialTemplate.value = template
     } catch {
-      formTemplate.value = 'Ваша скидочная система временно заморожена до {date}.'
+      formTemplate.value = 'Ваш кэшбэк временно заморожен до {date}.'
       initialTemplate.value = formTemplate.value
     }
   },
