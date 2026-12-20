@@ -43,9 +43,16 @@ import {
   saveGroupWholesalePrices,
 } from '../wholesale-service.js';
 import { syncGroupParking, syncParkingFromFlattened } from '../utils/group-parking.js';
-import { invalidateRestockCache } from '../utils/restock-candidates.js';
 import { searchProductsForAdmin, searchProductsForCrm, syncProductSearchIndex } from '../services/product-search-service.js';
 import { bumpCatalogRevision } from '../utils/catalog-revision.js';
+import {
+  applyLinePrice,
+  getBulkGroupLinePrices,
+  getGroupLinePrice,
+  getGroupProductDiscountPrices,
+  getGroupPriceSpread,
+  normalizeLinePrice,
+} from '../utils/line-price.js';
 import { resolveFirstImageThumbnail } from '../services/image-thumbnail-service.js';
 import {
   COMPLETENESS_FIELD_LABELS,
@@ -260,6 +267,7 @@ function enrichAdminCategoryGroups(groups) {
   const groupIds = normalizedGroups.map((group) => String(group.id || '')).filter(Boolean);
   const priceMapByGroup = getBulkGroupWholesalePrices(groupIds);
   const costStatsByGroup = getBulkGroupAverageCostStats(groupIds);
+  const linePriceByGroup = getBulkGroupLinePrices(groupIds);
   const wholesaleTiers = buildWholesaleTiersPayload();
   // Публикация на кассу возвращается вместе со списком, иначе менеджер не
   // увидит, что линейка уже выставлена на заблокированный экран.
@@ -276,6 +284,7 @@ function enrichAdminCategoryGroups(groups) {
       direct_product_count: costStats?.directProductCount ?? Number(group.productCount ?? 0),
       products_with_cost_count: costStats?.productsWithCostCount ?? 0,
       wholesale_tiers: wholesaleTiers,
+      line_price: linePriceByGroup.get(groupId) ?? null,
     };
   });
 }
@@ -287,6 +296,7 @@ function enrichAdminCategoryGroup(group) {
 
   const costStats = getGroupAverageCostStats(group.id);
   const wholesaleTiers = buildWholesaleTiersPayload();
+  const priceSpread = getGroupPriceSpread(group.id);
   return {
     ...attachPosPublications('group', [group])[0],
     discount: getDiscountRecord('group', group.id),
@@ -311,6 +321,14 @@ function enrichAdminCategoryGroup(group) {
     coverShift: group.cover_shift ?? null,
     coverOffsetY: group.cover_offset_y ?? null,
     coverManual: group.cover_manual == null ? null : Boolean(group.cover_manual),
+    // Цена линейки и разнобой по товарам: форма показывает, сколько разных
+    // цен сейчас и сколько товаров затронет выравнивание.
+    line_price: getGroupLinePrice(group.id),
+    distinct_prices: priceSpread.distinctPrices,
+    priced_product_count: priceSpread.productCount,
+    // Скидки товаров линейки. Риск считается в форме под введённую цену —
+    // заранее неизвестно, какое число введёт продавец.
+    product_discounts: getGroupProductDiscountPrices(group.id),
   };
 }
 
@@ -1617,7 +1635,9 @@ async function getInventoryTransfer(id) {
       { source: groupImage, meta: { sourceType: 'group', sourceId: groupId, sourceField: 'category_groups.cover_image' } },
       { source: categoryImage, meta: { sourceType: 'category', sourceId: categoryId, sourceField: 'categories.cover_image' } },
     ]);
-    return { ...details, product_image: productImage };
+    // group_id отдаём наружу: фронт собирает по нему заголовок «Вся линейка».
+    // По имени группы это делать нельзя — имена повторяются у разных категорий.
+    return { ...details, group_id: groupId ?? null, product_image: productImage };
   }));
   return transfer;
 }
@@ -1714,21 +1734,6 @@ function insertTransferItems({ transferId, sourceLocation, items }) {
 function inventoryActor(req) {
   return String(req.user?.u || req.user?.username || 'admin');
 }
-
-/**
- * Любое изменение перемещений меняет состав кандидатов на пополнение полки
- * (создали заявку / оприходовали / отменили). Сбрасываем суточный кэш значка,
- * чтобы цифра была верной сразу, а не ждала 9:00.
- */
-adminRouter.use('/api/admin/inventory/transfers', (req, res, next) => {
-  if (req.method === 'GET') return next();
-  res.on('finish', () => {
-    if (res.statusCode >= 200 && res.statusCode < 300) {
-      invalidateRestockCache();
-    }
-  });
-  next();
-});
 
 adminRouter.get('/api/admin/inventory/transfers', authMiddleware, (req, res) => {
   const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
@@ -3419,6 +3424,21 @@ adminRouter.put('/api/admin/category-groups/:id', authMiddleware, async (req, re
     }
   }
 
+  // Цену линейки разбираем до транзакции: отказ по кривому числу должен
+  // случиться раньше, чем начнём менять цены товаров.
+  const linePriceProvided = 'linePrice' in (req.body || {}) || 'line_price' in (req.body || {});
+  let nextLinePrice = null;
+  if (linePriceProvided) {
+    try {
+      nextLinePrice = normalizeLinePrice(req.body.linePrice ?? req.body.line_price);
+    } catch (error) {
+      if (error.code === 'invalid_line_price') {
+        return res.status(400).json({ error: 'invalid_line_price', message: error.message });
+      }
+      throw error;
+    }
+  }
+
   // Своя обёртка: общий catch ниже переводит любую ошибку булева в
   // invalid_total_control, и кривой is_new вернул бы ошибку про чужое поле.
   let nextNewBadge;
@@ -3614,6 +3634,10 @@ adminRouter.put('/api/admin/category-groups/:id', authMiddleware, async (req, re
     return Number.isFinite(n) && n > 0 ? Math.trunc(n) : null;
   })();
 
+  // Сколько товаров затронула новая цена линейки. Считается внутри транзакции,
+  // чтобы ответ содержал настоящее число, а не предположение.
+  let updatedProductCount = 0;
+
   // Пометка значимости: как у остальных полей — только явная передача ключа
   // (включая null для снятия), иначе текущее значение не трогаем.
   const significanceMarkProvided =
@@ -3700,6 +3724,12 @@ adminRouter.put('/api/admin/category-groups/:id', authMiddleware, async (req, re
         saveGroupWholesalePrices(id, wholesalePrices ?? wholesale_prices ?? {});
       }
 
+      // Цена линейки: одно значение на все товары группы. Оптовые цены и
+      // история заказов не затрагиваются — они хранятся отдельно.
+      if (linePriceProvided && nextLinePrice !== null) {
+        updatedProductCount = applyLinePrice(id, nextLinePrice);
+      }
+
       if (req.body?.pos_publication !== undefined || req.body?.posPublication !== undefined) {
         savePosPublication('group', id, req.body.pos_publication ?? req.body.posPublication);
       }
@@ -3769,10 +3799,16 @@ adminRouter.put('/api/admin/category-groups/:id', authMiddleware, async (req, re
   `).get(id);
 
   refreshProductSearchIndex('category group update');
+  // Ревизия витрины: цена изменилась, клиентский кэш каталога должен устареть,
+  // иначе mini app покажет старые цены до ручной перезагрузки.
+  if (linePriceProvided && nextLinePrice !== null) {
+    bumpCatalogRevision(db, 'group line price');
+  }
   return res.json(enrichAdminCategoryGroup({
     ...updated,
     productCount: Number(updated.productCount ?? 0),
-    totalProductCount: Number(totalRow?.total ?? updated.productCount ?? 0)
+    totalProductCount: Number(totalRow?.total ?? updated.productCount ?? 0),
+    updatedProductCount,
   }));
 });
 

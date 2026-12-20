@@ -1,4 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { REVIEW_STATUSES } from './product-reviews.js';
+import { getKanbanBoardRevision } from './crm-kanban-board.js';
+
+const summaryEpoch = randomUUID();
+let summarySequence = 0;
 
 export function buildCrmOrderPollSummary({ db, newLimit = 100, actionLimit = 200 } = {}) {
   const newOrderRows = db.prepare(`
@@ -72,7 +77,9 @@ export function buildCrmOrderPollSummary({ db, newLimit = 100, actionLimit = 200
     actionRequiredIds: actionRequiredRows.map((row) => row.id),
     newCardRequestIds: newCardRequestRows.map((row) => row.id),
     latestOrderActivityAt: latestRow?.latest_order_activity_at || null,
+    boardRevision: getKanbanBoardRevision(db),
     pendingReviewCount: Number(pendingReviewRow?.count || 0),
     latestMonthlyDraw,
+    sample: { epoch: summaryEpoch, sequence: ++summarySequence },
   };
 }

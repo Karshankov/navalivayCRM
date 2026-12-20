@@ -109,9 +109,10 @@ curl -N -m 3 "https://navalivay.store/api/admin/crm/events?ticket=$TICKET"
 # ожидание: event: summary + JSON в течение секунды, соединение живёт до -m
 ```
 
-Если шаг не сделан, CRM не падает: фронт после трёх неудачных попыток
-откатывается к обычному 15-секундному polling (см. `startRealtime()` в
-`frontend/src/stores/crm.ts`).
+После начального `summary` сервер присылает `heartbeat` каждые 25 секунд,
+пока успешно читает БД. При разрыве или истечении таймаута клиент сразу
+возобновляет 15-секундный опрос и продолжает пробовать подключить SSE
+с новым тикетом (см. `startRealtime()` в `frontend/src/stores/crm.ts`).
 
 ## Сжатие картинок (compress-uploads.js) — порядок на проде
 

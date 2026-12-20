@@ -24,6 +24,8 @@
  */
 import 'dotenv/config';
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import express from 'express';
 import { Api } from 'telegram';
 import { CustomFile } from 'telegram/client/uploads.js';
@@ -33,12 +35,14 @@ import { createRateLimiter } from './rate-limiter.js';
 import {
   findQuickReply,
   listQuickReplies,
+  readQuickReplyText,
   sendQuickReply,
 } from './quick-replies.js';
 import { db } from '../db.js';
 import { buildUserbotSendOptions } from './message-format.js';
 import { assertEnvironmentIsolation, isBetaEnv } from '../utils/env-config.js';
 import { assertOutgoingRecipientAllowed, isBetaTesterAllowed } from '../utils/beta-guard.js';
+import { processIncomingAutoReply } from './auto-reply.js';
 
 assertEnvironmentIsolation();
 
@@ -586,6 +590,11 @@ function rememberEntity(user, source, topMessage) {
 
 // ---------------------------------------------------------------------------
 // Слушаем входящие сообщения и логируем активность клиентов в БД.
+//
+// Автоответы на входящие живут рядом: решение принимает processIncomingAutoReply
+// (userbot/auto-reply.js) — та же логика, что и в Business-пути bot.js. Здесь
+// же только транспорт: переписка @Rez0nsky идёт через этот userbot, поэтому
+// входящие появляются тут раньше, чем где-либо ещё.
 // ---------------------------------------------------------------------------
 client.addEventHandler((event) => {
   try {
@@ -644,6 +653,26 @@ client.addEventHandler((event) => {
         );
       } catch (err) {
         console.error('[userbot] ошибка записи в журнал:', redactSecrets(err?.message || err));
+      }
+
+      // Автоответ — только на входящие. Исходящие от нас самих отсекаются
+      // выше (direction === 'out' && senderId === myUserId), но проверяем
+      // ещё раз: сообщение менеджера из чужого клиента тоже не повод отвечать.
+      if (direction === 'in' && !message.out) {
+        // Не await: отправка занимает секунды (лимитер + возможные ретраи), а
+        // обработчик события должен освободить GramJS как можно раньше.
+        // Ошибки внутри обрабатываются самостоятельно.
+        void processIncomingAutoReply({
+          chatId,
+          fromUserId: chatId,
+          ownerUserId: myUserId,
+          text: message.message || '',
+        }).catch((err) => {
+          console.error(
+            '[userbot] автоответ: необработанная ошибка:',
+            redactSecrets(err?.message || err),
+          );
+        });
       }
     });
   } catch (err) {
@@ -965,12 +994,42 @@ async function getKnownRecipientPeer(chatId) {
   }
 }
 
-app.get('/quick-replies', checkSecret, async (_req, res) => {
+// Текст одной заготовки по её id. Отдельный эндпоинт, потому что автоответ
+// знает только id правила: тянуть ради одного текста весь список с 15
+// запросами к Telegram незачем — это лишний FloodWait.
+app.get('/quick-reply-text', checkSecret, async (req, res) => {
+  const shortcutId = Number(req.query?.shortcut_id) || 0;
+  const topMessage = Number(req.query?.top_message) || shortcutId;
+  if (!shortcutId || !topMessage) {
+    return res.status(400).json({ ok: false, error: 'invalid_payload' });
+  }
+  if (!client.connected || sessionDead) {
+    return res.status(503).json({ ok: false, error: 'disconnected' });
+  }
+  try {
+    const text = await readQuickReplyText(client, topMessage, shortcutId);
+    return res.json({ ok: true, text });
+  } catch (err) {
+    const errorText = redactSecrets(err?.errorMessage || err?.message || err);
+    console.error('[userbot] quick-reply-text error:', errorText);
+    return res.status(502).json({ ok: false, error: 'quick_reply_text_failed' });
+  }
+});
+
+app.get('/quick-replies', checkSecret, async (req, res) => {
   try {
     if (!client.connected || sessionDead) {
       return res.status(503).json({ ok: false, error: 'disconnected' });
     }
     const quickReplies = await listQuickReplies(client);
+    // Текст заготовки лежит отдельно от неё самой, поэтому достаётся
+    // дополнительным запросом на каждую. Список для подписи в выпадающем
+    // меню текста не требует — читаем только когда попросили.
+    if (String(req.query?.with_text || '') === '1') {
+      for (const item of quickReplies) {
+        item.text = await readQuickReplyText(client, item.topMessage, item.id);
+      }
+    }
     return res.json({ ok: true, quick_replies: quickReplies });
   } catch (err) {
     const errorText = redactSecrets(err?.errorMessage || err?.message || err);
@@ -1466,7 +1525,11 @@ app.post('/send-message', checkSecret, async (req, res) => {
   try {
     const chatId = parseUserChatId(req.body?.chat_id);
     const text = String(req.body?.text || '').trim();
-    if (!chatId || !text) {
+    // При отправке быстрой заготовки текст не нужен: Telegram берёт его из
+    // самой заготовки. Он остаётся запасным — если заготовка не уйдёт,
+    // отправим его.
+    const hasShortcut = Boolean(Number(req.body?.shortcut_id));
+    if (!chatId || (!text && !hasShortcut)) {
       return res.status(400).json({ ok: false, error: 'chat_id_and_text_required' });
     }
     const outgoingGuard = assertOutgoingRecipientAllowed(chatId, {
@@ -1552,11 +1615,49 @@ app.post('/send-message', checkSecret, async (req, res) => {
     //   0 — ни одна не сработала (entity_not_found_no_dialog)
     let result;
     let viaAttempt = 0;
+
+    // Отправка быстрой заготовки Telegram вместо текста.
+    //
+    // Зачем: копия текста теряет кастомные (анимированные) эмодзи — они живут
+    // только в самом объекте сообщения как MessageEntityCustomEmoji с
+    // documentId. SendQuickReplyMessages просит Telegram отправить заготовку
+    // целиком, поэтому эмодзи остаются живыми — ровно как когда менеджер сам
+    // жмёт заготовку в приложении.
+    //
+    // Если заготовку отправить не удалось — ниже отработает обычная отправка
+    // текстом, чтобы клиент всё равно получил ответ.
+    const shortcutId = Number(req.body?.shortcut_id) || 0;
+    let shortcutSent = false;
+    if (shortcutId) {
+      try {
+        const peer = await getKnownRecipientPeer(chatId);
+        if (peer) {
+          await rateLimitedDelay();
+          await sendQuickReply({
+            client,
+            peer,
+            // count нужен для randomId: у заготовки может быть не одно
+            // сообщение, а несколько подряд.
+            shortcut: { id: shortcutId, count: Number(req.body?.shortcut_count) || 1 },
+            idempotencyKey: String(req.body?.idempotency_key || `auto-${chatId}-${Date.now()}`),
+          });
+          shortcutSent = true;
+          viaAttempt = 5; // 5 — заготовка целиком, кастомные эмодзи сохранены
+          logEvent('send', { outcome: 'sent', attempt: 5, chat_id: chatId, shortcut_id: shortcutId });
+        } else {
+          logEvent('quick_reply', { outcome: 'entity_miss', chat_id: chatId, shortcut_id: shortcutId });
+        }
+      } catch (shortcutErr) {
+        const msg = shortcutErr?.errorMessage || shortcutErr?.message || String(shortcutErr);
+        logEvent('send', { outcome: 'failed', attempt: 5, chat_id: chatId, shortcut_id: shortcutId, error: msg });
+      }
+    }
+
     try {
-      result = await client.sendMessage(BigInt(chatId), sendOptions);
-      viaAttempt = 1; // прямая отправка — entity был в кэше
+      result = shortcutSent ? { shortcut: true } : await client.sendMessage(BigInt(chatId), sendOptions);
+      if (!shortcutSent) viaAttempt = 1; // прямая отправка — entity был в кэше
       const c1 = req.body?.order_id ? { order_id: req.body.order_id } : {};
-      logEvent('send', { outcome: 'sent', attempt: 1, chat_id: chatId, ...c1 });
+      logEvent('send', { outcome: 'sent', attempt: viaAttempt, chat_id: chatId, ...c1 });
     } catch (firstErr) {
       const firstMsg = firstErr?.errorMessage || firstErr?.message || String(firstErr);
       if (!ENTITY_NOT_FOUND_RX.test(firstMsg)) throw firstErr;
@@ -1768,6 +1869,39 @@ app.post('/send-message', checkSecret, async (req, res) => {
 const httpServer = app.listen(PORT, '127.0.0.1', () => {
   console.log(`[userbot] HTTP API listens on 127.0.0.1:${PORT}`);
 });
+
+// Дополнительный слушатель на unix-сокете — для вызовов из самого userbot.
+//
+// Зачем: процесс работает под proxychains4 (см. start.sh), и proxychains
+// перехватывает ВЕСЬ TCP, включая 127.0.0.1 — запрос к своему же порту
+// уходит в прокси и падает с ECONNREFUSED. Проверено: то же соединение
+// через unix-сокет проходит, потому что proxychains сокеты не трогает.
+//
+// Нужен ровно для одного сценария — автоответ на входящее сообщение
+// отправляется тем же отлаженным путём /send-message (три попытки доставки,
+// лимитер, защита от FloodWait), а не своей копией логики в index.js.
+const SELF_SOCKET_PATH = (process.env.USERBOT_SELF_SOCKET || '/tmp/navalivay-userbot.sock').trim();
+let socketServer = null;
+try {
+  fs.mkdirSync(path.dirname(SELF_SOCKET_PATH), { recursive: true });
+  // Сокет от прошлого запуска остался после жёсткого падения — снимаем,
+  // иначе listen упадёт с EADDRINUSE.
+  try {
+    fs.unlinkSync(SELF_SOCKET_PATH);
+  } catch {
+    /* сокета не было — обычный случай */
+  }
+  socketServer = app.listen(SELF_SOCKET_PATH, () => {
+    console.log(`[userbot] HTTP API listens on ${SELF_SOCKET_PATH} (для вызовов изнутри)`);
+  });
+  socketServer.on('error', (err) => {
+    // Никак не роняем процесс: сокет нужен только автоответам, а приём
+    // команд от api продолжает работать через TCP.
+    console.error('[userbot] self-socket недоступен:', redactSecrets(err?.message || err));
+  });
+} catch (err) {
+  console.error('[userbot] self-socket не поднялся:', redactSecrets(err?.message || err));
+}
 
 // ---------------------------------------------------------------------------
 // Self-watchdog: страхует от залипания GramJS update-loop.

@@ -8,11 +8,6 @@ import { useCrmStore } from "@/stores/crm";
  * обычному polling; stopRealtime закрывает соединение.
  */
 
-type FakeEventSourceOptions = {
-  onSummary?: (send: (summary: unknown) => void, source: FakeEventSource) => void;
-  connectShouldFail?: boolean;
-};
-
 let eventSourceInstances: FakeEventSource[] = [];
 
 class FakeEventSource {
@@ -39,10 +34,10 @@ class FakeEventSource {
     this.closed = true;
   }
 
-  emit(summary: unknown) {
-    const listeners = this.listeners.get("summary") || [];
+  emit(payload: unknown, type = "summary") {
+    const listeners = this.listeners.get(type) || [];
     for (const listener of listeners) {
-      listener({ data: JSON.stringify(summary) });
+      listener({ data: JSON.stringify(payload) });
     }
   }
 
@@ -62,7 +57,7 @@ function stubTicketFetch(ticket: string | null) {
       });
     }
     if (url.includes("/orders/poll-summary")) {
-      return new Response(JSON.stringify({ newOrderIds: ["ord_poll_1"], actionRequiredIds: [] }), {
+      return new Response(JSON.stringify({ newOrderIds: ["ord_poll_1"], actionRequiredIds: [], sample: { epoch: "server-1", sequence: 2 } }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
@@ -129,18 +124,14 @@ describe("crm realtime SSE", () => {
     crmStore.stopRealtime();
   });
 
-  it("тикет недоступен: после backoff-попыток деградирует к polling", async () => {
+  it("продолжает опрашивать сервер и запрашивать тикеты после серии ошибок", async () => {
     const fetchMock = stubTicketFetch(null);
     vi.stubGlobal("EventSource", FakeEventSource);
 
     const crmStore = useCrmStore();
-    crmStore.startPolling();
     crmStore.startRealtime();
 
-    // Три попытки backoff: 5 + 10 + 20 секунд.
-    await vi.advanceTimersByTimeAsync(5000);
-    await vi.advanceTimersByTimeAsync(10000);
-    await vi.advanceTimersByTimeAsync(20000);
+    await vi.advanceTimersByTimeAsync(95_000);
 
     // EventSource так и не открыт.
     expect(FakeEventSource.instances()).toHaveLength(0);
@@ -148,7 +139,9 @@ describe("crm realtime SSE", () => {
     const pollCalls = fetchMock.mock.calls
       .map(([url]) => String(url))
       .filter((url) => url.includes("/orders/poll-summary"));
-    expect(pollCalls.length).toBeGreaterThan(0);
+    expect(pollCalls).toHaveLength(7);
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/events/ticket"))).toHaveLength(6);
+    crmStore.stopRealtime();
   });
 
   it("ошибка соединения: переподключение с новым тикетом, не 401-цикл", async () => {
@@ -185,8 +178,13 @@ describe("crm realtime SSE", () => {
       expect(FakeEventSource.instances()).toHaveLength(1);
     });
 
-    // Соединение оборвалось: новый тикет и новый EventSource.
-    FakeEventSource.instances()[0].fail();
+    // Поток уже работал и отключил опрос. После разрыва опрашиваем сразу.
+    const first = FakeEventSource.instances()[0];
+    first.emit({ newOrderIds: [], actionRequiredIds: [] });
+    fetchMock.mockClear();
+    first.fail();
+    expect(crmStore.autoRefreshEnabled).toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/orders/poll-summary"), expect.anything());
     await vi.advanceTimersByTimeAsync(5000);
     await vi.waitFor(() => {
       expect(FakeEventSource.instances()).toHaveLength(2);
@@ -198,6 +196,49 @@ describe("crm realtime SSE", () => {
 
     crmStore.stopRealtime();
     expect(second.closed).toBe(true);
+  });
+
+  it("heartbeat продлевает работу потока, а зависший поток закрывается и запускает опрос", async () => {
+    const fetchMock = stubTicketFetch("ticket-abc");
+    vi.stubGlobal("EventSource", FakeEventSource);
+
+    const crmStore = useCrmStore();
+    crmStore.startRealtime();
+    await vi.waitFor(() => expect(FakeEventSource.instances()).toHaveLength(1));
+    const source = FakeEventSource.instances()[0];
+    source.emit({ newOrderIds: ["ord_poll_1"], actionRequiredIds: [] });
+    fetchMock.mockClear();
+
+    await vi.advanceTimersByTimeAsync(25_000);
+    source.emit({}, "heartbeat");
+    await vi.advanceTimersByTimeAsync(39_999);
+    expect(source.closed).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(source.closed).toBe(true);
+    expect(crmStore.autoRefreshEnabled).toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/orders/poll-summary"), expect.anything());
+    crmStore.stopRealtime();
+  });
+
+  it("не сбрасывает счётчик по SSE-снимку старше уже принятого опроса", async () => {
+    stubTicketFetch("ticket-abc");
+    vi.stubGlobal("EventSource", FakeEventSource);
+
+    const crmStore = useCrmStore();
+    crmStore.startRealtime();
+    await vi.waitFor(() => {
+      expect(FakeEventSource.instances()).toHaveLength(1);
+      expect(crmStore.newOrdersCount).toBe(1);
+    });
+
+    const source = FakeEventSource.instances()[0];
+    source.emit({ newOrderIds: [], actionRequiredIds: [], sample: { epoch: "server-1", sequence: 1 } });
+    expect(crmStore.newOrdersCount).toBe(1);
+    source.emit({ newOrderIds: [], actionRequiredIds: [], sample: { epoch: "server-2", sequence: 1 } });
+    expect(crmStore.newOrdersCount).toBe(0);
+    crmStore.stopRealtime();
   });
 
   it("setAutoRefreshEnabled(false) останавливает и SSE, и polling", async () => {

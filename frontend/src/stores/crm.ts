@@ -2,7 +2,6 @@ import { defineStore } from "pinia";
 import { ref, computed, shallowRef } from "vue";
 import { isKanbanBoardOrder } from "@/utils/crm-kanban-board";
 import { STAFF_EVENT_LABELS } from "@/utils/staffEvents";
-import { msUntilNextRestockRefresh } from "@/utils/restockSchedule";
 
 const API_BASE = "/api/admin/crm";
 let inMemoryStaffToken = "";
@@ -1231,69 +1230,6 @@ export interface LowStockFlavor {
 }
 
 /**
- * Кандидат на пополнение полки: в рознице 0 шт, на складе есть запас.
- * Бэк: GET /api/admin/crm/restock-candidates.
- *
- * Одна позиция — либо товар без вариантов (variantId = null), либо отдельный
- * вкус/цвет товара с вариантами. `draftTransferNumber` заполнен, если позиция
- * уже лежит в черновике перемещения склад → розница: вторую заявку на неё
- * заводить не нужно.
- */
-export interface RestockCandidateItem {
-  key: string;
-  productId: string;
-  variantId: string | null;
-  productTitle: string;
-  variantName: string | null;
-  displayName: string;
-  groupId: string | null;
-  groupName: string;
-  categoryName: string | null;
-  retailStock: number;
-  warehouseStock: number;
-  draftTransferId: string | null;
-  draftTransferNumber: number | null;
-}
-
-export interface RestockCandidateGroup {
-  id: string | null;
-  name: string;
-  categoryName: string | null;
-  itemCount: number;
-  items: RestockCandidateItem[];
-}
-
-export interface RestockCandidatesTotals {
-  itemCount: number;
-  groupCount: number;
-  draftItemCount: number;
-  /** Сколько из позиций — отдельные вкусы/цвета (остальные — товары без вариантов). */
-  variantCount?: number;
-}
-
-export interface RestockCandidatesPayload {
-  threshold: number;
-  /** Порог срабатывания значка: сколько позиций минимум должно накопиться. */
-  minVariants?: number;
-  /** Достигнут ли порог — значок показывается только при true. */
-  triggered?: boolean;
-  groups: RestockCandidateGroup[];
-  totals: RestockCandidatesTotals;
-}
-
-export interface RestockCandidatesSummary {
-  hasAny: boolean;
-  itemCount: number;
-  groupCount: number;
-  draftItemCount: number;
-  variantCount?: number;
-  /** Порог срабатывания значка (настройка `restock_min_variants`). */
-  minVariants?: number;
-  /** true — позиций достаточно, значок виден менеджеру. */
-  triggered?: boolean;
-}
-
-/**
  * Причина паузы линейки — соответствует PAUSE_REASONS на бэке
  * (server/utils/low-stock-groups.js).
  */
@@ -2051,11 +1987,14 @@ export const useCrmStore = defineStore("crm", () => {
       : true
   );
   const autoRefreshEnabled = ref(true);
+  const ordersConnectionState = ref<'connecting' | 'connected' | 'disconnected'>('connecting');
   let pollingTimer: ReturnType<typeof setInterval> | null = null;
   let pollingInitialized = false;
   const POLLING_INTERVAL_MS = 15000;
   const latestOrderActivityAt = ref<string | null>(null);
-  const orderActivityListeners = new Set<(activitySince: string) => void>();
+  let latestBoardRevision: string | undefined;
+  let latestSummarySample: OrderPollSummary['sample'];
+  const orderActivityListeners = new Set<(activitySince: string | null) => void>();
 
   function setNotificationsEnabled(enabled: boolean) {
     notificationsEnabled.value = enabled;
@@ -2082,46 +2021,47 @@ export const useCrmStore = defineStore("crm", () => {
     autoRefreshEnabled.value = enabled;
     if (enabled) {
       startRealtime();
-      // Страховка: если SSE не подключится, polling остаётся рабочим путём.
-      startPolling();
     } else {
       stopRealtime();
-      stopPolling();
     }
   }
 
   // Pre-created audio context for Safari (needs user gesture to unlock)
-  let audioContextUnlocked = false;
   let cachedAudioContext: AudioContext | null = null;
   
   function unlockAudioContext() {
-    if (audioContextUnlocked) return;
     try {
-      cachedAudioContext = new AudioContext();
+      if (cachedAudioContext?.state === 'running') return;
+      if (!cachedAudioContext || cachedAudioContext.state === 'closed') {
+        cachedAudioContext = new AudioContext();
+      }
+      if (cachedAudioContext.state === 'suspended') {
+        void cachedAudioContext.resume().catch(() => {});
+      }
       // Create a silent buffer to unlock
       const buffer = cachedAudioContext.createBuffer(1, 1, 22050);
       const source = cachedAudioContext.createBufferSource();
       source.buffer = buffer;
       source.connect(cachedAudioContext.destination);
       source.start(0);
-      audioContextUnlocked = true;
     } catch (e) {
       // ignore
     }
   }
 
-  function playNotificationSound() {
+  async function playNotificationSound() {
     if (typeof window === "undefined") return;
     try {
       // Try to use cached context or create new one
-      const ctx = cachedAudioContext && cachedAudioContext.state !== 'closed' 
-        ? cachedAudioContext 
-        : new AudioContext();
+      const ctx = cachedAudioContext && cachedAudioContext.state !== 'closed'
+        ? cachedAudioContext
+        : (cachedAudioContext = new AudioContext());
       
       // Resume if suspended (Safari)
       if (ctx.state === 'suspended') {
-        ctx.resume().catch(() => {});
+        await ctx.resume();
       }
+      if (ctx.state !== 'running') return;
       
       const oscillator = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -2139,10 +2079,6 @@ export const useCrmStore = defineStore("crm", () => {
       oscillator.start(now);
       oscillator.stop(now + 1);
 
-      // Don't close cached context
-      if (ctx !== cachedAudioContext) {
-        setTimeout(() => ctx.close().catch(() => null), 1500);
-      }
     } catch (error) {
       console.warn("[CRM] Notification sound failed:", error);
     }
@@ -2228,6 +2164,8 @@ export const useCrmStore = defineStore("crm", () => {
     actionRequiredIds: string[];
     newCardRequestIds?: string[];
     latestOrderActivityAt: string | null;
+    boardRevision?: string;
+    sample?: { epoch: string; sequence: number };
     pendingReviewCount?: number;
     latestMonthlyDraw?: MonthlyDrawAlert | null;
   };
@@ -2242,7 +2180,7 @@ export const useCrmStore = defineStore("crm", () => {
     return draw.id !== acknowledgedDrawId.value;
   });
 
-  function notifyOrderActivityListeners(activitySince: string) {
+  function notifyOrderActivityListeners(activitySince: string | null) {
     for (const listener of orderActivityListeners) {
       try {
         listener(activitySince);
@@ -2252,7 +2190,7 @@ export const useCrmStore = defineStore("crm", () => {
     }
   }
 
-  function subscribeOrderActivity(listener: (activitySince: string) => void) {
+  function subscribeOrderActivity(listener: (activitySince: string | null) => void) {
     orderActivityListeners.add(listener);
     return () => {
       orderActivityListeners.delete(listener);
@@ -2260,6 +2198,11 @@ export const useCrmStore = defineStore("crm", () => {
   }
 
   function applyOrderPollSummary(summary: OrderPollSummary) {
+    if (summary.sample) {
+      if (latestSummarySample?.epoch === summary.sample.epoch &&
+          summary.sample.sequence < latestSummarySample.sequence) return;
+      latestSummarySample = summary.sample;
+    }
     const currentNewOrders = summary.newOrderIds || [];
     const currentIds = new Set(currentNewOrders);
 
@@ -2304,8 +2247,12 @@ export const useCrmStore = defineStore("crm", () => {
 
     const previousActivity = latestOrderActivityAt.value;
     latestOrderActivityAt.value = summary.latestOrderActivityAt || null;
-    if (previousActivity && latestOrderActivityAt.value && previousActivity !== latestOrderActivityAt.value) {
-      notifyOrderActivityListeners(previousActivity);
+    const boardChanged = summary.boardRevision !== undefined && summary.boardRevision !== latestBoardRevision;
+    latestBoardRevision = summary.boardRevision;
+    const activityChanged = previousActivity !== latestOrderActivityAt.value;
+    if (boardChanged || (pollingInitialized && (activityChanged || newIds.length > 0 || newActionIds.length > 0))) {
+      const activity = latestOrderActivityAt.value;
+      notifyOrderActivityListeners(previousActivity && activity && activity > previousActivity ? previousActivity : null);
     }
 
     const currentPendingReviews = Number(summary.pendingReviewCount || 0);
@@ -2421,16 +2368,32 @@ export const useCrmStore = defineStore("crm", () => {
   }
 
   async function fetchOrderPollSummary() {
-    return await fetchAPI<OrderPollSummary>(`${API_BASE}/orders/poll-summary`);
+    return await fetchAPI<OrderPollSummary>(`${API_BASE}/orders/poll-summary`, {
+      signal: AbortSignal.timeout?.(10_000),
+    });
   }
 
+  let pollSummaryInFlight: Promise<void> | null = null;
+  let summaryGeneration = 0;
+
   async function pollOrderSummary() {
-    try {
-      const summary = await fetchOrderPollSummary();
-      applyOrderPollSummary(summary);
-    } catch (error) {
-      console.error("[CRM] Poll order summary failed:", error);
-    }
+    if (pollSummaryInFlight) return pollSummaryInFlight;
+    const generation = summaryGeneration;
+    const request = fetchOrderPollSummary().then((summary) => {
+      if (generation === summaryGeneration) {
+        applyOrderPollSummary(summary);
+        ordersConnectionState.value = 'connected';
+      }
+    }).catch((error) => {
+      if (generation === summaryGeneration) {
+        ordersConnectionState.value = 'disconnected';
+        console.error("[CRM] Poll order summary failed:", error);
+      }
+    }).finally(() => {
+      if (pollSummaryInFlight === request) pollSummaryInFlight = null;
+    });
+    pollSummaryInFlight = request;
+    return request;
   }
 
   async function ensureNotificationPermission() {
@@ -2456,7 +2419,7 @@ export const useCrmStore = defineStore("crm", () => {
   }
 
   function startPolling() {
-    if (pollingTimer) return;
+    if (!autoRefreshEnabled.value || pollingTimer) return;
     void pollOrderSummary();
     // Низкий приоритет — индикатор сайдбара. Ловим .catch чтобы не валить
     // основные опросы заказов.
@@ -2465,34 +2428,6 @@ export const useCrmStore = defineStore("crm", () => {
       void pollOrderSummary();
       fetchLowStockSummary().catch(() => {});
     }, POLLING_INTERVAL_MS);
-    scheduleRestockDailyRefresh();
-  }
-
-  /**
-   * Значок «заканчивается в рознице, есть на складе» пересчитывается не по
-   * общему 15-секундному тику, а раз в сутки в 9:00: список нужен для контроля
-   * пополнения, а не для реакции в реальном времени, и лишние тяжёлые запросы
-   * только грузят базу. После действий с перемещениями вызывается
-   * `refreshRestockState()`, поэтому цифра не ждёт утра.
-   */
-  let restockDailyTimer: ReturnType<typeof setTimeout> | null = null;
-
-  function stopRestockDailyRefresh() {
-    if (restockDailyTimer) {
-      clearTimeout(restockDailyTimer);
-      restockDailyTimer = null;
-    }
-  }
-
-  function scheduleRestockDailyRefresh() {
-    stopRestockDailyRefresh();
-    const delay = msUntilNextRestockRefresh();
-    // setTimeout не умеет спать дольше ~24.8 суток — суточный интервал безопасен.
-    restockDailyTimer = setTimeout(() => {
-      restockDailyTimer = null;
-      fetchRestockSummary().catch(() => {});
-      scheduleRestockDailyRefresh();
-    }, delay);
   }
 
   function stopPolling() {
@@ -2500,129 +2435,128 @@ export const useCrmStore = defineStore("crm", () => {
       clearInterval(pollingTimer);
       pollingTimer = null;
     }
-    stopRestockDailyRefresh();
   }
 
-  // ========== Realtime (SSE): живой канбан вместо 15-секундного polling ==========
-  //
-  // EventSource получает poll-summary событиями (~2.5 с после изменения) и
-  // подаёт их в ту же applyOrderPollSummary — уведомления, звук и
-  // syncKanbanBoardSince работают без изменений. Транспорт не умеет заголовки
-  // авторизации, поэтому сначала берётся одноразовый тикет. Любая проблема
-  // (нет EventSource, тикет не выдан, соединение оборвалось) откатывает к
-  // обычному polling: событие summary по SSE подавляет polling до reconnect.
+  // SSE закрывается при потере связи. Для каждого подключения нужен новый тикет.
+  const REALTIME_BACKOFF_MS = [5000, 10_000, 20_000, 30_000];
+  const REALTIME_HEARTBEAT_TIMEOUT_MS = 40_000;
+  let realtimeActive = false;
+  let realtimeGeneration = 0;
   let realtimeEventSource: EventSource | null = null;
   let realtimeReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let realtimeHealthTimer: ReturnType<typeof setTimeout> | null = null;
   let realtimeReconnectAttempt = 0;
-  let realtimeStoppedByUser = false;
-  const REALTIME_BACKOFF_MS = [5000, 10000, 20000];
+  let realtimeConfirmed = false;
 
-  function stopRealtime() {
-    realtimeStoppedByUser = true;
-    if (realtimeReconnectTimer) {
-      clearTimeout(realtimeReconnectTimer);
-      realtimeReconnectTimer = null;
-    }
-    if (realtimeEventSource) {
-      // close() без onerror-обработки: сначала отключаем колбэки.
-      realtimeEventSource.onmessage = null;
-      realtimeEventSource.onerror = null;
-      realtimeEventSource.close();
-      realtimeEventSource = null;
-    }
+  function closeRealtimeConnection() {
+    realtimeGeneration += 1;
+    if (realtimeReconnectTimer) clearTimeout(realtimeReconnectTimer);
+    if (realtimeHealthTimer) clearTimeout(realtimeHealthTimer);
+    realtimeReconnectTimer = null;
+    realtimeHealthTimer = null;
+    realtimeConfirmed = false;
+    realtimeEventSource?.close();
+    realtimeEventSource = null;
   }
 
-  function scheduleRealtimeReconnect() {
-    if (realtimeStoppedByUser || realtimeEventSource) return;
-    if (realtimeReconnectAttempt >= REALTIME_BACKOFF_MS.length) {
-      // SSE недоступен (прокси не настроен, сервер старой версии) —
-      // работаем как раньше: обычный polling.
-      console.warn("[CRM] SSE unavailable, falling back to polling");
-      stopPolling();
-      startPolling();
-      return;
-    }
-    const delay = REALTIME_BACKOFF_MS[realtimeReconnectAttempt];
-    realtimeReconnectAttempt += 1;
+  function stopRealtime() {
+    realtimeActive = false;
+    closeRealtimeConnection();
+    stopPolling();
+    summaryGeneration += 1;
+    pollSummaryInFlight = null;
+    latestSummarySample = undefined;
+    window.removeEventListener("online", resumeRealtime);
+    window.removeEventListener("offline", handleRealtimeOffline);
+    document.removeEventListener("pointerdown", unlockAudioContext, true);
+    document.removeEventListener("keydown", unlockAudioContext, true);
+  }
+
+  function handleRealtimeOffline() {
+    ordersConnectionState.value = 'disconnected';
+  }
+
+  function recoverRealtime() {
+    closeRealtimeConnection();
+    ordersConnectionState.value = 'connecting';
+    startPolling();
+    const attempt = Math.min(realtimeReconnectAttempt, REALTIME_BACKOFF_MS.length - 1);
+    realtimeReconnectAttempt = attempt + 1;
     realtimeReconnectTimer = setTimeout(() => {
       realtimeReconnectTimer = null;
       void connectRealtime();
-    }, delay);
+    }, REALTIME_BACKOFF_MS[attempt]);
+  }
+
+  function watchRealtimeHealth(delay: number) {
+    if (realtimeHealthTimer) clearTimeout(realtimeHealthTimer);
+    realtimeHealthTimer = setTimeout(recoverRealtime, delay);
   }
 
   async function connectRealtime() {
-    if (realtimeStoppedByUser || realtimeEventSource) return;
-
-    let ticket: string | null = null;
+    const generation = realtimeGeneration;
     try {
-      const response = await fetchAPI<{ ticket: string }>(
+      watchRealtimeHealth(10_000);
+      const { ticket } = await fetchAPI<{ ticket: string }>(
         `${API_BASE}/events/ticket`,
-        { method: "POST" },
+        { method: "POST", signal: AbortSignal.timeout?.(10_000) },
       );
-      ticket = response?.ticket || null;
+      if (generation !== realtimeGeneration) return;
+
+      const source = new EventSource(`${API_BASE}/events?ticket=${encodeURIComponent(ticket)}`);
+      realtimeEventSource = source;
+      watchRealtimeHealth(10_000);
+
+      source.addEventListener("summary", (event) => {
+        if (realtimeEventSource !== source) return;
+        try {
+          const summary = JSON.parse((event as MessageEvent).data) as OrderPollSummary;
+          if (!Array.isArray(summary.newOrderIds) || !Array.isArray(summary.actionRequiredIds)) return;
+          summaryGeneration += 1;
+          pollSummaryInFlight = null;
+          applyOrderPollSummary(summary);
+          ordersConnectionState.value = 'connected';
+          if (!realtimeConfirmed) {
+            realtimeConfirmed = true;
+            realtimeReconnectAttempt = 0;
+            notifyOrderActivityListeners(null);
+            stopPolling();
+          }
+          watchRealtimeHealth(REALTIME_HEARTBEAT_TIMEOUT_MS);
+        } catch (error) {
+          console.error("[CRM] SSE summary failed:", error);
+        }
+      });
+      source.addEventListener("heartbeat", () => {
+        if (realtimeEventSource === source && realtimeConfirmed) {
+          watchRealtimeHealth(REALTIME_HEARTBEAT_TIMEOUT_MS);
+        }
+      });
+      source.onerror = () => {
+        if (realtimeEventSource === source) recoverRealtime();
+      };
     } catch {
-      ticket = null;
+      if (generation === realtimeGeneration) recoverRealtime();
     }
-    if (!ticket || realtimeStoppedByUser) {
-      scheduleRealtimeReconnect();
-      return;
-    }
-
-    let source: EventSource;
-    try {
-      source = new EventSource(
-        `${API_BASE}/events?ticket=${encodeURIComponent(ticket)}`,
-      );
-    } catch {
-      scheduleRealtimeReconnect();
-      return;
-    }
-    realtimeEventSource = source;
-
-    source.addEventListener("summary", (event) => {
-      try {
-        const summary = JSON.parse((event as MessageEvent).data) as OrderPollSummary;
-        applyOrderPollSummary(summary);
-        // Живой канал подтверждён: polling больше не нужен.
-        stopPolling();
-        startRestockDailyRefreshOnly();
-      } catch (error) {
-        console.error("[CRM] SSE summary parse failed:", error);
-      }
-    });
-
-    source.onopen = () => {
-      realtimeReconnectAttempt = 0;
-    };
-
-    source.onerror = () => {
-      // EventSource сам реконнектит, но с тем же (уже потраченным) тикетом —
-      // это 401 и вечный цикл. Закрываем и берём новый тикет с backoff.
-      if (realtimeEventSource === source) {
-        realtimeEventSource = null;
-        source.close();
-        scheduleRealtimeReconnect();
-      }
-    };
   }
 
-  /**
-   * Restock-обновление живёт в startPolling вместе с polling-таймером.
-   * При живом SSE и подавленном polling суточный рефреш всё равно нужен.
-   */
-  function startRestockDailyRefreshOnly() {
-    scheduleRestockDailyRefresh();
+  function resumeRealtime() {
+    if (!realtimeActive) return;
+    closeRealtimeConnection();
+    realtimeReconnectAttempt = 0;
+    startPolling();
+    void pollOrderSummary();
+    if (typeof EventSource !== "undefined") void connectRealtime();
   }
 
   function startRealtime() {
-    if (!autoRefreshEnabled.value) return;
-    if (realtimeEventSource) return; // уже подключено
-    realtimeStoppedByUser = false;
-    realtimeReconnectAttempt = 0;
-    // Страховка на время подключения: пока SSE не подтверждён первым
-    // сообщением, polling продолжает работать (stopPolling вызывается из
-    // обработчика summary). Полностью остановим его после коннекта.
-    void connectRealtime();
+    if (!autoRefreshEnabled.value || realtimeActive) return;
+    realtimeActive = true;
+    window.addEventListener("online", resumeRealtime);
+    window.addEventListener("offline", handleRealtimeOffline);
+    document.addEventListener("pointerdown", unlockAudioContext, true);
+    document.addEventListener("keydown", unlockAudioContext, true);
+    resumeRealtime();
   }
 
   function markOrderAsSeen(orderId: string) {
@@ -4289,7 +4223,6 @@ export const useCrmStore = defineStore("crm", () => {
   }> {
     return await fetchAPI(`${API_BASE}/cashback/migrate-stamps`, { method: "POST" });
   }
-
   // ===== Универсальные блокировки клиентов (новый API) =====
   async function createCustomerBlock(payload: CreateCustomerBlockPayload) {
     const result = await fetchAPI<{
@@ -4334,13 +4267,6 @@ export const useCrmStore = defineStore("crm", () => {
         result.customer.id,
         result.notes ?? result.customer.notes ?? null,
       );
-      if (latestOrderActivityAt.value) {
-        try {
-          await syncKanbanBoardSince(latestOrderActivityAt.value);
-        } catch {
-          /* board-sync best-effort */
-        }
-      }
     }
     return result;
   }
@@ -4565,21 +4491,10 @@ export const useCrmStore = defineStore("crm", () => {
   }
 
   type KanbanBoardSyncResponse = {
-    latestOrderActivityAt: string | null;
     boardOrderIds: string[];
-    changedOrderIds: string[];
-    removedOrderIds: string[];
     orders: Order[];
+    reset?: boolean;
   };
-
-  function upsertOrdersInList(updated: Order[]) {
-    if (!updated.length) return;
-    const byId = new Map(orders.value.map((order) => [order.id, order]));
-    for (const order of updated) {
-      byId.set(order.id, order);
-    }
-    orders.value = Array.from(byId.values());
-  }
 
   function removeOrdersFromList(orderIds: string[]) {
     if (!orderIds.length) return;
@@ -4590,6 +4505,7 @@ export const useCrmStore = defineStore("crm", () => {
   async function fetchKanbanBoard(params?: {
     background?: boolean;
     limit?: number;
+    signal?: AbortSignal;
   }) {
     const background = params?.background === true;
     if (!background) {
@@ -4601,7 +4517,8 @@ export const useCrmStore = defineStore("crm", () => {
       const response = await fetchAPI<{
         orders: Order[];
         pagination: typeof ordersPagination.value;
-      }>(`${API_BASE}/orders/board?${query}`);
+      }>(`${API_BASE}/orders/board?${query}`, { signal: params?.signal });
+      if (params?.signal?.aborted) return;
       orders.value = response.orders;
       ordersPagination.value = response.pagination;
     } finally {
@@ -4611,17 +4528,21 @@ export const useCrmStore = defineStore("crm", () => {
     }
   }
 
-  async function syncKanbanBoardSince(activitySince: string) {
+  async function syncKanbanBoardSince(activitySince: string, signal?: AbortSignal) {
     const query = new URLSearchParams();
     query.append("since", activitySince);
     const sync = await fetchAPI<KanbanBoardSyncResponse>(
       `${API_BASE}/orders/board-sync?${query}`,
+      { signal },
     );
-    removeOrdersFromList(sync.removedOrderIds || []);
-    upsertOrdersInList(sync.orders || []);
-    if (sync.latestOrderActivityAt) {
-      latestOrderActivityAt.value = sync.latestOrderActivityAt;
+    if (signal?.aborted) return;
+    const byId = new Map((sync.reset ? [] : orders.value).map((order) => [order.id, order]));
+    for (const order of sync.orders) byId.set(order.id, order);
+    if (sync.boardOrderIds.some((id) => !byId.has(id))) {
+      await fetchKanbanBoard({ background: true, signal });
+      return;
     }
+    orders.value = sync.boardOrderIds.map((id) => byId.get(id)!);
   }
 
   async function fetchOrders(params?: {
@@ -4631,6 +4552,7 @@ export const useCrmStore = defineStore("crm", () => {
     search?: string;
     /** Не скрывать канбан спиннером — фоновое обновление (poll, кнопка «Обновить»). */
     background?: boolean;
+    signal?: AbortSignal;
   }) {
     const background = params?.background === true;
     if (!background) {
@@ -4646,7 +4568,8 @@ export const useCrmStore = defineStore("crm", () => {
       const response = await fetchAPI<{
         orders: Order[];
         pagination: typeof ordersPagination.value;
-      }>(`${API_BASE}/orders?${query}`);
+      }>(`${API_BASE}/orders?${query}`, { signal: params?.signal });
+      if (params?.signal?.aborted) return;
       orders.value = response.orders;
       ordersPagination.value = response.pagination;
     } finally {
@@ -6016,167 +5939,6 @@ export const useCrmStore = defineStore("crm", () => {
     await fetchLowStockGroups();
   }
 
-  /**
-   * Пополнение полки со склада: позиции, которых в рознице нет (0 шт), а на
-   * складе есть запас. Значок «!» на экране заказов живёт на summary, а полный
-   * список запрашивается только когда менеджер открыл окно.
-   */
-  const restockGroups = ref<RestockCandidateGroup[]>([]);
-  const restockTotals = ref<RestockCandidatesTotals>({
-    itemCount: 0,
-    groupCount: 0,
-    draftItemCount: 0,
-  });
-  const restockThreshold = ref(0);
-  const restockCandidatesLoading = ref(false);
-  const restockItemCount = ref(0);
-  const restockGroupCount = ref(0);
-  const restockDraftItemCount = ref(0);
-  const restockVariantCount = ref(0);
-  /**
-   * Порог срабатывания: сколько позиций минимум должно накопиться, чтобы значок
-   * вообще появился. Настраивается менеджером в окне списка и хранится на бэке.
-   */
-  const restockMinVariants = ref(0);
-  const restockTriggered = ref(false);
-  const restockSettingsSaving = ref(false);
-  const restockSettingsError = ref<string | null>(null);
-  /**
-   * Значок зовёт к работе, которую ещё никто не взял в заявку: позиции в
-   * черновиках уже пристроены. Иначе счётчик не уменьшится после созданной
-   * заявки, и менеджер решит, что действие не сработало.
-   */
-  const restockFreeItemCount = computed(() =>
-    Math.max(0, restockItemCount.value - restockDraftItemCount.value),
-  );
-  /**
-   * Значок показываем только когда достигнут порог: менеджер сам задал, сколько
-   * позиций для него достаточно, чтобы не отвлекаться на единичные случаи.
-   */
-  const restockHasAny = computed(
-    () => restockTriggered.value && restockFreeItemCount.value > 0,
-  );
-
-  /**
-   * Числа из списка живут отдельно от сводки: окно показывает ровно тот снимок,
-   * который пришёл вместе со строками, и опрос не переписывает его шапку.
-   */
-  function applyRestockSummary(totals: Partial<RestockCandidatesTotals> | null | undefined) {
-    restockItemCount.value = Number(totals?.itemCount ?? 0);
-    restockGroupCount.value = Number(totals?.groupCount ?? 0);
-    restockDraftItemCount.value = Number(totals?.draftItemCount ?? 0);
-    if (totals?.variantCount != null) {
-      restockVariantCount.value = Number(totals.variantCount);
-    }
-  }
-
-  /** Общие поля срабатывания приходят и в сводке, и в полном списке. */
-  function applyRestockTrigger(data: {
-    minVariants?: number;
-    triggered?: boolean;
-  } | null | undefined) {
-    if (data?.minVariants != null) {
-      restockMinVariants.value = Number(data.minVariants);
-    }
-    if (data?.triggered != null) {
-      restockTriggered.value = Boolean(data.triggered);
-    }
-  }
-
-  /**
-   * Сохранение порога. Возвращает null при успехе и текст ошибки при сбое,
-   * чтобы окно показало её рядом с полем, а не в глобальном тосте.
-   */
-  async function saveRestockMinVariants(value: number): Promise<string | null> {
-    restockSettingsSaving.value = true;
-    restockSettingsError.value = null;
-    try {
-      const response = await fetch(`${API_BASE}/restock-candidates/settings`, {
-        method: 'PUT',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ minVariants: value }),
-      });
-      const data = await response.json().catch(() => null);
-      if (!response.ok) {
-        const message =
-          typeof data?.message === 'string' && data.message
-            ? data.message
-            : 'Не удалось сохранить порог';
-        restockSettingsError.value = message;
-        return message;
-      }
-      restockMinVariants.value = Number(data?.minVariants ?? value);
-      applyRestockSummary(data?.summary);
-      applyRestockTrigger(data?.summary);
-      return null;
-    } catch {
-      const message = 'Не удалось сохранить порог';
-      restockSettingsError.value = message;
-      return message;
-    } finally {
-      restockSettingsSaving.value = false;
-    }
-  }
-
-  async function fetchRestockCandidates() {
-    restockCandidatesLoading.value = true;
-    try {
-      const data = await fetchAPI<RestockCandidatesPayload>(
-        `${API_BASE}/restock-candidates`,
-      );
-      restockGroups.value = Array.isArray(data?.groups) ? data.groups : [];
-      restockThreshold.value = Number(data?.threshold ?? 0);
-      applyRestockTrigger(data);
-      const totals: RestockCandidatesTotals = {
-        itemCount: Number(data?.totals?.itemCount ?? 0),
-        groupCount: Number(data?.totals?.groupCount ?? 0),
-        draftItemCount: Number(data?.totals?.draftItemCount ?? 0),
-        variantCount: Number(data?.totals?.variantCount ?? 0),
-      };
-      restockTotals.value = totals;
-      // Список считается по тем же правилам, поэтому и значок обновляем сразу:
-      // отдельный запрос сводки после открытия окна не нужен.
-      applyRestockSummary(totals);
-      return restockGroups.value;
-    } finally {
-      restockCandidatesLoading.value = false;
-    }
-  }
-
-  /**
-   * Тихая проверка для значка, как и у индикатора низких остатков: сбой опроса
-   * не должен ломать экран заказов, поэтому остаёмся на последних известных
-   * числах и ничего не пишем в консоль. Заметная ошибка появится при открытии
-   * списка — там запрос явный и её видно менеджеру.
-   */
-  async function fetchRestockSummary() {
-    try {
-      const data = await fetchAPI<RestockCandidatesSummary>(
-        `${API_BASE}/restock-candidates/summary`,
-      );
-      applyRestockSummary({
-        itemCount: Number(data?.itemCount ?? 0),
-        groupCount: Number(data?.groupCount ?? 0),
-        draftItemCount: Number(data?.draftItemCount ?? 0),
-        variantCount: Number(data?.variantCount ?? 0),
-      });
-      applyRestockTrigger(data);
-      return data;
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * После сохранения, оприходования или отмены заявки меняется только сводка:
-   * остатки трогает лишь оприходование. Сам список перечитывается при
-   * следующем открытии окна — так он всегда свежий и без лишнего запроса.
-   */
-  async function refreshRestockState() {
-    await fetchRestockSummary();
-  }
-
   async function searchCrmProducts(
     params: { search?: string; offset?: number; limit?: number; groupId?: string } = {},
   ) {
@@ -6434,6 +6196,7 @@ export const useCrmStore = defineStore("crm", () => {
     notificationsEnabled,
     soundEnabled,
     autoRefreshEnabled,
+    ordersConnectionState,
     setNotificationsEnabled,
     setSoundEnabled,
     setAutoRefreshEnabled,
@@ -6758,24 +6521,6 @@ export const useCrmStore = defineStore("crm", () => {
     resumeLowStockGroup,
 
     // Пополнение полки со склада — значок «!» на экране заказов
-    restockGroups,
-    restockTotals,
-    restockThreshold,
-    restockCandidatesLoading,
-    restockItemCount,
-    restockGroupCount,
-    restockDraftItemCount,
-    restockFreeItemCount,
-    restockHasAny,
-    restockVariantCount,
-    restockMinVariants,
-    restockTriggered,
-    restockSettingsSaving,
-    restockSettingsError,
-    saveRestockMinVariants,
-    fetchRestockCandidates,
-    fetchRestockSummary,
-    refreshRestockState,
 
     searchCrmProducts,
     searchCrmGroups,

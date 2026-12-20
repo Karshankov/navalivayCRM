@@ -31,7 +31,48 @@ export async function listQuickReplies(client) {
     id: Number(item.shortcutId),
     name: String(item.shortcut || ''),
     count: Math.max(0, Number(item.count) || 0),
+    // id сообщения-шаблона в «Избранном». Текст заготовки Telegram в списке
+    // не отдаёт (в схеме есть только shortcut_id/shortcut/top_message/count) —
+    // его достаём отдельно через readQuickReplyText.
+    topMessage: Number(item.topMessage) || 0,
   }));
+}
+
+/**
+ * Текст заготовки.
+ *
+ * Быстрая заготовка Telegram — это НЕ сообщение в «Избранном», хотя
+ * top_message выглядит как обычный id. Проверено на живом аккаунте: те же
+ * id через GetMessages возвращают MessageEmpty, а история «Избранного»
+ * начинается с других номеров. Тексты заготовок лежат в отдельном хранилище,
+ * и достаются только через GetQuickReplyMessages.
+ *
+ * Обязательно передавать id: [top_message] — с пустым массивом метод
+ * отвечает messages.Messages с нулём сообщений, то есть выглядит как
+ * «заготовка без текста», хотя текст есть.
+ *
+ * Возвращает '' когда прочитать не удалось: пустая строка здесь безопаснее
+ * исключения — список заготовок нужен форме, даже если текст одной из них
+ * недоступен.
+ */
+export async function readQuickReplyText(client, topMessageId, shortcutId = null) {
+  const messageId = Number(topMessageId) || 0;
+  if (!messageId) return '';
+  const shortcut = Number(shortcutId ?? topMessageId) || messageId;
+  try {
+    const response = await client.invoke(
+      new Api.messages.GetQuickReplyMessages({
+        shortcutId: shortcut,
+        id: [messageId],
+        hash: 0n,
+      }),
+    );
+    const messages = Array.isArray(response?.messages) ? response.messages : [];
+    const text = messages.find((m) => typeof m?.message === 'string')?.message;
+    return typeof text === 'string' ? text : '';
+  } catch {
+    return '';
+  }
 }
 
 export async function sendQuickReply({

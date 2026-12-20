@@ -150,8 +150,12 @@ export async function sendViaUserbot({
   auto = false,
   username = null,
   verified = false,
+  shortcutId = null,
 } = {}) {
-  if (!chatId || !text) {
+  // При отправке заготовки текст не обязателен: Telegram берёт его из неё.
+  // Он остаётся запасным — если заготовка не уйдёт, userbot пришлёт текст.
+  const hasShortcut = Boolean(Number(shortcutId));
+  if (!chatId || (!text && !hasShortcut)) {
     return { ok: false, outcome: 'rejected', error: 'invalid_payload' };
   }
   const outgoingGuard = assertOutgoingRecipientAllowed(chatId, {
@@ -186,6 +190,9 @@ export async function sendViaUserbot({
         auto: auto === true,
         username: username ? String(username).replace(/^@/, '') : null,
         verified: verified === true,
+        // Просьба отправить быструю заготовку целиком: так сохраняются
+        // кастомные анимированные эмодзи, которые не переживают копию текста.
+        ...(hasShortcut ? { shortcut_id: Number(shortcutId) } : {}),
       }),
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
@@ -365,19 +372,58 @@ export async function sendPhotoViaUserbot({
   return { ok: true, telegram_message_id: data?.telegram_message_id ?? null };
 }
 
-export async function listUserbotQuickReplies() {
+/**
+ * Заготовки из Telegram («Избранное» → Быстрые ответы, например «/график»).
+ *
+ * withText=true добавляет текст каждой заготовки: userbot читает его отдельным
+ * MtProto-запросом на каждую, поэтому для простого списка имён флаг не ставим.
+ */
+export async function listUserbotQuickReplies({ withText = false } = {}) {
   try {
     const headers = {};
     if (SHARED_SECRET) headers['X-Userbot-Secret'] = SHARED_SECRET;
-    const response = await fetch(`${USERBOT_BASE}/quick-replies`, {
+    const url = `${USERBOT_BASE}/quick-replies${withText ? '?with_text=1' : ''}`;
+    const response = await fetch(url, {
       headers,
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(withText ? 20_000 : 10_000),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !data?.ok) {
       return { ok: false, error: data?.error || `http_${response.status}` };
     }
     return { ok: true, quick_replies: data.quick_replies || [] };
+  } catch (err) {
+    return classifyFetchError(err);
+  }
+}
+
+/**
+ * Текст одной быстрой заготовки Telegram по её shortcut_id.
+ *
+ * Нужен автоответу: правило хранит только ссылку на заготовку, а текст
+ * читается в момент отправки, чтобы правки в Telegram подхватывались сами.
+ * Отдельный запрос, а не весь список: список тянет текст каждой заготовки,
+ * а нужен один — это лишние обращения к Telegram и FloodWait.
+ */
+export async function readUserbotQuickReplyText({
+  shortcutId,
+  topMessage = null,
+  fetchImpl = fetch,
+  baseUrl = USERBOT_BASE,
+} = {}) {
+  const id = Number(shortcutId) || 0;
+  if (!id) return { ok: false, error: 'invalid_payload' };
+  const message = Number(topMessage) || id;
+  try {
+    const headers = {};
+    if (SHARED_SECRET) headers['X-Userbot-Secret'] = SHARED_SECRET;
+    const url = `${baseUrl}/quick-reply-text?shortcut_id=${id}&top_message=${message}`;
+    const response = await fetchImpl(url, { headers, signal: AbortSignal.timeout(20_000) });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data?.ok) {
+      return { ok: false, error: data?.error || `http_${response.status}` };
+    }
+    return { ok: true, text: String(data.text ?? '') };
   } catch (err) {
     return classifyFetchError(err);
   }

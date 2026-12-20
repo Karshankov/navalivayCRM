@@ -861,6 +861,7 @@
 
                 <!-- 6. Уведомления -->
                 <div v-else-if="settingsSubTab === 'notifications'" class="space-y-6">
+                  <AutoRepliesPanel />
                   <AdminBotSection />
                 </div>
 
@@ -887,6 +888,7 @@
                 :isLoading="adminStore.isLoading"
                 :group-counts="groupCounts"
                 :cross-sell-counts="crossSellCounts"
+                :groups="searchableGroups"
                 @create="handleCreateCategory"
                 @edit="handleEditCategory"
                 @delete="handleDeleteCategory"
@@ -894,6 +896,7 @@
                 @manage-wholesale-links="openWholesaleLinksModal"
                 @manage-groups="handleManageGroups"
                 @manage-cross-sell="handleManageCrossSell"
+                @open-group="handleOpenIncompleteGroup"
               />
             </div>
           </template>
@@ -1178,6 +1181,7 @@
       @close="closeGroupForm"
     >
       <AdminCategoryGroupForm
+        :key="groupFormRenderKey"
         :editing-group="editingGroup || undefined"
         :preview-category-slug="activeGroupCategory?.slug"
         :liquid-preview="resolveCategoryDisplayMode(activeGroupCategory, adminStore.products) === 'liquid'"
@@ -1367,6 +1371,7 @@ import AdminWholesaleLinksPanel from '@/components/admin/AdminWholesaleLinksPane
 import IncompleteGroupsPanel from '@/components/admin/IncompleteGroupsPanel.vue'
 import AdminBotSection from '@/components/admin/AdminBotSection.vue'
 import AdminBetaSection from '@/components/admin/AdminBetaSection.vue'
+import AutoRepliesPanel from '@/components/admin/bot/AutoRepliesPanel.vue'
 import AdminSignificanceMarksSection from '@/components/admin/AdminSignificanceMarksSection.vue'
 import AdminReferralSettingsSection from '@/components/admin/AdminReferralSettingsSection.vue'
 const CrmDelivery = defineAsyncComponent(() => import('@/views/admin/crm/CrmDelivery.vue'))
@@ -1519,6 +1524,11 @@ const groupFormCategoryId = ref<string | null>(null)
 type CategoryGroupWithDepth = CategoryGroup & { depth: number }
 
 const editingGroup = ref<CategoryGroup | null>(null)
+/**
+ * Ключ пересоздания формы линейки. Меняется, когда после открытия окна
+ * догружаются детали линейки: форма набирает значения заново из новых данных.
+ */
+const groupFormRenderKey = ref(0)
 const editableGroups = ref<CategoryGroupWithDepth[]>([])
 const groupModalRef = ref<InstanceType<typeof AdminModal> | null>(null)
 const savedGroupModalScrollTop = ref(0)
@@ -2102,6 +2112,15 @@ const groupCounts = computed<Record<string, number>>(() => {
   })
   return counts
 })
+
+/**
+ * Все линейки для поиска во вкладке «Категории».
+ *
+ * Хранилище уже держит полный список: при входе в раздел линейки грузятся
+ * целиком, а сохранение одной категории лишь дополняет список. Поэтому
+ * отдельный запрос не нужен — поиск работает сразу.
+ */
+const searchableGroups = computed(() => adminStore.categoryGroups || [])
 
 const crossSellCounts = computed<Record<string, number>>(() => {
   const result: Record<string, number> = {}
@@ -3012,13 +3031,50 @@ function openGroupForm(group?: (CategoryGroup & { depth?: number }) | null, cate
     savedGroupModalScrollTop.value = scrollContainer.scrollTop
   }
   showGroupModal.value = false
+  showGroupFormModal.value = true
   editingGroup.value = group
     ? {
         ...group,
         wholesalePrices: { ...(group.wholesalePrices || {}) },
       }
     : null
-  showGroupFormModal.value = true
+  // Линейку приносят из списка, а там нет ни цены линейки, ни скидок её
+  // товаров, ни разнобоя цен. Догружаем их и показываем форму заново.
+  // Подменяем окно целиком (через key), а не поля: подмена полей затирала бы
+  // то, что продавец уже успел ввести, пока шёл запрос.
+  if (group?.id) {
+    void loadGroupFormDetails(group.id, group)
+  }
+}
+
+async function loadGroupFormDetails(groupId: string, fallback: CategoryGroup) {
+  let details: CategoryGroup | null = null
+  try {
+    details = await adminStore.fetchCategoryGroup(groupId)
+  } catch (error) {
+    // Цена линейки — подсказка, а не сама правка: без неё окно работает,
+    // поэтому показываем то, что уже есть, и молчим об ошибке.
+    console.error('Failed to load group details:', error)
+  }
+
+  // Пока грузились детали, продавец мог закрыть окно или открыть другую
+  // линейку — тогда ответ уже неактуален.
+  if (!details || editingGroup.value?.id !== groupId) {
+    return
+  }
+
+  const scrollContainer = groupModalRef.value?.scrollContainer
+  if (scrollContainer) {
+    savedGroupModalScrollTop.value = scrollContainer.scrollTop
+  }
+
+  editingGroup.value = {
+    ...fallback,
+    ...details,
+  }
+  // Пересоздаём окно, чтобы поля взяли новые значения. Заодно сбрасываются
+  // несохранённые правки, поэтому и нужен свежий key.
+  groupFormRenderKey.value += 1
 }
 
 function closeGroupForm() {
@@ -3057,7 +3113,19 @@ async function reloadProductsAfterDiscount() {
   })
 }
 
-async function handleGroupFormSubmit(payload: { name: string; slug?: string; coverImage?: string | null; coverZoom?: number | null; coverShift?: number | null; coverOffsetY?: number | null; coverManual?: boolean | null; hideEmpty?: boolean; parentId?: string | null; metaLabel?: string | null; metaValue?: string | null; minStockThreshold?: number | null; totalControl?: boolean; isNew?: boolean; newDays?: number; discount?: { price: number | null; untilDate: string | null }; wholesalePrices?: Record<string, number | null>; waiveDescription?: boolean; waiveMinStock?: boolean; waiveWholesale?: boolean; waiveStrengthTier?: boolean; strengthTier?: string | null; significanceMarkId?: string | null; posPublication?: any }) {
+/**
+ * Склонение слова «товар» для сообщения о числе затронутых товаров:
+ * «цена встала 1 товару», «44 товарам».
+ */
+function pluralProducts(count: number): string {
+  const mod10 = count % 10
+  const mod100 = count % 100
+  if (mod10 === 1 && mod100 !== 11) return 'товару'
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return 'товарам'
+  return 'товарам'
+}
+
+async function handleGroupFormSubmit(payload: { name: string; slug?: string; coverImage?: string | null; coverZoom?: number | null; coverShift?: number | null; coverOffsetY?: number | null; coverManual?: boolean | null; hideEmpty?: boolean; parentId?: string | null; metaLabel?: string | null; metaValue?: string | null; minStockThreshold?: number | null; totalControl?: boolean; isNew?: boolean; newDays?: number; discount?: { price: number | null; untilDate: string | null }; wholesalePrices?: Record<string, number | null>; linePrice?: number | string; waiveDescription?: boolean; waiveMinStock?: boolean; waiveWholesale?: boolean; waiveStrengthTier?: boolean; strengthTier?: string | null; significanceMarkId?: string | null; posPublication?: any }) {
   const categoryId = groupFormCategoryId.value || activeGroupCategory.value?.id || null
   if (!categoryId) {
     showToast('Сначала выберите категорию', 'error')
@@ -3074,7 +3142,7 @@ async function handleGroupFormSubmit(payload: { name: string; slug?: string; cov
   groupFormSubmitting.value = true
   try {
     if (editingGroup.value) {
-      await adminStore.updateCategoryGroup(editingGroup.value.id!, {
+      const updated = await adminStore.updateCategoryGroup(editingGroup.value.id!, {
         name: payload.name,
         slug: payload.slug,
         coverImage: payload.coverImage ?? null,
@@ -3095,6 +3163,7 @@ async function handleGroupFormSubmit(payload: { name: string; slug?: string; cov
         ...(payload.newDays !== undefined ? { newDays: payload.newDays } : {}),
         ...(payload.discount !== undefined ? { discount: payload.discount } : {}),
         wholesalePrices: payload.wholesalePrices ?? {},
+        linePrice: payload.linePrice,
         waiveDescription: payload.waiveDescription,
         waiveMinStock: payload.waiveMinStock,
         waiveWholesale: payload.waiveWholesale,
@@ -3103,7 +3172,15 @@ async function handleGroupFormSubmit(payload: { name: string; slug?: string; cov
         significanceMarkId: payload.significanceMarkId ?? null,
         posPublication: payload.posPublication,
       })
-      showToast('Линейка обновлена', 'success')
+      // Если цену линейки меняли — показываем, сколько товаров это затронуло.
+      // Иначе непонятно, применилось изменение или просто сохранилось.
+      const touched = Number(updated?.updatedProductCount ?? 0)
+      showToast(
+        touched > 0
+          ? `Линейка обновлена, цена встала ${touched} ${pluralProducts(touched)}`
+          : 'Линейка обновлена',
+        'success',
+      )
     } else {
       await adminStore.createCategoryGroup({
         categoryId,
@@ -3606,6 +3683,8 @@ function handleGlobalPickupBarcodeKeydown(event: KeyboardEvent) {
   }
 }
 
+let adminViewDisposed = false
+
 // Init
 onMounted(async () => {
   window.addEventListener('keydown', handleGlobalPickupBarcodeKeydown, true)
@@ -3618,23 +3697,21 @@ onMounted(async () => {
   resetLoadedState()
   // @ts-ignore - checkAuth method exists in adminStore
   await adminStore.checkAuth()
+  if (adminViewDisposed) return
   if (adminStore.isAuthenticated) {
+    crmStore.startRealtime()
     // Загружаем данные для текущей вкладки
     await ensureTabData(activeTab.value)
     updateManagerForm()
-    // Запускаем живые обновления: SSE, с откатом к polling
-    crmStore.startRealtime()
-    // Страховка: пока SSE не подтверждён первым сообщением, polling работает
-    crmStore.startPolling()
   }
 })
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleGlobalPickupBarcodeKeydown, true)
   resetQScanBuffer()
+  adminViewDisposed = true
   // Останавливаем realtime и polling при выходе из админки
   crmStore.stopRealtime()
-  crmStore.stopPolling()
   // Чистим debounce-таймер поиска по топ-линейкам, чтобы callback
   // не выполнился на размонтированном компоненте
   if (topGroupsSearchDebounceTimer !== null) {
@@ -3645,9 +3722,11 @@ onUnmounted(() => {
 
 watch(() => adminStore.isAuthenticated, async (loggedIn, wasLoggedIn) => {
   if (loggedIn && !wasLoggedIn) {
+    crmStore.startRealtime()
     // Пользователь только что авторизовался - загружаем данные для текущей вкладки
     await ensureTabData(activeTab.value)
   } else if (!loggedIn) {
+    crmStore.stopRealtime()
     crmStore.lockProfitAccess()
     resetLoadedState()
   }

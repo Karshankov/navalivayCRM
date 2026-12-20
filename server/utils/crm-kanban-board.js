@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   enrichOrdersWithRelations,
   fetchOrderRowsByIds,
@@ -25,19 +26,22 @@ function getLatestOrderActivityAt(db) {
   return latestRow?.latest_order_activity_at || null;
 }
 
-function listKanbanBoardOrderIds(db, limit = 200) {
+function listKanbanBoardRows(db, limit = 200) {
   return db
     .prepare(
       `
-    SELECT o.id
+    SELECT o.id, o.updated_at, o.created_at, o.status, o.needs_manager_action, o.audit_revision
     FROM orders o
     WHERE ${KANBAN_BOARD_SQL_FILTER}
-    ORDER BY COALESCE(o.updated_at, o.created_at) DESC, o.created_at DESC
+    ORDER BY COALESCE(o.updated_at, o.created_at) DESC, o.created_at DESC, o.id
     LIMIT ?
   `,
     )
-    .all(limit)
-    .map((row) => row.id);
+    .all(limit);
+}
+
+export function getKanbanBoardRevision(db) {
+  return createHash('sha256').update(JSON.stringify(listKanbanBoardRows(db))).digest('hex');
 }
 
 /**
@@ -50,7 +54,8 @@ export function buildKanbanBoardSync({
   boardLimit = 200,
 } = {}) {
   const latestOrderActivityAt = getLatestOrderActivityAt(db);
-  const boardOrderIds = listKanbanBoardOrderIds(db, boardLimit);
+  const boardRows = listKanbanBoardRows(db, boardLimit);
+  const boardOrderIds = boardRows.map((row) => row.id);
 
   if (!since) {
     return {
@@ -61,26 +66,25 @@ export function buildKanbanBoardSync({
     };
   }
 
-  const changedOrderIds = db
-    .prepare(
-      `
-    SELECT o.id
-    FROM orders o
-    WHERE ${KANBAN_BOARD_SQL_FILTER}
-      AND COALESCE(o.updated_at, o.created_at) > ?
-    ORDER BY COALESCE(o.updated_at, o.created_at) DESC
-    LIMIT ?
-  `,
-    )
-    .all(since, changeLimit)
+  const changedOrderIds = boardRows
+    .filter((row) => (row.updated_at ?? row.created_at) >= since)
     .map((row) => row.id);
+  if (changedOrderIds.length > changeLimit) {
+    return {
+      latestOrderActivityAt,
+      boardOrderIds,
+      changedOrderIds: boardOrderIds,
+      removedOrderIds: [],
+      reset: true,
+    };
+  }
 
   const removedOrderIds = db
     .prepare(
       `
     SELECT o.id
     FROM orders o
-    WHERE COALESCE(o.updated_at, o.created_at) > ?
+    WHERE COALESCE(o.updated_at, o.created_at) >= ?
       AND NOT ${KANBAN_BOARD_SQL_FILTER}
       AND (
         o.archived = 1
@@ -117,6 +121,6 @@ export function fetchEnrichedOrdersByIds({ db, orderIds }) {
  * @param {{ limit?: number }} [options]
  */
 export function fetchKanbanBoardOrders({ db, limit = 200 } = {}) {
-  const orderIds = listKanbanBoardOrderIds(db, limit);
+  const orderIds = listKanbanBoardRows(db, limit).map((row) => row.id);
   return fetchEnrichedOrdersByIds({ db, orderIds });
 }

@@ -121,7 +121,19 @@ function hasNoRuntimeImpact(file) {
   return (
     file === '.gitignore' ||
     file === '.gitattributes' ||
+    file === 'BETA_DEPLOYMENT.md' ||
+    file === 'CLAUDE.md' ||
+    file === 'package.json' ||
+    file === 'pnpm-lock.yaml' ||
+    file === 'pnpm-workspace.yaml' ||
+    file.startsWith('.agents/') ||
+    file.startsWith('artifacts/') ||
+    file.startsWith('ops/beta/') ||
+    file.startsWith('scripts/beta/') ||
     file === 'server/dev-server.js' ||
+    file === 'server/.preview-local.mjs' ||
+    file === 'server/userbot/login-interactive.js' ||
+    file === 'server/seed/banners.json' ||
     // Операторские скрипты: запускаются руками по регламенту
     // (см. docs/prod-hotfix-playbook.md), в графе запуска сервисов их нет,
     // и это нормально — как у dev-server.js.
@@ -158,6 +170,14 @@ export function planImpact(changedFiles, oldGraph = {}, newGraph = {}) {
   for (const file of changedFiles) {
     if (hasNoRuntimeImpact(file)) continue
 
+    if (file.startsWith('shared/')) {
+      if (isDocsOrTest(file)) continue
+      frontendBuild = true
+      components.add('api')
+      components.add('bot')
+      continue
+    }
+
     if (file.startsWith('frontend/')) {
       if (isDocsOrTest(file)) continue
       if (file === 'frontend/package.json' || file === 'frontend/package-lock.json') frontendInstall = true
@@ -184,7 +204,7 @@ export function planImpact(changedFiles, oldGraph = {}, newGraph = {}) {
       components.add('userbot')
       continue
     }
-    if (file.startsWith('server/migrations/')) {
+    if (file.startsWith('server/migrations/') || file.startsWith('server/jobs/') || file === 'server/utils/telegram-identity.js') {
       components.add('api')
       continue
     }
