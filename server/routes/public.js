@@ -3687,28 +3687,16 @@ publicRouter.post(
 
       const nextPrompt = getReviewPromptForCustomer(customer, { devBypass });
       const rewardProgress = nextPrompt.reward_progress || getReviewRewardProgress(customer.id);
-      const justAwarded =
-        rewardProgress.submitted_count > 0 &&
-        rewardProgress.submitted_count % rewardProgress.target === 0;
-
       const cashback = getCustomerCashbackSummary(customer.id);
-      if (justAwarded) {
-        void notifyCustomerReviewMilestone({
-          customerId: customer.id,
-          rewardProgress,
-          cashback,
-        }).catch((err) => {
-          console.warn("[public] review milestone notification failed:", err?.message || err);
-        });
-      }
 
+      // Кэшбэк и уведомление за отзывы начисляются строго после одобрения модератором.
       return res.status(201).json({
         ok: true,
         review,
         reward_progress: {
           ...rewardProgress,
-          just_awarded: justAwarded,
-          awarded_minor: justAwarded ? rewardProgress.reward_minor : 0,
+          just_awarded: false,
+          awarded_minor: 0,
         },
         next_prompt: nextPrompt,
         cashback,

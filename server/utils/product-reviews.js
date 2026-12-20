@@ -1127,7 +1127,7 @@ export function getReviewRewardProgress(customerId) {
   let submittedCount = 0;
   if (customerId) {
     const row = db
-      .prepare("SELECT COUNT(*) AS cnt FROM product_reviews WHERE customer_id = ? AND status != 'rejected'")
+      .prepare("SELECT COUNT(*) AS cnt FROM product_reviews WHERE customer_id = ? AND status = 'approved'")
       .get(customerId);
     submittedCount = Math.max(0, Number(row?.cnt || 0));
   }
@@ -1305,47 +1305,81 @@ export function createProductReview({
   const reviewId = randomUUID();
   const now = new Date().toISOString();
 
-  const insertAndReward = db.transaction(() => {
-    db.prepare(`
-      INSERT INTO product_reviews (
-        id, customer_id, order_id, order_item_id, group_id, category_id,
-        purchased_variant_id, purchased_variant_name,
-        rating, body_text, quick_tag_ids, status, is_anonymous,
-        created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      reviewId,
-      customerId,
-      orderId,
-      eligibility.orderItemId || orderItemId || null,
-      groupId,
-      groupMeta.category_id || null,
-      eligibility.purchasedVariantId || null,
-      eligibility.purchasedVariantName || null,
-      normalizedRating,
-      trimmedBody,
-      JSON.stringify(tagIds),
-      REVIEW_STATUSES.PENDING,
-      isAnonymous ? 1 : 0,
-      now,
-      now,
-    );
-
-    const { submitted_count: submittedCount, target, reward_minor: rewardMinor } = getReviewRewardProgress(customerId);
-    if (submittedCount > 0 && submittedCount % target === 0) {
-      addCashbackMinor({
-        customerId,
-        deltaMinor: rewardMinor,
-        reason: 'review_milestone',
-        actor: 'system.review_milestone',
-        note: `Кэшбэк за ${submittedCount} отзывов`,
-      });
-    }
-  });
-
-  insertAndReward();
+  db.prepare(`
+    INSERT INTO product_reviews (
+      id, customer_id, order_id, order_item_id, group_id, category_id,
+      purchased_variant_id, purchased_variant_name,
+      rating, body_text, quick_tag_ids, status, is_anonymous,
+      created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    reviewId,
+    customerId,
+    orderId,
+    eligibility.orderItemId || orderItemId || null,
+    groupId,
+    groupMeta.category_id || null,
+    eligibility.purchasedVariantId || null,
+    eligibility.purchasedVariantName || null,
+    normalizedRating,
+    trimmedBody,
+    JSON.stringify(tagIds),
+    REVIEW_STATUSES.PENDING,
+    isAnonymous ? 1 : 0,
+    now,
+    now,
+  );
 
   return db.prepare('SELECT * FROM product_reviews WHERE id = ?').get(reviewId);
+}
+
+/**
+ * Одобрить отзыв (pending → approved).
+ * Кэшбэк за серию отзывов начисляется строго после одобрения:
+ * «оставленным» считается только одобренный отзыв.
+ */
+export function approveProductReview(reviewId) {
+  const now = new Date().toISOString();
+  const tx = db.transaction(() => {
+    const result = db.prepare(`
+      UPDATE product_reviews
+      SET status = ?, approved_at = ?, updated_at = ?
+      WHERE id = ? AND status = ?
+    `).run(REVIEW_STATUSES.APPROVED, now, now, String(reviewId), REVIEW_STATUSES.PENDING);
+
+    if (!result.changes) {
+      return null;
+    }
+
+    const review = db.prepare('SELECT * FROM product_reviews WHERE id = ?').get(String(reviewId));
+    const rewardProgress = getReviewRewardProgress(review?.customer_id ?? null);
+    let justAwarded = false;
+
+    if (
+      review?.customer_id &&
+      rewardProgress.submitted_count > 0 &&
+      rewardProgress.submitted_count % rewardProgress.target === 0
+    ) {
+      addCashbackMinor({
+        customerId: review.customer_id,
+        deltaMinor: rewardProgress.reward_minor,
+        reason: 'review_milestone',
+        actor: 'system.review_milestone',
+        note: `Кэшбэк за ${rewardProgress.submitted_count} одобренных отзывов`,
+      });
+      justAwarded = true;
+    }
+
+    const cashback = review?.customer_id ? getCustomerCashbackSummary(review.customer_id) : null;
+    return {
+      review,
+      rewardProgress,
+      justAwarded,
+      cashback,
+    };
+  });
+
+  return tx();
 }
 
 function maskReviewer(customer, review, { viewerCustomerId = null } = {}) {

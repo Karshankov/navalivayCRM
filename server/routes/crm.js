@@ -52,10 +52,12 @@ import { queryCrmCustomersAnalytics } from '../utils/crm-customers-analytics.js'
 import { getLatestPickupCellAssignment } from '../utils/pickup-cells.js';
 import {
   REVIEW_STATUSES,
+  approveProductReview,
   disableReviewQaModes,
   getReviewRewardSettings,
   getReviewSetting,
   getReviewSettingsResponse,
+  notifyCustomerReviewMilestone,
   setQaUsernames,
   setReviewSetting,
   updateReviewRewardSettings,
@@ -3510,19 +3512,29 @@ crmRouter.get('/api/admin/crm/product-reviews/pending-count', authMiddleware, (_
 crmRouter.post('/api/admin/crm/product-reviews/:id/approve', authMiddleware, (req, res) => {
   try {
     const { id } = req.params;
-    const now = new Date().toISOString();
-    const result = db.prepare(`
-      UPDATE product_reviews
-      SET status = ?, approved_at = ?, updated_at = ?
-      WHERE id = ? AND status = ?
-    `).run(REVIEW_STATUSES.APPROVED, now, now, id, REVIEW_STATUSES.PENDING);
+    const approved = approveProductReview(id);
 
-    if (!result.changes) {
+    if (!approved) {
       return res.status(404).json({ error: 'not_found' });
     }
 
-    const review = db.prepare('SELECT * FROM product_reviews WHERE id = ?').get(id);
-    res.json({ ok: true, review });
+    const { review, rewardProgress, justAwarded, cashback } = approved;
+    if (justAwarded && review?.customer_id) {
+      void notifyCustomerReviewMilestone({
+        customerId: review.customer_id,
+        rewardProgress,
+        cashback,
+      }).catch((err) => {
+        console.warn('[crm] review milestone notification failed:', err?.message || err);
+      });
+    }
+
+    res.json({
+      ok: true,
+      review,
+      reward_awarded: justAwarded,
+      reward_minor: justAwarded ? rewardProgress.reward_minor : 0,
+    });
   } catch (error) {
     console.error('[crm] Approve review error:', error);
     res.status(500).json({ error: 'failed', message: error.message });
