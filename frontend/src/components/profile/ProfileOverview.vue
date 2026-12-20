@@ -147,7 +147,7 @@ const inviteButtonSubtitle = computed(() => {
     effectiveCannotInviteReason.value === "invite_banned" ||
     effectiveCannotInviteReason.value === "customer_blocked"
   ) {
-    return "Администратор запретил вам приглашать";
+    return "Вы не можете приглашать людей";
   }
   if (effectiveCannotInviteReason.value === "program_disabled") {
     return "Программа временно приостановлена";

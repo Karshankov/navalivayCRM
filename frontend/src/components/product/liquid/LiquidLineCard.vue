@@ -363,12 +363,15 @@ const props = withDefaults(
     unavailable?: boolean;
     /** Отложить загрузку обложки до приближения к экрану (для карточек ниже первого экрана). */
     deferCover?: boolean;
+    /** Скрыть счётчик «Доступно N линеек» (например, в категории устройств). */
+    hideChildrenCount?: boolean;
   }>(),
   {
     showPromoBadges: true,
     newArrivalViewed: false,
     unavailable: false,
     deferCover: false,
+    hideChildrenCount: false,
   },
 );
 
@@ -490,6 +493,7 @@ const groupPriceLabel = computed(() => {
  * 2 линейки, 5 линеек.
  */
 const childrenCountLabel = computed(() => {
+  if (props.hideChildrenCount) return null;
   const count = props.subgroups?.length ?? 0;
   if (!count) return null;
 

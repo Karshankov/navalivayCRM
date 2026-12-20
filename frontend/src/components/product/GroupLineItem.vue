@@ -110,6 +110,7 @@
               :top-rank-by-group-id="topRankByGroupId"
               :category-image="categoryImage"
               :expanded-groups="expandedGroups"
+              :hide-children-count="hideChildrenCount"
               @toggle="$emit('toggle', $event)"
               @productClick="$emit('productClick', $event)"
               @showToast="forwardToast"
@@ -206,6 +207,7 @@ const props = defineProps<{
   topRank?: number | null;
   topRankByGroupId?: Record<string, number>;
   deferCover?: boolean;
+  hideChildrenCount?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -301,6 +303,7 @@ function resolveChildTopRank(groupId: string): number | null {
  * 2 линейки, 5 линеек.
  */
 const childrenCountLabel = computed(() => {
+  if (props.hideChildrenCount) return null;
   const count = props.node.children.length;
   if (!count) return null;
 

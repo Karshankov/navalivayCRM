@@ -360,6 +360,220 @@
         </div>
       </section>
 
+      <!-- Уведомление при ручном начислении / списании кэшбэка. -->
+      <section class="crm-cashback-panel" aria-labelledby="cashback-manual-msg-title">
+        <div class="crm-cashback-panel-head">
+          <div>
+            <h2 id="cashback-manual-msg-title">Сообщение при ручной корректировке кэшбэка</h2>
+            <p class="crm-cashback-hint">
+              Отправляется клиенту в Telegram, когда менеджер вручную начисляет или списывает кэшбэк. Поддерживаются теги
+              <code>&lt;b&gt;</code>, <code>&lt;i&gt;</code>, <code>&lt;blockquote&gt;</code>, премиум-смайлики и переменные
+              <code>{amount}</code>, <code>{cashback_balance}</code>, <code>{action}</code>, <code>{note}</code>, <code>{customer_name}</code>.
+            </p>
+          </div>
+          <label class="crm-cashback-switch">
+            <input
+              v-model="form.manualNotifyEnabled"
+              type="checkbox"
+              :disabled="saving"
+            >
+            <span>{{ form.manualNotifyEnabled ? 'Отправка включена' : 'Отправка выключена' }}</span>
+          </label>
+        </div>
+
+        <div class="crm-cashback-emoji-tabs" role="tablist" aria-label="Тип ручной операции">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="manualMsgTab === 'credit'"
+            class="crm-cashback-chip"
+            :class="{ 'is-active': manualMsgTab === 'credit' }"
+            @click="manualMsgTab = 'credit'"
+          >
+            Начисление (+)
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="manualMsgTab === 'debit'"
+            class="crm-cashback-chip"
+            :class="{ 'is-active': manualMsgTab === 'debit' }"
+            @click="manualMsgTab = 'debit'"
+          >
+            Списание (−)
+          </button>
+        </div>
+
+        <div class="crm-cashback-field">
+          <div class="crm-cashback-msg-toolbar">
+            <span class="crm-cashback-field-label">
+              {{ manualMsgTab === 'credit' ? 'Текст при начислении кэшбэка' : 'Текст при списании кэшбэка' }}
+            </span>
+            <div class="crm-cashback-msg-actions">
+              <button type="button" class="crm-cashback-chip" :disabled="saving" @click="insertInManualMessage('<b>', '</b>')">
+                &lt;b&gt;Жирный&lt;/b&gt;
+              </button>
+              <button type="button" class="crm-cashback-chip" :disabled="saving" @click="insertInManualMessage('<i>', '</i>')">
+                &lt;i&gt;Курсив&lt;/i&gt;
+              </button>
+              <button type="button" class="crm-cashback-chip" :disabled="saving" @click="insertInManualMessage('<blockquote>', '</blockquote>')">
+                Цитата
+              </button>
+              <button type="button" class="crm-cashback-chip" :disabled="saving" @click="insertInManualMessage('{amount}')">
+                + {amount}
+              </button>
+              <button type="button" class="crm-cashback-chip" :disabled="saving" @click="insertInManualMessage('{cashback_balance}')">
+                + {cashback_balance}
+              </button>
+              <button type="button" class="crm-cashback-chip" :disabled="saving" @click="insertInManualMessage('{action}')">
+                + {action}
+              </button>
+              <button type="button" class="crm-cashback-chip" :disabled="saving" @click="insertInManualMessage('{note}')">
+                + {note}
+              </button>
+              <button type="button" class="crm-cashback-chip" :disabled="saving" @click="insertInManualMessage('{customer_name}')">
+                + {customer_name}
+              </button>
+              <button
+                type="button"
+                class="crm-cashback-chip crm-cashback-chip--accent"
+                :class="{ 'is-active': manualEmojiPickerOpen }"
+                :disabled="saving"
+                @click="toggleManualEmojiPicker"
+              >
+                ✨ Смайлики Telegram
+              </button>
+            </div>
+          </div>
+
+          <textarea
+            ref="manualMessageTextareaRef"
+            id="cashback-manual-message"
+            v-model="activeManualMessage"
+            rows="6"
+            maxlength="4000"
+            :disabled="saving"
+          />
+          <span class="crm-cashback-hint">
+            <code>{amount}</code> — сумма операции (BYN), <code>{cashback_balance}</code> — текущий баланс после операции (BYN),
+            <code>{action}</code> — «начислил» или «списал», <code>{note}</code> — комментарий менеджера, <code>{customer_name}</code> — имя клиента.
+          </span>
+        </div>
+
+        <div v-if="manualEmojiPickerOpen" class="crm-cashback-emoji-picker">
+          <div class="crm-cashback-emoji-head">
+            <div class="crm-cashback-emoji-tabs">
+              <button
+                type="button"
+                class="crm-cashback-chip"
+                :class="{ 'is-active': emojiTab === 'premium' }"
+                @click="openPremiumEmojiTab"
+              >
+                Telegram Premium
+              </button>
+              <button
+                type="button"
+                class="crm-cashback-chip"
+                :class="{ 'is-active': emojiTab === 'standard' }"
+                @click="emojiTab = 'standard'"
+              >
+                Обычные
+              </button>
+            </div>
+          </div>
+
+          <div v-if="emojiTab === 'standard'" class="crm-cashback-emoji-grid">
+            <button
+              v-for="emoji in STANDARD_EMOJIS"
+              :key="`manual-${emoji}`"
+              type="button"
+              class="crm-cashback-emoji-btn"
+              @click="insertInManualMessage(emoji)"
+            >{{ emoji }}</button>
+          </div>
+
+          <div v-else class="crm-cashback-premium-box">
+            <div class="crm-cashback-premium-controls">
+              <CrmButton variant="secondary" size="sm" :disabled="customEmojisLoading" @click="loadCustomEmojis('')">
+                {{ customEmojisLoading ? 'Загружаем…' : 'Из Избранного Telegram' }}
+              </CrmButton>
+              <input
+                v-model="customEmojiSetInput"
+                type="text"
+                placeholder="t.me/addemoji/... или название пака"
+                class="crm-cashback-premium-input"
+                @keydown.enter.prevent="loadCustomEmojis(customEmojiSetInput)"
+              >
+              <CrmButton
+                variant="secondary"
+                size="sm"
+                :disabled="customEmojisLoading || !customEmojiSetInput.trim()"
+                @click="loadCustomEmojis(customEmojiSetInput)"
+              >
+                Загрузить пак
+              </CrmButton>
+            </div>
+
+            <p v-if="customEmojisError" class="crm-cashback-error">{{ customEmojisError }}</p>
+
+            <div v-if="customEmojisList.length" class="crm-cashback-emoji-grid">
+              <button
+                v-for="item in customEmojisList"
+                :key="`manual-${item.id}`"
+                type="button"
+                class="crm-cashback-emoji-btn"
+                :title="`Вставить ${item.alt} (ID ${item.id})`"
+                @click="insertInManualMessage(`<tg-emoji emoji-id=&quot;${item.id}&quot;>${item.alt || '✨'}</tg-emoji>`)"
+              >
+                <img
+                  v-if="!failedCustomEmojiThumbs[item.id]"
+                  :src="`/api/admin/crm/bot/custom-emoji-thumb/${item.id}`"
+                  :alt="item.alt"
+                  class="crm-cashback-emoji-img"
+                  loading="lazy"
+                  @error="failedCustomEmojiThumbs[item.id] = true"
+                >
+                <span v-else>{{ item.alt || '✨' }}</span>
+              </button>
+            </div>
+            <p v-else-if="!customEmojisLoading" class="crm-cashback-hint">
+              Отправьте нужные анимированные смайлики в «Избранное» (Saved Messages) аккаунта Telegram и нажмите
+              <strong>«Из Избранного Telegram»</strong> или вставьте ссылку на пак <code>t.me/addemoji/...</code>.
+            </p>
+
+            <details class="crm-cashback-manual-emoji">
+              <summary>Вставить по Emoji ID вручную</summary>
+              <div class="crm-cashback-premium-controls">
+                <input
+                  v-model="premiumEmojiId"
+                  type="text"
+                  inputmode="numeric"
+                  placeholder="Emoji ID, например 5368324170671202286"
+                  class="crm-cashback-premium-input"
+                >
+                <input
+                  v-model="premiumEmojiFallback"
+                  type="text"
+                  maxlength="4"
+                  placeholder="✨"
+                  class="crm-cashback-premium-fallback"
+                >
+                <CrmButton variant="secondary" size="sm" @click="insertManualSectionPremiumEmoji">
+                  Вставить
+                </CrmButton>
+              </div>
+            </details>
+          </div>
+        </div>
+
+        <div class="crm-cashback-preview">
+          <span class="crm-cashback-level-badge">
+            Предпросмотр в Telegram ({{ manualMsgTab === 'credit' ? 'начисление 3 BYN' : 'списание 3 BYN' }})
+          </span>
+          <div class="crm-cashback-preview-bubble" v-html="renderedManualPreviewHtml" />
+        </div>
+      </section>
+
       <!-- Списание и оптовая ставка. -->
       <section class="crm-cashback-panel" aria-labelledby="cashback-rules-title">
         <div class="crm-cashback-panel-head">
@@ -460,6 +674,18 @@ const DEFAULT_LEVEL2_MESSAGE = [
   '❤️ Спасибо, что выбираешь нас и остаёшься с нами. Мы ценим твоё доверие и продолжаем становиться лучше для тебя. Дальше — больше!',
 ].join('\n')
 
+const DEFAULT_MANUAL_CREDIT_MESSAGE = [
+  '💰 Менеджер начислил вам <b>{amount} BYN</b> кэшбэка.',
+  '',
+  'Текущий баланс: <b>{cashback_balance} BYN</b>.',
+].join('\n')
+
+const DEFAULT_MANUAL_DEBIT_MESSAGE = [
+  '💸 Менеджер списал у вас <b>{amount} BYN</b> кэшбэка.',
+  '',
+  'Текущий баланс: <b>{cashback_balance} BYN</b>.',
+].join('\n')
+
 const form = reactive<{
   levels: { level: number; min_byn: number; rate: number }[]
   orderTiers: { min_order_byn: number; rate: number }[]
@@ -469,6 +695,9 @@ const form = reactive<{
   level2NotifyEnabled: boolean
   level2TierPrefix: string
   level2NotifyMessage: string
+  manualNotifyEnabled: boolean
+  manualCreditNotifyMessage: string
+  manualDebitNotifyMessage: string
 }>({
   levels: [
     { level: 1, min_byn: 0, rate: 3 },
@@ -485,13 +714,30 @@ const form = reactive<{
   level2NotifyEnabled: true,
   level2TierPrefix: '🪙',
   level2NotifyMessage: DEFAULT_LEVEL2_MESSAGE,
+  manualNotifyEnabled: true,
+  manualCreditNotifyMessage: DEFAULT_MANUAL_CREDIT_MESSAGE,
+  manualDebitNotifyMessage: DEFAULT_MANUAL_DEBIT_MESSAGE,
 })
 
 const messageTextareaRef = ref<HTMLTextAreaElement | null>(null)
 const tierPrefixInputRef = ref<HTMLInputElement | null>(null)
+const manualMessageTextareaRef = ref<HTMLTextAreaElement | null>(null)
 const emojiPickerOpen = ref(false)
+const manualEmojiPickerOpen = ref(false)
+const manualMsgTab = ref<'credit' | 'debit'>('credit')
 const emojiTab = ref<'premium' | 'standard'>('premium')
 const emojiTarget = ref<'message' | 'prefix'>('message')
+
+const activeManualMessage = computed({
+  get: () => (manualMsgTab.value === 'credit' ? form.manualCreditNotifyMessage : form.manualDebitNotifyMessage),
+  set: (val: string) => {
+    if (manualMsgTab.value === 'credit') {
+      form.manualCreditNotifyMessage = val
+    } else {
+      form.manualDebitNotifyMessage = val
+    }
+  },
+})
 const customEmojiSetInput = ref('')
 const customEmojisLoading = ref(false)
 const customEmojisError = ref('')
@@ -503,6 +749,13 @@ const premiumEmojiFallback = ref('✨')
 function toggleEmojiPicker() {
   emojiPickerOpen.value = !emojiPickerOpen.value
   if (emojiPickerOpen.value && emojiTab.value === 'premium' && !customEmojisList.value.length && !customEmojisLoading.value) {
+    void loadCustomEmojis('')
+  }
+}
+
+function toggleManualEmojiPicker() {
+  manualEmojiPickerOpen.value = !manualEmojiPickerOpen.value
+  if (manualEmojiPickerOpen.value && emojiTab.value === 'premium' && !customEmojisList.value.length && !customEmojisLoading.value) {
     void loadCustomEmojis('')
   }
 }
@@ -579,6 +832,18 @@ function insertEmojiSnippet(snippet: string) {
   insertInMessage(snippet)
 }
 
+function insertInManualMessage(before: string, after = '') {
+  const { next, caret } = insertAtInput(manualMessageTextareaRef.value, activeManualMessage.value, before, after)
+  activeManualMessage.value = next
+  const el = manualMessageTextareaRef.value
+  if (el) {
+    requestAnimationFrame(() => {
+      el.focus()
+      el.setSelectionRange(caret, caret)
+    })
+  }
+}
+
 function insertManualPremiumEmoji() {
   const id = premiumEmojiId.value.trim()
   if (!/^\d+$/.test(id)) {
@@ -587,6 +852,17 @@ function insertManualPremiumEmoji() {
   }
   const fallback = premiumEmojiFallback.value.trim() || '✨'
   insertEmojiSnippet(`<tg-emoji emoji-id="${id}">${fallback}</tg-emoji>`)
+  premiumEmojiId.value = ''
+}
+
+function insertManualSectionPremiumEmoji() {
+  const id = premiumEmojiId.value.trim()
+  if (!/^\d+$/.test(id)) {
+    saveError.value = 'Введите числовой Emoji ID из Telegram (только цифры).'
+    return
+  }
+  const fallback = premiumEmojiFallback.value.trim() || '✨'
+  insertInManualMessage(`<tg-emoji emoji-id="${id}">${fallback}</tg-emoji>`)
   premiumEmojiId.value = ''
 }
 
@@ -619,15 +895,10 @@ function formatMessageTiersText(): string {
     .join('\n')
 }
 
-const renderedMessagePreviewHtml = computed(() => {
-  const l2 = form.levels.find((l) => l.level === 2)
-  const raw = (form.level2NotifyMessage || DEFAULT_LEVEL2_MESSAGE)
-    .replace(/\{level2_rate\}/g, String(l2?.rate ?? 5))
-    .replace(/\{order_tiers\}/g, formatMessageTiersText())
-
+function renderTelegramPreviewHtml(raw: string): string {
   const tokens: string[] = []
   const withPlaceholders = raw.replace(
-    /<tg-emoji\s+emoji-id=["'](\d+)["']\s*>([\s\S]*?)<\/tg-emoji>|<(b|i)>([\s\S]*?)<\/\3>/gi,
+    /<tg-emoji\s+emoji-id=["'](\d+)["']\s*>([\s\S]*?)<\/tg-emoji>|<(b|i|blockquote)>([\s\S]*?)<\/\3>/gi,
     (_m, emojiId, emojiFallback, tag, inner) => {
       const idx = tokens.length
       if (emojiId) {
@@ -646,6 +917,28 @@ const renderedMessagePreviewHtml = computed(() => {
   return escapeHtml(withPlaceholders)
     .replace(/\u0000TOKEN_(\d+)\u0000/g, (_m, i) => tokens[Number(i)] || '')
     .replace(/\n/g, '<br>')
+}
+
+const renderedMessagePreviewHtml = computed(() => {
+  const l2 = form.levels.find((l) => l.level === 2)
+  const raw = (form.level2NotifyMessage || DEFAULT_LEVEL2_MESSAGE)
+    .replace(/\{level2_rate\}/g, String(l2?.rate ?? 5))
+    .replace(/\{order_tiers\}/g, formatMessageTiersText())
+
+  return renderTelegramPreviewHtml(raw)
+})
+
+const renderedManualPreviewHtml = computed(() => {
+  const isCredit = manualMsgTab.value === 'credit'
+  const fallback = isCredit ? DEFAULT_MANUAL_CREDIT_MESSAGE : DEFAULT_MANUAL_DEBIT_MESSAGE
+  const raw = (activeManualMessage.value || fallback)
+    .replace(/\{amount\}|\{cashback\}|\{cashback_amount\}/g, '3')
+    .replace(/\{cashback_balance\}|\{balance\}/g, isCredit ? '12' : '6')
+    .replace(/\{action\}/g, isCredit ? 'начислил' : 'списал')
+    .replace(/\{note\}/g, 'Бонус от менеджера')
+    .replace(/\{customer_name\}/g, 'Иван')
+
+  return renderTelegramPreviewHtml(raw)
 })
 
 const rateSummary = computed(() => {
@@ -733,6 +1026,13 @@ function applySettings(settings: CashbackSettings) {
   form.level2NotifyMessage = typeof settings.level2_notify_message === 'string' && settings.level2_notify_message.trim()
     ? settings.level2_notify_message
     : DEFAULT_LEVEL2_MESSAGE
+  form.manualNotifyEnabled = settings.manual_notify_enabled !== false
+  form.manualCreditNotifyMessage = typeof settings.manual_credit_notify_message === 'string' && settings.manual_credit_notify_message.trim()
+    ? settings.manual_credit_notify_message
+    : DEFAULT_MANUAL_CREDIT_MESSAGE
+  form.manualDebitNotifyMessage = typeof settings.manual_debit_notify_message === 'string' && settings.manual_debit_notify_message.trim()
+    ? settings.manual_debit_notify_message
+    : DEFAULT_MANUAL_DEBIT_MESSAGE
 }
 
 async function load() {
@@ -788,6 +1088,9 @@ async function save() {
       level2_notify_enabled: Boolean(form.level2NotifyEnabled),
       level2_tier_prefix: form.level2TierPrefix,
       level2_notify_message: form.level2NotifyMessage,
+      manual_notify_enabled: Boolean(form.manualNotifyEnabled),
+      manual_credit_notify_message: form.manualCreditNotifyMessage,
+      manual_debit_notify_message: form.manualDebitNotifyMessage,
       levels: form.levels.map((level) => ({
         level: level.level,
         min_byn: level.level === 1 ? 0 : Number(level.min_byn),
@@ -1263,6 +1566,14 @@ onMounted(load)
   width: 18px;
   height: 18px;
   object-fit: contain;
+}
+
+.crm-cashback-preview-bubble :deep(blockquote) {
+  margin: 6px 0;
+  padding: 6px 10px;
+  border-left: 3px solid #5eb5f7;
+  border-radius: 0 8px 8px 0;
+  background: rgba(94, 181, 247, 0.14);
 }
 
 @media (max-width: 900px) {

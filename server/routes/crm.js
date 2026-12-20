@@ -27,6 +27,7 @@ import {
   previewStampsMigration,
   getCashbackSettings,
   setCashbackSettings,
+  notifyCustomerManualCashbackAdjust,
 } from '../utils/cashback-service.js';
 import express from 'express';
 import { db } from '../db.js';
@@ -3707,6 +3708,9 @@ crmRouter.put('/api/admin/crm/cashback/settings', authMiddleware, (req, res) => 
       level2_notify_enabled,
       level2_tier_prefix,
       level2_notify_message,
+      manual_notify_enabled,
+      manual_credit_notify_message,
+      manual_debit_notify_message,
     } = req.body;
     if (min_redemption_byn != null && (!Number.isFinite(Number(min_redemption_byn)) || min_redemption_byn < 0)) {
       return res.status(400).json({ error: 'invalid_min_redemption' });
@@ -3770,6 +3774,9 @@ crmRouter.put('/api/admin/crm/cashback/settings', authMiddleware, (req, res) => 
       ...(level2_notify_enabled != null ? { level2_notify_enabled: Boolean(level2_notify_enabled) } : {}),
       ...(level2_tier_prefix != null ? { level2_tier_prefix: String(level2_tier_prefix).slice(0, 200) } : {}),
       ...(level2_notify_message != null ? { level2_notify_message: String(level2_notify_message).slice(0, 4000) } : {}),
+      ...(manual_notify_enabled != null ? { manual_notify_enabled: Boolean(manual_notify_enabled) } : {}),
+      ...(manual_credit_notify_message != null ? { manual_credit_notify_message: String(manual_credit_notify_message).slice(0, 4000) } : {}),
+      ...(manual_debit_notify_message != null ? { manual_debit_notify_message: String(manual_debit_notify_message).slice(0, 4000) } : {}),
       ...(levels != null ? { levels: levels.map((l) => ({ level: Number(l.level), min_byn: Number(l.level) === 1 ? 0 : Number(l.min_byn), rate: Number(l.rate) })) } : {}),
       ...(order_tiers != null ? { order_tiers: order_tiers.map((t) => ({ min_order_byn: Number(t.min_order_byn), rate: Number(t.rate) })) } : {}),
     });
@@ -3845,7 +3852,18 @@ crmRouter.post('/api/admin/crm/customers/:id/cashback/adjust', authMiddleware, (
     if (result.error === 'insufficient_balance') return res.status(400).json({ error: result.error, message: 'Недостаточно кэшбэка на балансе' });
     if (result.error === 'invalid_amount') return res.status(400).json({ error: result.error, message: 'Недопустимая сумма' });
     if (result.error === 'request_id_conflict') return res.status(409).json({ error: result.error, message: 'Идентификатор операции уже использован' });
-    return res.json({ summary: getCustomerCashbackSummary(customer.id) });
+    const summary = getCustomerCashbackSummary(customer.id);
+    if (!result.duplicate) {
+      notifyCustomerManualCashbackAdjust({
+        customerId: customer.id,
+        deltaMinor,
+        balanceAfterMinor: summary.balanceMinor,
+        note,
+      }).catch((err) => {
+        console.error('[cashback] manual adjust notify failed:', err);
+      });
+    }
+    return res.json({ summary });
   } catch (error) {
     console.error('[crm] cashback adjust error:', error);
     res.status(500).json({ error: 'failed', message: error.message });

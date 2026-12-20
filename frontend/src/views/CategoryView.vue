@@ -130,6 +130,7 @@
               :top-rank-by-group-id="filterTopActive ? topRankMap : undefined"
               :category-image="selectedCategory?.coverImage"
               :expanded-groups="effectiveGroupExpansionState"
+              :hide-children-count="['ustrojstva', 'rashodniki'].includes(props.slug)"
               @toggle="toggleGroupExpansion"
               @productClick="openProduct"
               @showToast="showToast"
@@ -176,6 +177,7 @@
             :fallback-image="selectedCategory?.coverImage || PLACEHOLDER_IMAGE"
             :expanded-groups="effectiveLiquidExpansionState"
             :viewed-new-arrivals="viewedNewArrivals"
+            :hide-children-count="['ustrojstva', 'rashodniki'].includes(props.slug)"
             @toggle="toggleLiquidExpansion"
             @showToast="showToast"
           />

@@ -339,6 +339,9 @@ export interface CashbackSettings {
   level2_notify_enabled?: boolean;
   level2_tier_prefix?: string;
   level2_notify_message?: string;
+  manual_notify_enabled?: boolean;
+  manual_credit_notify_message?: string;
+  manual_debit_notify_message?: string;
   levels: CashbackLevelSetting[];
   order_tiers: CashbackOrderTier[];
 }

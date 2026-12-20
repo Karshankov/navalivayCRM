@@ -33,6 +33,7 @@
       :new-arrival-viewed="viewedNewArrivals?.[group.id] ?? false"
       :unavailable="group.unavailable ?? false"
       :defer-cover="deferCover"
+      :hide-children-count="hideChildrenCount"
       @toggle="toggleExpand"
       @prewarm="hasMountedChildren = true"
       @show-toast="
@@ -58,6 +59,7 @@
             :expanded-groups="expandedGroups"
             :viewed-new-arrivals="viewedNewArrivals"
             :show-promo-badges="showPromoBadges"
+            :hide-children-count="hideChildrenCount"
             @toggle="$emit('toggle', $event)"
             @showToast="
               (msg: string, type: 'error' | 'success' | 'info') =>
@@ -128,6 +130,8 @@ const props = withDefaults(
     showPromoBadges?: boolean;
     /** Отложить загрузку обложки до приближения к экрану. */
     deferCover?: boolean;
+    /** Скрыть счётчик «Доступно N линеек» (например, в категории устройств). */
+    hideChildrenCount?: boolean;
   }>(),
   {
     showPromoBadges: true,

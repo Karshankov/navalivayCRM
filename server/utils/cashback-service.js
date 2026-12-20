@@ -2,7 +2,7 @@ import { db } from "../db.js";
 import { sendViaUserbot } from "./userbot-client.js";
 import { getActiveBlockForCustomerId } from "./customer-blocks.js";
 import { assertOutgoingRecipientAllowed } from "./beta-guard.js";
-import { convertLegacyTelegramMarkup, TELEGRAM_HTML_PARSE_MODE } from "./telegram-message-format.js";
+import { convertLegacyTelegramMarkup, escapeTelegramHtml, TELEGRAM_HTML_PARSE_MODE } from "./telegram-message-format.js";
 
 /**
  * Кэшбэк: 2 уровня по сумме розничных выданных заказов за всё время,
@@ -35,6 +35,18 @@ export const DEFAULT_LEVEL2_MESSAGE = [
   "❤️ Спасибо, что выбираешь нас и остаёшься с нами. Мы ценим твоё доверие и продолжаем становиться лучше для тебя. Дальше — больше!",
 ].join("\n");
 
+export const DEFAULT_MANUAL_CREDIT_MESSAGE = [
+  "💰 Менеджер начислил вам <b>{amount} BYN</b> кэшбэка.",
+  "",
+  "Текущий баланс: <b>{cashback_balance} BYN</b>.",
+].join("\n");
+
+export const DEFAULT_MANUAL_DEBIT_MESSAGE = [
+  "💸 Менеджер списал у вас <b>{amount} BYN</b> кэшбэка.",
+  "",
+  "Текущий баланс: <b>{cashback_balance} BYN</b>.",
+].join("\n");
+
 const DEFAULT_SETTINGS = {
   /** Минимальная сумма списания за раз, копейки. */
   min_redemption_minor: 100,
@@ -50,6 +62,12 @@ const DEFAULT_SETTINGS = {
   level2_tier_prefix: DEFAULT_LEVEL2_TIER_PREFIX,
   /** HTML-шаблон сообщения при переходе на 2-й уровень. */
   level2_notify_message: DEFAULT_LEVEL2_MESSAGE,
+  /** Отправлять ли сообщение при ручном начислении/списании кэшбэка менеджером. */
+  manual_notify_enabled: true,
+  /** HTML-шаблон сообщения при ручном начислении кэшбэка. */
+  manual_credit_notify_message: DEFAULT_MANUAL_CREDIT_MESSAGE,
+  /** HTML-шаблон сообщения при ручном списании кэшбэка. */
+  manual_debit_notify_message: DEFAULT_MANUAL_DEBIT_MESSAGE,
   levels: CASHBACK_LEVELS.map((l) => ({ level: l.level, min_byn: l.min_minor / 100, rate: l.rate })),
   order_tiers: DEFAULT_ORDER_TIERS.map((t) => ({ min_order_byn: t.min_order_byn, rate: t.rate })),
 };
@@ -117,6 +135,13 @@ function normalizeCashbackSettings(raw = {}) {
     level2_notify_message: typeof merged.level2_notify_message === "string" && merged.level2_notify_message.trim()
       ? merged.level2_notify_message
       : DEFAULT_LEVEL2_MESSAGE,
+    manual_notify_enabled: merged.manual_notify_enabled !== false,
+    manual_credit_notify_message: typeof merged.manual_credit_notify_message === "string" && merged.manual_credit_notify_message.trim()
+      ? merged.manual_credit_notify_message
+      : DEFAULT_MANUAL_CREDIT_MESSAGE,
+    manual_debit_notify_message: typeof merged.manual_debit_notify_message === "string" && merged.manual_debit_notify_message.trim()
+      ? merged.manual_debit_notify_message
+      : DEFAULT_MANUAL_DEBIT_MESSAGE,
     levels: [
       { level: 1, min_byn: 0, rate: l1Rate },
       { level: 2, min_byn: l2MinByn, rate: syncedL2Rate },
@@ -403,6 +428,96 @@ export async function notifyCustomerLevel2Upgrade({ customerId, orderId = null, 
   db.prepare(
     "UPDATE cashback_balances SET level2_notified_at = DATETIME('now'), updated_at = DATETIME('now') WHERE customer_id = ? AND level2_notified_at IS NULL",
   ).run(customerId);
+
+  return { sent: true, telegram_message_id: res?.telegram_message_id || null };
+}
+
+export function formatCashbackByn(minor) {
+  const safeMinor = Math.max(0, Math.round(Math.abs(Number(minor || 0))));
+  return (safeMinor / 100).toFixed(2).replace(/\.00$/, "");
+}
+
+export function renderManualAdjustMessage({
+  deltaMinor,
+  balanceAfterMinor,
+  note = "",
+  customerName = "",
+  settings = getCashbackSettings(),
+}) {
+  const isCredit = Number(deltaMinor) > 0;
+  const fallbackTemplate = isCredit ? DEFAULT_MANUAL_CREDIT_MESSAGE : DEFAULT_MANUAL_DEBIT_MESSAGE;
+  const rawSetting = isCredit ? settings.manual_credit_notify_message : settings.manual_debit_notify_message;
+  const rawTemplate = typeof rawSetting === "string" && rawSetting.trim() ? rawSetting : fallbackTemplate;
+
+  const amountStr = formatCashbackByn(deltaMinor);
+  const balanceStr = formatCashbackByn(balanceAfterMinor);
+  const actionStr = isCredit ? "начислил" : "списал";
+  const noteStr = escapeTelegramHtml(String(note || "").trim());
+  const customerNameStr = escapeTelegramHtml(String(customerName || "").trim());
+
+  return convertLegacyTelegramMarkup(rawTemplate)
+    .replace(/\{amount\}/g, amountStr)
+    .replace(/\{cashback\}/g, amountStr)
+    .replace(/\{cashback_amount\}/g, amountStr)
+    .replace(/\{cashback_balance\}/g, balanceStr)
+    .replace(/\{balance\}/g, balanceStr)
+    .replace(/\{action\}/g, actionStr)
+    .replace(/\{note\}/g, noteStr)
+    .replace(/\{customer_name\}/g, customerNameStr);
+}
+
+/** Отправляет клиенту уведомление в Telegram после ручного начисления или списания кэшбэка. */
+export async function notifyCustomerManualCashbackAdjust({
+  customerId,
+  deltaMinor,
+  balanceAfterMinor,
+  note = "",
+  sender = sendViaUserbot,
+}) {
+  if (!customerId) return { sent: false, reason: "missing_customer" };
+  if (!Number.isFinite(Number(deltaMinor)) || Number(deltaMinor) === 0) {
+    return { sent: false, reason: "zero_delta" };
+  }
+  const settings = getCashbackSettings();
+  if (settings.manual_notify_enabled === false) return { sent: false, reason: "disabled" };
+
+  if (getActiveBlockForCustomerId(String(customerId))) return { sent: false, reason: "customer_blocked" };
+
+  const customer = db
+    .prepare("SELECT id, telegram_id, telegram_username, first_name, last_name FROM customers WHERE id = ? AND deleted_at IS NULL")
+    .get(String(customerId));
+  const chatId = customer?.telegram_id ? String(customer.telegram_id).trim() : "";
+  if (!chatId) return { sent: false, reason: "missing_telegram_id" };
+
+  try {
+    assertOutgoingRecipientAllowed({ chatId, username: customer.telegram_username, context: "cashback.manual_adjust" });
+  } catch (err) {
+    return { sent: false, reason: err?.code || "beta_blocked" };
+  }
+
+  const customerName = [customer.first_name, customer.last_name].filter(Boolean).join(" ").trim()
+    || (customer.telegram_username ? `@${String(customer.telegram_username).replace(/^@/, "")}` : "");
+  const effectiveBalanceMinor = balanceAfterMinor != null ? Number(balanceAfterMinor) : getBalanceMinor(customerId);
+
+  const text = renderManualAdjustMessage({
+    deltaMinor: Number(deltaMinor),
+    balanceAfterMinor: effectiveBalanceMinor,
+    note,
+    customerName,
+    settings,
+  });
+
+  const res = await sender({
+    chatId,
+    text,
+    parseMode: TELEGRAM_HTML_PARSE_MODE,
+    username: customer.telegram_username || undefined,
+    auto: true,
+  });
+
+  if (res && res.ok === false) {
+    return { sent: false, reason: res.error || "send_failed" };
+  }
 
   return { sent: true, telegram_message_id: res?.telegram_message_id || null };
 }

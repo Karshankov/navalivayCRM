@@ -24,6 +24,8 @@ const {
   getBalanceMinor,
   renderLevel2UpgradeMessage,
   notifyCustomerLevel2Upgrade,
+  renderManualAdjustMessage,
+  notifyCustomerManualCashbackAdjust,
 } = await import("../utils/cashback-service.js");
 
 initDb();
@@ -219,6 +221,75 @@ try {
   // 550 + 150 + 250 = 950 BYN >= 600 BYN → уровень 2
   assert.equal(autoRes.data.summary.level, 2);
   assert.equal(autoRes.data.summary.maxRate, 15);
+
+  // 7. Настраиваемое уведомление при ручном начислении / списании кэшбэка
+  const manualSettingsRes = await call(`${base}/cashback/settings`, {
+    method: "PUT",
+    headers,
+    body: JSON.stringify({
+      manual_notify_enabled: true,
+      manual_credit_notify_message: "Менеджер {action} вам <b>{amount} BYN</b> ({note}). Баланс: <b>{cashback_balance} BYN</b>",
+      manual_debit_notify_message: "Менеджер {action} у вас <b>{amount} BYN</b>. Остаток: <b>{cashback_balance} BYN</b>",
+    }),
+  });
+  assert.equal(manualSettingsRes.status, 200);
+  assert.equal(manualSettingsRes.data.manual_notify_enabled, true);
+
+  const manualSent = [];
+  const fakeManualSender = async (payload) => {
+    manualSent.push(payload);
+    return { ok: true, telegram_message_id: 900 + manualSent.length };
+  };
+
+  const creditNotify = await notifyCustomerManualCashbackAdjust({
+    customerId: "c1",
+    deltaMinor: 300,
+    balanceAfterMinor: 1250,
+    note: "Бонус <тест>",
+    sender: fakeManualSender,
+  });
+  assert.equal(creditNotify.sent, true);
+  assert.equal(manualSent.length, 1);
+  assert.equal(manualSent[0].parseMode, "html");
+  assert.equal(
+    manualSent[0].text,
+    "Менеджер начислил вам <b>3 BYN</b> (Бонус &lt;тест&gt;). Баланс: <b>12.50 BYN</b>",
+  );
+
+  const debitNotify = await notifyCustomerManualCashbackAdjust({
+    customerId: "c1",
+    deltaMinor: -250,
+    balanceAfterMinor: 1000,
+    sender: fakeManualSender,
+  });
+  assert.equal(debitNotify.sent, true);
+  assert.equal(manualSent.length, 2);
+  assert.equal(
+    manualSent[1].text,
+    "Менеджер списал у вас <b>2.50 BYN</b>. Остаток: <b>10 BYN</b>",
+  );
+
+  // Отключенная отправка не шлёт уведомление
+  setCashbackSettings({ manual_notify_enabled: false });
+  const disabledNotify = await notifyCustomerManualCashbackAdjust({
+    customerId: "c1",
+    deltaMinor: 100,
+    balanceAfterMinor: 1100,
+    sender: fakeManualSender,
+  });
+  assert.deepEqual(disabledNotify, { sent: false, reason: "disabled" });
+  assert.equal(manualSent.length, 2);
+
+  // Проверка рендера с {customer_name}
+  assert.equal(
+    renderManualAdjustMessage({
+      deltaMinor: 500,
+      balanceAfterMinor: 1500,
+      customerName: "Павел",
+      settings: { manual_credit_notify_message: "{customer_name}, +{amount} BYN -> {cashback_balance} BYN" },
+    }),
+    "Павел, +5 BYN -> 15 BYN",
+  );
 
   // Сброс обратно на дефолт для чистоты
   setCashbackSettings({

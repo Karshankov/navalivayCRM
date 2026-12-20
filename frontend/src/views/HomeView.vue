@@ -26,6 +26,18 @@
     </div>
 
     <div class="main-content-wrapper">
+      <div
+        v-if="!wholesaleStore.isWholesale"
+        class="home-upcoming-hint rise"
+        style="--i: 0"
+        aria-label="Новые возможности уже в пути"
+      >
+        <p class="home-upcoming-hint__title">Новые возможности уже в пути</p>
+        <p class="home-upcoming-hint__subtitle">
+          Раздел ещё наполняется — мы постепенно дорабатываем интерфейс. Спасибо за терпение
+        </p>
+      </div>
+
       <!-- Плитки «Избранное» / «Часто покупают» над категориями -->
       <section
         v-if="!wholesaleStore.isWholesale"
@@ -1418,10 +1430,59 @@ onBeforeUnmount(() => {
   justify-content: center;
 }
 
+.home-upcoming-hint {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  margin: 0 0 24px;
+  padding: 18px 12px;
+  box-sizing: border-box;
+  border: 0;
+  background: transparent;
+  text-align: center;
+  user-select: none;
+}
+
+.home-upcoming-hint__title {
+  margin: 0;
+  color: rgba(15, 23, 42, 0.56);
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.home-upcoming-hint__subtitle {
+  margin: 0;
+  max-width: 340px;
+  color: rgba(15, 23, 42, 0.42);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: -0.005em;
+}
+
 @media (max-height: 740px) {
   .main-content-wrapper {
     padding-top: 4px;
     padding-bottom: calc(10px + max(var(--tg-content-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+  }
+
+  .home-upcoming-hint {
+    margin-bottom: 14px;
+    padding: 12px 10px;
+    gap: 4px;
+  }
+
+  .home-upcoming-hint__title {
+    font-size: 13.5px;
+  }
+
+  .home-upcoming-hint__subtitle {
+    font-size: 12px;
   }
 
   .home-shortcuts-section :deep(.home-shortcuts) {
