@@ -105,9 +105,9 @@ await check("обложка и миниатюра поиска не пишутс
 
   const coverMeta = await sharp(fileFor(cover)).metadata();
   const thumbMeta = await sharp(fileFor(thumb)).metadata();
-  // Поиску нужен квадрат 96x96, обложке — вписанный размер до 240.
+  // Поиску нужен квадрат 96x96, обложке — вписанный размер до 800 (для Retina + cover_zoom).
   assert.equal(thumbMeta.width, 96);
-  assert.ok(coverMeta.width <= 240 && coverMeta.height <= 240);
+  assert.ok(coverMeta.width <= 800 && coverMeta.height <= 800);
 });
 
 db.close();

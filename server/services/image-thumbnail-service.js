@@ -58,7 +58,7 @@ async function sourceToBuffer(source) {
  */
 const VARIANTS = {
   search: { dir: 'search', size: 96, fit: 'cover', quality: 70, alphaQuality: 80, legacyHash: true },
-  cover: { dir: 'covers', size: 240, fit: 'inside', quality: 78, alphaQuality: 90 },
+  cover: { dir: 'covers', size: 800, fit: 'inside', quality: 90, alphaQuality: 95, hashPrefix: 'cover_v2' },
   product: { dir: 'products', size: 160, fit: 'inside', quality: 78, alphaQuality: 90 },
 };
 
@@ -84,7 +84,8 @@ function ensureProductThumbCacheLoaded() {
 }
 
 function variantHash(variant, value) {
-  return VARIANTS[variant].legacyHash ? sourceHash(value) : sourceHash(`${variant}|${value}`);
+  const spec = VARIANTS[variant];
+  return spec.legacyHash ? sourceHash(value) : sourceHash(`${spec.hashPrefix || variant}|${value}`);
 }
 
 async function resolveVariant(variant, source, meta = {}) {
