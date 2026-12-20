@@ -555,7 +555,7 @@ async function runTests() {
     event: 'order_assembled',
   });
   assertEq(cardReady.ok, true, 'уведомление карточного заказа подготовлено');
-  assert(/способ оплаты: по карте/i.test(cardReady.text), 'для карточного заказа указан способ оплаты');
+  assert(/способ оплаты: (?:картой|по карте)/i.test(cardReady.text), 'для карточного заказа указан способ оплаты');
   db.prepare(`
     UPDATE orders
     SET payment_type = NULL, card_amount_minor = 0

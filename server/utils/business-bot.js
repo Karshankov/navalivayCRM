@@ -715,10 +715,10 @@ export function buildOrderVariables(orderOrId, { storeName, pickupCell = null } 
   const totalAmount = Number(order.total_amount ?? 0);
   const paymentMethod =
     order.payment_type === 'bank_transfer'
-      ? 'По реквизитам'
+      ? 'по реквизитам'
       : order.payment_type === 'card' && Number(order.card_amount_minor || 0) > 0
-      ? 'По карте'
-      : 'Наличными';
+      ? 'картой'
+      : 'наличными';
   const resolvedPickupCell =
     pickupCell ||
     getActivePickupCellAssignment(order.id) ||
@@ -1384,16 +1384,18 @@ export function prepareStatusNotification({ orderId, event, storeName, pickupCel
   if (!text.trim()) {
     return { ok: false, reason: 'template_empty' };
   }
-  if (event === 'order_assembled' && variables.payment_method === 'По карте') {
+  if (event === 'order_assembled' && variables.payment_method === 'картой') {
     // Preserve editable templates, but make the payment method explicit for
     // card orders even when an older template never had a payment placeholder.
-    text = text.replace(/наличными/gi, 'По карте');
+    text = text.replace(/наличными/gi, 'картой');
     if (
       !/\{payment_method\}/i.test(String(template.body || '')) &&
-      !/по карте/i.test(text)
+      !/по карте|картой/i.test(text)
     ) {
-      text = `${text.trim()}\n\nСпособ оплаты: По карте.`;
+      text = `${text.trim()}\n\nСпособ оплаты: картой.`;
     }
+  } else if (event === 'order_assembled' && variables.payment_method === 'по реквизитам') {
+    text = text.replace(/наличными/gi, 'по реквизитам');
   }
   if (
     event === 'order_assembled' && order.delivery_type !== 'delivery' &&
