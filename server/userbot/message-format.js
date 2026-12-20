@@ -161,5 +161,5 @@ export function buildUserbotSendOptions(text, parseMode = null) {
     throw invalidHtml();
   }
 
-  return { message, formattingEntities };
+  return { message, formattingEntities, linkPreview: false };
 }
