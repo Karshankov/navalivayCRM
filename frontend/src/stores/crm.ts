@@ -445,6 +445,7 @@ export interface Order {
   additional_cost?: number;
   /** Списание кэшбэка на заказе, целые копейки (0 — не списывали). */
   cashback_redeemed_minor?: number;
+  customer_cashback_balance_minor?: number;
   bad_weather_discount_amount?: number;
   cancellation_reason?: string | null;
   final_amount: number;
@@ -4714,7 +4715,7 @@ export const useCrmStore = defineStore("crm", () => {
       status?: string;
       delivery_address?: string | null;
       notes?: string | null;
-      cashback_redeemed_minor?: 0;
+      cashback_redeemed_minor?: number;
       discount_amount?: number;
       discount_percent?: number;
       additional_cost?: number;

@@ -467,6 +467,27 @@
             <div class="order-detail-discounts">
               <label><span class="order-detail-discount-icon" aria-hidden="true">ⓑ</span>Скидка BYN<input v-model.number="form.discountAmount" type="number" min="0" step="0.01" :disabled="isSaving" @blur="normalizeDiscounts" /></label>
               <label><span class="order-detail-discount-icon" aria-hidden="true">%</span>Скидка %<input v-model.number="form.discountPercent" type="number" min="0" max="100" step="0.1" :disabled="isSaving" @blur="normalizeDiscounts" /></label>
+              <label v-if="currentOrder?.customer_id">
+                <span class="order-detail-discount-icon" aria-hidden="true">₽</span>Кэшбэк BYN
+                <input
+                  v-model.number="form.cashbackRedeemedByn"
+                  type="number"
+                  min="0"
+                  :max="maxEditableCashbackByn"
+                  step="0.01"
+                  :disabled="isSaving || !canEditCashback"
+                  @blur="normalizeDiscounts"
+                />
+                <button
+                  v-if="form.cashbackRedeemedByn > 0 && canEditCashback"
+                  type="button"
+                  class="ml-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700 hover:bg-rose-100"
+                  :disabled="isSaving"
+                  @click="clearCashbackRedemption"
+                >
+                  Убрать
+                </button>
+              </label>
             </div>
           </header>
           <div class="order-detail-financial-grid">
@@ -484,6 +505,7 @@
               <div><dt><span class="order-detail-stat-icon order-detail-icon-green"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h7l11 11-7 7L3 10V3ZM7 7h.01" /></svg></span>Сумма позиций (со скидками)</dt><dd>{{ formatCurrency(itemsDiscountedSubtotal) }}</dd></div>
               <div><dt><span class="order-detail-stat-icon order-detail-icon-purple"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H5v4M15 5h4v4M19 15v4h-4M9 19H5v-4M8 12h8" /></svg></span>Ручные скидки по позициям</dt><dd>{{ formatCurrency(manualItemDiscountTotal) }}</dd></div>
               <div><dt><span class="order-detail-stat-icon order-detail-icon-orange"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18v12H3V7ZM7 7V5h10v2M3 11h18M8 15h3" /></svg></span>Скидка на заказ BYN / %</dt><dd>{{ formatCurrency(form.discountAmount) }} / {{ form.discountPercent }}%</dd></div>
+              <div v-if="currentOrder?.customer_id || form.cashbackRedeemedByn > 0"><dt><span class="order-detail-stat-icon order-detail-icon-green"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M9 12h6M12 9v6" /></svg></span>Списано кэшбэка</dt><dd>{{ formatCurrency(form.cashbackRedeemedByn) }}<span v-if="currentOrder?.customer_id && canEditCashback" class="block text-xs font-normal text-slate-500">Доступно: {{ formatCurrency(maxEditableCashbackByn) }}</span></dd></div>
               <div><dt><span class="order-detail-stat-icon order-detail-icon-gray"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h2l3 12h10l3-8H6M9 20h.01M18 20h.01" /></svg></span>Количество товаров</dt><dd>{{ totalItemUnits }} шт.</dd></div>
               <div><dt><span class="order-detail-stat-icon order-detail-icon-blue"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18v14H3V6ZM3 10h18M7 15h3M16 3v3M8 3v3" /></svg></span>Себестоимость заказа</dt><dd>{{ formatCurrency(itemsCost) }}</dd></div>
               <div v-if="currentOrder.additional_cost"><dt><span class="order-detail-stat-icon order-detail-icon-orange"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M4 12h16" /></svg></span>Добавочная стоимость</dt><dd>+{{ formatCurrency(currentOrder.additional_cost) }}</dd></div>
@@ -664,6 +686,7 @@ const form = reactive({
   notes: '',
   discountAmount: 0,
   discountPercent: 0,
+  cashbackRedeemedByn: 0,
   items: [] as FormItem[]
 })
 
@@ -825,7 +848,24 @@ const itemsCost = computed(() => {
   return form.items.reduce((sum, item) => sum + Math.max(item.cost, 0) * Math.max(item.quantity, 0), 0)
 })
 
-const finalAmount = computed(() => Math.round((applyDiscounts(itemsDiscountedSubtotal.value, form.discountAmount, form.discountPercent) + Number(currentOrder.value?.additional_cost || 0)) * 100) / 100)
+const canEditCashback = computed(() => {
+  const status = originalOrder.value?.status
+  return Boolean(currentOrder.value?.customer_id && status && !['delivered', 'cancelled'].includes(status))
+})
+
+const maxEditableCashbackByn = computed(() => {
+  const availableMinor = Math.max(0, Number(currentOrder.value?.customer_cashback_balance_minor || 0))
+  const alreadyRedeemedMinor = Math.max(0, Number(originalOrder.value?.cashback_redeemed_minor || 0))
+  return Math.round((availableMinor + alreadyRedeemedMinor)) / 100
+})
+
+const finalAmount = computed(() => {
+  const afterDiscounts = applyDiscounts(itemsDiscountedSubtotal.value, form.discountAmount, form.discountPercent)
+  const additionalCost = Number(currentOrder.value?.additional_cost || 0)
+  const badWeatherDiscount = Number(currentOrder.value?.bad_weather_discount_amount || 0)
+  const cashbackRedeemed = Math.max(0, Number(form.cashbackRedeemedByn || 0))
+  return Math.max(0, Math.round((afterDiscounts + additionalCost - badWeatherDiscount - cashbackRedeemed) * 100) / 100)
+})
 const expectedProfit = computed(() => calculateExpectedProfit(finalAmount.value, itemsCost.value))
 
 function originalItemFor(formItem: FormItem) {
@@ -860,6 +900,7 @@ const hasChanges = computed(() => {
   if (form.notes !== (originalOrder.value.notes || '')) return true
   if (form.discountAmount !== Number(originalOrder.value.discount_amount || 0)) return true
   if (form.discountPercent !== Number(originalOrder.value.discount_percent || 0)) return true
+  if (Math.round(Math.max(0, Number(form.cashbackRedeemedByn || 0)) * 100) !== Math.max(0, Number(originalOrder.value.cashback_redeemed_minor || 0))) return true
 
   if (form.items.length !== (originalOrder.value.items || []).length) return true
   return changedItems.value.length > 0
@@ -1008,6 +1049,7 @@ function initializeForm(order: Order) {
   form.notes = order.notes || ''
   form.discountAmount = Number(order.discount_amount || 0)
   form.discountPercent = Number(order.discount_percent || 0)
+  form.cashbackRedeemedByn = Math.max(0, Number(order.cashback_redeemed_minor || 0)) / 100
   form.items = (order.items || [])
     .filter((item) => !!item.product_id)
     .map((item) => ({
@@ -1137,6 +1179,12 @@ function normalizeDiscounts() {
   if (form.discountPercent > 100) form.discountPercent = 100
   const maxDiscount = itemsDiscountedSubtotal.value
   if (form.discountAmount > maxDiscount) form.discountAmount = maxDiscount
+  if (!Number.isFinite(form.cashbackRedeemedByn) || form.cashbackRedeemedByn < 0) form.cashbackRedeemedByn = 0
+  form.cashbackRedeemedByn = Math.round(form.cashbackRedeemedByn * 100) / 100
+}
+
+function clearCashbackRedemption() {
+  form.cashbackRedeemedByn = 0
 }
 
 async function saveChanges() {
@@ -1186,6 +1234,8 @@ async function saveChanges() {
       ? { discount_amount: Math.min(discountAmount, itemsDiscountedSubtotal.value) } : {}),
     ...(form.discountPercent !== Number(baseline.discount_percent || 0)
       ? { discount_percent: discountPercent } : {}),
+    ...(Math.round(Math.max(0, Number(form.cashbackRedeemedByn || 0)) * 100) !== Math.max(0, Number(baseline.cashback_redeemed_minor || 0))
+      ? { cashback_redeemed_minor: Math.round(Math.max(0, Number(form.cashbackRedeemedByn || 0)) * 100) } : {}),
     ...(itemsHaveChanges.value ? { items: sanitizedItems } : {}),
   }
 

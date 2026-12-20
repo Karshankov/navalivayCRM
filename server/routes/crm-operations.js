@@ -58,7 +58,7 @@ import {
 } from "../utils/crm-kanban-board.js";
 import { buildTotalControlGroups } from "../utils/total-control-groups.js";
 import { resolveCatalogUnitPrice } from "../utils/order-line-pricing.js";
-import { accrueForIssuedOrder, notifyCustomerLevel2Upgrade, revertAccrualForOrder, revertRedemptionForOrder } from "../utils/cashback-service.js";
+import { accrueForIssuedOrder, getCustomerCashbackSummary, notifyCustomerLevel2Upgrade, redeemForOrder, revertAccrualForOrder, revertRedemptionForOrder } from "../utils/cashback-service.js";
 import { syncGroupParking } from "../utils/group-parking.js";
 import { attachFirstOrderToReferral } from "../utils/referral-authorization.js";
 import {
@@ -994,6 +994,9 @@ crmOperationsRouter.get(
         presentationItems.push({ ...item, product_image_url: imageUrl });
       }
       const pickupCell = getActivePickupCellAssignment(id);
+      const customerCashbackBalanceMinor = order.customer_id
+        ? Math.max(0, Number(getCustomerCashbackSummary(order.customer_id)?.balanceMinor || 0))
+        : 0;
       res.json({
         ...order,
         ...(profile || {}),
@@ -1001,6 +1004,7 @@ crmOperationsRouter.get(
         customer_name: profile?.customer_telegram_id ? profile.customer_name : order.customer_name,
         pickup_cell_number: pickupCell?.cell_number ?? null,
         pickup_cell_assignment_id: pickupCell?.id ?? null,
+        customer_cashback_balance_minor: customerCashbackBalanceMinor,
         items: presentationItems,
       });
     } catch (error) {
@@ -1428,7 +1432,21 @@ crmOperationsRouter.patch(
 
       const shouldUpdateDiscount =
         discount_amount !== undefined || discount_percent !== undefined;
-      const shouldUpdatePrice = shouldUpdateDiscount || additional_cost !== undefined;
+      const shouldUpdateCashback = req.body?.cashback_redeemed_minor !== undefined;
+      const requestedCashbackMinor = shouldUpdateCashback
+        ? Number(req.body.cashback_redeemed_minor)
+        : null;
+      if (
+        shouldUpdateCashback &&
+        (!Number.isInteger(requestedCashbackMinor) || requestedCashbackMinor < 0)
+      ) {
+        return res.status(400).json({
+          error: "invalid_cashback_redeemed",
+          message: "Сумма списания кэшбэка должна быть неотрицательной (с точностью до копеек)",
+        });
+      }
+      const shouldUpdatePrice =
+        shouldUpdateDiscount || additional_cost !== undefined || shouldUpdateCashback;
       if (additional_cost !== undefined && (
         typeof additional_cost !== "number" || !Number.isFinite(additional_cost)
         || additional_cost < 0 || additional_cost > 999999999.99
@@ -1537,13 +1555,42 @@ crmOperationsRouter.patch(
         const updateFields = [];
         const updateValues = [];
 
-        // Кэшбэк: админ может убрать списание кэшбэка с заказа
-        // (cashback_redeemed_minor: 0) — сумма вернётся на баланс клиента.
-        if (req.body?.cashback_redeemed_minor !== undefined
-          && Number(req.body.cashback_redeemed_minor) === 0
-          && Number(order.cashback_redeemed_minor || 0) > 0
-          && !["delivered", "cancelled"].includes(order.status)) {
-          revertRedemptionForOrder(id);
+        // Кэшбэк: админ может вручную убрать (0) или изменить сумму списания
+        // кэшбэка на любую сумму в копейках (не обязательно кратную рублю).
+        if (shouldUpdateCashback) {
+          if (["delivered", "cancelled"].includes(order.status)) {
+            throw new StaffServiceError("order_finalized_cashback_edit", 400, {
+              message: "Нельзя менять списание кэшбэка у выданного или отменённого заказа",
+            });
+          }
+          const currentCashbackMinor = Math.max(0, Number(order.cashback_redeemed_minor || 0));
+          if (requestedCashbackMinor !== currentCashbackMinor) {
+            if (currentCashbackMinor > 0) {
+              revertRedemptionForOrder(id);
+            }
+            if (requestedCashbackMinor > 0) {
+              if (!order.customer_id) {
+                throw new StaffServiceError("customer_required_for_cashback", 400, {
+                  message: "Нельзя списать кэшбэк: к заказу не привязан клиент",
+                });
+              }
+              const availMinor = Math.max(
+                0,
+                Number(getCustomerCashbackSummary(order.customer_id)?.balanceMinor || 0),
+              );
+              if (requestedCashbackMinor > availMinor) {
+                const availByn = (availMinor / 100).toFixed(2).replace(/\.00$/, "");
+                throw new StaffServiceError("insufficient_cashback_balance", 400, {
+                  message: `Недостаточно кэшбэка у клиента (доступно ${availByn} BYN)`,
+                });
+              }
+              redeemForOrder({
+                orderId: id,
+                customerId: order.customer_id,
+                redemptionByn: requestedCashbackMinor / 100,
+              });
+            }
+          }
         }
 
         if (
@@ -2082,10 +2129,14 @@ crmOperationsRouter.patch(
       // failure must not undo an already committed order mutation.
       const statusChanged = updated.status !== statusAtTxStart;
       const activePickupCell = getActivePickupCellAssignment(id);
+      const updatedCustomerCashbackBalanceMinor = updated.customer_id
+        ? Math.max(0, Number(getCustomerCashbackSummary(updated.customer_id)?.balanceMinor || 0))
+        : 0;
       res.json({
         ...updated,
         pickup_cell_number: activePickupCell?.cell_number ?? null,
         pickup_cell_assignment_id: activePickupCell?.id ?? null,
+        customer_cashback_balance_minor: updatedCustomerCashbackBalanceMinor,
         items: updatedItems,
         auto_notification: statusChanged ? { pending: true } : null,
       });
