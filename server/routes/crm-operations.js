@@ -28,6 +28,7 @@ import {
   autoNotifyForStatusChange,
   autoNotifyDeliveryPaid,
   autoNotifyOrderAcceptedAfterRecipientWarmup,
+  autoNotifyOrderCashbackDisabled,
   autoNotifyPickupPostponed,
 } from "../utils/auto-notify.js";
 import {
@@ -58,7 +59,7 @@ import {
 } from "../utils/crm-kanban-board.js";
 import { buildTotalControlGroups } from "../utils/total-control-groups.js";
 import { resolveCatalogUnitPrice } from "../utils/order-line-pricing.js";
-import { accrueForIssuedOrder, getCustomerCashbackSummary, notifyCustomerLevel2Upgrade, redeemForOrder, revertAccrualForOrder, revertRedemptionForOrder } from "../utils/cashback-service.js";
+import { accrueForIssuedOrder, getCustomerCashbackSummary, getOrderCashbackPreviewContext, notifyCustomerLevel2Upgrade, redeemForOrder, revertAccrualForOrder, revertRedemptionForOrder } from "../utils/cashback-service.js";
 import { syncGroupParking } from "../utils/group-parking.js";
 import { attachFirstOrderToReferral } from "../utils/referral-authorization.js";
 import {
@@ -1014,6 +1015,35 @@ crmOperationsRouter.get(
   },
 );
 
+crmOperationsRouter.get(
+  "/api/admin/crm/orders/:id/cashback-preview",
+  authMiddleware,
+  (req, res) => {
+    try {
+      const order = db
+        .prepare("SELECT id, customer_id, is_wholesale, no_cashback_accrual, cashback_redeemed_minor, bad_weather_discount_amount FROM orders WHERE id = ?")
+        .get(req.params.id);
+      if (!order) {
+        return res.status(404).json({ error: "not_found" });
+      }
+      const context = getOrderCashbackPreviewContext({
+        orderId: order.id,
+        customerId: order.customer_id || null,
+        isWholesale: Boolean(order.is_wholesale),
+      });
+      return res.json({
+        ...context,
+        no_cashback_accrual: Number(order.no_cashback_accrual || 0) === 1,
+        cashback_redeemed_minor: Number(order.cashback_redeemed_minor || 0),
+        bad_weather_discount_amount: Number(order.bad_weather_discount_amount || 0),
+      });
+    } catch (error) {
+      console.error("[crm] Order cashback preview error:", error);
+      return res.status(500).json({ error: "failed", message: error.message });
+    }
+  },
+);
+
 // Создание заказа (свободная продажа или из корзины)
 crmOperationsRouter.post(
   "/api/admin/crm/orders",
@@ -1445,6 +1475,11 @@ crmOperationsRouter.patch(
           message: "Сумма списания кэшбэка должна быть неотрицательной (с точностью до копеек)",
         });
       }
+      const shouldUpdateNoCashback = req.body?.no_cashback_accrual !== undefined;
+      const requestedNoCashback = shouldUpdateNoCashback
+        ? (req.body.no_cashback_accrual === true || Number(req.body.no_cashback_accrual) === 1 ? 1 : 0)
+        : null;
+      let shouldNotifyCashbackDisabled = false;
       const shouldUpdatePrice =
         shouldUpdateDiscount || additional_cost !== undefined || shouldUpdateCashback;
       if (additional_cost !== undefined && (
@@ -1602,6 +1637,19 @@ crmOperationsRouter.patch(
           updateValues.push(shiftActor.employeeId);
           updateFields.push("assembled_at = ?");
           updateValues.push(new Date().toISOString());
+        }
+
+        if (shouldUpdateNoCashback) {
+          const prevNoCashback = Number(order.no_cashback_accrual || 0) === 1 ? 1 : 0;
+          updateFields.push("no_cashback_accrual = ?");
+          updateValues.push(requestedNoCashback);
+          if (
+            requestedNoCashback === 1
+            && !["delivered", "cancelled"].includes(desiredStatus)
+            && (prevNoCashback === 0 || Boolean(req.body?.notify_cashback_disabled))
+          ) {
+            shouldNotifyCashbackDisabled = true;
+          }
         }
 
         if (delivery_address !== undefined) {
@@ -2140,6 +2188,14 @@ crmOperationsRouter.patch(
         items: updatedItems,
         auto_notification: statusChanged ? { pending: true } : null,
       });
+
+      if (shouldNotifyCashbackDisabled) {
+        setImmediate(() => {
+          void autoNotifyOrderCashbackDisabled({ orderId: id }).catch((notifyErr) => {
+            console.error("[crm] cashback-disabled auto-notify error:", notifyErr);
+          });
+        });
+      }
 
       if (statusChanged) {
         setImmediate(() => {

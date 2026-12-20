@@ -349,6 +349,14 @@ export function renderLevel2UpgradeMessage(settings = getCashbackSettings()) {
 /** Начисление при выдаче заказа. База = final_amount (уже после всех скидок и списаний). */
 export function accrueForIssuedOrder({ orderId, customerId, finalAmountByn, isWholesale, actor }) {
   if (!customerId) return null;
+  if (orderId) {
+    const orderFlag = db
+      .prepare("SELECT no_cashback_accrual FROM orders WHERE id = ?")
+      .get(String(orderId));
+    if (Number(orderFlag?.no_cashback_accrual || 0) === 1) {
+      return null;
+    }
+  }
   if (isCashbackFrozen(customerId)) return null;
   if (getBalanceRow(customerId) === null) ensureBalanceRow(customerId);
 
@@ -386,6 +394,44 @@ export function accrueForIssuedOrder({ orderId, customerId, finalAmountByn, isWh
     note: `Начисление ${rate}% от ${finalAmountByn} BYN`,
   });
   return { accrualMinor, rate, level, crossedToLevel2 };
+}
+
+/**
+ * Контекст расчёта кэшбэка для модалки «Стоимость заказа» в CRM:
+ * позволяет динамически считать точное начисление прямо при вводе скидки/надбавки.
+ */
+export function getOrderCashbackPreviewContext({ orderId = null, customerId = null, isWholesale = false } = {}) {
+  const settings = getCashbackSettings();
+  const orderTiers = (settings.order_tiers || DEFAULT_ORDER_TIERS).map((t) => ({
+    min_byn: Number(t.min_byn || 0),
+    rate: Number(t.rate || 0),
+  }));
+  const wholesaleRate = Number(settings.wholesale_rate ?? 0);
+  if (!customerId) {
+    return {
+      eligible: false,
+      frozen: false,
+      level: 1,
+      base_rate: 0,
+      is_wholesale: Boolean(isWholesale),
+      wholesale_rate: wholesaleRate,
+      order_tiers: orderTiers,
+    };
+  }
+  const frozen = isCashbackFrozen(customerId);
+  const balanceRow = getBalanceRow(customerId);
+  const spentBeforeOrderMinor = getLifetimeSpentMinor(customerId, { excludeOrderId: orderId });
+  const level = resolveLevel(spentBeforeOrderMinor, balanceRow?.manual_level_override ?? null, settings);
+  const baseRate = getRateForLevel(level, { settings });
+  return {
+    eligible: !frozen,
+    frozen,
+    level,
+    base_rate: baseRate,
+    is_wholesale: Boolean(isWholesale),
+    wholesale_rate: wholesaleRate,
+    order_tiers: orderTiers,
+  };
 }
 
 /** Отправляет клиенту поздравительное сообщение при переходе на 2-й уровень (не более 1 раза). */

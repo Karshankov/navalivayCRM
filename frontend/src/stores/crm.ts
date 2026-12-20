@@ -446,6 +446,7 @@ export interface Order {
   /** Списание кэшбэка на заказе, целые копейки (0 — не списывали). */
   cashback_redeemed_minor?: number;
   customer_cashback_balance_minor?: number;
+  no_cashback_accrual?: number | boolean;
   bad_weather_discount_amount?: number;
   cancellation_reason?: string | null;
   final_amount: number;
@@ -4157,6 +4158,19 @@ export const useCrmStore = defineStore("crm", () => {
 
   // ===== Кэшбэк =====
 
+  async function fetchOrderCashbackPreview(orderId: string): Promise<{
+    eligible: boolean;
+    frozen: boolean;
+    level: number;
+    base_rate: number;
+    is_wholesale: boolean;
+    wholesale_rate: number;
+    order_tiers: Array<{ min_byn: number; rate: number }>;
+    no_cashback_accrual: boolean;
+  }> {
+    return await fetchAPI(`${API_BASE}/orders/${encodeURIComponent(orderId)}/cashback-preview`);
+  }
+
   async function fetchCashbackSettings(): Promise<CashbackSettings> {
     return await fetchAPI<CashbackSettings>(`${API_BASE}/cashback/settings`);
   }
@@ -4716,6 +4730,8 @@ export const useCrmStore = defineStore("crm", () => {
       delivery_address?: string | null;
       notes?: string | null;
       cashback_redeemed_minor?: number;
+      no_cashback_accrual?: boolean;
+      notify_cashback_disabled?: boolean;
       discount_amount?: number;
       discount_percent?: number;
       additional_cost?: number;
@@ -6349,6 +6365,7 @@ export const useCrmStore = defineStore("crm", () => {
     saveDiscountBlockTemplate,
 
     // Кэшбэк: настройки, баланс клиента, перенос штампов
+    fetchOrderCashbackPreview,
     fetchCashbackSettings,
     saveCashbackSettings,
     fetchCustomerCashback,

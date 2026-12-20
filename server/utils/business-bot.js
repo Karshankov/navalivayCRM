@@ -52,6 +52,7 @@ export const BOT_STATUS_EVENTS = Object.freeze([
   'welcome',
   'referral_joined',
   'referral_rewarded',
+  'order_cashback_disabled',
 ]);
 
 /** TTL верификационного кода — 30 дней. После истечения клиент должен снова
@@ -791,6 +792,10 @@ export function buildOrderVariables(orderOrId, { storeName, pickupCell = null } 
     client_number: clientNumber,
     final_amount: Number.isFinite(finalAmount) ? finalAmount.toFixed(2).replace(/\.00$/, '') : '0',
     total_amount: Number.isFinite(totalAmount) ? totalAmount.toFixed(2).replace(/\.00$/, '') : '0',
+    discount_amount: (() => {
+      const d = Number(order.discount_amount ?? 0);
+      return Number.isFinite(d) ? d.toFixed(2).replace(/\.00$/, '') : '0';
+    })(),
     cashback: cashbackValue,
     cashback_amount: cashbackValue,
     cashback_balance: cashbackBalanceValue,

@@ -916,7 +916,10 @@ function serializeCustomerOrder(order) {
     ) || null,
     client_number: order.customer_client_number || null,
     pickup_barcode: order.delivery_type === "delivery" ? null : pickupBarcode(db, order.customer_id),
-    expected_cashback_minor: Math.max(0, Math.floor(dueMinor * rate / 100)),
+    no_cashback_accrual: Number(order.no_cashback_accrual || 0) === 1,
+    expected_cashback_minor: Number(order.no_cashback_accrual || 0) === 1
+      ? 0
+      : Math.max(0, Math.floor(dueMinor * rate / 100)),
     created_at: order.created_at,
     updated_at: order.updated_at,
     needs_manager_action: Number(order.needs_manager_action || 0),

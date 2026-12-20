@@ -200,6 +200,14 @@ export function migrateBusinessBot() {
         'Вам начислено {reward_amount} BYN кэшбэка.\n\n' +
         '{referrals_link}',
     },
+    {
+      event: 'order_cashback_disabled',
+      title: 'Кэшбэк не начисляется (скидка)',
+      body:
+        '❗️На заказ проставлена скидка\n\n' +
+        'за этот заказ кешбек начислен не будет\n\n' +
+        'Итоговая цена со скидкой: {final_amount} BYN',
+    },
   ];
   const insertTemplate = db.prepare(
     `INSERT OR IGNORE INTO bot_status_templates (event, title, body, is_active)

@@ -250,6 +250,7 @@ const order = ref<CustomerActiveOrder | null>(activeOrderStore.order);
 
 const barcode = computed(() => buildBarcode(order.value?.pickup_barcode));
 const rewardLabel = computed(() => {
+  if (order.value?.no_cashback_accrual) return "0 BYN (не начисляется)";
   const minor = order.value?.expected_cashback_minor;
   return minor == null ? "—" : "+" + (minor / 100).toFixed(2).replace(".", ",") + " BYN";
 });

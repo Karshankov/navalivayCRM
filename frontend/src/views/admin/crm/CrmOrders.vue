@@ -1015,6 +1015,14 @@
                         <span class="font-medium">-{{ formatCurrency(getOrderCashbackRedeemed(order)) }}</span>
                       </div>
                       <div
+                        v-if="Number(order.no_cashback_accrual || 0) === 1"
+                        class="flex items-center gap-1"
+                      >
+                        <span class="inline-flex items-center rounded-md bg-rose-50 px-1.5 py-0.5 text-[11px] font-semibold text-rose-700">
+                          Без кэшбэка
+                        </span>
+                      </div>
+                      <div
                         v-if="getOrderOrderLevelDiscount(order) > 0"
                         class="flex items-center gap-1 text-emerald-600"
                       >
@@ -1440,7 +1448,38 @@
         <div class="crm-order-price-result" aria-live="polite" aria-atomic="true">
           <div><span>Итого к оплате</span><strong data-test="order-price-preview">{{ orderPriceValidation ? '—' : formatCurrency(orderPriceFinal) }}</strong></div>
           <p v-if="!orderPriceValidation && Number(additionalCost) > 0">Включая добавочную стоимость +{{ formatCurrency(Number(additionalCost)) }}</p>
+          <div class="mt-2 flex items-center justify-between border-t border-slate-200/70 pt-2 text-sm">
+            <span class="text-slate-600">Кэшбэк за этот заказ</span>
+            <strong
+              data-test="order-price-cashback-preview"
+              :class="noCashbackAccrual ? 'text-rose-600' : 'text-emerald-700'"
+            >
+              <template v-if="orderPriceValidation">—</template>
+              <template v-else-if="noCashbackAccrual">0 BYN (не начисляется)</template>
+              <template v-else-if="cashbackPreviewLoading">…</template>
+              <template v-else-if="orderPriceCashbackPreview.frozen">0 BYN (заморожен)</template>
+              <template v-else-if="orderPriceCashbackPreview.amountByn > 0">
+                +{{ formatCurrency(orderPriceCashbackPreview.amountByn) }} ({{ orderPriceCashbackPreview.rate }}%)
+              </template>
+              <template v-else>0 BYN</template>
+            </strong>
+          </div>
         </div>
+        <label
+          v-if="discountOrder && !['delivered', 'cancelled'].includes(discountOrder.status)"
+          class="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm transition hover:bg-slate-100/70"
+        >
+          <input
+            v-model="noCashbackAccrual"
+            type="checkbox"
+            class="mt-0.5 h-4 w-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500"
+            :disabled="isApplyingDiscount"
+          />
+          <span class="flex flex-col">
+            <span class="font-semibold text-slate-900">Не начислять кэшбэк за этот заказ</span>
+            <span class="text-xs text-slate-500">После нажатия «Сохранить» клиенту автоматически уйдёт уведомление в Telegram.</span>
+          </span>
+        </label>
         <p v-if="orderPriceValidation" id="order-price-validation" class="crm-order-price-error" role="alert">{{ orderPriceValidation }}</p>
         <p v-else id="order-price-validation" class="crm-order-price-hint">Чтобы убрать добавочную стоимость, укажите 0.</p>
         <p v-if="orderPriceError" class="crm-order-price-error" role="alert">{{ orderPriceError }}</p>
@@ -2770,6 +2809,53 @@ const orderPriceFinal = computed(() => {
   ) * 100) / 100);
 });
 
+const noCashbackAccrual = ref(false);
+const cashbackPreviewLoading = ref(false);
+const cashbackPreviewContext = ref<{
+  eligible: boolean;
+  frozen: boolean;
+  level: number;
+  base_rate: number;
+  is_wholesale: boolean;
+  wholesale_rate: number;
+  order_tiers: Array<{ min_byn: number; rate: number }>;
+} | null>(null);
+
+const orderPriceCashbackPreview = computed(() => {
+  if (noCashbackAccrual.value) {
+    return { amountByn: 0, rate: 0, frozen: false };
+  }
+  const ctx = cashbackPreviewContext.value;
+  if (!ctx) {
+    return { amountByn: 0, rate: 0, frozen: false };
+  }
+  if (ctx.frozen || !ctx.eligible) {
+    return { amountByn: 0, rate: 0, frozen: Boolean(ctx.frozen) };
+  }
+  const finalMinor = Math.max(0, Math.round(orderPriceFinal.value * 100));
+  if (finalMinor <= 0) {
+    return { amountByn: 0, rate: 0, frozen: false };
+  }
+  let rate = 0;
+  if (ctx.is_wholesale) {
+    rate = Number(ctx.wholesale_rate || 0);
+  } else {
+    rate = Number(ctx.base_rate || 0);
+    for (const tier of ctx.order_tiers || []) {
+      const minMinor = Math.round(Number(tier.min_byn || 0) * 100);
+      if (finalMinor >= minMinor && Number(tier.rate || 0) > rate) {
+        rate = Number(tier.rate || 0);
+      }
+    }
+  }
+  const accrualMinor = rate > 0 ? Math.floor((finalMinor * rate) / 100) : 0;
+  return {
+    amountByn: accrualMinor / 100,
+    rate,
+    frozen: false,
+  };
+});
+
 // Cancel order modal state
 const cancelModalOpen = ref(false);
 const cancelOrder = ref<Order | null>(null);
@@ -3843,12 +3929,30 @@ function orderStatusLabel(
 function openDiscountModal(order: Order) {
   if (isApplyingDiscount.value) return;
   orderPriceGeneration++;
+  const gen = orderPriceGeneration;
   discountOrder.value = order;
   discountAmount.value = Number(order.discount_amount || 0);
   discountPercent.value = Number(order.discount_percent || 0);
   additionalCost.value = Number(order.additional_cost || 0);
+  noCashbackAccrual.value = Number(order.no_cashback_accrual || 0) === 1;
+  cashbackPreviewContext.value = null;
+  cashbackPreviewLoading.value = true;
   orderPriceError.value = "";
   discountModalOpen.value = true;
+  void crmStore.fetchOrderCashbackPreview(order.id)
+    .then((ctx) => {
+      if (gen !== orderPriceGeneration) return;
+      cashbackPreviewContext.value = ctx;
+      if (typeof ctx.no_cashback_accrual === "boolean") {
+        noCashbackAccrual.value = ctx.no_cashback_accrual;
+      }
+    })
+    .catch(() => {
+      if (gen === orderPriceGeneration) cashbackPreviewContext.value = null;
+    })
+    .finally(() => {
+      if (gen === orderPriceGeneration) cashbackPreviewLoading.value = false;
+    });
 }
 
 function closeDiscountModal() {
@@ -3863,6 +3967,9 @@ function resetOrderPriceModal() {
   discountAmount.value = 0;
   discountPercent.value = 0;
   additionalCost.value = 0;
+  noCashbackAccrual.value = false;
+  cashbackPreviewContext.value = null;
+  cashbackPreviewLoading.value = false;
   orderPriceError.value = "";
 }
 
@@ -3874,6 +3981,8 @@ async function applyDiscount() {
     discount_amount: Number(discountAmount.value),
     discount_percent: discountPercent.value,
     additional_cost: Number(additionalCost.value),
+    no_cashback_accrual: noCashbackAccrual.value,
+    notify_cashback_disabled: noCashbackAccrual.value,
   };
   orderPriceError.value = "";
   isApplyingDiscount.value = true;
@@ -3892,6 +4001,7 @@ async function applyDiscount() {
           discountAmount.value = values.discount_amount;
           discountPercent.value = values.discount_percent;
           additionalCost.value = values.additional_cost;
+          noCashbackAccrual.value = values.no_cashback_accrual;
           discountModalOpen.value = true;
           await nextTick();
           return applyDiscount();

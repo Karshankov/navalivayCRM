@@ -648,6 +648,7 @@ const STATUS_EVENT_LABELS: Record<string, string> = {
   order_assembled: "Заказ собран",
   order_issued: "Заказ выдан",
   order_cancelled: "Заказ отменён",
+  order_cashback_disabled: "Кэшбэк не начисляется (скидка)",
   pickup_reminder_2045: "Напоминание о самовывозе (вечер)",
   pickup_postponed_tomorrow: "Заказ перенесён на завтра",
   pickup_postponed_cancelled: "Автоотмена перенесённого заказа",
@@ -974,6 +975,7 @@ async function insertEditOrderLink(event: string) {
 
 const STATUS_TEMPLATE_VARIABLES = [
   { token: "{final_amount}", description: "сумма заказа (BYN)" },
+  { token: "{discount_amount}", description: "сумма скидки на заказ (BYN)" },
   { token: "{customer_name}", description: "имя клиента" },
   { token: "{customer_username}", description: "имя клиента в Telegram" },
   { token: "{verification_code}", description: "код доступа" },

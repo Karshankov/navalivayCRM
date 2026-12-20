@@ -59,6 +59,11 @@ export function migrateCashbackTables() {
     db.exec("ALTER TABLE cashback_balances ADD COLUMN level2_notified_at TEXT");
   }
 
+  const orderCols = db.prepare("PRAGMA table_info(orders)").all().map((c) => c.name);
+  if (!orderCols.includes("no_cashback_accrual")) {
+    db.exec("ALTER TABLE orders ADD COLUMN no_cashback_accrual INTEGER NOT NULL DEFAULT 0");
+  }
+
   })();
   console.log("[migration] cashback tables ready");
 }

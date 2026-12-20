@@ -488,6 +488,15 @@
                   Убрать
                 </button>
               </label>
+              <label v-if="currentOrder?.customer_id" class="cursor-pointer select-none">
+                <input
+                  v-model="form.noCashbackAccrual"
+                  type="checkbox"
+                  class="h-4 w-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500"
+                  :disabled="isSaving || !canEditCashback"
+                />
+                <span>Не начислять кэшбэк</span>
+              </label>
             </div>
           </header>
           <div class="order-detail-financial-grid">
@@ -687,6 +696,7 @@ const form = reactive({
   discountAmount: 0,
   discountPercent: 0,
   cashbackRedeemedByn: 0,
+  noCashbackAccrual: false,
   items: [] as FormItem[]
 })
 
@@ -901,6 +911,7 @@ const hasChanges = computed(() => {
   if (form.discountAmount !== Number(originalOrder.value.discount_amount || 0)) return true
   if (form.discountPercent !== Number(originalOrder.value.discount_percent || 0)) return true
   if (Math.round(Math.max(0, Number(form.cashbackRedeemedByn || 0)) * 100) !== Math.max(0, Number(originalOrder.value.cashback_redeemed_minor || 0))) return true
+  if (form.noCashbackAccrual !== (Number(originalOrder.value.no_cashback_accrual || 0) === 1)) return true
 
   if (form.items.length !== (originalOrder.value.items || []).length) return true
   return changedItems.value.length > 0
@@ -1050,6 +1061,7 @@ function initializeForm(order: Order) {
   form.discountAmount = Number(order.discount_amount || 0)
   form.discountPercent = Number(order.discount_percent || 0)
   form.cashbackRedeemedByn = Math.max(0, Number(order.cashback_redeemed_minor || 0)) / 100
+  form.noCashbackAccrual = Number(order.no_cashback_accrual || 0) === 1
   form.items = (order.items || [])
     .filter((item) => !!item.product_id)
     .map((item) => ({
@@ -1236,6 +1248,8 @@ async function saveChanges() {
       ? { discount_percent: discountPercent } : {}),
     ...(Math.round(Math.max(0, Number(form.cashbackRedeemedByn || 0)) * 100) !== Math.max(0, Number(baseline.cashback_redeemed_minor || 0))
       ? { cashback_redeemed_minor: Math.round(Math.max(0, Number(form.cashbackRedeemedByn || 0)) * 100) } : {}),
+    ...(form.noCashbackAccrual !== (Number(baseline.no_cashback_accrual || 0) === 1)
+      ? { no_cashback_accrual: form.noCashbackAccrual, notify_cashback_disabled: form.noCashbackAccrual } : {}),
     ...(itemsHaveChanges.value ? { items: sanitizedItems } : {}),
   }
 
