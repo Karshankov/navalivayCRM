@@ -729,7 +729,7 @@ export function buildOrderVariables(orderOrId, { storeName, pickupCell = null } 
       .prepare(
         `SELECT COALESCE(SUM(delta_minor), 0) AS total_minor
          FROM cashback_ledger
-         WHERE order_id = ? AND reason = 'order_issue' AND delta_minor > 0`,
+         WHERE order_id = ? AND reason IN ('order_issue', 'order_issue_revert')`,
       )
       .get(String(order.id));
     cashbackMinor = Math.max(0, Number(cashbackRow?.total_minor || 0));
