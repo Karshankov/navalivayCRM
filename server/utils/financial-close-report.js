@@ -9,6 +9,8 @@ export function formatCloseMoney(minor) {
 export function buildFinancialCloseReport({ businessDate, employeeName, snapshot: s }) {
   const [year, month, day] = businessDate.split('-');
   const money = formatCloseMoney;
+  const hasEripField = Number.isSafeInteger(s.terminal_erip_minor);
+  const hasEripAmount = hasEripField && s.terminal_erip_minor > 0;
   return [
     '✅ Финансовый день закрыт | Итоги',
     '',
@@ -22,13 +24,16 @@ export function buildFinancialCloseReport({ businessDate, employeeName, snapshot
     `💳 Пробито по терминалу: ${money(s.terminal_total_minor)}`,
     `• Наличными: ${money(s.terminal_cash_minor)}`,
     `• Картой: ${money(s.terminal_card_minor)}`,
+    ...(hasEripField ? [`• ЕРИП: ${money(s.terminal_erip_minor)}`] : []),
     '',
     '👤 Выдача Константину',
     ...(Number.isSafeInteger(s.owner_cash_before_rounding_minor) ? [
       `Наличными до округления: ${money(s.owner_cash_before_rounding_minor)}`,
     ] : []),
     `Наличными: ${money(s.owner_cash_minor)}`,
-    `Уже получено по карте: ${money(s.owner_card_minor)}`,
+    hasEripAmount
+      ? `Уже получено (карта + ЕРИП): ${money(s.owner_card_minor)} (карта ${money(s.terminal_card_minor)} + ЕРИП ${money(s.terminal_erip_minor)})`
+      : `Уже получено по карте: ${money(s.owner_card_minor)}`,
     `Всего: ${money(s.owner_total_minor)}`,
     '',
     '🏦 Счёт «Выручка»',

@@ -11,6 +11,7 @@ export interface FinancialCloseSnapshot {
   counted_cash_minor: number;
   terminal_cash_minor: number;
   terminal_card_minor: number;
+  terminal_erip_minor?: number;
   terminal_total_minor: number;
   actual_total_minor: number;
   revenue_minor: number;
@@ -78,6 +79,7 @@ export interface FinancialCloseInput {
   revenue_account_id: string;
   terminal_cash: string;
   terminal_card: string;
+  terminal_erip?: string;
   retained_cash: string;
   coins: string;
   counts: Record<string, number>;
@@ -101,6 +103,12 @@ export function parseCloseMoney(value: string): number | null {
   const minor = BigInt(match[1]!) * BigInt(100)
     + BigInt((match[2] || '').padEnd(2, '0'));
   return minor <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(minor) : null;
+}
+
+/** Optional decimal field: blank string is treated as 0, invalid text is still null. */
+export function parseOptionalCloseMoney(value: string): number | null {
+  if (value.trim() === '') return 0;
+  return parseCloseMoney(value);
 }
 
 export function parseCloseNoteCount(value: string): number | null {
@@ -198,6 +206,8 @@ function isCashPacingContext(value: unknown): boolean {
 
 export function isFinancialCloseSnapshot(value: unknown): value is FinancialCloseSnapshot {
   return record(value) && SNAPSHOT_AMOUNTS.every(key => Number.isSafeInteger(value[key]))
+    && (value.terminal_erip_minor === undefined
+      || (Number.isSafeInteger(value.terminal_erip_minor) && Number(value.terminal_erip_minor) >= 0))
     && ['none', 'shortage', 'surplus'].includes(String(value.discrepancy_type))
     && isCashPacingFact(value.cash_pacing_fact)
     && (value.retained_notes_minor === undefined
@@ -263,6 +273,8 @@ export function loadPendingFinancialClose(storage: Pick<Storage, 'getItem'>): Pe
     || !/^\d{4}-\d{2}-\d{2}$/.test(String(payload.business_date))
     || !['terminal_cash', 'terminal_card', 'retained_cash', 'coins']
       .every(key => typeof payload[key] === 'string' && parseCloseMoney(payload[key] as string) !== null)
+    || (payload.terminal_erip !== undefined
+      && (typeof payload.terminal_erip !== 'string' || parseOptionalCloseMoney(payload.terminal_erip) === null))
     || !record(payload.counts)
     || Object.keys(payload.counts).length !== CLOSE_DENOMINATIONS.length
     || !CLOSE_DENOMINATIONS.every(denomination => {

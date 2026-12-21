@@ -71,6 +71,7 @@ export function calculateFinancialClosure({
   countedCashMinor,
   terminalCashMinor,
   terminalCardMinor,
+  terminalEripMinor = 0,
   revenueMinor,
   profitMinor,
   retainedCashMinor,
@@ -84,6 +85,7 @@ export function calculateFinancialClosure({
   integer(countedCashMinor, 'counted_cash_minor');
   integer(terminalCashMinor, 'terminal_cash_minor');
   integer(terminalCardMinor, 'terminal_card_minor');
+  integer(terminalEripMinor, 'terminal_erip_minor');
   integer(retainedCashMinor, 'retained_cash_minor');
   integer(coinsMinor, 'coins_minor');
   if (coinsMinor > countedCashMinor) {
@@ -96,19 +98,22 @@ export function calculateFinancialClosure({
   }
   const retainedNotesMinor = checked(retainedCashMinor - coinsMinor, 'retained_notes_minor');
 
-  const terminalTotalMinor = checked(terminalCashMinor + terminalCardMinor, 'terminal_total_minor');
+  const nonCashMinor = checked(terminalCardMinor + terminalEripMinor, 'owner_card_minor');
+  const terminalTotalMinor = checked(terminalCashMinor + nonCashMinor, 'terminal_total_minor');
   // Terminal cash is already part of counted notes: never add it again.
-  const actualTotalMinor = checked(countedCashMinor + terminalCardMinor, 'actual_total_minor');
+  const actualTotalMinor = checked(countedCashMinor + nonCashMinor, 'actual_total_minor');
   const discrepancyMinor = checked(actualTotalMinor - cashBalanceMinor, 'discrepancy_minor');
-  const ownerCashBeforeRoundingMinor = checked(profitMinor - terminalCardMinor, 'owner_cash_before_rounding_minor');
+  const ownerCashBeforeRoundingMinor = checked(profitMinor - nonCashMinor, 'owner_cash_before_rounding_minor');
   // Check the original amount before rounding: a negative payout must never become zero.
   if (ownerCashBeforeRoundingMinor < 0) {
-    throw new FinancialCloseError('negative_owner_cash', 409, { profitMinor, terminalCardMinor });
+    throw new FinancialCloseError('negative_owner_cash', 409, {
+      profitMinor, terminalCardMinor, terminalEripMinor, nonCashMinor,
+    });
   }
   // Round physical cash to the nearest 5 BYN (500 kopecks), ties upward.
   // BigInt keeps the half-step addition exact even at the safe-integer boundary.
   const ownerCashMinor = integer(Number((BigInt(ownerCashBeforeRoundingMinor) + 250n) / 500n * 500n), 'owner_cash_minor');
-  const ownerTotalMinor = checked(ownerCashMinor + terminalCardMinor, 'owner_total_minor');
+  const ownerTotalMinor = checked(ownerCashMinor + nonCashMinor, 'owner_total_minor');
   // Positive: taken from the revenue transfer. Negative: left in revenue.
   const ownerRoundingMinor = checked(ownerCashMinor - ownerCashBeforeRoundingMinor, 'owner_rounding_minor');
   const transferMinor = checked(countedCashMinor - ownerCashMinor - retainedCashMinor, 'transfer_minor');
@@ -130,6 +135,7 @@ export function calculateFinancialClosure({
     counted_cash_minor: countedCashMinor,
     terminal_cash_minor: terminalCashMinor,
     terminal_card_minor: terminalCardMinor,
+    terminal_erip_minor: terminalEripMinor,
     terminal_total_minor: terminalTotalMinor,
     actual_total_minor: actualTotalMinor,
     revenue_minor: revenueMinor,
@@ -141,7 +147,7 @@ export function calculateFinancialClosure({
     owner_cash_before_rounding_minor: ownerCashBeforeRoundingMinor,
     owner_rounding_minor: ownerRoundingMinor,
     owner_cash_minor: ownerCashMinor,
-    owner_card_minor: terminalCardMinor,
+    owner_card_minor: nonCashMinor,
     owner_total_minor: ownerTotalMinor,
     transfer_minor: transferMinor,
     revenue_balance_before_minor: revenueBalanceMinor,

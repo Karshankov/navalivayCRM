@@ -34,7 +34,13 @@
           <div><dt>Выручка CRM</dt><dd>{{ money(report.snapshot.revenue_minor) }}</dd></div>
           <div><dt>Прибыль дня из «Обзора»</dt><dd>{{ money(report.snapshot.profit_minor) }}</dd></div>
           <div><dt>Владельцу всего</dt><dd>{{ money(report.snapshot.owner_total_minor) }}</dd></div>
-          <div><dt>Карта уже у владельца</dt><dd>{{ money(report.snapshot.owner_card_minor) }}</dd></div>
+          <div>
+            <dt>{{ (report.snapshot.terminal_erip_minor ?? 0) > 0 ? 'Уже у владельца (карта + ЕРИП)' : 'Карта уже у владельца' }}</dt>
+            <dd>
+              {{ money(report.snapshot.owner_card_minor) }}
+              <span v-if="(report.snapshot.terminal_erip_minor ?? 0) > 0" class="close-sub-breakdown">карта {{ money(report.snapshot.terminal_card_minor) }} + ЕРИП {{ money(report.snapshot.terminal_erip_minor ?? 0) }}</span>
+            </dd>
+          </div>
           <div class="close-owner-card"><dt>Передать владельцу наличными</dt><dd>{{ money(report.snapshot.owner_cash_minor) }}</dd></div>
           <div v-if="report.snapshot.owner_rounding_minor !== undefined && report.snapshot.owner_rounding_minor !== 0" data-test="close-saved-rounding"><dt>Разница округления</dt><dd>{{ roundingLabel(report.snapshot.owner_rounding_minor) }}</dd></div>
           <div v-if="report.snapshot.discrepancy_minor !== 0" class="close-discrepancy-row"><dt>{{ report.snapshot.discrepancy_minor < 0 ? 'Недостача' : 'Излишек' }}</dt><dd>{{ money(Math.abs(report.snapshot.discrepancy_minor)) }}</dd></div>
@@ -72,12 +78,13 @@
               <p class="close-muted">Введите суммы из отчёта терминала. Это не дополнительный приход в кассу.</p>
               <p v-if="context.cash_pacing?.month_id === null" class="close-warning" data-test="close-pacing-month-missing">Сначала создайте месяц {{ context.cash_pacing.month_key }} в «Финансы → План пробития». Без него закрытие не сохранится. После создания месяца повторите серверный расчёт; введённые суммы можно оставить.</p>
               <p v-else-if="context.cash_pacing && context.cash_pacing.existing_amount_minor !== null" class="close-notice" data-test="close-pacing-preserved">В «Плане пробития» за {{ displayDate(context.business_date) }} уже внесено {{ money(context.cash_pacing.existing_amount_minor) }}. Эта сумма останется без изменений; итог терминала к ней не прибавляется.</p>
-              <p v-else-if="context.cash_pacing" class="close-muted" data-test="close-pacing-auto">После успешного закрытия наличные + карта по терминалу автоматически попадут в «План пробития → Факт по дням» за {{ displayDate(context.business_date) }}.</p>
-              <div class="close-fields">
+              <p v-else-if="context.cash_pacing" class="close-muted" data-test="close-pacing-auto">После успешного закрытия наличные + карта + ЕРИП автоматически попадут в «План пробития → Факт по дням» за {{ displayDate(context.business_date) }}.</p>
+              <div class="close-fields close-fields--terminal">
                 <div><label for="close-terminal-cash">Наличные по терминалу, BYN</label><input id="close-terminal-cash" v-model="terminalCash" inputmode="decimal" autocomplete="off" :aria-invalid="!!fieldError('terminal_cash')" aria-describedby="close-terminal-cash-error" data-test="close-terminal-cash" /><p id="close-terminal-cash-error" class="close-field-error">{{ fieldError('terminal_cash') }}</p></div>
                 <div><label for="close-terminal-card">Карта по терминалу, BYN</label><input id="close-terminal-card" v-model="terminalCard" inputmode="decimal" autocomplete="off" :aria-invalid="!!fieldError('terminal_card')" aria-describedby="close-terminal-card-error" data-test="close-terminal-card" /><p id="close-terminal-card-error" class="close-field-error">{{ fieldError('terminal_card') }}</p></div>
+                <div><label for="close-terminal-erip">ЕРИП, BYN</label><input id="close-terminal-erip" v-model="terminalErip" inputmode="decimal" autocomplete="off" placeholder="0" :aria-invalid="!!fieldError('terminal_erip')" aria-describedby="close-terminal-erip-error" data-test="close-terminal-erip" /><p id="close-terminal-erip-error" class="close-field-error">{{ fieldError('terminal_erip') }}</p></div>
               </div>
-              <div class="close-total-card"><span>Итого по терминалу</span><strong>{{ terminalTotal === null ? 'Введите обе суммы' : money(terminalTotal) }}</strong></div>
+              <div class="close-total-card"><span>Итого по терминалу</span><strong>{{ terminalTotal === null ? 'Введите суммы' : money(terminalTotal) }}</strong></div>
             </section>
             <section v-else-if="step === 2" data-test="close-count-step">
               <div class="close-notes">
@@ -98,6 +105,7 @@
               <dl class="close-totals">
                 <div><dt>Пересчитано наличных</dt><dd>{{ countedCash === null ? 'Введите корректные количества и мелочь' : money(countedCash) }}</dd></div>
                 <div><dt>Карта по терминалу</dt><dd>{{ cardMinor === null ? 'Данные недоступны' : money(cardMinor) }}</dd></div>
+                <div data-test="close-step2-erip"><dt>ЕРИП</dt><dd>{{ eripMinor === null ? 'Данные недоступны' : money(eripMinor) }}</dd></div>
                 <div><dt>Фактический общий остаток</dt><dd>{{ actualTotal === null ? 'Данные недоступны' : money(actualTotal) }}</dd></div>
                 <div><dt>Общий баланс «{{ context.cash_account_name }}»</dt><dd>{{ money(context.cash_balance_minor) }}</dd></div>
                 <div v-if="difference !== null && difference !== 0" class="close-discrepancy-row" data-test="close-discrepancy" role="status"><dt>{{ difference < 0 ? 'Недостача' : 'Излишек' }}</dt><dd>{{ money(Math.abs(difference)) }}</dd></div>
@@ -106,7 +114,13 @@
             <section v-else data-test="close-distribution-step">
               <dl class="close-totals">
                 <div><dt>Прибыль сегодняшнего дня из «Обзора» P</dt><dd>{{ money(context.profit_minor) }}</dd></div>
-                <div><dt>Карта уже у владельца C</dt><dd>{{ cardMinor === null ? 'Данные недоступны' : money(cardMinor) }}</dd></div>
+                <div data-test="close-owner-noncash">
+                  <dt>{{ eripMinor && eripMinor > 0 ? 'Уже у владельца (карта + ЕРИП)' : 'Карта уже у владельца C' }}</dt>
+                  <dd>
+                    {{ nonCashMinor === null ? 'Данные недоступны' : money(nonCashMinor) }}
+                    <span v-if="cardMinor !== null && eripMinor !== null && eripMinor > 0" class="close-sub-breakdown">карта {{ money(cardMinor) }} + ЕРИП {{ money(eripMinor) }}</span>
+                  </dd>
+                </div>
                 <div><dt>Наличными до округления</dt><dd>{{ ownerCashBeforeRounding === null ? 'Данные недоступны' : money(ownerCashBeforeRounding) }}</dd></div>
                 <div data-test="close-owner-rounded"><dt>Передать владельцу наличными · кратно 5 BYN</dt><dd>{{ ownerCash === null ? 'Данные недоступны' : money(ownerCash) }}</dd></div>
                 <div v-if="ownerRounding !== null && ownerRounding !== 0" data-test="close-owner-rounding"><dt>Разница округления</dt><dd>{{ roundingLabel(ownerRounding) }}</dd></div>
@@ -132,13 +146,19 @@
                 <div><dt>Монеты и мелкие номиналы · остаются полностью</dt><dd>{{ coinsMinor === null ? 'Данные недоступны' : money(coinsMinor) }}</dd></div>
                 <div><dt>Всего остаётся в кассе · монеты + купюры</dt><dd>{{ totalRetainedCash === null ? 'Введите корректный остаток купюрами' : money(totalRetainedCash) }}</dd></div>
               </dl>
-              <p v-if="ownerCash !== null && ownerCash < 0" class="close-error">Карта превышает прибыль дня. Проверьте отчёт терминала и прибыль. Отрицательная передача наличных не заменяется нулём.</p>
+              <p v-if="ownerCash !== null && ownerCash < 0" class="close-error">Карта + ЕРИП превышает прибыль дня. Проверьте отчёт терминала, ЕРИП и прибыль. Отрицательная передача наличных не заменяется нулём.</p>
               <button type="button" class="close-secondary" :disabled="previewing" data-test="close-preview" @click="calculatePreview">{{ previewing ? 'Рассчитываем…' : 'Рассчитать распределение' }}</button>
               <section v-if="preview" class="close-confirmation" data-test="close-preview-result">
                 <h4>Проверьте серверный расчёт</h4>
                 <dl class="close-totals">
                   <div><dt>Владельцу всего</dt><dd>{{ money(preview.snapshot.owner_total_minor) }}</dd></div>
-                  <div><dt>Из них уже картой</dt><dd>{{ money(preview.snapshot.owner_card_minor) }}</dd></div>
+                  <div>
+                    <dt>{{ (preview.snapshot.terminal_erip_minor ?? 0) > 0 ? 'Из них уже у владельца (карта + ЕРИП)' : 'Из них уже картой' }}</dt>
+                    <dd>
+                      {{ money(preview.snapshot.owner_card_minor) }}
+                      <span v-if="(preview.snapshot.terminal_erip_minor ?? 0) > 0" class="close-sub-breakdown">карта {{ money(preview.snapshot.terminal_card_minor) }} + ЕРИП {{ money(preview.snapshot.terminal_erip_minor ?? 0) }}</span>
+                    </dd>
+                  </div>
                   <div class="close-owner-card"><dt>Передать наличными</dt><dd>{{ money(preview.snapshot.owner_cash_minor) }}</dd></div>
                   <div v-if="preview.snapshot.owner_rounding_minor !== undefined && preview.snapshot.owner_rounding_minor !== 0" data-test="close-preview-rounding"><dt>Разница округления</dt><dd>{{ roundingLabel(preview.snapshot.owner_rounding_minor) }}</dd></div>
                   <div v-if="preview.snapshot.discrepancy_minor !== 0" class="close-discrepancy-row" data-test="close-preview-discrepancy"><dt>{{ preview.snapshot.discrepancy_minor < 0 ? 'Недостача' : 'Излишек' }}</dt><dd>{{ money(Math.abs(preview.snapshot.discrepancy_minor)) }}</dd></div>
@@ -146,7 +166,7 @@
                   <div><dt>Остаток «{{ preview.context.cash_account_name }}»</dt><dd>{{ money(preview.snapshot.cash_balance_after_minor) }}</dd></div>
                   <div v-if="preview.context.cash_pacing"><dt>Факт в «Плане пробития» за {{ displayDate(preview.context.business_date) }}</dt><dd>{{ money(preview.context.cash_pacing.existing_amount_minor ?? preview.snapshot.terminal_total_minor) }} · {{ preview.context.cash_pacing.existing_amount_minor !== null ? 'существующая сумма сохранится без изменений' : 'будет внесён автоматически' }}</dd></div>
                 </dl>
-                <p class="close-warning">После подтверждения будут сохранены отчёт и движения денег. Карта уже у владельца: отдельное повторное списание карты не создаётся.</p>
+                <p class="close-warning">После подтверждения будут сохранены отчёт и движения денег. Карта и ЕРИП уже у владельца: отдельное повторное списание не создаётся.</p>
                 <p class="close-muted">{{ preview.context.notification_ready ? 'Уведомление будет поставлено в очередь Telegram.' : 'Получатель Telegram не настроен. Отчёт сохранится в истории без потери данных.' }}</p>
               </section>
             </section>
@@ -178,7 +198,7 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import AdminModal from '@/components/AdminModal.vue';
 import { requestFinancialDayClose, StaffApiError, useCrmStore, type CashAccount } from '@/stores/crm';
-import { CLOSE_DENOMINATIONS, PENDING_CLOSE_STORAGE_KEY, breakdownOwnerCashNotes, countCloseCash, formatCloseMoney, isFinancialCloseContext, isFinancialCloseSnapshot, isSavedFinancialClose, loadPendingFinancialClose, notificationCloseLabel, parseCloseMoney, parseCloseNoteCount, savePendingFinancialClose, type FinancialCloseContext, type FinancialCloseInput, type FinancialClosePreview, type PendingFinancialClose, type SavedFinancialClose } from '@/utils/financialDayClose';
+import { CLOSE_DENOMINATIONS, PENDING_CLOSE_STORAGE_KEY, breakdownOwnerCashNotes, countCloseCash, formatCloseMoney, isFinancialCloseContext, isFinancialCloseSnapshot, isSavedFinancialClose, loadPendingFinancialClose, notificationCloseLabel, parseCloseMoney, parseCloseNoteCount, parseOptionalCloseMoney, savePendingFinancialClose, type FinancialCloseContext, type FinancialCloseInput, type FinancialClosePreview, type PendingFinancialClose, type SavedFinancialClose } from '@/utils/financialDayClose';
 
 const props = defineProps<{ isOpen: boolean }>();
 const emit = defineEmits<{ close: []; saved: [closure: SavedFinancialClose]; reset: [closureId: string] }>();
@@ -193,6 +213,7 @@ const report = ref<SavedFinancialClose | null>(null);
 const pending = ref<PendingFinancialClose | null>(null);
 const terminalCash = ref('');
 const terminalCard = ref('');
+const terminalErip = ref('');
 const coins = ref('');
 const retainedCash = ref('');
 const counts = reactive<Record<string, string>>(Object.fromEntries(CLOSE_DENOMINATIONS.map(value => [String(value), '0'])));
@@ -224,16 +245,18 @@ const money = formatCloseMoney;
 const formLocked = computed(() => loading.value || previewing.value || sending.value || resetting.value || !!pending.value || storageProblem.value);
 const heading = computed(() => report.value ? 'Сохранённый отчёт' : pending.value || storageProblem.value ? 'Проверка результата' : accountSelectionRequired.value ? 'Выберите существующие счета' : `Шаг ${step.value} из 3 — ${stepLabels[step.value - 1]}`);
 const cardMinor = computed(() => parseCloseMoney(terminalCard.value));
+const eripMinor = computed(() => parseOptionalCloseMoney(terminalErip.value));
+const nonCashMinor = computed(() => safeSum(cardMinor.value, eripMinor.value));
 const countedCash = computed(() => countCloseCash(counts, coins.value));
 function safeSum(left: number | null, right: number | null): number | null {
   if (left === null || right === null) return null;
   const value = left + right;
   return Number.isSafeInteger(value) ? value : null;
 }
-const terminalTotal = computed(() => safeSum(parseCloseMoney(terminalCash.value), cardMinor.value));
-const actualTotal = computed(() => safeSum(countedCash.value, cardMinor.value));
+const terminalTotal = computed(() => safeSum(parseCloseMoney(terminalCash.value), nonCashMinor.value));
+const actualTotal = computed(() => safeSum(countedCash.value, nonCashMinor.value));
 const difference = computed(() => context.value && actualTotal.value !== null ? safeSum(actualTotal.value, -context.value.cash_balance_minor) : null);
-const ownerCashBeforeRounding = computed(() => context.value && cardMinor.value !== null ? safeSum(context.value.profit_minor, -cardMinor.value) : null);
+const ownerCashBeforeRounding = computed(() => context.value && nonCashMinor.value !== null ? safeSum(context.value.profit_minor, -nonCashMinor.value) : null);
 const ownerCash = computed(() => {
   const value = ownerCashBeforeRounding.value;
   if (value === null || value < 0) return value;
@@ -278,7 +301,7 @@ function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   return requestFinancialDayClose<T>(path, options, crm.dashboardToken);
 }
 function invalidatePreview() { previewGeneration++; preview.value = null; }
-watch([terminalCash, terminalCard, coins, retainedCash], invalidatePreview, { flush: 'sync' });
+watch([terminalCash, terminalCard, terminalErip, coins, retainedCash], invalidatePreview, { flush: 'sync' });
 watch(counts, invalidatePreview, { deep: true, flush: 'sync' });
 async function focusHeading() { await nextTick(); headingRef.value?.focus({ preventScroll: true }); }
 async function setTestResetConfirmation(open: boolean) {
@@ -294,6 +317,7 @@ async function setTestResetConfirmation(open: boolean) {
 function fieldError(field: string): string {
   if (!touched.value) return '';
   if (field.startsWith('note_')) return parseCloseNoteCount(counts[field.slice(5)] ?? '') === null ? 'Введите неотрицательное целое количество.' : '';
+  if (field === 'terminal_erip') return parseOptionalCloseMoney(terminalErip.value) === null ? 'Введите сумму: например 0 или 12,50. Не более двух знаков после запятой.' : '';
   const values: Record<string, string> = { terminal_cash: terminalCash.value, terminal_card: terminalCard.value, coins: coins.value, retained_cash: retainedCash.value };
   return parseCloseMoney(values[field] ?? '') === null ? 'Введите сумму: например 0 или 12,50. Не более двух знаков после запятой.' : '';
 }
@@ -309,7 +333,7 @@ function restoreEmptyNoteCount(denomination: number) {
 async function nextStep() {
   if (formLocked.value) return;
   touched.value = true;
-  if (step.value === 1 && (parseCloseMoney(terminalCash.value) === null || cardMinor.value === null || terminalTotal.value === null)) { await focusInvalid(); return; }
+  if (step.value === 1 && (parseCloseMoney(terminalCash.value) === null || cardMinor.value === null || eripMinor.value === null || terminalTotal.value === null)) { await focusInvalid(); return; }
   if (step.value === 2 && (countedCash.value === null || actualTotal.value === null || difference.value === null)) { await focusInvalid(); return; }
   if (step.value < 3) { step.value++; touched.value = false; await focusHeading(); }
 }
@@ -317,7 +341,7 @@ async function goBack() { if (!formLocked.value && step.value > 1) { step.value-
 const coinsMinor = computed(() => parseCloseMoney(coins.value));
 const totalRetainedCash = computed(() => safeSum(coinsMinor.value, parseCloseMoney(retainedCash.value)));
 function makeInput(): FinancialCloseInput {
-  if (!context.value || parseCloseMoney(terminalCash.value) === null || cardMinor.value === null || countedCash.value === null || totalRetainedCash.value === null) {
+  if (!context.value || parseCloseMoney(terminalCash.value) === null || cardMinor.value === null || eripMinor.value === null || countedCash.value === null || totalRetainedCash.value === null) {
     throw new Error('Заполните все суммы и количества корректно. Общий остаток монет и купюр должен быть допустимой суммой.');
   }
   const retainedTotal = totalRetainedCash.value;
@@ -326,6 +350,7 @@ function makeInput(): FinancialCloseInput {
     cash_account_id: context.value.cash_account_id,
     revenue_account_id: context.value.revenue_account_id,
     terminal_cash: terminalCash.value.trim(), terminal_card: terminalCard.value.trim(),
+    terminal_erip: terminalErip.value.trim() || '0',
     coins: coins.value.trim(),
     // The API receives the total reserve; the visible field contains banknotes only.
     retained_cash: `${Math.floor(retainedTotal / 100)}.${String(retainedTotal % 100).padStart(2, '0')}`,
@@ -333,7 +358,7 @@ function makeInput(): FinancialCloseInput {
   };
 }
 function resetDraft() {
-  terminalCash.value = ''; terminalCard.value = ''; coins.value = ''; retainedCash.value = '';
+  terminalCash.value = ''; terminalCard.value = ''; terminalErip.value = ''; coins.value = ''; retainedCash.value = '';
   for (const denomination of CLOSE_DENOMINATIONS) counts[String(denomination)] = '0';
   step.value = 1; touched.value = false; preview.value = null;
 }
@@ -346,6 +371,7 @@ function returnToCurrentDay() {
 function restoreInput(value: PendingFinancialClose) {
   draftDate = value.payload.business_date;
   terminalCash.value = value.payload.terminal_cash; terminalCard.value = value.payload.terminal_card;
+  terminalErip.value = value.payload.terminal_erip ?? '';
   coins.value = value.payload.coins;
   const savedTotal = parseCloseMoney(value.payload.retained_cash);
   const savedCoins = parseCloseMoney(value.payload.coins);
@@ -595,6 +621,8 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .close-account-selection, .close-report, .close-wizard fieldset > section, .close-history { min-width: 0; padding: 22px; border: 1px solid #e3ecf9; border-radius: 20px; background: radial-gradient(ellipse at 100% 0%, #edf6ff, transparent 65%), #fff; box-shadow: 0 10px 35px #20386908; }
 .close-account-selection, .close-report { margin: 16px 0; }
 .close-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.close-fields--terminal { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.close-sub-breakdown { display: block; margin-top: 4px; color: #50658a; font-size: 13px; font-weight: 600; letter-spacing: 0; line-height: 1.35; }
 .close-fields > div, .close-field-card { min-width: 0; padding: 18px; border: 1px solid #e3ecf9; border-radius: 16px; background: #fff; }
 .close-field-card { margin: 16px 0; }
 label { display: block; margin: 12px 0 9px; font-size: 16px; font-weight: 750; line-height: 1.45; }

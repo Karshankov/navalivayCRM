@@ -102,7 +102,7 @@ export function createFinancialDayCloseService(database, { now = () => new Date(
   }
 
   /** Called only inside the immediate closing transaction. Never overwrite a fact. */
-  function saveCashPacingFact(businessDate, totalMinor, reference) {
+  function saveCashPacingFact(businessDate, totalMinor, reference, eripMinor = 0) {
     const { monthKey, month, fact } = cashPacingRows(businessDate);
     if (!month) throw new FinancialCloseError('closing_cash_pacing_month_required', 409, { month_key: monthKey });
     if (!Number.isSafeInteger(totalMinor) || totalMinor < 0 || ledgerMoneyMinor(totalMinor / 100) !== totalMinor) {
@@ -112,10 +112,13 @@ export function createFinancialDayCloseService(database, { now = () => new Date(
     if (!saved) {
       const factId = makeId('cpf');
       const timestamp = reference.toISOString().replace('T', ' ').slice(0, 19);
+      const note = eripMinor > 0
+        ? `Из закрытия финансового дня ${businessDate}: наличные + карта + ЕРИП`
+        : `Из закрытия финансового дня ${businessDate}: наличные + карта по терминалу`;
       database.prepare(`INSERT INTO cash_pacing_daily_facts
         (id, month_id, fact_date, actual_amount, note, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)`).run(factId, month.id, businessDate, totalMinor / 100,
-          `Из закрытия финансового дня ${businessDate}: наличные + карта по терминалу`, timestamp, timestamp);
+          note, timestamp, timestamp);
       saved = database.prepare('SELECT * FROM cash_pacing_daily_facts WHERE id = ?').get(factId);
     }
     return { status: fact ? 'preserved' : 'inserted', fact_id: saved.id, month_id: month.id,
@@ -164,12 +167,17 @@ export function createFinancialDayCloseService(database, { now = () => new Date(
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new FinancialCloseError('invalid_closing_input');
     const coinsMinor = parseMoneyMinor(input.coins, 'coins');
     const countedCashMinor = countCashMinor(input.counts, coinsMinor);
+    const rawErip = input.terminal_erip;
+    const terminalEripMinor = rawErip === undefined || rawErip === null || String(rawErip).trim() === ''
+      ? 0
+      : parseMoneyMinor(rawErip, 'terminal_erip');
     return {
       business_date: String(input.business_date || ''),
       cash_account_id: String(input.cash_account_id || ''),
       revenue_account_id: String(input.revenue_account_id || ''),
       terminal_cash_minor: parseMoneyMinor(input.terminal_cash, 'terminal_cash'),
       terminal_card_minor: parseMoneyMinor(input.terminal_card, 'terminal_card'),
+      terminal_erip_minor: terminalEripMinor,
       retained_cash_minor: parseMoneyMinor(input.retained_cash, 'retained_cash'),
       coins_minor: coinsMinor,
       counted_cash_minor: countedCashMinor,
@@ -186,6 +194,7 @@ export function createFinancialDayCloseService(database, { now = () => new Date(
       countedCashMinor: input.counted_cash_minor,
       terminalCashMinor: input.terminal_cash_minor,
       terminalCardMinor: input.terminal_card_minor,
+      terminalEripMinor: input.terminal_erip_minor,
       retainedCashMinor: input.retained_cash_minor,
       coinsMinor: input.coins_minor,
     });
@@ -259,7 +268,9 @@ export function createFinancialDayCloseService(database, { now = () => new Date(
       addMovement('correction', current.cash_account_id, snapshot.correction_minor,
         `Сверка кассы ${current.business_date}: ${snapshot.discrepancy_type === 'shortage' ? 'недостача' : 'излишек'}`);
       addMovement('owner_settlement', current.cash_account_id, -snapshot.owner_total_minor,
-        `Выдача владельцу ${current.business_date}: наличными ${(snapshot.owner_cash_minor / 100).toFixed(2)} BYN; уже картой ${(snapshot.owner_card_minor / 100).toFixed(2)} BYN`);
+        snapshot.terminal_erip_minor > 0
+          ? `Выдача владельцу ${current.business_date}: наличными ${(snapshot.owner_cash_minor / 100).toFixed(2)} BYN; уже картой ${(snapshot.terminal_card_minor / 100).toFixed(2)} BYN + ЕРИП ${(snapshot.terminal_erip_minor / 100).toFixed(2)} BYN`
+          : `Выдача владельцу ${current.business_date}: наличными ${(snapshot.owner_cash_minor / 100).toFixed(2)} BYN; уже картой ${(snapshot.owner_card_minor / 100).toFixed(2)} BYN`);
       addMovement('transfer_out', current.cash_account_id, -snapshot.transfer_minor,
         `Перевод в «${current.revenue_account_name}» при закрытии ${current.business_date}`);
       addMovement('transfer_in', current.revenue_account_id, snapshot.transfer_minor,
@@ -269,7 +280,7 @@ export function createFinancialDayCloseService(database, { now = () => new Date(
         cash_account_name: current.cash_account_name, revenue_account_name: current.revenue_account_name,
         operations: movements,
         staff_shift_to_close: captureFinancialCloseShift(database, actor, current.business_date),
-        cash_pacing_fact: saveCashPacingFact(current.business_date, snapshot.terminal_total_minor, reference),
+        cash_pacing_fact: saveCashPacingFact(current.business_date, snapshot.terminal_total_minor, reference, snapshot.terminal_erip_minor),
         ...(isFinancialCloseTestResetEnabled() ? {
           test_reset_ledger_hash: financialCloseLedgerFingerprint(database, current.cash_account_id, current.revenue_account_id),
         } : {}),

@@ -213,3 +213,28 @@ test('rounding cannot hide negative cash, exceed available cash, or overflow', (
   assert.equal(fits.transfer_minor, 0);
   assert.throws(() => closes({ profitMinor: Number.MAX_SAFE_INTEGER, terminalCardMinor: 0 }), hasCode('invalid_minor_amount'));
 });
+
+test('ERIP sums with card for terminal total, cash reconciliation, and owner settlement', () => {
+  const result = closes({
+    cashBalanceMinor: 323500,
+    countedCashMinor: 253500,
+    terminalCashMinor: 50000,
+    terminalCardMinor: 50000,
+    terminalEripMinor: 20000,
+    profitMinor: 150000,
+    retainedCashMinor: 3500,
+  });
+  assert.equal(result.terminal_erip_minor, 20000);
+  assert.equal(result.terminal_total_minor, 120000);
+  assert.equal(result.actual_total_minor, 323500);
+  assert.equal(result.discrepancy_minor, 0);
+  assert.equal(result.owner_card_minor, 70000);
+  assert.equal(result.owner_cash_before_rounding_minor, 80000);
+  assert.equal(result.owner_cash_minor, 80000);
+  assert.equal(result.owner_total_minor, 150000);
+  assert.equal(result.transfer_minor, 170000);
+  assert.equal(result.cash_balance_after_minor, 3500);
+  assert.equal(result.corrected_cash_minor - result.owner_total_minor - result.transfer_minor, 3500);
+  assert.throws(() => closes({ terminalCardMinor: 100000, terminalEripMinor: 50001, profitMinor: 150000 }), hasCode('negative_owner_cash'));
+  assert.throws(() => closes({ terminalEripMinor: -1 }), hasCode('invalid_minor_amount'));
+});

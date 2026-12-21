@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLOSE_DENOMINATIONS, PENDING_CLOSE_STORAGE_KEY, breakdownOwnerCashNotes, countCloseCash, formatCloseMoney, isFinancialCloseSnapshot, loadPendingFinancialClose, notificationCloseLabel, parseCloseMoney, parseCloseNoteCount, savePendingFinancialClose, type PendingFinancialClose } from '../financialDayClose';
+import { CLOSE_DENOMINATIONS, PENDING_CLOSE_STORAGE_KEY, breakdownOwnerCashNotes, countCloseCash, formatCloseMoney, isFinancialCloseSnapshot, loadPendingFinancialClose, notificationCloseLabel, parseCloseMoney, parseCloseNoteCount, parseOptionalCloseMoney, savePendingFinancialClose, type PendingFinancialClose } from '../financialDayClose';
 
 const roundedSnapshot = () => ({
   cash_balance_before_minor: 110100, counted_cash_minor: 100000,
@@ -144,5 +144,21 @@ describe('owner cash note breakdown: strictly small-to-large from counted notes'
   it('invalid note input yields null', () => {
     const counts = { '5': 'abc', '10': '0', '20': '0', '50': '0', '100': '0', '200': '0' };
     expect(breakdownOwnerCashNotes(25000, counts)).toBeNull();
+  });
+});
+
+describe('parseOptionalCloseMoney & ERIP snapshot validation', () => {
+  it('treats blank strings as 0 and parses valid decimals', () => {
+    expect(parseOptionalCloseMoney('')).toBe(0);
+    expect(parseOptionalCloseMoney('   ')).toBe(0);
+    expect(parseOptionalCloseMoney('0')).toBe(0);
+    expect(parseOptionalCloseMoney('15,50')).toBe(1550);
+    expect(parseOptionalCloseMoney('abc')).toBeNull();
+    expect(parseOptionalCloseMoney('-5')).toBeNull();
+  });
+
+  it('accepts snapshots with terminal_erip_minor and rejects negative values', () => {
+    expect(isFinancialCloseSnapshot({ ...roundedSnapshot(), terminal_erip_minor: 5000 })).toBe(true);
+    expect(isFinancialCloseSnapshot({ ...roundedSnapshot(), terminal_erip_minor: -1 })).toBe(false);
   });
 });
