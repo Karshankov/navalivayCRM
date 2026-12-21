@@ -5,12 +5,8 @@ export interface ReferralInviteSharePayload {
 }
 
 /**
- * Открывает нативное окно Telegram для отправки приглашения другу.
- * Если сервер подготовил HTML-сообщение через `savePreparedInlineMessage`
- * и клиент Telegram поддерживает `WebApp.shareMessage` (Bot API 8.0+),
- * отправляется красиво отформатированное HTML-сообщение (с `<a href="...">`,
- * жирным текстом и без «голой» длинной ссылки).
- * Иначе — автоматический fallback на `https://t.me/share/url`.
+ * Открывает нативное окно Telegram `t.me/share/url` для отправки приглашения
+ * обычным сообщением от имени пользователя (без пометки «переслано / via bot»).
  */
 export function shareReferralInvite(
   payload: ReferralInviteSharePayload,
@@ -19,31 +15,15 @@ export function shareReferralInvite(
   const url = String(payload?.url || "").trim();
   if (!url) return;
 
-  const tg = window.Telegram?.WebApp as
-    | (typeof window.Telegram.WebApp & {
-        shareMessage?: (msgId: string, callback?: (sent?: boolean) => void) => void;
-      })
-    | undefined;
+  const fallbackText = `Приглашаю тебя покупать вместе\nсо мной в REZONANCE\n\n— ${url}`;
+  const rawText = String(payload.share_text || "").trim();
+  const fullMessage = rawText
+    ? (rawText.includes(url) ? rawText : `${rawText}\n\n— ${url}`)
+    : fallbackText;
 
-  if (payload.prepared_message_id && typeof tg?.shareMessage === "function") {
-    try {
-      tg.shareMessage(payload.prepared_message_id, (sent?: boolean) => {
-        if (sent !== false) {
-          onShared?.();
-        }
-      });
-      return;
-    } catch {
-      // Fallback to t.me/share/url below
-    }
-  }
-
-  const text =
-    String(payload.share_text || "").trim() ||
-    "Переходи по моей одноразовой ссылке в НАВАЛИВАЙ!";
-  const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
-  if (tg?.openTelegramLink) {
-    tg.openTelegramLink(shareUrl);
+  const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(fullMessage)}`;
+  if (window.Telegram?.WebApp?.openTelegramLink) {
+    window.Telegram.WebApp.openTelegramLink(shareUrl);
   } else {
     window.open(shareUrl, "_blank", "noopener,noreferrer");
   }

@@ -212,8 +212,9 @@ export function migrateBusinessBot() {
       event: 'referral_invite_share',
       title: 'Приглашение друга (сообщение с реф. ссылкой)',
       body:
-        'Переходи по моей одноразовой ссылке в <b>{store_name}</b>!\n\n' +
-        '👉 <a href="{invite_link}">Открыть приложение</a>',
+        'Приглашаю тебя покупать вместе\n' +
+        'со мной в REZONANCE\n\n' +
+        '— {invite_link}',
     },
   ];
   const insertTemplate = db.prepare(

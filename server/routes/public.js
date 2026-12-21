@@ -3138,7 +3138,7 @@ publicRouter.post(
       };
 
       const defaultShareBody =
-        'Переходи по моей одноразовой ссылке в <b>{store_name}</b>!\n\n👉 <a href="{invite_link}">Открыть приложение</a>';
+        "Приглашаю тебя покупать вместе\nсо мной в REZONANCE\n\n— {invite_link}";
       const tpl = getStatusTemplate("referral_invite_share");
       const rawBody =
         tpl && Number(tpl.is_active) === 1 && String(tpl.body || "").trim()
@@ -3154,37 +3154,19 @@ publicRouter.post(
         reward_amount: formatBynPlain(effectiveTerms?.reward_minor ?? 1000),
       };
 
-      const renderedHtml = convertLegacyTelegramMarkup(
-        renderTemplate(rawBody, templateVariables, { escapeValues: true }),
-      );
       const shareText = renderTemplate(rawBody, templateVariables, { escapeValues: false })
         .replace(/<tg-emoji[^>]*>([\s\S]*?)<\/tg-emoji>/gi, "$1")
         .replace(/<a\b[^>]*>([\s\S]*?)<\/a>/gi, "$1")
         .replace(/<[^>]+>/g, "")
         .replace(/\n{3,}/g, "\n\n")
-        .trim() || `Переходи по моей одноразовой ссылке в ${storeName}!`;
-
-      let preparedMessageId = null;
-      if (telegramId && renderedHtml) {
-        const prepared = await savePreparedInlineMessage({
-          userId: telegramId,
-          id: created.id,
-          title: `Приглашение в ${storeName}`,
-          text: renderedHtml,
-          parseMode: "HTML",
-          disableLinkPreview: true,
-        });
-        if (prepared.ok && prepared.id) {
-          preparedMessageId = prepared.id;
-        }
-      }
+        .trim() || `Приглашаю тебя покупать вместе\nсо мной в REZONANCE\n\n— ${url}`;
 
       return res.status(201).json({
         id: created.id,
         token: created.token,
         start_param: created.start_param,
         url,
-        prepared_message_id: preparedMessageId,
+        prepared_message_id: null,
         share_text: shareText,
       });
     } catch (error) {
