@@ -130,6 +130,7 @@
               :top-rank-by-group-id="filterTopActive ? topRankMap : undefined"
               :category-image="selectedCategory?.coverImage"
               :expanded-groups="effectiveGroupExpansionState"
+              :viewed-new-arrivals="viewedNewArrivals"
               :hide-children-count="['ustrojstva', 'rashodniki'].includes(props.slug)"
               @toggle="toggleGroupExpansion"
               @productClick="openProduct"
@@ -681,6 +682,7 @@ function toggleGroupExpansion(groupId: string) {
   groupExpansionState.value[groupId] = nextExpanded;
 
   if (nextExpanded) {
+    markNewArrivalViewed(groupId);
     void prefetchChildGroupImages(groupId);
   }
 }
@@ -1269,6 +1271,7 @@ function toggleLiquidExpansion(groupId: string) {
   markNewArrivalViewed(groupId);
 
   if (nextExpanded) {
+    markNewArrivalViewed(groupId);
     void prefetchChildGroupImages(groupId);
   }
 }

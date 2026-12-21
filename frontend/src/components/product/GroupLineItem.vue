@@ -10,8 +10,15 @@
       'is-just-collapsed': justCollapsed,
     }"
   >
-    <div class="group-line-card" :class="{ 'has-new-ribbon': node.isNew }">
-      <span v-if="node.isNew" class="new-ribbon">НОВИНКА</span>
+    <div ref="cardRef" class="group-line-card" :class="{ 'has-new-ribbon': node.isNew }">
+      <span
+        v-if="node.isNew"
+        class="nvl-effect"
+        :class="{ 'is-viewed': isNewArrivalViewed, 'is-offscreen': !isCardInView }"
+        aria-hidden="true"
+      >
+        <span class="nvl-word">НОВИНКА</span>
+      </span>
       <span v-if="topRank" class="group-line-top-rank">#{{ topRank }}</span>
       <div class="group-line-header" @pointerdown="onHeaderPointerDown" @click="toggle">
         <div class="group-line-main">
@@ -110,6 +117,7 @@
               :top-rank-by-group-id="topRankByGroupId"
               :category-image="categoryImage"
               :expanded-groups="expandedGroups"
+              :viewed-new-arrivals="viewedNewArrivals"
               :hide-children-count="hideChildrenCount"
               @toggle="$emit('toggle', $event)"
               @productClick="$emit('productClick', $event)"
@@ -204,6 +212,7 @@ const props = defineProps<{
   categoryImage?: string | null;
   node: GroupNode;
   expandedGroups: Record<string, boolean>;
+  viewedNewArrivals?: Record<string, boolean>;
   topRank?: number | null;
   topRankByGroupId?: Record<string, number>;
   deferCover?: boolean;
@@ -235,6 +244,10 @@ const panelId = computed(() => `group-line-panel-${props.node.id}`);
 const isExpanded = computed(() => props.expandedGroups[props.node.id] ?? false);
 
 const rootRef = ref<HTMLElement | null>(null);
+const cardRef = ref<HTMLElement | null>(null);
+const isCardInView = ref(true);
+let ribbonObserver: IntersectionObserver | null = null;
+const isNewArrivalViewed = computed(() => Boolean(props.viewedNewArrivals?.[props.node.id]));
 const pageScroller = usePageScroller();
 const isCollapsing = ref(false);
 const justCollapsed = ref(false);
@@ -281,6 +294,10 @@ function collapseAndScroll() {
 
 onBeforeUnmount(() => {
   if (collapseHighlightTimer) clearTimeout(collapseHighlightTimer);
+  if (ribbonObserver) {
+    ribbonObserver.disconnect();
+    ribbonObserver = null;
+  }
 });
 const hasMountedBody = ref(isExpanded.value);
 watch(isExpanded, (val) => {
@@ -367,6 +384,21 @@ function openReviewsModal() {
 }
 
 onMounted(async () => {
+  if (
+    props.node.isNew &&
+    !isNewArrivalViewed.value &&
+    cardRef.value &&
+    typeof IntersectionObserver !== "undefined"
+  ) {
+    ribbonObserver = new IntersectionObserver(
+      (entries) => {
+        isCardInView.value = entries[0]?.isIntersecting ?? true;
+      },
+      { rootMargin: "100px 0px" },
+    );
+    ribbonObserver.observe(cardRef.value);
+  }
+
   if (reviewsLoaded.value) return;
   try {
     const summary = await fetchGroupReviewSummary(props.node.id);
@@ -423,28 +455,110 @@ function formatPrice(value?: number | null) {
   contain: layout style paint;
 }
 
-/* Угловая лента «Новинка»: свешивается из правого верхнего угла.
-   Нажатия не перехватывает — под ней кнопки карточки. */
-.new-ribbon {
+/* ===== Эффект «Новинка» (единый с карточками жидкостей) =====
+   Красный градиент накрывает карточку целиком, в центре всплывает
+   надпись. Полный цикл 5,8 с: показ, пауза, повтор. Нажатия не ловит. */
+.nvl-effect {
   position: absolute;
-  top: 15px;
-  right: -41px;
-  z-index: 2;
-  width: 128px;
-  padding: 4px 0;
-  background: linear-gradient(100deg, #ff0500 0%, #b40008 100%);
-  color: #ffffff;
-  font-family: "Montserrat", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: normal;
-  letter-spacing: 0.05em;
-  text-align: center;
-  transform: rotate(45deg);
-  transform-origin: center center;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+  inset: 0;
+  z-index: 4;
   pointer-events: none;
+  opacity: 0;
+  display: grid;
+  place-items: center;
+  background: var(--customer-red-gradient, linear-gradient(106.76deg, #f50302 -2.64%, #a90f0e 85.78%));
+  animation: nvl-reveal 5.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: opacity;
+}
+
+.nvl-effect::before {
+  content: "";
+  position: absolute;
+  inset: -32% -14%;
+  background: linear-gradient(
+    100deg,
+    transparent 34%,
+    rgba(255, 255, 255, 0.08) 47%,
+    rgba(255, 255, 255, 0.17) 52%,
+    rgba(255, 255, 255, 0.08) 57%,
+    transparent 68%
+  );
+  transform: translateX(-65%) skewX(-12deg);
+  animation: nvl-sheen 5.8s ease-in-out infinite;
+}
+
+.nvl-effect::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(0, 0, 0, 0.04));
+}
+
+.nvl-effect.is-offscreen,
+.nvl-effect.is-offscreen::before,
+.nvl-effect.is-offscreen .nvl-word {
+  animation-play-state: paused;
+}
+
+.nvl-word {
+  position: relative;
+  z-index: 2;
+  font-family: "Montserrat", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: clamp(20px, 4.8vw, 30px);
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  color: #ffffff;
+  text-transform: uppercase;
+  text-shadow: 0 2px 18px rgba(96, 0, 0, 0.22);
+  transform: translateY(5px) scale(0.985);
+  opacity: 0;
+  animation: nvl-word 5.8s ease-in-out infinite;
   user-select: none;
+}
+
+@keyframes nvl-reveal {
+  0%, 7% { opacity: 0; }
+  13% { opacity: 0.95; }
+  18% { opacity: 1; }
+  42% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+@keyframes nvl-word {
+  0%, 9% { opacity: 0; transform: translate3d(0, 5px, 0) scale3d(0.985, 0.985, 1); }
+  18% { opacity: 1; transform: translate3d(0, 0, 0) scale3d(1, 1, 1); }
+  42% { opacity: 1; transform: translate3d(0, 0, 0) scale3d(1, 1, 1); }
+  50%, 100% { opacity: 0; transform: translate3d(0, -2px, 0) scale3d(0.99, 0.99, 1); }
+}
+
+@keyframes nvl-sheen {
+  0%, 10% { transform: translate3d(-65%, 0, 0) skewX(-12deg); opacity: 0; }
+  18% { opacity: 1; }
+  44% { transform: translate3d(55%, 0, 0) skewX(-12deg); opacity: 0.94; }
+  50%, 100% { transform: translate3d(55%, 0, 0) skewX(-12deg); opacity: 0; }
+}
+
+.nvl-effect.is-viewed {
+  animation: none;
+  opacity: 0;
+  visibility: hidden;
+}
+
+.nvl-effect.is-viewed::before,
+.nvl-effect.is-viewed .nvl-word {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nvl-effect,
+  .nvl-effect::before,
+  .nvl-word {
+    animation: none !important;
+  }
+
+  .nvl-effect {
+    opacity: 0 !important;
+  }
 }
 
 /* Плашка лежит на обложке линейки, ровно как на карточке категории. */
@@ -522,10 +636,6 @@ function formatPrice(value?: number | null) {
   font-weight: 800;
   color: #ffffff;
   box-shadow: 0 4px 10px rgba(230, 0, 0, 0.35);
-}
-
-.group-line-card.has-new-ribbon > .group-line-top-rank {
-  right: 60px;
 }
 
 .group-line-info {
