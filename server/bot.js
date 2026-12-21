@@ -359,9 +359,6 @@ if (!BOT_TOKEN) {
 
       const kb = Markup.inlineKeyboard([
         [Markup.button.webApp('🛍 Открыть каталог', webAppUrl)],
-        [Markup.button.callback('О нас', 'about')],
-        [Markup.button.callback('Все о доставке', 'delivery')],
-        [Markup.button.callback('Обратная связь', 'contact')],
       ]);
 
       await ctx.reply('Нажмите кнопку ниже, чтобы открыть каталог 😊', kb);
@@ -399,9 +396,6 @@ if (!BOT_TOKEN) {
     const webAppUrl = getStoreWebAppUrl();
     const kb = Markup.inlineKeyboard([
       [Markup.button.webApp('🛍 Открыть каталог', webAppUrl)],
-      [Markup.button.callback('О нас', 'about')],
-      [Markup.button.callback('Все о доставке', 'delivery')],
-      [Markup.button.callback('Обратная связь', 'contact')],
     ]);
     await ctx.editMessageText('Навигация:', kb);
   });
