@@ -102,6 +102,13 @@
                       >
                         {{ newOrdersCount > 99 ? '99+' : newOrdersCount }}
                       </span>
+                      <!-- Badge for unread Telegram messages -->
+                      <span
+                        v-if="link.id === 'crm-messages' && messengerUnreadCount > 0"
+                        class="absolute -top-1.5 -right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-bold text-white shadow-lg"
+                      >
+                        {{ messengerUnreadCount > 99 ? '99+' : messengerUnreadCount }}
+                      </span>
                       <!-- Badge for pending reviews -->
                       <span
                         v-if="link.id === 'crm-reviews' && pendingReviewCount > 0"
@@ -143,18 +150,22 @@
       </div>
     </div>
   </Teleport>
+
+  <MessengerDrawer />
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { Bars3Icon, XMarkIcon, LockClosedIcon } from '@heroicons/vue/24/outline'
 import { storeToRefs } from 'pinia'
 import AdminSidebar from './AdminSidebar.vue'
+import MessengerDrawer from '@/components/admin/messenger/MessengerDrawer.vue'
 import BetaBadge from '@/components/BetaBadge.vue'
 import '@/styles/crm-orders-reference.css'
 import { useCrmStore } from '@/stores/crm'
 import { useAdminStore } from '@/stores/admin'
+import { useMessengerStore } from '@/stores/messenger'
 
 interface Tab { id: string; name: string; icon: any; description?: string }
 interface SidebarLink { id: string; name: string; description: string; icon: any; to: string }
@@ -172,8 +183,14 @@ const emit = defineEmits<{ (e: 'update:modelValue', v: string): void; (e: 'lock'
 
 const crmStore = useCrmStore()
 const adminStore = useAdminStore()
+const messengerStore = useMessengerStore()
 const { newOrdersCount, pendingReviewCount, lowStockHasAny, lowStockCount } = storeToRefs(crmStore)
 const { incompleteGroupsHasAny, incompleteGroupsCount } = storeToRefs(adminStore)
+const { totalUnreadCount: messengerUnreadCount } = storeToRefs(messengerStore)
+
+onMounted(() => {
+  void messengerStore.init().catch(() => {})
+})
 
 const innerValue = ref(props.modelValue)
 watch(() => props.modelValue, v => innerValue.value = v)

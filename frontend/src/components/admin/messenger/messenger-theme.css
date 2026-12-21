@@ -1,0 +1,95 @@
+/* Дизайн-токены встроенного Telegram-клиента в стиле NAVALIVAY CRM
+   (светлая тема по умолчанию + переключатель на тёмную тему). */
+
+.tg-crm {
+  --tg-bg: #f6f9fc;
+  --tg-surface: #ffffff;
+  --tg-surface-muted: #f2f6fc;
+  --tg-surface-hover: #edf3fc;
+  --tg-border: #e5edf8;
+  --tg-border-strong: #d3e0f4;
+  --tg-ink: #081b4b;
+  --tg-ink-secondary: #5c6e91;
+  --tg-ink-muted: #8b9bb8;
+  --tg-primary: linear-gradient(100deg, #05b8ff, #185dff);
+  --tg-primary-solid: #185dff;
+  --tg-primary-soft: #e8f2ff;
+  --tg-danger: linear-gradient(115deg, #ff685a, #fa104f);
+  --tg-danger-solid: #ef4444;
+  --tg-success: #10b981;
+  --tg-bubble-in: #ffffff;
+  --tg-bubble-in-border: #e5edf8;
+  --tg-bubble-out: linear-gradient(105deg, #05b8ff, #185dff);
+  --tg-bubble-out-text: #ffffff;
+  --tg-shadow: 0 12px 35px rgba(32, 56, 105, 0.06);
+  --tg-chat-bg: radial-gradient(ellipse at 50% 0%, #eaf2ff 0%, #f5f8fd 65%);
+  color: var(--tg-ink);
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+}
+
+.tg-crm[data-theme="dark"] {
+  --tg-bg: #0c111b;
+  --tg-surface: #131a27;
+  --tg-surface-muted: #1a2334;
+  --tg-surface-hover: #212c42;
+  --tg-border: #232f45;
+  --tg-border-strong: #31415e;
+  --tg-ink: #f1f5fb;
+  --tg-ink-secondary: #9fb0cc;
+  --tg-ink-muted: #6e809e;
+  --tg-primary: linear-gradient(100deg, #0ea5e9, #2563eb);
+  --tg-primary-solid: #3b82f6;
+  --tg-primary-soft: rgba(37, 99, 235, 0.18);
+  --tg-bubble-in: #1b2537;
+  --tg-bubble-in-border: #27344d;
+  --tg-bubble-out: linear-gradient(105deg, #0284c7, #1d4ed8);
+  --tg-bubble-out-text: #ffffff;
+  --tg-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+  --tg-chat-bg: radial-gradient(ellipse at 50% 0%, #141e30 0%, #0d131f 70%);
+}
+
+.tg-crm-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--tg-surface);
+  border: 1px solid var(--tg-border);
+  border-radius: 19px;
+  box-shadow: var(--tg-shadow);
+  overflow: hidden;
+}
+
+.tg-crm-body {
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr) 310px;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.tg-crm-body--no-right {
+  grid-template-columns: 320px minmax(0, 1fr);
+}
+
+.tg-crm-body--compact {
+  grid-template-columns: 260px minmax(0, 1fr);
+}
+
+@media (max-width: 1200px) {
+  .tg-crm-body {
+    grid-template-columns: 280px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 768px) {
+  .tg-crm-shell {
+    border-radius: 0;
+    border: 0;
+  }
+  .tg-crm-body,
+  .tg-crm-body--no-right,
+  .tg-crm-body--compact {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

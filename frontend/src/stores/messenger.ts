@@ -1,0 +1,981 @@
+import { defineStore } from 'pinia';
+import { computed, ref, watch } from 'vue';
+import { useAdminStore } from '@/stores/admin';
+
+export interface MessengerAccount {
+  id: string;
+  label: string;
+  telegram_user_id: string | null;
+  username: string | null;
+  first_name: string | null;
+  last_name: string | null;
+  phone: string | null;
+  avatar_path: string | null;
+  status: 'connected' | 'connecting' | 'disconnected' | 'session_dead' | 'flood_wait';
+  connected: boolean;
+  last_error: string | null;
+  is_default: boolean;
+  has_proxy?: boolean;
+  proxy_summary?: string | null;
+  unread_total: number;
+}
+
+export interface ChatTag {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface ChatViewer {
+  staffKey: string;
+  name: string;
+  color: string;
+  typing: boolean;
+}
+
+export interface MessengerDialog {
+  account_id: string;
+  peer_id: string;
+  customer_id: string | null;
+  title: string;
+  username: string | null;
+  has_avatar: boolean;
+  unread_count: number;
+  is_pinned: boolean;
+  is_archived: boolean;
+  folder_ids: number[];
+  last_message_id: number | null;
+  last_message_text: string;
+  last_message_media_type: string | null;
+  last_message_out: boolean;
+  last_message_at: string | null;
+  last_read_inbox_max_id: number;
+  last_read_outbox_max_id: number;
+  online_status: string;
+  last_seen_at: string | null;
+  active_orders_count: number;
+  active_delivery_count: number;
+  active_order_number: number | null;
+  customer_total_orders: number;
+  tags: ChatTag[];
+  viewers: ChatViewer[];
+}
+
+export interface MessengerMessage {
+  id?: number;
+  account_id: string;
+  peer_id: string;
+  telegram_msg_id: number;
+  direction: 'in' | 'out';
+  sender_id: string | null;
+  text: string;
+  entities: Array<{ type: string; offset: number; length: number; url?: string; documentId?: string }>;
+  reply_to_msg_id: number | null;
+  media_type: 'photo' | 'voice' | 'sticker' | 'gif' | 'video_note' | 'document' | null;
+  media_meta: Record<string, any> | null;
+  reactions: Array<{ emoticon: string | null; documentId: string | null; count: number; chosen: boolean }>;
+  is_edited: boolean;
+  is_deleted: boolean;
+  sent_by_employee_id: string | null;
+  created_at: string;
+}
+
+export interface MessengerFolder {
+  folder_id: number;
+  title: string;
+  emoticon: string | null;
+}
+
+export interface TelegramQuickReply {
+  id: number;
+  name: string;
+  count: number;
+  topMessage: number;
+  text: string;
+}
+
+export interface CrmQuickReply {
+  id: string;
+  title: string;
+  shortcut: string | null;
+  body: string;
+  category: string;
+}
+
+export interface MessengerCustomerContext {
+  matched: boolean;
+  peer?: { peer_id: string; title: string; username: string | null; phone: string | null };
+  customer?: {
+    id: string;
+    first_name: string | null;
+    last_name: string | null;
+    telegram_id: string | null;
+    telegram_username: string | null;
+    phone: string | null;
+    client_number: number | null;
+    orders_count: number;
+    total_spent_byn: number;
+    discount_blocked_until: string | null;
+  };
+  cashback?: {
+    level: number;
+    rate: number;
+    balance_byn: number;
+    lifetime_spent_byn: number;
+    frozen: boolean;
+  } | null;
+  active_block?: { id: string; reason?: string; block_until?: string | null } | null;
+  active_orders?: Array<{
+    id: string;
+    order_number: number;
+    status: string;
+    delivery_type: string;
+    delivery_address: string | null;
+    final_amount: number;
+    payment_type: string | null;
+    created_at: string;
+  }>;
+  recent_orders?: Array<{
+    id: string;
+    order_number: number;
+    status: string;
+    delivery_type: string;
+    final_amount: number;
+    created_at: string;
+  }>;
+  tags: ChatTag[];
+}
+
+const THEME_STORAGE_KEY = 'navalivay_messenger_theme';
+const SOUND_STORAGE_KEY = 'navalivay_messenger_sound';
+const QUICK_SEND_MODE_KEY = 'navalivay_messenger_quick_send_mode';
+
+let cachedAudioCtx: AudioContext | null = null;
+let originalDocTitle = typeof document !== 'undefined' ? document.title : 'NAVALIVAY CRM';
+
+export function playChatMessageSound() {
+  if (typeof window === 'undefined') return;
+  try {
+    const Ctor = window.AudioContext || (window as any).webkitAudioContext;
+    if (!Ctor) return;
+    const ctx = cachedAudioCtx && cachedAudioCtx.state !== 'closed'
+      ? cachedAudioCtx
+      : (cachedAudioCtx = new Ctor());
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+    if (ctx.state !== 'running') return;
+
+    // Мягкий двойной кристальный импульс (660 Гц -> 880 Гц, ~0.22с) —
+    // чётко отличается и от звонка заказа (880 Гц / 1с), и от «булька» отзыва.
+    const now = ctx.currentTime;
+    const playTone = (freq: number, startOffset: number, dur: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      gain.gain.setValueAtTime(0.0001, now + startOffset);
+      gain.gain.exponentialRampToValueAtTime(0.16, now + startOffset + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + dur);
+      osc.start(now + startOffset);
+      osc.stop(now + startOffset + dur + 0.01);
+    };
+    playTone(660, 0, 0.09);
+    playTone(880, 0.085, 0.13);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function renderCrmQuickReply(body: string, ctx: MessengerCustomerContext | null): string {
+  const name = ctx?.customer?.first_name || ctx?.peer?.title || 'клиент';
+  const activeOrder = ctx?.active_orders?.[0];
+  const orderNum = activeOrder ? `#${activeOrder.order_number}` : '';
+  const orderAmt = activeOrder ? `${activeOrder.final_amount} BYN` : '';
+  const balance = ctx?.cashback?.balance_byn != null
+    ? Number(ctx.cashback.balance_byn).toFixed(2).replace(/\.00$/, '')
+    : '0';
+  return String(body || '')
+    .replace(/\{имя\}/gi, name)
+    .replace(/\{заказ\}/gi, orderNum)
+    .replace(/\{сумма_заказа\}/gi, orderAmt)
+    .replace(/\{баланс\}/gi, balance);
+}
+
+export const useMessengerStore = defineStore('messenger', () => {
+  const accounts = ref<MessengerAccount[]>([]);
+  const activeAccountId = ref<string>('');
+  const dialogs = ref<MessengerDialog[]>([]);
+  const folders = ref<MessengerFolder[]>([]);
+  const tags = ref<ChatTag[]>([]);
+  const activePeerId = ref<string>('');
+  const messagesByChat = ref<Record<string, MessengerMessage[]>>({});
+  const hasMoreByChat = ref<Record<string, boolean>>({});
+  const customerContextByChat = ref<Record<string, MessengerCustomerContext>>({});
+  const quickRepliesByAccount = ref<Record<string, { telegram_business: TelegramQuickReply[]; crm_templates: CrmQuickReply[] }>>({});
+  const typingByChat = ref<Record<string, { action: string; expiresAt: number }>>({});
+  const presenceByChat = ref<Record<string, ChatViewer[]>>({});
+
+  const filter = ref<'all' | 'unread' | 'active_order' | 'delivery' | 'waiting_reply' | 'archived'>('all');
+  const activeFolderId = ref<number | null>(null);
+  const activeTagId = ref<string>('');
+  const searchQuery = ref<string>('');
+
+  const loadingAccounts = ref(false);
+  const loadingDialogs = ref(false);
+  const loadingMessages = ref(false);
+  const syncingDialogs = ref(false);
+  const sseConnected = ref(false);
+
+  const drawerOpen = ref(false);
+  const theme = ref<'light' | 'dark'>(
+    (typeof localStorage !== 'undefined' && localStorage.getItem(THEME_STORAGE_KEY) === 'dark') ? 'dark' : 'light',
+  );
+  const soundEnabled = ref<boolean>(
+    typeof localStorage === 'undefined' ? true : localStorage.getItem(SOUND_STORAGE_KEY) !== '0',
+  );
+  const quickSendInstant = ref<boolean>(
+    typeof localStorage !== 'undefined' && localStorage.getItem(QUICK_SEND_MODE_KEY) === 'instant',
+  );
+
+  // Уникальный ключ сотрудника в текущей вкладке для Presence
+  const myStaffKey = ref(`staff_${Math.random().toString(36).slice(2, 8)}`);
+
+  let eventSource: EventSource | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let presenceTimer: ReturnType<typeof setInterval> | null = null;
+  let typingCleanupTimer: ReturnType<typeof setInterval> | null = null;
+
+  function chatKey(accountId: string, peerId: string) {
+    return `${accountId}:${peerId}`;
+  }
+
+  function authHeaders(): Record<string, string> {
+    const adminStore = useAdminStore();
+    const token = adminStore.token || (typeof localStorage !== 'undefined' ? localStorage.getItem('admin_token') : '') || '';
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    return headers;
+  }
+
+  async function apiFetch<T = any>(path: string, init: RequestInit = {}): Promise<T> {
+    const resp = await fetch(`/api/admin/crm/messenger${path}`, {
+      ...init,
+      headers: {
+        ...authHeaders(),
+        ...(init.headers as Record<string, string> | undefined),
+      },
+    });
+    const data = await resp.json().catch(() => ({ ok: false, error: `http_${resp.status}` }));
+    if (!resp.ok) {
+      throw new Error(data?.error || data?.message || `HTTP ${resp.status}`);
+    }
+    return data as T;
+  }
+
+  const totalUnreadCount = computed(() =>
+    accounts.value.reduce((sum, a) => sum + Number(a.unread_total || 0), 0),
+  );
+
+  const activeAccount = computed(() =>
+    accounts.value.find((a) => a.id === activeAccountId.value) || null,
+  );
+
+  const activeDialog = computed(() =>
+    dialogs.value.find((d) => d.account_id === activeAccountId.value && d.peer_id === activePeerId.value) || null,
+  );
+
+  const activeMessages = computed(() => {
+    if (!activeAccountId.value || !activePeerId.value) return [];
+    return messagesByChat.value[chatKey(activeAccountId.value, activePeerId.value)] || [];
+  });
+
+  const activeCustomerContext = computed(() => {
+    if (!activeAccountId.value || !activePeerId.value) return null;
+    return customerContextByChat.value[chatKey(activeAccountId.value, activePeerId.value)] || null;
+  });
+
+  const activeQuickReplies = computed(() => {
+    const empty = { telegram_business: [] as TelegramQuickReply[], crm_templates: [] as CrmQuickReply[] };
+    if (!activeAccountId.value) return empty;
+    return quickRepliesByAccount.value[activeAccountId.value] || empty;
+  });
+
+  const activePeerViewers = computed(() => {
+    if (!activeAccountId.value || !activePeerId.value) return [];
+    const list = presenceByChat.value[chatKey(activeAccountId.value, activePeerId.value)] || [];
+    return list.filter((v) => v.staffKey !== myStaffKey.value);
+  });
+
+  const activePeerTyping = computed(() => {
+    if (!activeAccountId.value || !activePeerId.value) return null;
+    const entry = typingByChat.value[chatKey(activeAccountId.value, activePeerId.value)];
+    if (!entry || entry.expiresAt <= Date.now()) return null;
+    return entry.action;
+  });
+
+  // Обновляем бейдж непрочитанных в заголовке вкладки браузера
+  watch(totalUnreadCount, (count) => {
+    if (typeof document === 'undefined') return;
+    const base = originalDocTitle.replace(/^\(\d+\+?\)\s*/, '');
+    originalDocTitle = base;
+    document.title = count > 0 ? `(${count > 99 ? '99+' : count}) ${base}` : base;
+  });
+
+  function setTheme(next: 'light' | 'dark') {
+    theme.value = next;
+    try { localStorage.setItem(THEME_STORAGE_KEY, next); } catch { /* ignore */ }
+  }
+
+  function toggleTheme() {
+    setTheme(theme.value === 'light' ? 'dark' : 'light');
+  }
+
+  function setQuickSendInstant(val: boolean) {
+    quickSendInstant.value = val;
+    try { localStorage.setItem(QUICK_SEND_MODE_KEY, val ? 'instant' : 'insert'); } catch { /* ignore */ }
+  }
+
+  function toggleSound() {
+    soundEnabled.value = !soundEnabled.value;
+    try { localStorage.setItem(SOUND_STORAGE_KEY, soundEnabled.value ? '1' : '0'); } catch { /* ignore */ }
+  }
+
+  async function fetchAccounts() {
+    loadingAccounts.value = true;
+    try {
+      const data = await apiFetch<{ ok: boolean; accounts: MessengerAccount[] }>('/accounts');
+      accounts.value = data.accounts || [];
+      if (!activeAccountId.value || !accounts.value.some((a) => a.id === activeAccountId.value)) {
+        const def = accounts.value.find((a) => a.is_default) || accounts.value[0];
+        activeAccountId.value = def?.id || '';
+      }
+    } finally {
+      loadingAccounts.value = false;
+    }
+  }
+
+  async function fetchTags() {
+    try {
+      const data = await apiFetch<{ ok: boolean; tags: ChatTag[] }>('/tags');
+      tags.value = data.tags || [];
+    } catch { /* ignore */ }
+  }
+
+  async function fetchDialogs() {
+    if (!activeAccountId.value) {
+      dialogs.value = [];
+      folders.value = [];
+      return;
+    }
+    loadingDialogs.value = true;
+    try {
+      const qs = new URLSearchParams({
+        accountId: activeAccountId.value,
+        filter: filter.value,
+      });
+      if (activeFolderId.value != null) qs.set('folderId', String(activeFolderId.value));
+      if (activeTagId.value) qs.set('tagId', activeTagId.value);
+      if (searchQuery.value.trim()) qs.set('search', searchQuery.value.trim());
+
+      const data = await apiFetch<{
+        ok: boolean;
+        dialogs: MessengerDialog[];
+        folders: MessengerFolder[];
+        total_unread: number;
+      }>(`/dialogs?${qs.toString()}`);
+
+      dialogs.value = data.dialogs || [];
+      folders.value = data.folders || [];
+      const acc = accounts.value.find((a) => a.id === activeAccountId.value);
+      if (acc) acc.unread_total = Number(data.total_unread || 0);
+    } finally {
+      loadingDialogs.value = false;
+    }
+  }
+
+  async function syncDialogs() {
+    if (!activeAccountId.value) return;
+    syncingDialogs.value = true;
+    try {
+      await apiFetch('/dialogs/sync', {
+        method: 'POST',
+        body: JSON.stringify({ account_id: activeAccountId.value }),
+      });
+      await fetchDialogs();
+    } finally {
+      syncingDialogs.value = false;
+    }
+  }
+
+  async function fetchQuickReplies(refresh = false) {
+    if (!activeAccountId.value) return;
+    try {
+      const data = await apiFetch<{
+        ok: boolean;
+        telegram_business: TelegramQuickReply[];
+        crm_templates: CrmQuickReply[];
+      }>(`/quick-replies/${encodeURIComponent(activeAccountId.value)}${refresh ? '?refresh=1' : ''}`);
+      quickRepliesByAccount.value[activeAccountId.value] = {
+        telegram_business: data.telegram_business || [],
+        crm_templates: data.crm_templates || [],
+      };
+    } catch { /* ignore */ }
+  }
+
+  async function fetchCustomerContext(accountId: string, peerId: string) {
+    try {
+      const data = await apiFetch<MessengerCustomerContext & { ok: boolean }>(
+        `/customer-context/${encodeURIComponent(accountId)}/${encodeURIComponent(peerId)}`,
+      );
+      customerContextByChat.value[chatKey(accountId, peerId)] = data;
+    } catch { /* ignore */ }
+  }
+
+  async function fetchMessages(accountId: string, peerId: string, { beforeId = 0, sync = true } = {}) {
+    const key = chatKey(accountId, peerId);
+    loadingMessages.value = true;
+    try {
+      const qs = new URLSearchParams({ limit: '40' });
+      if (beforeId > 0) qs.set('beforeId', String(beforeId));
+      if (sync) qs.set('sync', '1');
+      const data = await apiFetch<{ ok: boolean; messages: MessengerMessage[]; has_more: boolean }>(
+        `/messages/${encodeURIComponent(accountId)}/${encodeURIComponent(peerId)}?${qs.toString()}`,
+      );
+      if (beforeId > 0) {
+        const existing = messagesByChat.value[key] || [];
+        const existingIds = new Set(existing.map((m) => m.telegram_msg_id));
+        const prepended = (data.messages || []).filter((m) => !existingIds.has(m.telegram_msg_id));
+        messagesByChat.value[key] = [...prepended, ...existing];
+      } else {
+        messagesByChat.value[key] = data.messages || [];
+      }
+      hasMoreByChat.value[key] = Boolean(data.has_more);
+    } finally {
+      loadingMessages.value = false;
+    }
+  }
+
+  async function searchMessagesInChat(query: string): Promise<MessengerMessage[]> {
+    if (!activeAccountId.value || !activePeerId.value || !query.trim()) return [];
+    const qs = new URLSearchParams({ search: query.trim() });
+    const data = await apiFetch<{ ok: boolean; messages: MessengerMessage[] }>(
+      `/messages/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(activePeerId.value)}?${qs.toString()}`,
+    );
+    return data.messages || [];
+  }
+
+  async function selectChat(peerId: string) {
+    if (!activeAccountId.value) return;
+    activePeerId.value = peerId;
+    const accId = activeAccountId.value;
+    sendPresenceHeartbeat(false);
+    await Promise.all([
+      fetchMessages(accId, peerId, { sync: true }),
+      fetchCustomerContext(accId, peerId),
+    ]);
+    // Отмечаем прочитанным в Telegram при открытии чата
+    const dlg = dialogs.value.find((d) => d.account_id === accId && d.peer_id === peerId);
+    const msgs = messagesByChat.value[chatKey(accId, peerId)] || [];
+    const maxId = msgs.length ? msgs[msgs.length - 1].telegram_msg_id : (dlg?.last_message_id || 0);
+    if (dlg && dlg.unread_count > 0 && maxId > 0) {
+      dlg.unread_count = 0;
+      const acc = accounts.value.find((a) => a.id === accId);
+      if (acc) acc.unread_total = dialogs.value.reduce((s, d) => s + (d.is_archived ? 0 : d.unread_count), 0);
+      void apiFetch(`/dialogs/${encodeURIComponent(accId)}/${encodeURIComponent(peerId)}/read`, {
+        method: 'POST',
+        body: JSON.stringify({ max_id: maxId }),
+      }).catch(() => {});
+    }
+  }
+
+  async function sendTextMessage(text: string, replyToMsgId: number | null = null) {
+    if (!activeAccountId.value || !activePeerId.value || !text.trim()) return;
+    const data = await apiFetch<{ ok: boolean; message?: MessengerMessage }>(
+      `/messages/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(activePeerId.value)}/send`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ text: text.trim(), reply_to_msg_id: replyToMsgId }),
+      },
+    );
+    if (data.message) appendOrUpdateMessage(activeAccountId.value, activePeerId.value, data.message);
+  }
+
+  async function sendPhotoMessage(imageBase64: string, filename: string, caption = '', replyToMsgId: number | null = null) {
+    if (!activeAccountId.value || !activePeerId.value) return;
+    const data = await apiFetch<{ ok: boolean; message?: MessengerMessage }>(
+      `/messages/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(activePeerId.value)}/photo`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ image_base64: imageBase64, filename, caption, reply_to_msg_id: replyToMsgId }),
+      },
+    );
+    if (data.message) appendOrUpdateMessage(activeAccountId.value, activePeerId.value, data.message);
+  }
+
+  async function sendVoiceMessage(audioBase64: string, duration: number, replyToMsgId: number | null = null) {
+    if (!activeAccountId.value || !activePeerId.value) return;
+    const data = await apiFetch<{ ok: boolean; message?: MessengerMessage }>(
+      `/messages/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(activePeerId.value)}/voice`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ audio_base64: audioBase64, duration, reply_to_msg_id: replyToMsgId }),
+      },
+    );
+    if (data.message) appendOrUpdateMessage(activeAccountId.value, activePeerId.value, data.message);
+  }
+
+  async function sendDocumentByRef(doc: { id: string; access_hash: string; file_reference_b64: string }, replyToMsgId: number | null = null) {
+    if (!activeAccountId.value || !activePeerId.value) return;
+    const data = await apiFetch<{ ok: boolean; message?: MessengerMessage }>(
+      `/messages/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(activePeerId.value)}/document`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          document_id: doc.id,
+          access_hash: doc.access_hash,
+          file_reference_b64: doc.file_reference_b64,
+          reply_to_msg_id: replyToMsgId,
+        }),
+      },
+    );
+    if (data.message) appendOrUpdateMessage(activeAccountId.value, activePeerId.value, data.message);
+  }
+
+  async function sendTelegramQuickReply(shortcut: TelegramQuickReply) {
+    if (!activeAccountId.value || !activePeerId.value) return;
+    await apiFetch(
+      `/messages/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(activePeerId.value)}/quick-reply`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ shortcut_id: shortcut.id, shortcut_count: shortcut.count || 1 }),
+      },
+    );
+    setTimeout(() => {
+      if (activeAccountId.value && activePeerId.value) {
+        void fetchMessages(activeAccountId.value, activePeerId.value, { sync: true });
+      }
+    }, 600);
+  }
+
+  async function editMessage(msgId: number, text: string) {
+    if (!activeAccountId.value || !activePeerId.value) return;
+    await apiFetch(
+      `/messages/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(activePeerId.value)}/${msgId}`,
+      { method: 'PATCH', body: JSON.stringify({ text }) },
+    );
+  }
+
+  async function deleteMessage(msgId: number) {
+    if (!activeAccountId.value || !activePeerId.value) return;
+    await apiFetch(
+      `/messages/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(activePeerId.value)}/${msgId}`,
+      { method: 'DELETE' },
+    );
+  }
+
+  async function reactToMessage(msgId: number, emoticon: string) {
+    if (!activeAccountId.value || !activePeerId.value) return;
+    await apiFetch(
+      `/messages/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(activePeerId.value)}/${msgId}/react`,
+      { method: 'POST', body: JSON.stringify({ emoticon }) },
+    );
+  }
+
+  async function togglePinDialog(peerId: string, pinned: boolean) {
+    if (!activeAccountId.value) return;
+    await apiFetch(`/dialogs/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(peerId)}/pin`, {
+      method: 'POST',
+      body: JSON.stringify({ pinned }),
+    });
+    await fetchDialogs();
+  }
+
+  async function toggleArchiveDialog(peerId: string, archived: boolean) {
+    if (!activeAccountId.value) return;
+    await apiFetch(`/dialogs/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(peerId)}/archive`, {
+      method: 'POST',
+      body: JSON.stringify({ archived }),
+    });
+    await fetchDialogs();
+  }
+
+  async function updateDialogTags(peerId: string, tagIds: string[]) {
+    if (!activeAccountId.value) return;
+    const data = await apiFetch<{ ok: boolean; tags: ChatTag[] }>(
+      `/dialogs/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(peerId)}/tags`,
+      { method: 'PUT', body: JSON.stringify({ tag_ids: tagIds }) },
+    );
+    const dlg = dialogs.value.find((d) => d.account_id === activeAccountId.value && d.peer_id === peerId);
+    if (dlg) dlg.tags = data.tags || [];
+    const ctx = customerContextByChat.value[chatKey(activeAccountId.value, peerId)];
+    if (ctx) ctx.tags = data.tags || [];
+  }
+
+  async function createTag(name: string, color: string) {
+    const data = await apiFetch<{ ok: boolean; tag: ChatTag }>('/tags', {
+      method: 'POST',
+      body: JSON.stringify({ name, color }),
+    });
+    await fetchTags();
+    return data.tag;
+  }
+
+  async function saveCrmTemplate(payload: { id?: string; title: string; shortcut?: string; body: string }) {
+    if (payload.id) {
+      await apiFetch(`/crm-quick-replies/${encodeURIComponent(payload.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+    } else {
+      await apiFetch('/crm-quick-replies', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    }
+    await fetchQuickReplies();
+  }
+
+  async function deleteCrmTemplate(id: string) {
+    await apiFetch(`/crm-quick-replies/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    await fetchQuickReplies();
+  }
+
+  async function linkCustomerToDialog(peerId: string, customerId: string) {
+    if (!activeAccountId.value) return;
+    await apiFetch(
+      `/dialogs/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(peerId)}/link-customer`,
+      { method: 'POST', body: JSON.stringify({ customer_id: customerId }) },
+    );
+    await Promise.all([fetchDialogs(), fetchCustomerContext(activeAccountId.value, peerId)]);
+  }
+
+  async function createCustomerFromDialog(peerId: string, firstName?: string) {
+    if (!activeAccountId.value) return;
+    await apiFetch(
+      `/dialogs/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(peerId)}/create-customer`,
+      { method: 'POST', body: JSON.stringify({ first_name: firstName }) },
+    );
+    await Promise.all([fetchDialogs(), fetchCustomerContext(activeAccountId.value, peerId)]);
+  }
+
+  let lastTypingSentAt = 0;
+  function notifyTyping(action: 'typing' | 'record_voice' | 'cancel' = 'typing') {
+    if (!activeAccountId.value || !activePeerId.value) return;
+    const now = Date.now();
+    if (action === 'typing' && now - lastTypingSentAt < 4000) return;
+    lastTypingSentAt = now;
+    void apiFetch(
+      `/messages/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(activePeerId.value)}/typing`,
+      { method: 'POST', body: JSON.stringify({ action }) },
+    ).catch(() => {});
+    sendPresenceHeartbeat(action !== 'cancel');
+  }
+
+  function sendPresenceHeartbeat(typing = false, leave = false) {
+    const adminStore = useAdminStore();
+    const staffName = (adminStore as any).staffName || 'Менеджер';
+    void apiFetch('/presence', {
+      method: 'POST',
+      body: JSON.stringify({
+        account_id: activeAccountId.value || null,
+        peer_id: activePeerId.value || null,
+        staff_key: myStaffKey.value,
+        staff_name: staffName,
+        typing,
+        leave,
+      }),
+    }).catch(() => {});
+  }
+
+  function appendOrUpdateMessage(accountId: string, peerId: string, msg: MessengerMessage) {
+    const key = chatKey(accountId, peerId);
+    const list = messagesByChat.value[key] || [];
+    const idx = list.findIndex((m) => m.telegram_msg_id === msg.telegram_msg_id);
+    if (idx >= 0) {
+      const next = [...list];
+      next[idx] = { ...next[idx], ...msg };
+      messagesByChat.value[key] = next;
+    } else {
+      messagesByChat.value[key] = [...list, msg].sort((a, b) => a.telegram_msg_id - b.telegram_msg_id);
+    }
+  }
+
+  // --- SSE подключение ---
+  async function connectSse() {
+    if (eventSource) return;
+    try {
+      const { ticket } = await apiFetch<{ ticket: string }>('/events/ticket', { method: 'POST' });
+      const es = new EventSource(`/api/admin/crm/messenger/events?ticket=${encodeURIComponent(ticket)}`);
+      eventSource = es;
+
+      es.addEventListener('connected', (ev: MessageEvent) => {
+        sseConnected.value = true;
+        try {
+          const parsed = JSON.parse(ev.data);
+          if (parsed.presence) presenceByChat.value = parsed.presence;
+        } catch { /* ignore */ }
+      });
+
+      es.addEventListener('message:new', (ev: MessageEvent) => {
+        try {
+          const { accountId, peerId, message, unreadCount } = JSON.parse(ev.data);
+          appendOrUpdateMessage(accountId, peerId, message);
+          const isCurrentOpen = accountId === activeAccountId.value
+            && peerId === activePeerId.value
+            && typeof document !== 'undefined'
+            && document.visibilityState === 'visible';
+          if (message.direction === 'in' && soundEnabled.value && !isCurrentOpen) {
+            playChatMessageSound();
+          }
+          // Обновляем список диалогов и счётчик
+          const dlg = dialogs.value.find((d) => d.account_id === accountId && d.peer_id === peerId);
+          if (dlg) {
+            dlg.last_message_id = message.telegram_msg_id;
+            dlg.last_message_text = message.text || '';
+            dlg.last_message_media_type = message.media_type;
+            dlg.last_message_out = message.direction === 'out';
+            dlg.last_message_at = message.created_at;
+            dlg.unread_count = isCurrentOpen ? 0 : Number(unreadCount ?? dlg.unread_count);
+            dialogs.value = [...dialogs.value].sort((a, b) => {
+              if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
+              return String(b.last_message_at || '').localeCompare(String(a.last_message_at || ''));
+            });
+          } else if (accountId === activeAccountId.value) {
+            void fetchDialogs();
+          }
+          void fetchAccounts();
+        } catch { /* ignore */ }
+      });
+
+      es.addEventListener('message:edit', (ev: MessageEvent) => {
+        try {
+          const { accountId, peerId, message } = JSON.parse(ev.data);
+          appendOrUpdateMessage(accountId, peerId, message);
+        } catch { /* ignore */ }
+      });
+
+      es.addEventListener('message:delete', (ev: MessageEvent) => {
+        try {
+          const { accountId, peerId, messageIds } = JSON.parse(ev.data);
+          const key = chatKey(accountId, peerId);
+          const set = new Set((messageIds || []).map(Number));
+          if (messagesByChat.value[key]) {
+            messagesByChat.value[key] = messagesByChat.value[key].filter((m) => !set.has(m.telegram_msg_id));
+          }
+        } catch { /* ignore */ }
+      });
+
+      es.addEventListener('dialog:read_outbox', (ev: MessageEvent) => {
+        try {
+          const { accountId, peerId, maxId } = JSON.parse(ev.data);
+          const dlg = dialogs.value.find((d) => d.account_id === accountId && d.peer_id === peerId);
+          if (dlg) dlg.last_read_outbox_max_id = Math.max(dlg.last_read_outbox_max_id, Number(maxId || 0));
+        } catch { /* ignore */ }
+      });
+
+      es.addEventListener('dialog:read_inbox', (ev: MessageEvent) => {
+        try {
+          const { accountId, peerId, unreadCount } = JSON.parse(ev.data);
+          const dlg = dialogs.value.find((d) => d.account_id === accountId && d.peer_id === peerId);
+          if (dlg) dlg.unread_count = Number(unreadCount || 0);
+        } catch { /* ignore */ }
+      });
+
+      es.addEventListener('peer:typing', (ev: MessageEvent) => {
+        try {
+          const { accountId, peerId, action } = JSON.parse(ev.data);
+          typingByChat.value[chatKey(accountId, peerId)] = { action, expiresAt: Date.now() + 6000 };
+        } catch { /* ignore */ }
+      });
+
+      es.addEventListener('peer:status', (ev: MessageEvent) => {
+        try {
+          const { accountId, peerId, onlineStatus, lastSeenAt } = JSON.parse(ev.data);
+          const dlg = dialogs.value.find((d) => d.account_id === accountId && d.peer_id === peerId);
+          if (dlg) {
+            dlg.online_status = onlineStatus;
+            if (lastSeenAt) dlg.last_seen_at = lastSeenAt;
+          }
+        } catch { /* ignore */ }
+      });
+
+      es.addEventListener('message:reactions', (ev: MessageEvent) => {
+        try {
+          const { accountId, peerId, msgId, reactions } = JSON.parse(ev.data);
+          const key = chatKey(accountId, peerId);
+          const list = messagesByChat.value[key];
+          if (list) {
+            const idx = list.findIndex((m) => m.telegram_msg_id === Number(msgId));
+            if (idx >= 0) {
+              const next = [...list];
+              next[idx] = { ...next[idx], reactions: reactions || [] };
+              messagesByChat.value[key] = next;
+            }
+          }
+        } catch { /* ignore */ }
+      });
+
+      es.addEventListener('presence:update', (ev: MessageEvent) => {
+        try {
+          const { accountId, peerId, viewers } = JSON.parse(ev.data);
+          presenceByChat.value[chatKey(accountId, peerId)] = viewers || [];
+          const dlg = dialogs.value.find((d) => d.account_id === accountId && d.peer_id === peerId);
+          if (dlg) dlg.viewers = viewers || [];
+        } catch { /* ignore */ }
+      });
+
+      es.addEventListener('dialogs:synced', (ev: MessageEvent) => {
+        try {
+          const { accountId } = JSON.parse(ev.data);
+          if (accountId === activeAccountId.value) void fetchDialogs();
+        } catch { /* ignore */ }
+      });
+
+      es.onerror = () => {
+        sseConnected.value = false;
+        es.close();
+        eventSource = null;
+        if (!reconnectTimer) {
+          reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
+            void connectSse();
+          }, 4000);
+        }
+      };
+    } catch {
+      sseConnected.value = false;
+      if (!reconnectTimer) {
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          void connectSse();
+        }, 6000);
+      }
+    }
+  }
+
+  function disconnectSse() {
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    if (presenceTimer) { clearInterval(presenceTimer); presenceTimer = null; }
+    if (typingCleanupTimer) { clearInterval(typingCleanupTimer); typingCleanupTimer = null; }
+    if (eventSource) { eventSource.close(); eventSource = null; }
+    sseConnected.value = false;
+    sendPresenceHeartbeat(false, true);
+  }
+
+  async function init() {
+    await Promise.all([fetchAccounts(), fetchTags()]);
+    if (activeAccountId.value) {
+      await Promise.all([fetchDialogs(), fetchQuickReplies()]);
+    }
+    void connectSse();
+    if (!presenceTimer) {
+      presenceTimer = setInterval(() => {
+        if (activeAccountId.value && activePeerId.value) {
+          sendPresenceHeartbeat(false);
+        }
+      }, 15_000);
+    }
+    if (!typingCleanupTimer) {
+      typingCleanupTimer = setInterval(() => {
+        const now = Date.now();
+        for (const [k, v] of Object.entries(typingByChat.value)) {
+          if (v.expiresAt <= now) delete typingByChat.value[k];
+        }
+      }, 2000);
+    }
+  }
+
+  async function openChatInDrawer(opts: { telegramId?: string | null; customerId?: string | null; username?: string | null } = {}) {
+    drawerOpen.value = true;
+    if (!accounts.value.length) {
+      await init();
+    } else if (!dialogs.value.length && activeAccountId.value) {
+      await fetchDialogs();
+    }
+    const target = dialogs.value.find(
+      (d) => (opts.telegramId && d.peer_id === String(opts.telegramId))
+        || (opts.customerId && d.customer_id === opts.customerId)
+        || (opts.username && d.username && d.username.toLowerCase() === opts.username.replace(/^@/, '').toLowerCase()),
+    );
+    if (target) {
+      await selectChat(target.peer_id);
+    } else if (opts.telegramId) {
+      await selectChat(String(opts.telegramId));
+    }
+  }
+
+  function closeDrawer() {
+    drawerOpen.value = false;
+  }
+
+  return {
+    accounts,
+    activeAccountId,
+    activeAccount,
+    dialogs,
+    folders,
+    tags,
+    activePeerId,
+    activeDialog,
+    activeMessages,
+    activeCustomerContext,
+    activeQuickReplies,
+    activePeerViewers,
+    activePeerTyping,
+    messagesByChat,
+    hasMoreByChat,
+    filter,
+    activeFolderId,
+    activeTagId,
+    searchQuery,
+    loadingAccounts,
+    loadingDialogs,
+    loadingMessages,
+    syncingDialogs,
+    sseConnected,
+    totalUnreadCount,
+    drawerOpen,
+    theme,
+    soundEnabled,
+    quickSendInstant,
+    apiFetch,
+    init,
+    connectSse,
+    disconnectSse,
+    fetchAccounts,
+    fetchDialogs,
+    syncDialogs,
+    fetchMessages,
+    searchMessagesInChat,
+    fetchQuickReplies,
+    fetchCustomerContext,
+    fetchTags,
+    selectChat,
+    sendTextMessage,
+    sendPhotoMessage,
+    sendVoiceMessage,
+    sendDocumentByRef,
+    sendTelegramQuickReply,
+    editMessage,
+    deleteMessage,
+    reactToMessage,
+    togglePinDialog,
+    toggleArchiveDialog,
+    updateDialogTags,
+    createTag,
+    saveCrmTemplate,
+    deleteCrmTemplate,
+    linkCustomerToDialog,
+    createCustomerFromDialog,
+    notifyTyping,
+    setTheme,
+    toggleTheme,
+    setQuickSendInstant,
+    toggleSound,
+    openChatInDrawer,
+    closeDrawer,
+  };
+});

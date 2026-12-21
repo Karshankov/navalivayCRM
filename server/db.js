@@ -41,6 +41,7 @@ import { migratePosCustomerLink } from './migrations/add_pos_customer_link.js';
 import { migrateLowStockGroups } from './migrations/add_low_stock_groups.js';
 import { migrateAgreements } from './migrations/add_agreements.js';
 import { migrateBusinessBot } from './migrations/add_business_bot.js';
+import { migrateTelegramMessenger } from './migrations/add_telegram_messenger.js';
 import { migrateUserbotEntities } from './migrations/add_userbot_entities.js';
 import { migrateCustomerDeletedAt } from './migrations/add_customer_deleted_at.js';
 import { migratePosSales } from './migrations/add_pos_sales.js';
@@ -244,6 +245,7 @@ export function initDb() {
   migrateLowStockGroups();
   migrateAgreements();
   migrateBusinessBot();
+  migrateTelegramMessenger();
   migrateUserbotEntities();
   migrateCustomerDeletedAt();
   migrateClientNumber();

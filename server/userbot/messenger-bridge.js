@@ -1,0 +1,1136 @@
+/**
+ * Messenger Bridge: полный MTProto-слой для встроенного Telegram-клиента CRM.
+ *
+ * Подключается к Express-приложению userbot-процесса (127.0.0.1:8083) и
+ * навешивает real-time обработчики на каждый аккаунт в AccountManager.
+ */
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import express from 'express';
+import { Api } from 'telegram';
+import { CustomFile } from 'telegram/client/uploads.js';
+import { NewMessage } from 'telegram/events/index.js';
+import { db } from '../db.js';
+import { redactSecrets } from './client.js';
+import { buildUserbotSendOptions } from './message-format.js';
+import { listQuickReplies, readQuickReplyText, sendQuickReply } from './quick-replies.js';
+import { assertOutgoingRecipientAllowed, isBetaTesterAllowed } from '../utils/beta-guard.js';
+import { isBetaEnv } from '../utils/env-config.js';
+import { normalizeProxyConfig } from './account-manager.js';
+import { encryptJson } from './session-crypto.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const MEDIA_ROOT = path.resolve(__dirname, '../data/messenger-media');
+const API_INTERNAL_URL = `http://127.0.0.1:${process.env.PORT || 8082}/api/internal/messenger-event`;
+const SHARED_SECRET = (process.env.USERBOT_SECRET || '').trim();
+
+fs.mkdirSync(MEDIA_ROOT, { recursive: true });
+
+// ---------------------------------------------------------------------------
+// Helpers: сериализация GramJS Message -> формат tg_messages
+// ---------------------------------------------------------------------------
+function detectMediaInfo(msg) {
+  const media = msg?.media;
+  if (!media) return { mediaType: null, mediaMeta: null };
+  const cls = media.className || '';
+
+  if (cls === 'MessageMediaPhoto') {
+    const sizes = media.photo?.sizes || [];
+    const largest = sizes[sizes.length - 1];
+    return {
+      mediaType: 'photo',
+      mediaMeta: {
+        width: Number(largest?.w || 0) || null,
+        height: Number(largest?.h || 0) || null,
+      },
+    };
+  }
+
+  if (cls === 'MessageMediaDocument' && media.document) {
+    const doc = media.document;
+    const attrs = Array.isArray(doc.attributes) ? doc.attributes : [];
+    const audioAttr = attrs.find((a) => a.className === 'DocumentAttributeAudio');
+    const stickerAttr = attrs.find((a) => a.className === 'DocumentAttributeSticker');
+    const videoAttr = attrs.find((a) => a.className === 'DocumentAttributeVideo');
+    const animatedAttr = attrs.find((a) => a.className === 'DocumentAttributeAnimated');
+    const fileAttr = attrs.find((a) => a.className === 'DocumentAttributeFilename');
+    const mime = String(doc.mimeType || '');
+
+    if (audioAttr?.voice) {
+      let waveform = [];
+      if (audioAttr.waveform && audioAttr.waveform.length) {
+        // Распаковываем 5-битный waveform Telegram в массив 0..31 (до 40 точек)
+        const buf = Buffer.from(audioAttr.waveform);
+        const totalSamples = Math.floor((buf.length * 8) / 5);
+        for (let i = 0; i < Math.min(totalSamples, 48); i++) {
+          const bitIdx = i * 5;
+          const byteIdx = bitIdx >> 3;
+          const bitOffset = bitIdx & 7;
+          const val = ((buf[byteIdx] | ((buf[byteIdx + 1] || 0) << 8)) >> bitOffset) & 31;
+          waveform.push(val);
+        }
+      }
+      return {
+        mediaType: 'voice',
+        mediaMeta: {
+          duration: Number(audioAttr.duration || 0),
+          waveform,
+          mimeType: mime || 'audio/ogg',
+        },
+      };
+    }
+
+    if (stickerAttr) {
+      return {
+        mediaType: 'sticker',
+        mediaMeta: {
+          alt: stickerAttr.alt || '',
+          mimeType: mime,
+          isAnimated: mime === 'application/x-tgsticker',
+          isVideo: mime === 'video/webm',
+        },
+      };
+    }
+
+    if (animatedAttr || mime === 'image/gif' || (videoAttr && !videoAttr.roundMessage && animatedAttr)) {
+      return {
+        mediaType: 'gif',
+        mediaMeta: {
+          width: Number(videoAttr?.w || 0) || null,
+          height: Number(videoAttr?.h || 0) || null,
+          mimeType: mime,
+        },
+      };
+    }
+
+    if (videoAttr?.roundMessage) {
+      return {
+        mediaType: 'video_note',
+        mediaMeta: { duration: Number(videoAttr.duration || 0), mimeType: mime },
+      };
+    }
+
+    return {
+      mediaType: 'document',
+      mediaMeta: {
+        fileName: fileAttr?.fileName || 'Файл',
+        size: Number(doc.size || 0),
+        mimeType: mime,
+      },
+    };
+  }
+
+  return { mediaType: null, mediaMeta: null };
+}
+
+function serializeEntities(entities) {
+  if (!Array.isArray(entities) || entities.length === 0) return null;
+  return JSON.stringify(
+    entities.map((e) => ({
+      type: e.className || '',
+      offset: Number(e.offset || 0),
+      length: Number(e.length || 0),
+      url: e.url || undefined,
+      documentId: e.documentId ? String(e.documentId) : undefined,
+    })),
+  );
+}
+
+function serializeReactions(reactionsObj) {
+  const results = reactionsObj?.results;
+  if (!Array.isArray(results) || results.length === 0) return '[]';
+  return JSON.stringify(
+    results
+      .map((r) => ({
+        emoticon: r.reaction?.emoticon || null,
+        documentId: r.reaction?.documentId ? String(r.reaction.documentId) : null,
+        count: Number(r.count || 1),
+        chosen: Boolean(r.chosenOrder != null),
+      }))
+      .filter((r) => r.emoticon || r.documentId),
+  );
+}
+
+function formatUserStatus(status) {
+  if (!status) return { onlineStatus: 'offline', lastSeenAt: null };
+  const cls = status.className || '';
+  if (cls === 'UserStatusOnline') {
+    return { onlineStatus: 'online', lastSeenAt: new Date().toISOString() };
+  }
+  if (cls === 'UserStatusOffline' && status.wasOnline) {
+    return { onlineStatus: 'offline', lastSeenAt: new Date(Number(status.wasOnline) * 1000).toISOString() };
+  }
+  if (cls === 'UserStatusRecently') return { onlineStatus: 'recently', lastSeenAt: null };
+  if (cls === 'UserStatusLastWeek') return { onlineStatus: 'last_week', lastSeenAt: null };
+  if (cls === 'UserStatusLastMonth') return { onlineStatus: 'last_month', lastSeenAt: null };
+  return { onlineStatus: 'offline', lastSeenAt: null };
+}
+
+function toIsoFromUnix(sec) {
+  if (!sec) return new Date().toISOString();
+  return new Date(Number(sec) * 1000).toISOString().replace('T', ' ').slice(0, 19);
+}
+
+function pushEventToApi(eventType, payload) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (SHARED_SECRET) headers['X-Userbot-Secret'] = SHARED_SECRET;
+  fetch(API_INTERNAL_URL, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ event: eventType, payload }),
+    signal: AbortSignal.timeout(3000),
+  }).catch(() => {
+    /* API может быть временно недоступен при рестарте */
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Prepared statements для tg_dialogs / tg_messages / tg_folders
+// ---------------------------------------------------------------------------
+const stmtFindCustomerByTg = db.prepare(
+  `SELECT id FROM customers WHERE telegram_id = ? AND deleted_at IS NULL LIMIT 1`,
+);
+
+const stmtUpsertDialog = db.prepare(`
+  INSERT INTO tg_dialogs (
+    account_id, peer_id, access_hash, customer_id, title, username, phone,
+    unread_count, is_pinned, is_archived,
+    last_message_id, last_message_text, last_message_media_type, last_message_out, last_message_at,
+    last_read_inbox_max_id, last_read_outbox_max_id, online_status, last_seen_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, DATETIME('now'))
+  ON CONFLICT(account_id, peer_id) DO UPDATE SET
+    access_hash = COALESCE(excluded.access_hash, tg_dialogs.access_hash),
+    customer_id = COALESCE(tg_dialogs.customer_id, excluded.customer_id),
+    title = CASE WHEN excluded.title != '' THEN excluded.title ELSE tg_dialogs.title END,
+    username = COALESCE(excluded.username, tg_dialogs.username),
+    phone = COALESCE(excluded.phone, tg_dialogs.phone),
+    unread_count = excluded.unread_count,
+    is_pinned = excluded.is_pinned,
+    is_archived = excluded.is_archived,
+    last_message_id = COALESCE(excluded.last_message_id, tg_dialogs.last_message_id),
+    last_message_text = COALESCE(excluded.last_message_text, tg_dialogs.last_message_text),
+    last_message_media_type = excluded.last_message_media_type,
+    last_message_out = excluded.last_message_out,
+    last_message_at = COALESCE(excluded.last_message_at, tg_dialogs.last_message_at),
+    last_read_inbox_max_id = MAX(tg_dialogs.last_read_inbox_max_id, excluded.last_read_inbox_max_id),
+    last_read_outbox_max_id = MAX(tg_dialogs.last_read_outbox_max_id, excluded.last_read_outbox_max_id),
+    online_status = COALESCE(excluded.online_status, tg_dialogs.online_status),
+    last_seen_at = COALESCE(excluded.last_seen_at, tg_dialogs.last_seen_at),
+    updated_at = DATETIME('now')
+`);
+
+const stmtUpsertMessage = db.prepare(`
+  INSERT INTO tg_messages (
+    account_id, peer_id, telegram_msg_id, direction, sender_id, text, entities_json,
+    reply_to_msg_id, media_type, media_meta_json, reactions_json, is_edited, is_deleted,
+    sent_by_employee_id, created_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+  ON CONFLICT(account_id, peer_id, telegram_msg_id) DO UPDATE SET
+    text = COALESCE(excluded.text, tg_messages.text),
+    entities_json = COALESCE(excluded.entities_json, tg_messages.entities_json),
+    media_type = COALESCE(excluded.media_type, tg_messages.media_type),
+    media_meta_json = COALESCE(excluded.media_meta_json, tg_messages.media_meta_json),
+    reactions_json = CASE WHEN excluded.reactions_json != '[]' THEN excluded.reactions_json ELSE tg_messages.reactions_json END,
+    is_edited = MAX(tg_messages.is_edited, excluded.is_edited),
+    sent_by_employee_id = COALESCE(tg_messages.sent_by_employee_id, excluded.sent_by_employee_id)
+`);
+
+function upsertGramJsMessage(accountId, peerId, msg, employeeId = null) {
+  if (!msg || !msg.id) return null;
+  const direction = msg.out ? 'out' : 'in';
+  const senderId = msg.senderId ? String(msg.senderId) : (msg.out ? null : String(peerId));
+  const { mediaType, mediaMeta } = detectMediaInfo(msg);
+  const replyToMsgId = msg.replyTo?.replyToMsgId ? Number(msg.replyTo.replyToMsgId) : null;
+  const createdAt = toIsoFromUnix(msg.date);
+  const entitiesJson = serializeEntities(msg.entities);
+  const reactionsJson = serializeReactions(msg.reactions);
+  const isEdited = msg.editDate ? 1 : 0;
+
+  stmtUpsertMessage.run(
+    accountId,
+    String(peerId),
+    Number(msg.id),
+    direction,
+    senderId,
+    msg.message || null,
+    entitiesJson,
+    replyToMsgId,
+    mediaType,
+    mediaMeta ? JSON.stringify(mediaMeta) : null,
+    reactionsJson,
+    isEdited,
+    employeeId || null,
+    createdAt,
+  );
+
+  return {
+    account_id: accountId,
+    peer_id: String(peerId),
+    telegram_msg_id: Number(msg.id),
+    direction,
+    sender_id: senderId,
+    text: msg.message || '',
+    entities: entitiesJson ? JSON.parse(entitiesJson) : [],
+    reply_to_msg_id: replyToMsgId,
+    media_type: mediaType,
+    media_meta: mediaMeta,
+    reactions: JSON.parse(reactionsJson),
+    is_edited: Boolean(isEdited),
+    is_deleted: false,
+    sent_by_employee_id: employeeId || null,
+    created_at: createdAt,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Резолв InputPeerUser по accountId + peerId
+// ---------------------------------------------------------------------------
+function resolvePeer(accountEntry, peerId) {
+  const row = db
+    .prepare(`SELECT access_hash FROM tg_dialogs WHERE account_id = ? AND peer_id = ?`)
+    .get(accountEntry.id, String(peerId));
+  if (row?.access_hash) {
+    return new Api.InputPeerUser({
+      userId: BigInt(peerId),
+      accessHash: BigInt(row.access_hash),
+    });
+  }
+  const legacy = db
+    .prepare(`SELECT access_hash FROM userbot_entities WHERE telegram_id = ?`)
+    .get(String(peerId));
+  if (legacy?.access_hash) {
+    return new Api.InputPeerUser({
+      userId: BigInt(peerId),
+      accessHash: BigInt(legacy.access_hash),
+    });
+  }
+  return BigInt(peerId);
+}
+
+// ---------------------------------------------------------------------------
+// Синхронизация диалогов и папок Telegram
+// ---------------------------------------------------------------------------
+export async function syncAccountDialogs(accountEntry, { limit = 120 } = {}) {
+  if (!accountEntry?.client?.connected) return { synced: 0 };
+  const client = accountEntry.client;
+  let synced = 0;
+
+  const processDialogs = async (archived) => {
+    for await (const dialog of client.iterDialogs({ limit, archived })) {
+      const entity = dialog?.entity;
+      if (!entity || entity.className !== 'User' || entity.bot) continue;
+      const peerId = String(entity.id);
+      if (isBetaEnv() && !isBetaTesterAllowed(peerId, { db })) continue;
+
+      const customer = stmtFindCustomerByTg.get(peerId);
+      const title = [entity.firstName, entity.lastName].filter(Boolean).join(' ')
+        || (entity.username ? `@${entity.username}` : `ID ${peerId}`);
+      const { onlineStatus, lastSeenAt } = formatUserStatus(entity.status);
+      const topMsg = dialog.message;
+      const { mediaType } = detectMediaInfo(topMsg);
+      const rawDialog = dialog.dialog;
+
+      stmtUpsertDialog.run(
+        accountEntry.id,
+        peerId,
+        entity.accessHash ? String(entity.accessHash) : null,
+        customer?.id || null,
+        title,
+        entity.username || null,
+        entity.phone || null,
+        Number(dialog.unreadCount || 0),
+        dialog.pinned ? 1 : 0,
+        archived ? 1 : 0,
+        topMsg?.id ? Number(topMsg.id) : null,
+        topMsg?.message || null,
+        mediaType,
+        topMsg?.out ? 1 : 0,
+        topMsg?.date ? toIsoFromUnix(topMsg.date) : null,
+        Number(rawDialog?.readInboxMaxId || 0),
+        Number(rawDialog?.readOutboxMaxId || 0),
+        onlineStatus,
+        lastSeenAt,
+      );
+
+      if (topMsg?.id) {
+        upsertGramJsMessage(accountEntry.id, peerId, topMsg);
+      }
+      synced += 1;
+    }
+  };
+
+  await processDialogs(false);
+  try {
+    await processDialogs(true);
+  } catch {
+    /* архив может быть пуст */
+  }
+
+  // Синхронизация папок Telegram (DialogFilters)
+  try {
+    const filtersRes = await client.invoke(new Api.messages.GetDialogFilters());
+    const filters = Array.isArray(filtersRes?.filters)
+      ? filtersRes.filters
+      : Array.isArray(filtersRes)
+        ? filtersRes
+        : [];
+    const customFilters = filters.filter((f) => f?.className === 'DialogFilter');
+    const delStmt = db.prepare(`DELETE FROM tg_folders WHERE account_id = ?`);
+    const insStmt = db.prepare(`
+      INSERT INTO tg_folders (account_id, folder_id, title, emoticon, include_peers_json, sort_order, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, DATETIME('now'))
+    `);
+    const peerFolderMap = new Map();
+    const tx = db.transaction(() => {
+      delStmt.run(accountEntry.id);
+      customFilters.forEach((f, idx) => {
+        const fid = Number(f.id);
+        const title = typeof f.title === 'string' ? f.title : (f.title?.text || `Папка ${fid}`);
+        const peerIds = (f.includePeers || [])
+          .map((p) => (p.userId ? String(p.userId) : null))
+          .filter(Boolean);
+        insStmt.run(accountEntry.id, fid, title, f.emoticon || null, JSON.stringify(peerIds), idx);
+        for (const pid of peerIds) {
+          const list = peerFolderMap.get(pid) || [];
+          list.push(fid);
+          peerFolderMap.set(pid, list);
+        }
+      });
+      const updFolder = db.prepare(
+        `UPDATE tg_dialogs SET folder_ids_json = ? WHERE account_id = ? AND peer_id = ?`,
+      );
+      for (const [pid, fids] of peerFolderMap.entries()) {
+        updFolder.run(JSON.stringify(fids), accountEntry.id, pid);
+      }
+    });
+    tx();
+  } catch (err) {
+    console.warn(`[messenger] syncFolders(${accountEntry.id}):`, redactSecrets(err?.message || err));
+  }
+
+  pushEventToApi('dialogs:synced', { accountId: accountEntry.id, synced });
+  return { synced };
+}
+
+// ---------------------------------------------------------------------------
+// Навешиваем MTProto event listeners на каждый подключённый аккаунт
+// ---------------------------------------------------------------------------
+export function attachMessengerListeners(accountEntry) {
+  const client = accountEntry.client;
+  const accountId = accountEntry.id;
+
+  // 1. Новые сообщения (входящие и исходящие с других устройств)
+  client.addEventHandler((event) => {
+    try {
+      const msg = event.message;
+      if (!msg?.peerId?.userId) return;
+      const peerId = String(msg.peerId.userId);
+      if (isBetaEnv() && !isBetaTesterAllowed(peerId, { db })) return;
+
+      const userEntity = msg.out ? (msg.chat || msg._chat) : (msg.sender || msg._sender);
+      const customer = stmtFindCustomerByTg.get(peerId);
+      const saved = upsertGramJsMessage(accountId, peerId, msg);
+      if (!saved) return;
+
+      const existing = db
+        .prepare(`SELECT unread_count, is_pinned, is_archived, last_read_inbox_max_id, last_read_outbox_max_id FROM tg_dialogs WHERE account_id = ? AND peer_id = ?`)
+        .get(accountId, peerId);
+
+      const nextUnread = msg.out ? 0 : Number(existing?.unread_count || 0) + 1;
+      const title = userEntity
+        ? ([userEntity.firstName, userEntity.lastName].filter(Boolean).join(' ') || (userEntity.username ? `@${userEntity.username}` : `ID ${peerId}`))
+        : '';
+
+      stmtUpsertDialog.run(
+        accountId,
+        peerId,
+        userEntity?.accessHash ? String(userEntity.accessHash) : null,
+        customer?.id || null,
+        title,
+        userEntity?.username || null,
+        userEntity?.phone || null,
+        nextUnread,
+        Number(existing?.is_pinned || 0),
+        Number(existing?.is_archived || 0),
+        saved.telegram_msg_id,
+        saved.text || null,
+        saved.media_type,
+        msg.out ? 1 : 0,
+        saved.created_at,
+        Number(existing?.last_read_inbox_max_id || 0),
+        Number(existing?.last_read_outbox_max_id || 0),
+        null,
+        null,
+      );
+
+      pushEventToApi('message:new', { accountId, peerId, message: saved, unreadCount: nextUnread });
+    } catch (err) {
+      console.error(`[messenger] NewMessage(${accountId}):`, redactSecrets(err?.message || err));
+    }
+  }, new NewMessage({}));
+
+  // 2. Raw MTProto updates: редактирование, удаление, прочтение, typing, онлайн, реакции
+  client.addEventHandler((update) => {
+    try {
+      const cls = update?.className;
+      if (!cls) return;
+
+      if (cls === 'UpdateEditMessage' && update.message?.peerId?.userId) {
+        const peerId = String(update.message.peerId.userId);
+        const saved = upsertGramJsMessage(accountId, peerId, update.message);
+        if (saved) pushEventToApi('message:edit', { accountId, peerId, message: saved });
+        return;
+      }
+
+      if (cls === 'UpdateDeleteMessages' && Array.isArray(update.messages) && update.messages.length) {
+        const ids = update.messages.map(Number).filter(Boolean);
+        if (!ids.length) return;
+        const ph = ids.map(() => '?').join(',');
+        const affected = db
+          .prepare(`SELECT DISTINCT peer_id FROM tg_messages WHERE account_id = ? AND telegram_msg_id IN (${ph})`)
+          .all(accountId, ...ids);
+        db.prepare(`UPDATE tg_messages SET is_deleted = 1 WHERE account_id = ? AND telegram_msg_id IN (${ph})`)
+          .run(accountId, ...ids);
+        for (const row of affected) {
+          pushEventToApi('message:delete', { accountId, peerId: row.peer_id, messageIds: ids });
+        }
+        return;
+      }
+
+      if (cls === 'UpdateReadHistoryOutbox' && update.peer?.userId) {
+        const peerId = String(update.peer.userId);
+        const maxId = Number(update.maxId || 0);
+        db.prepare(`UPDATE tg_dialogs SET last_read_outbox_max_id = MAX(last_read_outbox_max_id, ?) WHERE account_id = ? AND peer_id = ?`)
+          .run(maxId, accountId, peerId);
+        pushEventToApi('dialog:read_outbox', { accountId, peerId, maxId });
+        return;
+      }
+
+      if (cls === 'UpdateReadHistoryInbox' && update.peer?.userId) {
+        const peerId = String(update.peer.userId);
+        const maxId = Number(update.maxId || 0);
+        const stillUnread = Number(update.stillUnreadCount || 0);
+        db.prepare(`UPDATE tg_dialogs SET last_read_inbox_max_id = MAX(last_read_inbox_max_id, ?), unread_count = ? WHERE account_id = ? AND peer_id = ?`)
+          .run(maxId, stillUnread, accountId, peerId);
+        pushEventToApi('dialog:read_inbox', { accountId, peerId, maxId, unreadCount: stillUnread });
+        return;
+      }
+
+      if (cls === 'UpdateUserTyping' && update.userId) {
+        const peerId = String(update.userId);
+        const action = update.action?.className || 'SendMessageTypingAction';
+        pushEventToApi('peer:typing', { accountId, peerId, action });
+        return;
+      }
+
+      if (cls === 'UpdateUserStatus' && update.userId) {
+        const peerId = String(update.userId);
+        const { onlineStatus, lastSeenAt } = formatUserStatus(update.status);
+        db.prepare(`UPDATE tg_dialogs SET online_status = ?, last_seen_at = COALESCE(?, last_seen_at) WHERE account_id = ? AND peer_id = ?`)
+          .run(onlineStatus, lastSeenAt, accountId, peerId);
+        pushEventToApi('peer:status', { accountId, peerId, onlineStatus, lastSeenAt });
+        return;
+      }
+
+      if (cls === 'UpdateMessageReactions' && update.peer?.userId && update.msgId) {
+        const peerId = String(update.peer.userId);
+        const msgId = Number(update.msgId);
+        const reactionsJson = serializeReactions(update.reactions);
+        db.prepare(`UPDATE tg_messages SET reactions_json = ? WHERE account_id = ? AND peer_id = ? AND telegram_msg_id = ?`)
+          .run(reactionsJson, accountId, peerId, msgId);
+        pushEventToApi('message:reactions', { accountId, peerId, msgId, reactions: JSON.parse(reactionsJson) });
+      }
+    } catch {
+      /* не роняем event loop */
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Регистрация HTTP-маршрутов /messenger/* на внутреннем Express-сервере userbot
+// ---------------------------------------------------------------------------
+export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, checkSecret }) {
+  app.use('/messenger', express.json({ limit: '20mb' }));
+
+  const requireAcc = (req, res) => {
+    const accountId = String(req.body?.account_id || req.query?.account_id || '').trim();
+    const acc = accountManager.getAccount(accountId || null);
+    if (!acc || !acc.client?.connected) {
+      res.status(503).json({ ok: false, error: 'account_not_connected' });
+      return null;
+    }
+    return acc;
+  };
+
+  // --- Аккаунты ---
+  app.get('/messenger/accounts', checkSecret, (_req, res) => {
+    res.json({ ok: true, accounts: accountManager.listRuntimeAccounts() });
+  });
+
+  app.post('/messenger/accounts/:id/reconnect', checkSecret, async (req, res) => {
+    try {
+      const row = db.prepare(`SELECT * FROM tg_accounts WHERE id = ?`).get(req.params.id);
+      if (!row) return res.status(404).json({ ok: false, error: 'account_not_found' });
+      await accountManager.connectAccountByRow(row);
+      res.json({ ok: true, accounts: accountManager.listRuntimeAccounts() });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.message || err) });
+    }
+  });
+
+  app.patch('/messenger/accounts/:id', checkSecret, async (req, res) => {
+    try {
+      const row = db.prepare(`SELECT * FROM tg_accounts WHERE id = ?`).get(req.params.id);
+      if (!row) return res.status(404).json({ ok: false, error: 'account_not_found' });
+      const { label, proxy, is_default } = req.body || {};
+      if (typeof label === 'string') {
+        db.prepare(`UPDATE tg_accounts SET label = ?, updated_at = DATETIME('now') WHERE id = ?`)
+          .run(label.trim(), row.id);
+      }
+      if (is_default === true) {
+        db.prepare(`UPDATE tg_accounts SET is_default = 0`).run();
+        db.prepare(`UPDATE tg_accounts SET is_default = 1 WHERE id = ?`).run(row.id);
+      }
+      if (proxy !== undefined) {
+        const encProxy = proxy ? encryptJson(normalizeProxyConfig(proxy)) : null;
+        db.prepare(`UPDATE tg_accounts SET proxy_encrypted = ?, updated_at = DATETIME('now') WHERE id = ?`)
+          .run(encProxy, row.id);
+        const updated = db.prepare(`SELECT * FROM tg_accounts WHERE id = ?`).get(row.id);
+        await accountManager.connectAccountByRow(updated);
+      }
+      res.json({ ok: true, accounts: accountManager.listRuntimeAccounts() });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.message || err) });
+    }
+  });
+
+  app.delete('/messenger/accounts/:id', checkSecret, async (req, res) => {
+    try {
+      await accountManager.disconnectAccount(req.params.id);
+      db.prepare(`UPDATE tg_accounts SET is_active = 0, status = 'disconnected' WHERE id = ?`).run(req.params.id);
+      res.json({ ok: true, accounts: accountManager.listRuntimeAccounts() });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.message || err) });
+    }
+  });
+
+  // --- Авторизация QR / Phone / 2FA ---
+  app.post('/messenger/auth/qr/start', checkSecret, async (req, res) => {
+    try {
+      const data = await authFlow.startQrLogin(req.body || {});
+      res.json(data);
+    } catch (err) {
+      res.status(err.status || 500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.get('/messenger/auth/qr/:authId', checkSecret, async (req, res) => {
+    try {
+      const data = await authFlow.getAuthStatus(req.params.authId);
+      res.json(data);
+    } catch (err) {
+      res.status(err.status || 500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/messenger/auth/phone/start', checkSecret, async (req, res) => {
+    try {
+      const data = await authFlow.startPhoneLogin(req.body || {});
+      res.json(data);
+    } catch (err) {
+      res.status(err.status || 500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/messenger/auth/phone/verify', checkSecret, async (req, res) => {
+    try {
+      const data = await authFlow.verifyPhoneCode(req.body?.authId, req.body?.code);
+      res.json(data);
+    } catch (err) {
+      res.status(err.status || 500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/messenger/auth/2fa', checkSecret, async (req, res) => {
+    try {
+      const data = await authFlow.submit2faPassword(req.body?.authId, req.body?.password);
+      res.json(data);
+    } catch (err) {
+      res.status(err.status || 500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // --- Диалоги: синк, pin, archive, markRead ---
+  app.post('/messenger/dialogs/sync', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    try {
+      const result = await syncAccountDialogs(acc, { limit: Math.min(Number(req.body?.limit || 120), 300) });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.message || err) });
+    }
+  });
+
+  app.post('/messenger/dialogs/pin', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { peer_id, pinned } = req.body || {};
+    try {
+      const peer = resolvePeer(acc, peer_id);
+      await acc.client.invoke(
+        new Api.messages.ToggleDialogPin({
+          peer: new Api.InputDialogPeer({ peer }),
+          pinned: Boolean(pinned),
+        }),
+      );
+      db.prepare(`UPDATE tg_dialogs SET is_pinned = ? WHERE account_id = ? AND peer_id = ?`)
+        .run(pinned ? 1 : 0, acc.id, String(peer_id));
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.message || err) });
+    }
+  });
+
+  app.post('/messenger/dialogs/archive', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { peer_id, archived } = req.body || {};
+    try {
+      const peer = resolvePeer(acc, peer_id);
+      await acc.client.invoke(
+        new Api.folders.EditPeerFolders({
+          folderPeers: [new Api.InputFolderPeer({ peer, folderId: archived ? 1 : 0 })],
+        }),
+      );
+      db.prepare(`UPDATE tg_dialogs SET is_archived = ? WHERE account_id = ? AND peer_id = ?`)
+        .run(archived ? 1 : 0, acc.id, String(peer_id));
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.message || err) });
+    }
+  });
+
+  app.post('/messenger/dialogs/read', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { peer_id, max_id } = req.body || {};
+    try {
+      const peer = resolvePeer(acc, peer_id);
+      await acc.client.invoke(new Api.messages.ReadHistory({ peer, maxId: Number(max_id || 0) }));
+      db.prepare(`UPDATE tg_dialogs SET unread_count = 0, last_read_inbox_max_id = MAX(last_read_inbox_max_id, ?) WHERE account_id = ? AND peer_id = ?`)
+        .run(Number(max_id || 0), acc.id, String(peer_id));
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.message || err) });
+    }
+  });
+
+  // --- История сообщений и поиск ---
+  app.post('/messenger/messages/history', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { peer_id, offset_id = 0, limit = 40 } = req.body || {};
+    try {
+      const peer = resolvePeer(acc, peer_id);
+      const history = await acc.client.invoke(
+        new Api.messages.GetHistory({
+          peer,
+          offsetId: Number(offset_id || 0),
+          limit: Math.min(Math.max(1, Number(limit || 40)), 100),
+        }),
+      );
+      const msgs = Array.isArray(history?.messages) ? history.messages : [];
+      const saved = [];
+      for (const m of msgs) {
+        if (m.className === 'Message') {
+          const s = upsertGramJsMessage(acc.id, String(peer_id), m);
+          if (s) saved.push(s);
+        }
+      }
+      res.json({ ok: true, fetched: saved.length, has_more: msgs.length >= Math.min(Number(limit || 40), 100) });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.message || err) });
+    }
+  });
+
+  app.post('/messenger/messages/search', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { peer_id, q, limit = 30 } = req.body || {};
+    try {
+      const peer = resolvePeer(acc, peer_id);
+      const result = await acc.client.invoke(
+        new Api.messages.Search({
+          peer,
+          q: String(q || ''),
+          filter: new Api.InputMessagesFilterEmpty(),
+          minDate: 0,
+          maxDate: 0,
+          offsetId: 0,
+          addOffset: 0,
+          limit: Math.min(Number(limit || 30), 50),
+          maxId: 0,
+          minId: 0,
+          hash: 0n,
+        }),
+      );
+      const msgs = (result?.messages || [])
+        .filter((m) => m.className === 'Message')
+        .map((m) => upsertGramJsMessage(acc.id, String(peer_id), m))
+        .filter(Boolean);
+      res.json({ ok: true, messages: msgs });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.message || err) });
+    }
+  });
+
+  // --- Отправка: текст, фото, голос, стикер, GIF ---
+  app.post('/messenger/messages/send', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { peer_id, text, reply_to_msg_id, parse_mode, employee_id } = req.body || {};
+    try {
+      assertOutgoingRecipientAllowed(String(peer_id), { db });
+      await acc.rateLimitedDelay();
+      const peer = resolvePeer(acc, peer_id);
+      const sendOpts = buildUserbotSendOptions({ text: String(text || ''), parseMode: parse_mode || 'plain' });
+      if (reply_to_msg_id) sendOpts.replyTo = Number(reply_to_msg_id);
+      const sent = await acc.client.sendMessage(peer, sendOpts);
+      const saved = upsertGramJsMessage(acc.id, String(peer_id), sent, employee_id || null);
+      if (saved) {
+        db.prepare(`UPDATE tg_dialogs SET last_message_id = ?, last_message_text = ?, last_message_media_type = NULL, last_message_out = 1, last_message_at = ?, unread_count = 0, updated_at = DATETIME('now') WHERE account_id = ? AND peer_id = ?`)
+          .run(saved.telegram_msg_id, saved.text, saved.created_at, acc.id, String(peer_id));
+        pushEventToApi('message:new', { accountId: acc.id, peerId: String(peer_id), message: saved, unreadCount: 0 });
+      }
+      res.json({ ok: true, message: saved });
+    } catch (err) {
+      res.status(err.status || 500).json({ ok: false, error: redactSecrets(err?.errorMessage || err?.message || err) });
+    }
+  });
+
+  app.post('/messenger/messages/photo', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { peer_id, image_base64, filename = 'photo.jpg', caption = '', reply_to_msg_id, employee_id } = req.body || {};
+    try {
+      assertOutgoingRecipientAllowed(String(peer_id), { db });
+      await acc.rateLimitedDelay();
+      const buf = Buffer.from(String(image_base64 || '').replace(/^data:[^;]+;base64,/, ''), 'base64');
+      if (!buf.length) return res.status(400).json({ ok: false, error: 'empty_photo' });
+      const peer = resolvePeer(acc, peer_id);
+      const file = new CustomFile(filename, buf.length, '', buf);
+      const sent = await acc.client.sendFile(peer, {
+        file,
+        caption: String(caption || ''),
+        replyTo: reply_to_msg_id ? Number(reply_to_msg_id) : undefined,
+      });
+      const saved = upsertGramJsMessage(acc.id, String(peer_id), sent, employee_id || null);
+      if (saved) {
+        pushEventToApi('message:new', { accountId: acc.id, peerId: String(peer_id), message: saved, unreadCount: 0 });
+      }
+      res.json({ ok: true, message: saved });
+    } catch (err) {
+      res.status(err.status || 500).json({ ok: false, error: redactSecrets(err?.errorMessage || err?.message || err) });
+    }
+  });
+
+  app.post('/messenger/messages/voice', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { peer_id, audio_base64, duration = 1, reply_to_msg_id, employee_id } = req.body || {};
+    try {
+      assertOutgoingRecipientAllowed(String(peer_id), { db });
+      await acc.rateLimitedDelay();
+      const buf = Buffer.from(String(audio_base64 || '').replace(/^data:[^;]+;base64,/, ''), 'base64');
+      if (!buf.length) return res.status(400).json({ ok: false, error: 'empty_voice' });
+      const peer = resolvePeer(acc, peer_id);
+      const file = new CustomFile('voice.ogg', buf.length, '', buf);
+      const sent = await acc.client.sendFile(peer, {
+        file,
+        voiceNote: true,
+        attributes: [
+          new Api.DocumentAttributeAudio({
+            voice: true,
+            duration: Math.max(1, Math.round(Number(duration) || 1)),
+          }),
+        ],
+        replyTo: reply_to_msg_id ? Number(reply_to_msg_id) : undefined,
+      });
+      const saved = upsertGramJsMessage(acc.id, String(peer_id), sent, employee_id || null);
+      if (saved) {
+        pushEventToApi('message:new', { accountId: acc.id, peerId: String(peer_id), message: saved, unreadCount: 0 });
+      }
+      res.json({ ok: true, message: saved });
+    } catch (err) {
+      res.status(err.status || 500).json({ ok: false, error: redactSecrets(err?.errorMessage || err?.message || err) });
+    }
+  });
+
+  app.post('/messenger/messages/document-send', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { peer_id, document_id, access_hash, file_reference_b64, reply_to_msg_id, employee_id } = req.body || {};
+    try {
+      assertOutgoingRecipientAllowed(String(peer_id), { db });
+      await acc.rateLimitedDelay();
+      const peer = resolvePeer(acc, peer_id);
+      const inputDoc = new Api.InputDocument({
+        id: BigInt(document_id),
+        accessHash: BigInt(access_hash),
+        fileReference: Buffer.from(String(file_reference_b64 || ''), 'base64'),
+      });
+      const sent = await acc.client.sendFile(peer, {
+        file: inputDoc,
+        replyTo: reply_to_msg_id ? Number(reply_to_msg_id) : undefined,
+      });
+      const saved = upsertGramJsMessage(acc.id, String(peer_id), sent, employee_id || null);
+      if (saved) {
+        pushEventToApi('message:new', { accountId: acc.id, peerId: String(peer_id), message: saved, unreadCount: 0 });
+      }
+      res.json({ ok: true, message: saved });
+    } catch (err) {
+      res.status(err.status || 500).json({ ok: false, error: redactSecrets(err?.errorMessage || err?.message || err) });
+    }
+  });
+
+  // --- Редактирование, удаление, реакции, typing ---
+  app.post('/messenger/messages/edit', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { peer_id, msg_id, text } = req.body || {};
+    try {
+      const peer = resolvePeer(acc, peer_id);
+      await acc.client.editMessage(peer, { message: Number(msg_id), text: String(text || '') });
+      db.prepare(`UPDATE tg_messages SET text = ?, is_edited = 1 WHERE account_id = ? AND peer_id = ? AND telegram_msg_id = ?`)
+        .run(String(text || ''), acc.id, String(peer_id), Number(msg_id));
+      pushEventToApi('message:edit', {
+        accountId: acc.id,
+        peerId: String(peer_id),
+        message: { telegram_msg_id: Number(msg_id), text: String(text || ''), is_edited: true },
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.errorMessage || err?.message || err) });
+    }
+  });
+
+  app.post('/messenger/messages/delete', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { peer_id, msg_ids, revoke = true } = req.body || {};
+    try {
+      const ids = (Array.isArray(msg_ids) ? msg_ids : [msg_ids]).map(Number).filter(Boolean);
+      const peer = resolvePeer(acc, peer_id);
+      await acc.client.deleteMessages(peer, ids, { revoke: Boolean(revoke) });
+      const ph = ids.map(() => '?').join(',');
+      db.prepare(`UPDATE tg_messages SET is_deleted = 1 WHERE account_id = ? AND peer_id = ? AND telegram_msg_id IN (${ph})`)
+        .run(acc.id, String(peer_id), ...ids);
+      pushEventToApi('message:delete', { accountId: acc.id, peerId: String(peer_id), messageIds: ids });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.errorMessage || err?.message || err) });
+    }
+  });
+
+  app.post('/messenger/messages/react', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { peer_id, msg_id, emoticon } = req.body || {};
+    try {
+      const peer = resolvePeer(acc, peer_id);
+      const reaction = emoticon ? [new Api.ReactionEmoji({ emoticon: String(emoticon) })] : [];
+      await acc.client.invoke(
+        new Api.messages.SendReaction({
+          peer,
+          msgId: Number(msg_id),
+          reaction,
+        }),
+      );
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.errorMessage || err?.message || err) });
+    }
+  });
+
+  app.post('/messenger/messages/typing', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { peer_id, action = 'typing' } = req.body || {};
+    try {
+      const peer = resolvePeer(acc, peer_id);
+      const tgAction = action === 'record_voice'
+        ? new Api.SendMessageRecordAudioAction()
+        : action === 'cancel'
+          ? new Api.SendMessageCancelAction()
+          : new Api.SendMessageTypingAction();
+      await acc.client.invoke(new Api.messages.SetTyping({ peer, action: tgAction }));
+      res.json({ ok: true });
+    } catch {
+      res.json({ ok: false });
+    }
+  });
+
+  // --- Быстрые ответы Telegram Business (per-account) ---
+  app.get('/messenger/quick-replies', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const force = req.query.refresh === '1';
+    if (!force && acc.quickRepliesCache.items && Date.now() < acc.quickRepliesCache.expiresAt) {
+      return res.json({ ok: true, items: acc.quickRepliesCache.items });
+    }
+    try {
+      const list = await listQuickReplies(acc.client);
+      const enriched = [];
+      for (const item of list.slice(0, 40)) {
+        const text = await readQuickReplyText(acc.client, item.topMessage, item.id);
+        enriched.push({ ...item, text });
+      }
+      acc.quickRepliesCache = { items: enriched, expiresAt: Date.now() + 5 * 60 * 1000 };
+      res.json({ ok: true, items: enriched });
+    } catch (err) {
+      res.json({ ok: true, items: [], note: redactSecrets(err?.message || err) });
+    }
+  });
+
+  app.post('/messenger/quick-replies/send', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { peer_id, shortcut_id, shortcut_count = 1 } = req.body || {};
+    try {
+      assertOutgoingRecipientAllowed(String(peer_id), { db });
+      await acc.rateLimitedDelay();
+      const peer = resolvePeer(acc, peer_id);
+      const result = await sendQuickReply({
+        client: acc.client,
+        peer,
+        shortcut: { id: Number(shortcut_id), count: Number(shortcut_count) || 1 },
+        idempotencyKey: `crm-qr-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(err.status || 500).json({ ok: false, error: redactSecrets(err?.errorMessage || err?.message || err) });
+    }
+  });
+
+  // --- Стикеры и сохранённые GIF ---
+  app.get('/messenger/stickers', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    if (acc.stickersCache.items && Date.now() < acc.stickersCache.expiresAt) {
+      return res.json({ ok: true, sets: acc.stickersCache.items });
+    }
+    try {
+      const allSets = await acc.client.invoke(new Api.messages.GetAllStickers({ hash: 0n }));
+      const sets = [];
+      for (const s of (allSets?.sets || []).slice(0, 8)) {
+        const full = await acc.client.invoke(
+          new Api.messages.GetStickerSet({
+            stickerset: new Api.InputStickerSetID({ id: s.id, accessHash: s.accessHash }),
+            hash: 0,
+          }),
+        );
+        const docs = (full?.documents || []).slice(0, 24).map((d) => {
+          const stAttr = (d.attributes || []).find((a) => a.className === 'DocumentAttributeSticker');
+          return {
+            id: String(d.id),
+            access_hash: String(d.accessHash),
+            file_reference_b64: Buffer.from(d.fileReference || []).toString('base64'),
+            alt: stAttr?.alt || '',
+            mime_type: d.mimeType || 'image/webp',
+          };
+        });
+        sets.push({ id: String(s.id), title: s.title, stickers: docs });
+      }
+      acc.stickersCache = { items: sets, expiresAt: Date.now() + 15 * 60 * 1000 };
+      res.json({ ok: true, sets });
+    } catch (err) {
+      res.json({ ok: true, sets: [], note: redactSecrets(err?.message || err) });
+    }
+  });
+
+  app.get('/messenger/gifs', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    if (acc.gifsCache.items && Date.now() < acc.gifsCache.expiresAt) {
+      return res.json({ ok: true, gifs: acc.gifsCache.items });
+    }
+    try {
+      const saved = await acc.client.invoke(new Api.messages.GetSavedGifs({ hash: 0n }));
+      const gifs = (saved?.gifs || []).slice(0, 30).map((d) => ({
+        id: String(d.id),
+        access_hash: String(d.accessHash),
+        file_reference_b64: Buffer.from(d.fileReference || []).toString('base64'),
+        mime_type: d.mimeType || 'video/mp4',
+      }));
+      acc.gifsCache = { items: gifs, expiresAt: Date.now() + 10 * 60 * 1000 };
+      res.json({ ok: true, gifs });
+    } catch (err) {
+      res.json({ ok: true, gifs: [], note: redactSecrets(err?.message || err) });
+    }
+  });
+
+  // --- Скачивание медиа и аватарок с кэшем на диск ---
+  app.post('/messenger/media/download', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { peer_id, msg_id } = req.body || {};
+    try {
+      const dir = path.join(MEDIA_ROOT, acc.id);
+      fs.mkdirSync(dir, { recursive: true });
+      const cachedRow = db
+        .prepare(`SELECT media_local_path, media_type, media_meta_json FROM tg_messages WHERE account_id = ? AND peer_id = ? AND telegram_msg_id = ?`)
+        .get(acc.id, String(peer_id), Number(msg_id));
+      if (cachedRow?.media_local_path && fs.existsSync(cachedRow.media_local_path)) {
+        return res.json({ ok: true, file_path: cachedRow.media_local_path, media_type: cachedRow.media_type });
+      }
+
+      const peer = resolvePeer(acc, peer_id);
+      const msgs = await acc.client.getMessages(peer, { ids: [Number(msg_id)] });
+      const msg = msgs?.[0];
+      if (!msg?.media) return res.status(404).json({ ok: false, error: 'media_not_found' });
+
+      const buf = await acc.client.downloadMedia(msg, {});
+      if (!buf || !buf.length) return res.status(404).json({ ok: false, error: 'media_empty' });
+
+      const { mediaType, mediaMeta } = detectMediaInfo(msg);
+      const ext = mediaType === 'voice' ? 'ogg'
+        : mediaType === 'sticker' ? (mediaMeta?.mimeType === 'video/webm' ? 'webm' : 'webp')
+        : mediaType === 'gif' || mediaType === 'video_note' ? 'mp4'
+        : 'jpg';
+      const filePath = path.join(dir, `msg_${peer_id}_${msg_id}.${ext}`);
+      fs.writeFileSync(filePath, buf);
+      db.prepare(`UPDATE tg_messages SET media_local_path = ? WHERE account_id = ? AND peer_id = ? AND telegram_msg_id = ?`)
+        .run(filePath, acc.id, String(peer_id), Number(msg_id));
+      res.json({ ok: true, file_path: filePath, media_type: mediaType });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.message || err) });
+    }
+  });
+
+  app.post('/messenger/avatar/download', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { peer_id } = req.body || {};
+    try {
+      const dir = path.join(MEDIA_ROOT, acc.id, 'avatars');
+      fs.mkdirSync(dir, { recursive: true });
+      const filePath = path.join(dir, `${peer_id}.jpg`);
+      if (fs.existsSync(filePath)) {
+        return res.json({ ok: true, file_path: filePath });
+      }
+      const peer = resolvePeer(acc, peer_id);
+      const buf = await acc.client.downloadProfilePhoto(peer, { isBig: false });
+      if (!buf || !buf.length) return res.status(404).json({ ok: false, error: 'no_avatar' });
+      fs.writeFileSync(filePath, buf);
+      db.prepare(`UPDATE tg_dialogs SET avatar_path = ? WHERE account_id = ? AND peer_id = ?`)
+        .run(filePath, acc.id, String(peer_id));
+      res.json({ ok: true, file_path: filePath });
+    } catch {
+      res.status(404).json({ ok: false, error: 'no_avatar' });
+    }
+  });
+}
