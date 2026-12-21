@@ -355,7 +355,7 @@ if (!BOT_TOKEN) {
         parsedUrl.searchParams.set('startapp', payload);
         webAppUrl = parsedUrl.toString();
       }
-      await ctx.reply('Добро пожаловать в НАВАЛИВАЙ!', Markup.removeKeyboard());
+      await ctx.reply('Добро пожаловать в REZONANCE!', Markup.removeKeyboard());
 
       const kb = Markup.inlineKeyboard([
         [Markup.button.webApp('🛍 Открыть каталог', webAppUrl)],
