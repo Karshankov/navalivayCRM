@@ -2047,7 +2047,7 @@ export const useCrmStore = defineStore("crm", () => {
     }
   }
 
-  async function playNotificationSound() {
+  async function playNotificationSound(kind: "default" | "review" = "default") {
     if (typeof window === "undefined") return;
     try {
       // Try to use cached context or create new one
@@ -2063,13 +2063,31 @@ export const useCrmStore = defineStore("crm", () => {
       
       const oscillator = ctx.createOscillator();
       const gain = ctx.createGain();
+      const now = ctx.currentTime;
 
-      oscillator.type = "triangle";
-      oscillator.frequency.value = 880;
       oscillator.connect(gain);
       gain.connect(ctx.destination);
 
-      const now = ctx.currentTime;
+      if (kind === "review") {
+        // Короткий мягкий «бульк / поп» (~0.25с, низкий тон) — легко отличить от звонка нового заказа
+        oscillator.type = "sine";
+        oscillator.frequency.value = 340;
+        oscillator.frequency.setValueAtTime?.(340, now);
+        oscillator.frequency.exponentialRampToValueAtTime?.(540, now + 0.09);
+        oscillator.frequency.exponentialRampToValueAtTime?.(460, now + 0.24);
+
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.22, now + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+
+        oscillator.start(now);
+        oscillator.stop(now + 0.25);
+        return;
+      }
+
+      oscillator.type = "triangle";
+      oscillator.frequency.value = 880;
+
       gain.gain.setValueAtTime(0.0001, now);
       gain.gain.exponentialRampToValueAtTime(0.25, now + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + 1);
@@ -2311,7 +2329,7 @@ export const useCrmStore = defineStore("crm", () => {
         triggerBrowserNotification(newReviewDelta, { isReview: true });
       }
       if (soundEnabled.value) {
-        playNotificationSound();
+        playNotificationSound("review");
       }
     }
 
