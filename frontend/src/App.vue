@@ -9,6 +9,7 @@ import PageStack from "@/components/navigation/PageStack.vue";
 
 const InviteFriendSheet = defineAsyncComponent(() => import("@/components/profile/InviteFriendSheet.vue"));
 const ToastNotification = defineAsyncComponent(() => import("@/components/ToastNotification.vue"));
+const SnowfallOverlay = defineAsyncComponent(() => import("@/components/SnowfallOverlay.vue"));
 import { useCustomerBlock } from "@/composables/useCustomerBlock";
 import { CustomerProfileHttpError, useUserStore } from "@/stores/user";
 import { useCatalogStore } from "@/stores/catalog";
@@ -609,6 +610,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app-shell" :class="{ 'app-shell--admin': isAdminRoute }" style="background: var(--app-page-background, #ffffff)">
+    <SnowfallOverlay v-if="!isAdminRoute && settingsStore.settings.snowfall_enabled" />
     <BetaBadge v-if="!isAdminRoute" variant="floating" />
     <div v-if="shouldMountStorefront" class="app-shell__protected" :class="{ 'rz-entering': entering && !isAdminRoute, 'startup-prepared': !entered && !isAdminRoute }" :inert="!entered && !isAdminRoute" @animationend.self="entering = false">
       <div class="app-shell__content">

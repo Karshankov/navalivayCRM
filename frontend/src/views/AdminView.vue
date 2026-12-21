@@ -869,6 +869,45 @@
                 <div v-else-if="settingsSubTab === 'reminders'" class="rz-settings-embedded">
                   <AdminReminders />
                 </div>
+
+                <!-- 8. Хлам -->
+                <div v-else-if="settingsSubTab === 'junk'" class="rz-settings-cards">
+                  <section class="rz-settings-panel rz-settings-panel--wide">
+                    <div class="rz-settings-panel-head">
+                      <div class="rz-settings-panel-icon" aria-hidden="true"><SparklesIcon /></div>
+                      <div>
+                        <h3>Новогодний снег на витрине</h3>
+                        <p>Лёгкие резные снежинки поверх витрины (GPU CSS-анимации, автопауза при сворачивании). В админке не отображается.</p>
+                      </div>
+                    </div>
+
+                    <div class="flex items-center justify-between gap-4 rounded-xl border border-gray-200 bg-gray-50/70 px-4 py-3.5">
+                      <div class="min-w-0">
+                        <div class="text-sm font-semibold text-gray-900">
+                          Снег на витрине
+                        </div>
+                        <div class="mt-0.5 text-xs text-gray-500">
+                          {{ snowfallEnabled ? 'Включён — на витрине идёт лёгкий снег' : 'Выключен — витрина работает в обычном режиме' }}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        :aria-checked="snowfallEnabled"
+                        :disabled="snowfallSaving"
+                        @click="handleSnowfallToggle"
+                        class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:opacity-50"
+                        :class="snowfallEnabled ? 'bg-blue-600' : 'bg-gray-300'"
+                      >
+                        <span
+                          aria-hidden="true"
+                          class="pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out"
+                          :class="snowfallEnabled ? 'translate-x-5' : 'translate-x-0'"
+                        />
+                      </button>
+                    </div>
+                  </section>
+                </div>
               </section>
             </div>
           </template>
@@ -1883,7 +1922,7 @@ const getInitialTab = (): AdminTabId => {
 }
 
 const activeTab = ref<AdminTabId>(getInitialTab())
-type SettingsSubTabId = 'general' | 'security' | 'delivery' | 'cashback' | 'bad_weather' | 'referral' | 'notifications' | 'reminders'
+type SettingsSubTabId = 'general' | 'security' | 'delivery' | 'cashback' | 'bad_weather' | 'referral' | 'notifications' | 'reminders' | 'junk'
 const settingsTabs: Array<{ id: SettingsSubTabId; label: string; icon: any; title: string; description: string }> = [
   { id: 'general', label: 'Общие', icon: AdjustmentsHorizontalIcon, title: 'Общие настройки', description: 'Менеджер, соглашение перед заказом, пометки и сборка' },
   { id: 'security', label: 'Пароли и ключи', icon: ShieldCheckIcon, title: 'Пароли и ключи', description: 'Пароль администратора и лицензионный ключ' },
@@ -1895,6 +1934,7 @@ const settingsTabs: Array<{ id: SettingsSubTabId; label: string; icon: any; titl
   { id: 'referral', label: 'Реферальная программа', icon: UsersIcon, title: 'Реферальная программа', description: 'Условия приглашения друзей и вознаграждения' },
   { id: 'notifications', label: 'Уведомления', icon: ChatBubbleLeftRightIcon, title: 'Уведомления и бот', description: 'Telegram-уведомления клиентам и быстрые ответы' },
   { id: 'reminders', label: 'Напоминания', icon: BellIcon, title: 'Напоминания', description: 'Автосообщения по расписанию' },
+  { id: 'junk', label: 'Хлам', icon: SparklesIcon, title: 'Хлам', description: 'Сезонные эффекты и дополнительные мелочи для витрины' },
 ]
 const settingsSubTab = ref<SettingsSubTabId>(activeTab.value === 'reminders' ? 'reminders' : 'general')
 const currentSettingsTab = computed(() => settingsTabs.find((t) => t.id === settingsSubTab.value) || settingsTabs[0])
@@ -1951,6 +1991,8 @@ const orderAgreementForm = ref({
   smallText: 'Проверьте состав заказа перед отправкой.',
 })
 const orderAgreementSaving = ref(false)
+const snowfallSaving = ref(false)
+const snowfallEnabled = computed(() => adminStore.settings.snowfall_enabled === '1')
 const profitPasswordForm = ref<{ current: string; next: string; confirm: string }>({
   current: '',
   next: '',
@@ -3790,6 +3832,26 @@ async function handleOrderAgreementSettingsUpdate() {
     showToast('Ошибка при сохранении соглашения', 'error')
   } finally {
     orderAgreementSaving.value = false
+  }
+}
+
+async function handleSnowfallToggle() {
+  if (snowfallSaving.value) return
+  snowfallSaving.value = true
+  const nextValue = snowfallEnabled.value ? '0' : '1'
+  try {
+    await adminStore.updateSettings({
+      snowfall_enabled: nextValue,
+    })
+    showToast(
+      nextValue === '1' ? 'Снег на витрине включён' : 'Снег на витрине выключен',
+      'success'
+    )
+  } catch (error) {
+    console.error('Failed to update snowfall setting:', error)
+    showToast('Ошибка при сохранении настройки снега', 'error')
+  } finally {
+    snowfallSaving.value = false
   }
 }
 

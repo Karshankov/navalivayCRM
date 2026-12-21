@@ -30,6 +30,7 @@
     "embla-carousel-vue": "^8.6.0",
     "fitty": "^2.4.2",
     "lottie-web": "^5.13.0",
+    "magic-snowflakes": "^7.1.0",
     "pinia": "^3.0.3",
     "sharp": "^0.34.4",
     "unocss": "^66.5.1",

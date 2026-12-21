@@ -2505,6 +2505,7 @@ function buildPublicSettings() {
       "order_redirect_text_template",
       "Здравствуйте, хочу уточнить по покупке",
     ),
+    snowfall_enabled: getSettingValue("snowfall_enabled", "0") === "1",
     bad_weather: BAD_WEATHER_FEATURE_ENABLED
       ? getPublicBadWeatherConfig()
       : {
@@ -2538,6 +2539,7 @@ publicRouter.get("/api/settings", (req, res) => {
       order_agreement_small_text: "Проверьте состав заказа перед отправкой.",
       order_redirect_telegram: "",
       order_redirect_text_template: "Здравствуйте, хочу уточнить по покупке",
+      snowfall_enabled: false,
     });
   }
 });

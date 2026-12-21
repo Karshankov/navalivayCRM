@@ -35,6 +35,8 @@ export interface PublicSettings {
   // Редирект в Telegram после заказа
   order_redirect_telegram: string
   order_redirect_text_template: string
+  // Новогодний снег на витрине
+  snowfall_enabled?: boolean
   // Акция «Плохая погода»
   bad_weather?: BadWeatherPublicConfig
 }
@@ -54,7 +56,8 @@ export const useSettingsStore = defineStore('settings', () => {
     order_agreement_main_text: 'Нажав кнопку «Оформить заказ», вы автоматически соглашаетесь с условиями оформления заказа.',
     order_agreement_small_text: 'Проверьте состав заказа перед отправкой.',
     order_redirect_telegram: '',
-    order_redirect_text_template: 'Здравствуйте, хочу уточнить по покупке'
+    order_redirect_text_template: 'Здравствуйте, хочу уточнить по покупке',
+    snowfall_enabled: false
   })
   const isLoading = ref(false)
   const error = ref<string | null>(null)
