@@ -1199,10 +1199,6 @@ export interface DashboardStats {
     deliveries: number;
     profit: number;
   };
-  pickupStats?: {
-    pickups: number;
-    profit: number;
-  };
 }
 
 /**

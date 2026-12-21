@@ -64,7 +64,10 @@
                 compact
                 @click="openReviewsModal"
               />
-              <FavoriteGroupHeart v-if="!isParentGroupLine(node)" :group-id="node.id" />
+              <FavoriteGroupHeart
+                v-if="!isParentGroupLine(node) || favoritesStore.isGroupDirectlyFavorite(node.id)"
+                :group-id="node.id"
+              />
             </div>
           </div>
         </div>
@@ -170,6 +173,7 @@ import { useCustomerOrders } from "@/composables/useCustomerOrders";
 import { warmGroupImages } from "@/utils/prefetchStorefront";
 import { ChevronDownIcon } from "@heroicons/vue/24/outline";
 import { useCatalogStore, type Product } from "@/stores/catalog";
+import { useFavoritesStore } from "@/stores/favorites";
 import GroupLineItemContent from "@/components/product/GroupLineItemContent.vue";
 import FavoriteGroupHeart from "@/components/product/FavoriteGroupHeart.vue";
 import {
@@ -226,6 +230,7 @@ const emit = defineEmits<{
 }>();
 
 const catalogStore = useCatalogStore();
+const favoritesStore = useFavoritesStore();
 
 const { fetchGroupReviewSummary, getCachedGroupReviewSummary } = useCustomerOrders();
 

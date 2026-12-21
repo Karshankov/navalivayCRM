@@ -1221,8 +1221,6 @@ crmRouter.get('/api/admin/crm/dashboard', authMiddleware, requireDashboardAccess
     
     // Для статистики заказов используем created_at
     const createdAtFilter = `created_at >= '${toSqliteDate(start)}' AND created_at < '${toSqliteDate(end)}'`;
-    // Для финансовой статистики используем paid_at (дата оплаты/выдачи)
-    const paidAtFilter = `paid_at >= '${toSqliteDate(start)}' AND paid_at < '${toSqliteDate(end)}'`;
 
     // Общий источник финансовых итогов для «Обзора» и закрытия дня.
     const combinedStats = queryCrmFinancialStats(db, { start, end });
@@ -1253,30 +1251,18 @@ crmRouter.get('/api/admin/crm/dashboard', authMiddleware, requireDashboardAccess
       GROUP BY status
     `).all();
 
-    // Доставки - по дате выдачи/оплаты
-    const deliveryDateExpr = `COALESCE(paid_at, completed_at, updated_at)`;
+    // Яндекс Доставка — только выданные заказы по дате оплаты/выдачи (как в общих финансах «Обзора»)
     const deliveryStats = db.prepare(`
-      SELECT 
-        COUNT(*) as deliveries,
-        COALESCE(SUM(profit), 0) as delivery_profit
+      SELECT
+        COALESCE(COUNT(*), 0) as deliveries,
+        COALESCE(SUM(COALESCE(profit, 0)), 0) as delivery_profit
       FROM orders
       WHERE delivery_type = 'delivery'
-        AND status IN ('completed', 'delivered')
-        AND ${deliveryDateExpr} >= '${toSqliteDate(start)}'
-        AND ${deliveryDateExpr} < '${toSqliteDate(end)}'
-    `).get();
-
-    // Самовывозы - по дате ОПЛАТЫ
-    const pickupStats = db.prepare(`
-      SELECT 
-        COUNT(*) as pickups,
-        COALESCE(SUM(profit), 0) as pickup_profit
-      FROM orders
-      WHERE delivery_type = 'pickup'
-        AND status IN ('completed', 'delivered')
+        AND status = 'delivered'
         AND paid_at IS NOT NULL
-        AND ${paidAtFilter}
-    `).get();
+        AND paid_at >= ?
+        AND paid_at < ?
+    `).get(toSqliteDate(start), toSqliteDate(end));
 
     res.json({
       period,
@@ -1293,10 +1279,6 @@ crmRouter.get('/api/admin/crm/dashboard', authMiddleware, requireDashboardAccess
       deliveryStats: {
         deliveries: deliveryStats?.deliveries || 0,
         profit: deliveryStats?.delivery_profit || 0
-      },
-      pickupStats: {
-        pickups: pickupStats?.pickups || 0,
-        profit: pickupStats?.pickup_profit || 0
       }
     });
   } catch (error) {

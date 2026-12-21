@@ -72,7 +72,11 @@
               compact
               @click="openReviewsModal"
             />
-            <FavoriteGroupHeart v-if="!subgroups?.length" :group-id="groupId" :preview="coverPreview" />
+            <FavoriteGroupHeart
+              v-if="!subgroups?.length || favoritesStore.isGroupDirectlyFavorite(groupId)"
+              :group-id="groupId"
+              :preview="coverPreview"
+            />
           </div>
         </div>
       </div>
@@ -300,6 +304,7 @@ import {
 } from "@/utils/groupReviewDisplay";
 import { ChevronDownIcon } from "@heroicons/vue/24/outline";
 import { useCartStore } from "@/stores/cart";
+import { useFavoritesStore } from "@/stores/favorites";
 import { useCartFlight } from "@/composables/useCartFlight";
 import { catalogExpandTransition } from "@/composables/useCatalogExpandTransition";
 import { useCatalogStore, type Product, type ProductVariant } from "@/stores/catalog";
@@ -384,6 +389,7 @@ const emit = defineEmits<{
 const RU_PRICE_FORMATTER = new Intl.NumberFormat("ru-RU");
 
 const cartStore = useCartStore();
+const favoritesStore = useFavoritesStore();
 const { addItemWithFlight, notifyArrivalFrom, eventSource } = useCartFlight();
 
 const catalogStore = useCatalogStore();

@@ -2839,14 +2839,19 @@ const orderPriceCashbackPreview = computed(() => {
   let rate = 0;
   if (ctx.is_wholesale) {
     rate = Number(ctx.wholesale_rate || 0);
-  } else {
-    rate = Number(ctx.base_rate || 0);
-    for (const tier of ctx.order_tiers || []) {
+  } else if (Number(ctx.level) >= 2) {
+    const tiers = [...(ctx.order_tiers || [])].sort(
+      (a, b) => Number(a.min_byn || 0) - Number(b.min_byn || 0),
+    );
+    rate = Number(tiers[0]?.rate ?? ctx.base_rate ?? 0);
+    for (const tier of tiers) {
       const minMinor = Math.round(Number(tier.min_byn || 0) * 100);
-      if (finalMinor >= minMinor && Number(tier.rate || 0) > rate) {
+      if (finalMinor >= minMinor) {
         rate = Number(tier.rate || 0);
       }
     }
+  } else {
+    rate = Number(ctx.base_rate || 0);
   }
   const accrualMinor = rate > 0 ? Math.floor((finalMinor * rate) / 100) : 0;
   return {

@@ -67,7 +67,7 @@
             <div class="rz-yandex">
               <button type="button" class="rz-choice" :aria-pressed="delivery" :disabled="busy" @click="selectDelivery">
                 <svg aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" viewBox="0 0 24 24"><path d="m4 10 2-5h12l2 5M3 11l1-1h16l1 1v7H3zM6 18v2m12-2v2M6 14h2m8 0h2" /></svg>
-                <span>Яндекс Доставка</span><small v-if="!delivery" class="rz-delivery-rate">{{ payableTotal >= 125 ? 'Бесплатно' : 'По тарифу' }}</small>
+                <span>Яндекс Доставка</span><small v-if="!delivery" class="rz-delivery-rate">По тарифу</small>
               </button>
               <button v-if="delivery" type="button" :class="{ 'rz-conditions--glow': coach }" class="rz-conditions" aria-haspopup="dialog" @click="showConditions">Условия <InformationCircleIcon /></button>
               <div v-if="coach && delivery" class="rz-coach" role="status" @animationend.self="coach = false">
@@ -151,7 +151,7 @@
           <div class="rz-discount-line"><span>Скидка за плохую погоду</span><b>−{{ amount(badWeatherDiscountByn || 0) }} BYN</b></div>
         </div>
         <div class="rz-discount-reveal" :class="{ 'rz-discount-reveal--open': cashbackAppliedByn > 0 }"><div class="rz-discount-line"><span>Списание кэшбэка</span><b>−{{ amount(cashbackAppliedByn) }} BYN</b></div></div>
-        <div class="rz-total"><span>{{ delivery && payableTotal < 125 ? 'Итого без доставки' : 'Итого к оплате' }}</span><strong>{{ amount(payableTotal) }} BYN</strong></div>
+        <div class="rz-total"><span>{{ delivery ? 'Итого без доставки' : 'Итого к оплате' }}</span><strong>{{ amount(payableTotal) }} BYN</strong></div>
         <div v-if="cashbackRate" class="rz-reward"><span>Кэшбэк за этот заказ <small>{{ cashbackRate }}%</small></span><strong>+{{ rewardAmount(cashbackForOrder) }} BYN</strong></div>
       </div>
       <slot name="agreement" />

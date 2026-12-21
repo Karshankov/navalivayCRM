@@ -182,87 +182,28 @@ describe("CoverPreview: редактор обложки", () => {
     expect(emitted![emitted!.length - 1]).toEqual([25]);
   });
 
-  it("колесо мыши приближает и отдаляет фото", async () => {
+  it("кнопки − и + меняют зум на 5%, а колесо мыши не перехватывает скролл", async () => {
     const w = mount(CoverPreview, { props: { src: "/cover.png", zoom: 100 } });
     await w.find('[data-test="cover-viewport"]').trigger("wheel", { deltaY: -100 });
+    expect(w.emitted("update:zoom")).toBeFalsy();
 
-    const emitted = w.emitted("update:zoom");
-    console.log("зум колесом вверх:", emitted);
-    expect(emitted).toBeTruthy();
-    // Один щелчок колеса (deltaY 100) даёт 10%: заметно, но не рывком.
-    expect(emitted![0]).toEqual([110]);
+    await w.find('[data-test="cover-zoom-in"]').trigger("click");
+    expect(w.emitted("update:zoom")?.[0]).toEqual([105]);
 
-    // Вниз — обратно и симметрично.
-    await w.setProps({ zoom: 110 });
-    await w.find('[data-test="cover-viewport"]').trigger("wheel", { deltaY: 100 });
-    const out = w.emitted("update:zoom")!.at(-1)![0];
-    console.log("зум колесом вниз:", out);
-    expect(out).toBe(100);
+    await w.setProps({ zoom: 105 });
+    await w.find('[data-test="cover-zoom-out"]').trigger("click");
+    expect(w.emitted("update:zoom")?.at(-1)).toEqual([100]);
     w.unmount();
   });
 
-  it("плавный жест по тачпаду набирает зум постепенно, а не рывком", async () => {
-    /* Тачпад шлёт десятки событий с крошечным deltaY. При фиксированном
-       шаге каждое событие добавляло 10% — за один жест фото улетало
-       в максимум. Теперь шаг пропорционален deltaY, и жест из 40 событий
-       должен дать примерно столько же, сколько три щелчка колеса. */
+  it("кнопка «По центру» сбрасывает сдвиги, сохраняя текущий зум", async () => {
     const w = mount(CoverPreview, {
-      props: { src: "/cover.png", zoom: 100 },
-      attachTo: document.body,
+      props: { src: "/cover.png", zoom: 160, shiftX: -12, shiftY: 8, manual: true },
     });
-    const viewport = w.find('[data-test="cover-viewport"]');
-
-    // Жест: 40 событий по deltaY -2 (это ощутимое движение по тачпаду).
-    for (let i = 0; i < 40; i += 1) {
-      await viewport.trigger("wheel", { deltaY: -2 });
-      // Компонент управляемый: подхватываем выданное значение как родитель.
-      const last = w.emitted("update:zoom")?.at(-1)?.[0] as number | undefined;
-      if (last !== undefined) await w.setProps({ zoom: last });
-    }
-
-    const final = w.emitted("update:zoom")!.at(-1)![0] as number;
-    console.log("жест тачпада (40 событий) -> зум:", final, "%");
-    console.log("  прибавка:", final - 100, "% за жест");
-
-    /* Событие deltaY -2 даёт 0.2%, за 40 событий — около 8%. Дробь
-       копится внутри, иначе округление съело бы движение целиком.
-       Потолок здесь намеренно ниже прежнего сломанного поведения: там
-       один жест давал +300% и упирался в максимум. */
-    expect(final - 100).toBeGreaterThan(4);
-    expect(final, "жест не должен улетать в максимум").toBeLessThan(120);
-    w.unmount();
-  });
-
-  it("резкий скролл не прыгает на треть кадра", async () => {
-    /* Некоторые мыши и программы прокрутки шлют deltaY в сотни единиц. */
-    const w = mount(CoverPreview, { props: { src: "/cover.png", zoom: 100 } });
-    await w.find('[data-test="cover-viewport"]').trigger("wheel", { deltaY: -600 });
-
-    const out = w.emitted("update:zoom")!.at(-1)![0] as number;
-    console.log("резкий скролл deltaY -600 -> зум:", out, "%");
-    // Потолок шага — 15% на событие.
-    expect(out - 100).toBeLessThanOrEqual(15);
-    w.unmount();
-  });
-
-  it("мелкие события тачпада не теряются из-за округления", async () => {
-    /* Самая коварная часть: deltaY -1 даёт 0.06%, и при округлении на
-       каждом шаге это ровный ноль — фото не двигалось бы вообще. */
-    const w = mount(CoverPreview, {
-      props: { src: "/cover.png", zoom: 100 },
-      attachTo: document.body,
-    });
-    const viewport = w.find('[data-test="cover-viewport"]');
-
-    for (let i = 0; i < 50; i += 1) {
-      await viewport.trigger("wheel", { deltaY: -1 });
-      const last = w.emitted("update:zoom")?.at(-1)?.[0] as number | undefined;
-      if (last !== undefined) await w.setProps({ zoom: last });
-    }
-
-    const final = w.emitted("update:zoom")!.at(-1)![0] as number;
-    console.log("50 событий по deltaY -1 -> зум:", final, "%");
-    expect(final, "мелкое движение съедено округлением").toBeGreaterThan(100);
+    await w.find('[data-test="cover-center"]').trigger("click");
+    expect(w.emitted("update:shiftX")?.at(-1)).toEqual([0]);
+    expect(w.emitted("update:shiftY")?.at(-1)).toEqual([0]);
+    expect(w.emitted("update:zoom")).toBeFalsy();
     w.unmount();
   });
 
@@ -300,21 +241,14 @@ describe("CoverPreview: редактор обложки", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     const style = w.find(".cover-editor__canvas .image-fade__img").attributes("style") ?? "";
-    const match = style.match(/translate\((-?[\d.]+)%,\s*(-?[\d.]+)%\)/);
-    const offsetX = Number(match![1]);
-    console.log("сдвиг +15% -> translate по X:", offsetX, "% (плюс = вправо)");
+    const leftRight = Number(style.match(/left:\s*(-?[\d.]+)%/)?.[1]);
+    expect(leftRight, "фото уехало навстречу мыши — знак перевёрнут").toBeGreaterThan(50);
 
-    expect(offsetX, "фото уехало навстречу мыши — знак перевёрнут").toBeGreaterThan(0);
-
-    /* И обратная проверка: сдвиг влево обязан увести фото влево.
-       Иначе тест пройдёт на любом положительном числе. */
     await w.setProps({ shiftX: -15 });
     await new Promise((resolve) => setTimeout(resolve, 0));
     const leftStyle = w.find(".cover-editor__canvas .image-fade__img").attributes("style") ?? "";
-    const leftX = Number(leftStyle.match(/translate\((-?[\d.]+)%/)?.[1]);
-    console.log("сдвиг -15% -> translate по X:", leftX, "%");
-
-    expect(leftX).toBeLessThan(0);
+    const leftLeft = Number(leftStyle.match(/left:\s*(-?[\d.]+)%/)?.[1]);
+    expect(leftLeft).toBeLessThan(50);
     w.unmount();
   });
 

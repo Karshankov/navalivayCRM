@@ -339,25 +339,26 @@
 
       <div
         v-if="hasPreview"
-        class="flex flex-col gap-3 rounded-xl border border-gray-200 bg-gray-50 p-3 sm:flex-row sm:items-center"
+        class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200 bg-gray-50 px-3 py-2"
       >
-        <div class="flex-1 space-y-1 text-xs text-gray-600">
-          <p class="break-all leading-snug" v-if="coverMode === 'url'">{{ form.coverImage }}</p>
-          <p v-else-if="uploadedFileName" class="font-medium">{{ uploadedFileName }}</p>
+        <div class="min-w-0 flex-1 text-xs text-gray-600">
+          <p v-if="coverMode === 'url' && form.coverImage" class="truncate" :title="form.coverImage">{{ form.coverImage }}</p>
+          <p v-else-if="uploadedFileName" class="truncate font-medium text-gray-700" :title="uploadedFileName">{{ uploadedFileName }}</p>
+          <p v-else class="text-gray-500">Обложка загружена</p>
         </div>
-        <div class="flex flex-wrap gap-2">
+        <div class="flex shrink-0 items-center gap-2">
           <a
             v-if="isRemotePreview"
             :href="currentPreview"
             target="_blank"
             rel="noopener"
-            class="inline-flex items-center justify-center rounded-md border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-700 hover:border-gray-300 hover:text-gray-900"
+            class="inline-flex items-center justify-center rounded-md border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:border-gray-300 hover:text-gray-900"
           >
             Открыть
           </a>
           <button
             type="button"
-            class="inline-flex items-center justify-center rounded-md border border-red-200 px-3 py-1.5 text-xs font-medium text-red-600 hover:border-red-300 hover:text-red-700"
+            class="inline-flex items-center justify-center rounded-md border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-600 hover:border-red-300 hover:text-red-700"
             @click="clearCover"
           >
             Очистить

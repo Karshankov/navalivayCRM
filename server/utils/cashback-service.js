@@ -403,7 +403,7 @@ export function accrueForIssuedOrder({ orderId, customerId, finalAmountByn, isWh
 export function getOrderCashbackPreviewContext({ orderId = null, customerId = null, isWholesale = false } = {}) {
   const settings = getCashbackSettings();
   const orderTiers = (settings.order_tiers || DEFAULT_ORDER_TIERS).map((t) => ({
-    min_byn: Number(t.min_byn || 0),
+    min_byn: Number(t.min_order_byn ?? t.min_byn ?? 0),
     rate: Number(t.rate || 0),
   }));
   const wholesaleRate = Number(settings.wholesale_rate ?? 0);

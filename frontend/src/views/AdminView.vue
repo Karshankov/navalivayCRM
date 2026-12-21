@@ -488,8 +488,8 @@
                           <TruckIcon class="h-6 w-6" />
                         </span>
                         <div>
-                          <h3 class="text-lg font-semibold text-gray-900">Логистика и доставка</h3>
-                          <p class="text-sm text-gray-500">Как быстро и эффективно вы доставляете заказы</p>
+                          <h3 class="text-lg font-semibold text-gray-900">Яндекс Доставка</h3>
+                          <p class="text-sm text-gray-500">Выданные заказы с доставкой</p>
                         </div>
                       </div>
                       <div class="mt-6 space-y-4">

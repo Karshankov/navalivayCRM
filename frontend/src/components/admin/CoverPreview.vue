@@ -9,8 +9,7 @@
       <div class="cover-editor__head">
         <span class="cover-editor__title">Кадр крупным планом</span>
         <span class="cover-editor__note">
-          <template v-if="!touched">Тяните фото мышью.</template>
-          Настройте положение фото в синей рамке. Обрезка по краю видна на карточке.
+          Тяните фото мышью в синей рамке или подправьте кнопками.
         </span>
       </div>
 
@@ -26,15 +25,15 @@
             @pointermove="onDrag"
             @pointerup="endDrag"
             @pointercancel="endDrag"
-            @wheel.prevent="onWheel"
           >
-            <!-- Слой фото: увеличен, сдвинут и обрезан рамкой окна. -->
+            <!-- Слой фото: увеличен, сдвинут и обрезан рамкой окна (без белого наплыва, 1-в-1 с карточкой). -->
             <div class="cover-editor__canvas">
               <ImageFade
-                show-edge-fade
                 :key="src ?? undefined"
                 :src="src"
                 :alt="alt"
+                :slot-width="liquid ? 88 : undefined"
+                :slot-height="liquid ? 104 : undefined"
                 :zoom="zoom / 100"
                 :shift-x="shiftX"
                 :shift-y="shiftY"
@@ -52,55 +51,92 @@
         </div>
 
         <div class="cover-editor__controls">
-          <label class="cover-editor__control">
-            <span class="cover-editor__control-label">
-              Размер <b>{{ zoom }}%</b>
-            </span>
-            <input
-              :value="zoom"
-              type="range"
-              min="60"
-              max="400"
-              step="5"
-              class="cover-editor__slider"
-              data-test="cover-zoom"
-              @input="onZoomInput"
-            />
-          </label>
-
-          <div class="cover-editor__position">
-            <span class="cover-editor__control-label">Положение</span>
-            <!-- Точное положение стрелками: мышь даёт грубо, а тут ровный
-                 шаг. Кнопки нужны и для доступности с клавиатуры. -->
-            <div class="cover-editor__nudge">
+          <div class="cover-editor__control-group">
+            <div class="cover-editor__control-header">
+              <span class="cover-editor__control-label">Размер</span>
+              <span class="cover-editor__control-badge">{{ zoom }}%</span>
+            </div>
+            <div class="cover-editor__zoom-row">
               <button
-                v-for="dir in nudgeDirections"
-                :key="dir.key"
                 type="button"
-                class="cover-editor__nudge-button"
-                :data-test="`cover-nudge-${dir.key}`"
-                :aria-label="dir.label"
-                :title="dir.label"
-                @click="nudge(dir.dx, dir.dy)"
+                class="cover-editor__step-btn"
+                data-test="cover-zoom-out"
+                aria-label="Уменьшить на 5%"
+                :disabled="zoom <= ZOOM_MIN"
+                @click="stepZoom(-5)"
               >
-                {{ dir.glyph }}
+                −
+              </button>
+              <input
+                :value="zoom"
+                type="range"
+                min="60"
+                max="400"
+                step="1"
+                class="cover-editor__slider"
+                data-test="cover-zoom"
+                aria-label="Размер обложки"
+                @input="onZoomInput"
+              />
+              <button
+                type="button"
+                class="cover-editor__step-btn"
+                data-test="cover-zoom-in"
+                aria-label="Увеличить на 5%"
+                :disabled="zoom >= ZOOM_MAX"
+                @click="stepZoom(5)"
+              >
+                +
               </button>
             </div>
-            <span class="cover-editor__position-value">
-              {{ positionLabel }}
-            </span>
           </div>
 
-          <button
-            type="button"
-            class="cover-editor__reset"
-            data-test="cover-reset"
-            :disabled="!manual"
-            :title="manual ? 'Вернуть автоматический кадр' : 'Кадр и так автоматический'"
-            @click="reset"
-          >
-            Вернуть автомат
-          </button>
+          <div class="cover-editor__control-group">
+            <div class="cover-editor__control-header">
+              <span class="cover-editor__control-label">Положение</span>
+              <span class="cover-editor__position-value">{{ positionLabel }}</span>
+            </div>
+            <div class="cover-editor__position">
+              <!-- Точное положение стрелками + быстрый сброс в центр. -->
+              <div class="cover-editor__nudge">
+                <button
+                  v-for="dir in nudgeDirections"
+                  :key="dir.key"
+                  type="button"
+                  class="cover-editor__nudge-button"
+                  :data-test="`cover-nudge-${dir.key}`"
+                  :aria-label="dir.label"
+                  :title="dir.label"
+                  @click="nudge(dir.dx, dir.dy)"
+                >
+                  {{ dir.glyph }}
+                </button>
+                <button
+                  type="button"
+                  class="cover-editor__nudge-button cover-editor__nudge-center"
+                  data-test="cover-center"
+                  aria-label="Выровнять по центру"
+                  title="Выровнять по центру"
+                  :disabled="shiftX === 0 && shiftY === 0"
+                  @click="centerPosition"
+                >
+                  •
+                </button>
+              </div>
+              <div class="cover-editor__quick-actions">
+                <button
+                  type="button"
+                  class="cover-editor__reset"
+                  data-test="cover-reset"
+                  :disabled="!manual"
+                  :title="manual ? 'Вернуть автоматический кадр' : 'Кадр и так автоматический'"
+                  @click="reset"
+                >
+                  Вернуть автомат
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -454,8 +490,9 @@ function onDrag(event: PointerEvent) {
   const width = (props.liquid ? canvas?.getBoundingClientRect().width : rect.width) || rect.width || 1;
   const height = rect.height || 1;
 
-  const dx = ((event.clientX - dragOrigin.value.x) / width) * 100;
-  const dy = ((event.clientY - dragOrigin.value.y) / height) * 100;
+  const scaleFactor = Math.max(1, props.zoom / 100);
+  const dx = ((event.clientX - dragOrigin.value.x) / width) * 100 * scaleFactor;
+  const dy = ((event.clientY - dragOrigin.value.y) / height) * 100 * scaleFactor;
 
   emit("update:shiftX", clampShift(dragOrigin.value.shiftX + dx));
   emit("update:shiftY", clampShift(dragOrigin.value.shiftY + dy));
@@ -468,56 +505,27 @@ function endDrag(event: PointerEvent) {
   target?.releasePointerCapture?.(event.pointerId);
 }
 
-/** Чувствительность колеса и тачпада: сколько процентов зума даёт
- *  единица deltaY. Значение выбрано серединой между двумя крайностями:
- *  при 0.06 жест по тачпаду набирал всего 5% и казался вялым, а прежний
- *  фиксированный шаг в 10% на любое событие уводил кадр в максимум одним
- *  движением. Здесь медленное ведение по тачпаду даёт единицы процентов
- *  для точной наводки, быстрое — десятки, чтобы пролистать диапазон:
- *  одно движение колеса мыши даёт 10%. */
-const WHEEL_SENSITIVITY = 0.1;
-
-/** Предел шага за одно событие. Некоторые мыши и программы прокрутки
- *  шлют deltaY в сотни единиц — без потолка кадр прыгал бы сразу на
- *  треть. */
-const WHEEL_MAX_STEP = 15;
-
-/** Накопленная дробная часть зума. Тачпад присылает десятки событий с
- *  deltaY в единицы, и каждое по отдельности дало бы меньше десятой
- *  процента. Округлять на каждом шаге — значит терять движение целиком,
- *  поэтому копим дробь здесь, а наружу отдаём целое значение. */
-let wheelRemainder = 0;
-
-/** Колесо мыши и жест по тачпаду над окном приближают и отдаляют фото. */
-function onWheel(event: WheelEvent) {
-  if (!props.src) return;
-
-  /* deltaY отрицательный при прокрутке вверх — это приближение. */
-  const rawStep = -event.deltaY * WHEEL_SENSITIVITY;
-  const step = Math.max(-WHEEL_MAX_STEP, Math.min(WHEEL_MAX_STEP, rawStep));
-
-  const exact = props.zoom + wheelRemainder + step;
-  const next = clampZoom(exact);
-
-  /* Остаток — только дробная часть. Если упёрлись в границу, копить
-     дальше нечего: иначе накопилось бы «в стену» и фото поехало бы
-     обратно само. */
-  const hitLimit = next === ZOOM_MIN || next === ZOOM_MAX;
-  wheelRemainder = hitLimit ? 0 : exact - next;
-
-  if (next !== props.zoom) emit("update:zoom", next);
-  markManual();
-}
-
 function onZoomInput(event: Event) {
   const value = Number((event.target as HTMLInputElement).value);
   emit("update:zoom", clampZoom(value));
   markManual();
 }
 
+function stepZoom(delta: number) {
+  const next = clampZoom(props.zoom + delta);
+  if (next !== props.zoom) emit("update:zoom", next);
+  markManual();
+}
+
 function nudge(dx: number, dy: number) {
   emit("update:shiftX", clampShift(props.shiftX + dx));
   emit("update:shiftY", clampShift(props.shiftY + dy));
+  markManual();
+}
+
+function centerPosition() {
+  emit("update:shiftX", 0);
+  emit("update:shiftY", 0);
   markManual();
 }
 
@@ -575,6 +583,11 @@ function reset() {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  padding: 10px;
+  border-radius: 16px;
+  background: #f3f5f8;
+  border: 1px solid #e5e7eb;
+  box-sizing: content-box;
 }
 
 /* Одна строка ленты. Карточка занимает всю ширину 369px — ровно как у
@@ -860,28 +873,73 @@ function reset() {
 .cover-editor__controls {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 12px;
+  align-items: stretch;
+  gap: 14px;
   flex: 1;
   min-width: 0;
 }
 
-.cover-editor__control {
+.cover-editor__control-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cover-editor__control-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cover-editor__control-label {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: #6b7280;
+  white-space: nowrap;
+}
+
+.cover-editor__control-badge {
+  font-size: 12px;
+  font-weight: 600;
+  color: #111827;
+  font-variant-numeric: tabular-nums;
+}
+
+.cover-editor__zoom-row {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
 }
 
-.cover-editor__control-label {
+.cover-editor__step-btn {
+  width: 28px;
+  height: 28px;
   flex-shrink: 0;
-  font-size: 12px;
-  color: #6b7280;
-  white-space: nowrap;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  border: 1px solid #d1d5db;
+  background: #ffffff;
+  color: #374151;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
 }
 
-.cover-editor__control-label b {
+.cover-editor__step-btn:hover:not(:disabled) {
+  border-color: #9ca3af;
+  background: #f3f4f6;
   color: #111827;
+}
+
+.cover-editor__step-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .cover-editor__slider {
@@ -894,37 +952,44 @@ function reset() {
 .cover-editor__position {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
+  gap: 14px;
+  flex-wrap: wrap;
 }
 
-/* Крестовина: четыре кнопки, как в редакторах изображений. */
+/* Крестовина 3×3 с кнопкой «По центру» в середине. */
 .cover-editor__nudge {
   display: grid;
   grid-template-areas:
     ". up ."
-    "left . right"
+    "left center right"
     ". down .";
-  gap: 2px;
+  gap: 4px;
 }
 
 .cover-editor__nudge-button {
-  width: 22px;
-  height: 22px;
+  width: 30px;
+  height: 30px;
   display: grid;
   place-items: center;
-  border-radius: 6px;
+  border-radius: 8px;
   border: 1px solid #d1d5db;
   background: #ffffff;
   color: #374151;
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1;
   cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
 }
 
-.cover-editor__nudge-button:hover {
+.cover-editor__nudge-button:hover:not(:disabled) {
   border-color: #9ca3af;
+  background: #f3f4f6;
   color: #111827;
+}
+
+.cover-editor__nudge-button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .cover-editor__nudge-button:focus-visible {
@@ -936,31 +1001,45 @@ function reset() {
 .cover-editor__nudge-button:nth-child(2) { grid-area: down; }
 .cover-editor__nudge-button:nth-child(3) { grid-area: left; }
 .cover-editor__nudge-button:nth-child(4) { grid-area: right; }
+.cover-editor__nudge-center {
+  grid-area: center;
+  font-size: 16px;
+  color: #0958ff;
+}
+
+.cover-editor__quick-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 
 .cover-editor__position-value {
   font-size: 11px;
   color: #6b7280;
-  min-width: 96px;
+  font-variant-numeric: tabular-nums;
 }
 
 .cover-editor__reset {
   flex-shrink: 0;
-  padding: 6px 12px;
+  padding: 7px 12px;
   border-radius: 8px;
   border: 1px solid #d1d5db;
   background: #ffffff;
   font-size: 12px;
+  font-weight: 500;
   color: #374151;
   cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
 }
 
 .cover-editor__reset:hover:not(:disabled) {
   border-color: #9ca3af;
+  background: #f3f4f6;
   color: #111827;
 }
 
 .cover-editor__reset:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: default;
 }
 

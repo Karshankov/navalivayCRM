@@ -5849,18 +5849,22 @@ publicRouter.delete(
       const groupId = String(req.body?.group_id || "").trim();
       if (groupId) {
         const groupIds = collectGroupTreeIds(groupId);
+        const placeholders = groupIds.map(() => "?").join(",");
         const result = db
           .prepare(
             `
           DELETE FROM customer_favorites
           WHERE customer_id = ?
-            AND product_id IN (
-              SELECT p.id FROM products p
-              WHERE p.groupId IN (${groupIds.map(() => "?").join(",")})
+            AND (
+              added_group_id IN (${placeholders})
+              OR product_id IN (
+                SELECT p.id FROM products p
+                WHERE p.groupId IN (${placeholders})
+              )
             )
         `,
           )
-          .run(customerId, ...groupIds);
+          .run(customerId, ...groupIds, ...groupIds);
         // Идемпотентно: записей уже нет — тоже успех.
         return res.json({ success: true, removed: result.changes });
       }

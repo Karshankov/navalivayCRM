@@ -310,6 +310,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
     const groupSnapshot = items.value.filter(
       (item) => item.groupId != null && treeIds.has(item.groupId),
     )
+    const groupsSnapshot = groups.value
 
     // Оптимистичный UI: маркер группы делает isGroupFavorite мгновенным.
     dataVersion += 1
@@ -337,6 +338,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
       items.value = items.value.filter(
         (item) => !(item.groupId != null && treeIds.has(item.groupId)),
       )
+      groups.value = groups.value.filter((g) => !treeIds.has(g.groupId))
     }
 
     pendingKeys.value = new Set(pendingKeys.value).add(`group::${groupId}`)
@@ -358,6 +360,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
         items.value = items.value.filter((item) => item.productId !== `group::${groupId}`)
       } else {
         items.value = [...groupSnapshot, ...items.value]
+        groups.value = groupsSnapshot
         void fetchFavorites()
       }
       throw error
@@ -440,6 +443,15 @@ export const useFavoritesStore = defineStore('favorites', () => {
     return false
   }
 
+  /**
+   * Прямо добавленная группа (в т.ч. старые родительские линейки, которые
+   * раньше можно было добавить целиком): нужна, чтобы дать убрать её из
+   * избранного, не показывая «В избранное» на обычных родителях.
+   */
+  function isGroupDirectlyFavorite(groupId: string): boolean {
+    return itemsByGroupId.value.has(groupId) || groups.value.some((g) => g.groupId === groupId)
+  }
+
   function isGroupTogglePending(groupId: string): boolean {
     return pendingKeys.value.has(`group::${groupId}`)
   }
@@ -488,6 +500,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
     isFavorite,
     isTogglePending,
     isGroupFavorite,
+    isGroupDirectlyFavorite,
     isGroupTogglePending,
     fetchFavorites,
     hydrateFromBootstrap,

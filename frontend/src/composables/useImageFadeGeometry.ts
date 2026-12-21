@@ -122,8 +122,8 @@ export function useImageFadeGeometry(overrides: Ref<ImageFadeOverrides | undefin
 
       return {
         scale: manualScale,
-        offsetX: Math.round(shiftXPercent),
-        offsetY: Math.round(shiftYPercent),
+        offsetX: Math.round(shiftXPercent * 100) / 100,
+        offsetY: Math.round(shiftYPercent * 100) / 100,
       };
     }
 
