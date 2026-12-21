@@ -20,6 +20,7 @@ import { useWholesaleStore } from "@/stores/wholesale";
 import { useFavoritesStore } from "@/stores/favorites";
 import { useReviewsStore } from "@/stores/reviews";
 import { getTelegramInitData, withTelegramAuthHeaders } from "@/utils/telegramAuth";
+import { shareReferralInvite } from "@/utils/referralShare";
 import { isDevTelegramMockActive } from "@/utils/devTelegramMock";
 import { loadTelegramWebAppSdk } from "@/utils/loadTelegramWebAppSdk";
 import { releaseStartupAccess } from "@/utils/startupAccess";
@@ -525,16 +526,6 @@ const INVITE_FORBIDDEN_CODES = new Set([
   "customer_blocked",
 ]);
 
-function openTelegramInviteShare(url: string) {
-  const text = "Переходи по моей одноразовой ссылке в НАВАЛИВАЙ!";
-  const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
-  if (window.Telegram?.WebApp?.openTelegramLink) {
-    window.Telegram.WebApp.openTelegramLink(shareUrl);
-  } else {
-    window.open(shareUrl, "_blank", "noopener,noreferrer");
-  }
-}
-
 async function invite() {
   if (inviteBusy.value) return;
   inviteBusy.value = true;
@@ -542,7 +533,7 @@ async function invite() {
   try {
     const res = await userStore.createReferralInviteLink();
     if (res?.url) {
-      openTelegramInviteShare(res.url);
+      shareReferralInvite(res);
       return;
     }
     inviteSheetOpen.value = true;

@@ -291,7 +291,14 @@ export const useUserStore = defineStore('user', () => {
     return response.json()
   }
 
-  async function createReferralInviteLink(): Promise<{ id: string; token: string; start_param: string; url: string }> {
+  async function createReferralInviteLink(): Promise<{
+    id: string;
+    token: string;
+    start_param: string;
+    url: string;
+    prepared_message_id?: string | null;
+    share_text?: string | null;
+  }> {
     const response = await fetch('/api/referrals/invite-links', {
       method: 'POST',
       credentials: 'include',

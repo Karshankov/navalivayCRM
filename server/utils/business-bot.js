@@ -52,6 +52,7 @@ export const BOT_STATUS_EVENTS = Object.freeze([
   'welcome',
   'referral_joined',
   'referral_rewarded',
+  'referral_invite_share',
   'order_cashback_disabled',
 ]);
 

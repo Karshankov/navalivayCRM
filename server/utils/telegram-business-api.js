@@ -288,3 +288,66 @@ export async function checkBotTokenLive() {
   getMeCache = { value: result, expiresAt: Date.now() + ttl };
   return result;
 }
+
+/**
+ * Создаёт подготовленное inline-сообщение через Telegram Bot API 8.0+
+ * (`savePreparedInlineMessage`), чтобы клиент мог отправить другу
+ * красиво отформатированное HTML-сообщение с `<a href="...">` через
+ * `Telegram.WebApp.shareMessage(id)` без «голой» длинной ссылки сверху.
+ */
+export async function savePreparedInlineMessage({
+  userId,
+  id,
+  title = 'Приглашение',
+  text,
+  parseMode = 'HTML',
+  disableLinkPreview = true,
+}) {
+  const token = getBotToken();
+  const numericUserId = Number(userId);
+  if (!token || !Number.isSafeInteger(numericUserId) || numericUserId <= 0 || !text) {
+    return { ok: false, error: 'invalid_prepared_message_args' };
+  }
+  try {
+    const body = {
+      user_id: numericUserId,
+      result: {
+        type: 'article',
+        id: String(id || `ref_${Date.now()}`).slice(0, 64),
+        title: String(title || 'Приглашение').slice(0, 128),
+        input_message_content: {
+          message_text: String(text),
+          ...(parseMode ? { parse_mode: parseMode } : {}),
+          link_preview_options: { is_disabled: Boolean(disableLinkPreview) },
+        },
+      },
+      allow_user_chats: true,
+      allow_group_chats: true,
+      allow_channel_chats: true,
+      allow_bot_chats: false,
+    };
+    const fetchOptions = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    };
+    if (proxyDispatcher) fetchOptions.dispatcher = proxyDispatcher;
+    const response = await fetch(`${TELEGRAM_API_BASE}/bot${token}/savePreparedInlineMessage`, fetchOptions);
+    const data = await response.json().catch(() => ({}));
+    if (response.ok && data?.ok && data?.result?.id) {
+      return {
+        ok: true,
+        id: String(data.result.id),
+        expiration_date: data.result.expiration_date ?? null,
+      };
+    }
+    return {
+      ok: false,
+      error: redactToken(data?.description || `http_${response.status}`),
+    };
+  } catch (err) {
+    const rawText = err instanceof Error ? err.message : String(err);
+    return { ok: false, error: redactToken(rawText) };
+  }
+}

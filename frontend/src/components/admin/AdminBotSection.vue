@@ -656,6 +656,7 @@ const STATUS_EVENT_LABELS: Record<string, string> = {
   welcome: "Приветствие новому клиенту",
   referral_joined: "Реферал пришёл",
   referral_rewarded: "Реферал выполнил условия",
+  referral_invite_share: "Приглашение друга (сообщение с реф. ссылкой)",
 };
 
 const MESSAGE_TYPE_LABELS: Record<string, string> = {
@@ -990,6 +991,7 @@ const STATUS_TEMPLATE_VARIABLES = [
   { token: "{reward_byn}", description: "награда за серию отзывов (BYN)" },
   { token: "{balance_link}", description: "ссылка «Посмотреть свой баланс» (откроет профиль и подсветит кэшбэк)" },
   { token: "{referrals_link}", description: "ссылка «Посмотреть моих рефералов» (откроет приложение сразу в окне рефералов)" },
+  { token: "{invite_link}", description: "одноразовая реферальная ссылка для приглашения друга (для <a href=\"{invite_link}\">название</a>)" },
   { token: "{app_link}", description: "прямая ссылка на мини-приложение (кэшбэк)" },
   { token: "{postponed_date}", description: "дата переноса заказа (ДД.ММ)" },
 ];

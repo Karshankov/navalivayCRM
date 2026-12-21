@@ -52,8 +52,12 @@ import {
 } from "../utils/agreements.js";
 import {
   confirmVerificationOnAccess,
+  getStatusTemplate,
   isCustomerVerified,
+  renderTemplate,
 } from "../utils/business-bot.js";
+import { convertLegacyTelegramMarkup } from "../utils/telegram-message-format.js";
+import { savePreparedInlineMessage } from "../utils/telegram-business-api.js";
 import { autoNotifyOrderAcceptedAfterRecipientWarmup } from "../utils/auto-notify.js";
 import {
   getDiscountBlockStatus,
@@ -81,6 +85,7 @@ import {
   attachReferralProgramTerms,
   createReferralInviteLink,
   getCustomerReferralOverview,
+  getEffectiveReferralTermsForInviter,
   isReferralProgramActive,
   redeemReferralInviteLink,
 } from "../utils/referral-program-service.js";
@@ -3087,11 +3092,11 @@ publicRouter.post(
   "/api/referrals/invite-links",
   publicMiniAppMutationLimiter,
   requireMiniAppAccess,
-  (req, res) => {
+  async (req, res) => {
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
       const customer = db
-        .prepare("SELECT id FROM customers WHERE telegram_id = ? AND deleted_at IS NULL")
+        .prepare("SELECT id, first_name, last_name, telegram_username FROM customers WHERE telegram_id = ? AND deleted_at IS NULL")
         .get(telegramId);
       if (!customer) {
         return res.status(404).json({
@@ -3106,6 +3111,9 @@ publicRouter.post(
       const shortRow = db
         .prepare("SELECT value FROM settings WHERE key = 'telegram_mini_app_short_name'")
         .get();
+      const storeRow = db
+        .prepare("SELECT value FROM settings WHERE key = 'store_name'")
+        .get();
       const botUsername = resolveTelegramBotUsername(process.env, botRow?.value || "");
       const shortName = resolveTelegramMiniAppShortName(process.env, shortRow?.value || "")
         .replace(/^\/+|\/+$/g, "");
@@ -3117,11 +3125,67 @@ publicRouter.post(
       } else {
         url = `${req.protocol}://${req.get("host")}/?startapp=${encodeURIComponent(created.start_param)}`;
       }
+
+      const storeName = String(storeRow?.value || "НАВАЛИВАЙ").trim() || "НАВАЛИВАЙ";
+      const fullName = [customer.first_name, customer.last_name].filter(Boolean).join(" ").trim();
+      const usernameClean = String(customer.telegram_username || "").trim().replace(/^@+/, "");
+      const customerUsername = usernameClean ? `@${usernameClean}` : (fullName || "клиент");
+      const customerName = fullName || customerUsername;
+      const effectiveTerms = getEffectiveReferralTermsForInviter(customer.id);
+      const formatBynPlain = (minor) => {
+        const val = Number(minor || 0) / 100;
+        return Number.isInteger(val) ? String(val) : val.toFixed(2).replace(/\.?0+$/, "");
+      };
+
+      const defaultShareBody =
+        'Переходи по моей одноразовой ссылке в <b>{store_name}</b>!\n\n👉 <a href="{invite_link}">Открыть приложение</a>';
+      const tpl = getStatusTemplate("referral_invite_share");
+      const rawBody =
+        tpl && Number(tpl.is_active) === 1 && String(tpl.body || "").trim()
+          ? String(tpl.body).trim()
+          : defaultShareBody;
+
+      const templateVariables = {
+        invite_link: url,
+        store_name: storeName,
+        customer_name: customerName,
+        customer_username: customerUsername,
+        required_amount: formatBynPlain(effectiveTerms?.required_amount_minor ?? 15000),
+        reward_amount: formatBynPlain(effectiveTerms?.reward_minor ?? 1000),
+      };
+
+      const renderedHtml = convertLegacyTelegramMarkup(
+        renderTemplate(rawBody, templateVariables, { escapeValues: true }),
+      );
+      const shareText = renderTemplate(rawBody, templateVariables, { escapeValues: false })
+        .replace(/<tg-emoji[^>]*>([\s\S]*?)<\/tg-emoji>/gi, "$1")
+        .replace(/<a\b[^>]*>([\s\S]*?)<\/a>/gi, "$1")
+        .replace(/<[^>]+>/g, "")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim() || `Переходи по моей одноразовой ссылке в ${storeName}!`;
+
+      let preparedMessageId = null;
+      if (telegramId && renderedHtml) {
+        const prepared = await savePreparedInlineMessage({
+          userId: telegramId,
+          id: created.id,
+          title: `Приглашение в ${storeName}`,
+          text: renderedHtml,
+          parseMode: "HTML",
+          disableLinkPreview: true,
+        });
+        if (prepared.ok && prepared.id) {
+          preparedMessageId = prepared.id;
+        }
+      }
+
       return res.status(201).json({
         id: created.id,
         token: created.token,
         start_param: created.start_param,
         url,
+        prepared_message_id: preparedMessageId,
+        share_text: shareText,
       });
     } catch (error) {
       if (error?.status) {

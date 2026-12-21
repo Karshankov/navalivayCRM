@@ -208,6 +208,13 @@ export function migrateBusinessBot() {
         'за этот заказ кешбек начислен не будет\n\n' +
         'Итоговая цена со скидкой: {final_amount} BYN',
     },
+    {
+      event: 'referral_invite_share',
+      title: 'Приглашение друга (сообщение с реф. ссылкой)',
+      body:
+        'Переходи по моей одноразовой ссылке в <b>{store_name}</b>!\n\n' +
+        '👉 <a href="{invite_link}">Открыть приложение</a>',
+    },
   ];
   const insertTemplate = db.prepare(
     `INSERT OR IGNORE INTO bot_status_templates (event, title, body, is_active)

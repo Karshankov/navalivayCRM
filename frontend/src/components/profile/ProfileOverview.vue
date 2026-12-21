@@ -5,6 +5,7 @@ import { RouterLink, useRoute, useRouter } from "vue-router";
 import inviteArt from "@/assets/profile/invite.png";
 import cashbackArt from "@/assets/profile/cashback.png";
 import { useUserStore, type CashbackSummary, type ReferralFriendItem, type ReferralOverview } from "@/stores/user";
+import { shareReferralInvite } from "@/utils/referralShare";
 import { useTelegramFullscreen } from "@/composables/useTelegramFullscreen";
 import { useTheme } from "@/composables/useTheme";
 
@@ -171,6 +172,8 @@ async function openSheet(kind: Sheet, event?: MouseEvent) {
     try {
       const res = await userStore.createReferralInviteLink();
       inviteLinkUrl.value = res.url;
+      invitePreparedMessageId.value = res.prepared_message_id ?? null;
+      inviteShareText.value = res.share_text ?? null;
       sheet.value = "invite";
       if (!referralData.value) {
         void loadReferralOverview();
@@ -198,6 +201,8 @@ const referralLoading = ref(false);
 const referralError = ref("");
 
 const inviteLinkUrl = ref("");
+const invitePreparedMessageId = ref<string | null>(null);
+const inviteShareText = ref<string | null>(null);
 const inviteLinkLoading = ref(false);
 const inviteLinkError = ref("");
 const inviteCannotInviteReason = ref<string | null>(null);
@@ -237,12 +242,16 @@ async function generateFreshInviteLink(options: { silent?: boolean } = {}) {
   if (!options.silent) {
     inviteLinkLoading.value = true;
     inviteLinkUrl.value = "";
+    invitePreparedMessageId.value = null;
+    inviteShareText.value = null;
   }
   inviteLinkError.value = "";
   inviteCannotInviteReason.value = null;
   try {
     const res = await userStore.createReferralInviteLink();
     inviteLinkUrl.value = res.url;
+    invitePreparedMessageId.value = res.prepared_message_id ?? null;
+    inviteShareText.value = res.share_text ?? null;
   } catch (err: any) {
     const code = err?.code;
     if (["program_disabled", "no_issued_order", "invite_banned", "customer_blocked"].includes(code)) {
@@ -260,15 +269,17 @@ async function generateFreshInviteLink(options: { silent?: boolean } = {}) {
 function handleShareInviteLink() {
   const url = inviteLinkUrl.value;
   if (!url) return;
-  const text = "Переходи по моей одноразовой ссылке в НАВАЛИВАЙ!";
-  const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
-  if (window.Telegram?.WebApp?.openTelegramLink) {
-    window.Telegram.WebApp.openTelegramLink(shareUrl);
-  } else {
-    window.open(shareUrl, "_blank", "noopener,noreferrer");
-  }
-  // Сразу под капотом меняем ссылку на новую.
-  void generateFreshInviteLink({ silent: true });
+  shareReferralInvite(
+    {
+      url,
+      prepared_message_id: invitePreparedMessageId.value,
+      share_text: inviteShareText.value,
+    },
+    () => {
+      // Сразу под капотом меняем ссылку на новую.
+      void generateFreshInviteLink({ silent: true });
+    },
+  );
 }
 
 function formatByn(minor?: number | null): string {
