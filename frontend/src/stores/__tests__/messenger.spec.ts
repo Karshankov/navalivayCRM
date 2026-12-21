@@ -1,6 +1,8 @@
-import { describe, expect, it, beforeEach } from 'vitest';
+import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
+import { mount } from '@vue/test-utils';
 import { renderCrmQuickReply, useMessengerStore } from '@/stores/messenger';
+import CrmMessages from '@/views/admin/crm/CrmMessages.vue';
 
 describe('useMessengerStore & CRM quick reply interpolation', () => {
   beforeEach(() => {
@@ -62,5 +64,48 @@ describe('useMessengerStore & CRM quick reply interpolation', () => {
       },
     ];
     expect(store.totalUnreadCount).toBe(7);
+  });
+
+  it('mounts CrmMessages cleanly with populated dialogs without runtime errors', () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ ok: true, accounts: [], tags: [], dialogs: [], folders: [], total_unread: 0 }) })));
+    const store = useMessengerStore();
+    store.activeAccountId = 'acc_default';
+    store.dialogs = [
+      {
+        account_id: 'acc_default',
+        peer_id: '5000670859',
+        customer_id: null,
+        title: 'паўлік',
+        username: 'pavlik',
+        has_avatar: false,
+        unread_count: 2,
+        is_pinned: false,
+        is_archived: false,
+        folder_ids: [],
+        last_message_id: 10,
+        last_message_text: 'Привет',
+        last_message_media_type: null,
+        last_message_out: false,
+        last_message_at: '2026-12-22 02:00:00',
+        last_read_inbox_max_id: 8,
+        last_read_outbox_max_id: 8,
+        online_status: 'online',
+        last_seen_at: null,
+        active_orders_count: 1,
+        active_delivery_count: 0,
+        active_order_number: 21700,
+        customer_total_orders: 3,
+        tags: [],
+        viewers: [],
+      },
+    ];
+    const wrapper = mount(CrmMessages, {
+      global: {
+        stubs: { RouterLink: true },
+        mocks: { $router: { push: vi.fn() } },
+      },
+    });
+    expect(wrapper.text()).toContain('NAVALIVAY · Сообщения');
+    expect(wrapper.text()).toContain('паўлік');
   });
 });

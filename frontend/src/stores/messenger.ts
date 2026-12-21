@@ -925,6 +925,8 @@ export const useMessengerStore = defineStore('messenger', () => {
     activeQuickReplies,
     activePeerViewers,
     activePeerTyping,
+    typingByChat,
+    presenceByChat,
     messagesByChat,
     hasMoreByChat,
     filter,

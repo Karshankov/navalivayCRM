@@ -603,7 +603,7 @@
     <CustomerHubModal
       v-if="hubCustomerId"
       :is-open="Boolean(hubCustomerId)"
-      :customer-id="hubCustomerId"
+      :prefill="{ customerId: hubCustomerId }"
       @close="hubCustomerId = null"
     />
   </div>
@@ -716,7 +716,7 @@ function previewText(dlg: MessengerDialog) {
 }
 
 function isPeerTyping(accountId: string, peerId: string) {
-  const entry = store.typingByChat[`${accountId}:${peerId}`];
+  const entry = store.typingByChat?.[`${accountId}:${peerId}`];
   return Boolean(entry && entry.expiresAt > Date.now());
 }
 
