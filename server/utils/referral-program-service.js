@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { db } from "../db.js";
 import { addCashbackMinor, toByn } from "./cashback-service.js";
+import { ACTIVE_BLOCK_PREDICATE } from "./customer-blocks.js";
 import { isCustomerAccessAuthorized, markReferralAuthorized } from "./referral-authorization.js";
 
 export const REFERRAL_PROGRAM_STATUS = Object.freeze({
@@ -314,8 +315,7 @@ function isCustomerBlockedOrInviteBanned(customerId) {
     .prepare(`
       SELECT 1 FROM customer_blocks
       WHERE customer_id = ?
-        AND unblocked_at IS NULL
-        AND (block_until IS NULL OR block_until > DATETIME('now'))
+        AND ${ACTIVE_BLOCK_PREDICATE}
       LIMIT 1
     `)
     .get(customerId);
