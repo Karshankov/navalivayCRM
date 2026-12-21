@@ -2,7 +2,11 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { db } from "../db.js";
 import { addCashbackMinor, toByn } from "./cashback-service.js";
 import { ACTIVE_BLOCK_PREDICATE } from "./customer-blocks.js";
-import { isCustomerAccessAuthorized, markReferralAuthorized } from "./referral-authorization.js";
+import {
+  isCustomerAccessAuthorized,
+  isDisallowedInviterUsername,
+  markReferralAuthorized,
+} from "./referral-authorization.js";
 
 export const REFERRAL_PROGRAM_STATUS = Object.freeze({
   ACTIVE: "active",
@@ -457,10 +461,11 @@ export function redeemReferralInviteLink({ startParam, identity, upsertCustomer 
       .get(link.inviter_customer_id);
     if (!inviter) return { outcome: "invalid_link" };
 
-    const inviterBan = db
-      .prepare("SELECT 1 FROM customer_invite_bans WHERE customer_id = ? AND active = 1 LIMIT 1")
-      .get(inviter.id);
-    if (inviterBan || !hasCustomerIssuedOrderOrLegacy(inviter)) {
+    if (
+      isCustomerBlockedOrInviteBanned(inviter.id) ||
+      isDisallowedInviterUsername(inviter.telegram_username) ||
+      !hasCustomerIssuedOrderOrLegacy(inviter)
+    ) {
       return { outcome: "invalid_link" };
     }
 

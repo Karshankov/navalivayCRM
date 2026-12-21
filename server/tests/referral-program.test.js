@@ -198,6 +198,17 @@ const resAfterReenable = redeemReferralInviteLink({
 });
 check(resAfterReenable.outcome === "auto_authorized", "unused link works again after re-enabling");
 
+// 29. Inviter banned AFTER creating link: previously generated link must NOT authorize friend
+const linkBeforeBan = createReferralInviteLink("c_inviter");
+db.prepare("INSERT INTO customer_blocks (id, customer_id, reason, active, blocked_at) VALUES ('blk_inviter', 'c_inviter', 'ban test', 1, DATETIME('now'))").run();
+const resAfterInviterBan = redeemReferralInviteLink({
+  startParam: linkBeforeBan.start_param,
+  identity: { telegramId: "3007", telegramUsername: "friend7", firstName: "Friend7" },
+  upsertCustomer: upsertMockCustomer,
+});
+check(resAfterInviterBan.outcome === "invalid_link", "previously generated link is rejected when inviter is banned");
+db.prepare("UPDATE customer_blocks SET active = 0, unblocked_at = DATETIME('now') WHERE id = 'blk_inviter'").run();
+
 // Cleanup temp DB
 for (const ext of ["", "-shm", "-wal"]) {
   try { fs.unlinkSync(`${TMP_DB}${ext}`); } catch { /* ignore */ }
