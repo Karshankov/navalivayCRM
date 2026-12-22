@@ -8,6 +8,7 @@ import RezonanceGesturesOnboarding from "@/components/rezonance/RezonanceGesture
 import PageStack from "@/components/navigation/PageStack.vue";
 
 const InviteFriendSheet = defineAsyncComponent(() => import("@/components/profile/InviteFriendSheet.vue"));
+const LotCartSpotlight = defineAsyncComponent(() => import("@/components/lots/LotCartSpotlight.vue"));
 const ToastNotification = defineAsyncComponent(() => import("@/components/ToastNotification.vue"));
 const SnowfallOverlay = defineAsyncComponent(() => import("@/components/SnowfallOverlay.vue"));
 import { useCustomerBlock } from "@/composables/useCustomerBlock";
@@ -660,6 +661,7 @@ onBeforeUnmount(() => {
       :initial-cannot-invite-reason="inviteCannotReason"
       @close="inviteSheetOpen = false"
     />
+    <LotCartSpotlight v-if="!isAdminRoute" />
     <ToastNotification
       v-if="appToastMessage && !isAdminRoute"
       :key="appToastKey"

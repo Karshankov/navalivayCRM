@@ -97,6 +97,8 @@ export const useLotsStore = defineStore('lots', () => {
 
   // Триггер анимации на родной кнопке корзины в TopCartBar после сборки лота
   const lotAddedTick = ref(0)
+  const showCompletionSuccess = ref(false)
+  const showCartSpotlight = ref(false)
 
   const isAssembling = computed(() => Boolean(activeLot.value))
 
@@ -432,7 +434,17 @@ export const useLotsStore = defineStore('lots', () => {
 
     if (wasEditing) {
       await router.push({ name: 'checkout' })
+    } else {
+      showCompletionSuccess.value = true
+      window.setTimeout(() => {
+        showCompletionSuccess.value = false
+        showCartSpotlight.value = true
+      }, 1480)
     }
+  }
+
+  function dismissCartSpotlight() {
+    showCartSpotlight.value = false
   }
 
   async function cancelAssembly(router: Router) {
@@ -465,6 +477,9 @@ export const useLotsStore = defineStore('lots', () => {
     isCurrentStepComplete,
     computedLotTotal,
     lotAddedTick,
+    showCompletionSuccess,
+    showCartSpotlight,
+    dismissCartSpotlight,
     fetchLots,
     startLotAssembly,
     startLotAssemblyById,
