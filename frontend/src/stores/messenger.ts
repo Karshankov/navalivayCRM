@@ -163,6 +163,58 @@ const THEME_STORAGE_KEY = 'navalivay_messenger_theme';
 const SOUND_STORAGE_KEY = 'navalivay_messenger_sound';
 const QUICK_SEND_MODE_KEY = 'navalivay_messenger_quick_send_mode';
 const DND_STORAGE_KEY = 'navalivay_messenger_dnd_until';
+const REMINDER_STORAGE_KEY = 'navalivay_messenger_unread_reminder';
+
+export const REMINDER_INTERVAL_MS = 5 * 60 * 1000;
+
+/**
+ * Рабочее окно умных напоминаний: 10:00–21:00 по Минску (круглогодично UTC+3).
+ */
+export function isWithinReminderHours(date = new Date()): boolean {
+  const minskMinutes = (date.getUTCHours() * 60 + date.getUTCMinutes() + 180) % 1440;
+  return minskMinutes >= 10 * 60 && minskMinutes < 21 * 60;
+}
+
+export function getDialogWaitMinutes(dlg: Pick<MessengerDialog, 'is_archived' | 'is_muted' | 'unread_count' | 'last_message_out' | 'last_message_at'>, nowMs = Date.now()): number {
+  if (dlg.is_archived || dlg.is_muted) return 0;
+  if (!(dlg.unread_count > 0)) return 0;
+  if (dlg.last_message_out || !dlg.last_message_at) return 0;
+  const iso = dlg.last_message_at.includes('T') ? dlg.last_message_at : `${dlg.last_message_at.replace(' ', 'T')}Z`;
+  const ts = new Date(iso).getTime();
+  if (Number.isNaN(ts)) return 0;
+  return Math.max(0, Math.floor((nowMs - ts) / 60_000));
+}
+
+export function playUnreadReminderSound() {
+  if (typeof window === 'undefined') return;
+  try {
+    const Ctor = window.AudioContext || (window as any).webkitAudioContext;
+    if (!Ctor) return;
+    const ctx = cachedAudioCtx && cachedAudioCtx.state !== 'closed'
+      ? cachedAudioCtx
+      : (cachedAudioCtx = new Ctor());
+    if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+    if (ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    // Мягкое тёплое напоминание (520 Гц -> 440 Гц -> 520 Гц) — отличается от нового сообщения
+    const tone = (freq: number, offset: number, dur: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.value = freq;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      gain.gain.setValueAtTime(0.0001, now + offset);
+      gain.gain.exponentialRampToValueAtTime(0.11, now + offset + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + dur);
+      osc.start(now + offset);
+      osc.stop(now + offset + dur + 0.01);
+    };
+    tone(520, 0, 0.14);
+    tone(440, 0.16, 0.14);
+    tone(520, 0.34, 0.22);
+  } catch { /* ignore */ }
+}
 
 let cachedAudioCtx: AudioContext | null = null;
 let originalDocTitle = typeof document !== 'undefined' ? document.title : 'NAVALIVAY CRM';
@@ -258,6 +310,67 @@ export const useMessengerStore = defineStore('messenger', () => {
     typeof localStorage !== 'undefined' ? Number(localStorage.getItem(DND_STORAGE_KEY) || 0) : 0,
   );
   const isDndActive = computed(() => dndUntil.value > Date.now());
+  const reminderEnabled = ref<boolean>(
+    typeof localStorage === 'undefined' ? true : localStorage.getItem(REMINDER_STORAGE_KEY) !== '0',
+  );
+  const reminderSnoozedUntil = ref<number>(0);
+  const reminderClockTick = ref<number>(Date.now());
+  let lastReminderSentAt = 0;
+
+  function toggleReminder() {
+    reminderEnabled.value = !reminderEnabled.value;
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(REMINDER_STORAGE_KEY, reminderEnabled.value ? '1' : '0');
+    }
+  }
+
+  function snoozeReminders(minutes = 15) {
+    reminderSnoozedUntil.value = Date.now() + Math.max(1, minutes) * 60_000;
+  }
+
+  const waitingDialogs = computed(() => {
+    const now = reminderClockTick.value;
+    return dialogs.value
+      .map((dlg) => ({ dlg, waitMin: getDialogWaitMinutes(dlg, now) }))
+      .filter((x) => x.waitMin >= 5)
+      .sort((a, b) => b.waitMin - a.waitMin);
+  });
+
+  function checkAndSendUnreadReminders() {
+    const now = Date.now();
+    reminderClockTick.value = now;
+    if (!reminderEnabled.value) return;
+    if (isDndActive.value) return;
+    if (now < reminderSnoozedUntil.value) return;
+    if (!isWithinReminderHours(new Date(now))) return;
+    if (now - lastReminderSentAt < REMINDER_INTERVAL_MS) return;
+
+    const list = waitingDialogs.value;
+    if (!list.length) return;
+
+    lastReminderSentAt = now;
+    if (soundEnabled.value) playUnreadReminderSound();
+
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+      const oldest = list[0];
+      const preview = list
+        .slice(0, 3)
+        .map((x) => `${x.dlg.title} (${x.waitMin} мин)`)
+        .join(', ');
+      try {
+        const n = new Notification(`Ждут ответа: ${list.length}`, {
+          body: `${preview}${list.length > 3 ? ` и ещё ${list.length - 3}` : ''}`,
+          tag: 'tg-crm-unread-reminder',
+          renotify: true,
+        } as NotificationOptions);
+        n.onclick = () => {
+          window.focus();
+          void selectChat(oldest.dlg.peer_id);
+          n.close();
+        };
+      } catch { /* ignore */ }
+    }
+  }
 
   function setDndForMinutes(minutes: number) {
     const until = Date.now() + Math.max(1, minutes) * 60_000;
@@ -301,6 +414,7 @@ export const useMessengerStore = defineStore('messenger', () => {
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let presenceTimer: ReturnType<typeof setInterval> | null = null;
   let typingCleanupTimer: ReturnType<typeof setInterval> | null = null;
+  let reminderTimer: ReturnType<typeof setInterval> | null = null;
 
   function chatKey(accountId: string, peerId: string) {
     return `${accountId}:${peerId}`;
@@ -1097,6 +1211,7 @@ export const useMessengerStore = defineStore('messenger', () => {
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     if (presenceTimer) { clearInterval(presenceTimer); presenceTimer = null; }
     if (typingCleanupTimer) { clearInterval(typingCleanupTimer); typingCleanupTimer = null; }
+    if (reminderTimer) { clearInterval(reminderTimer); reminderTimer = null; }
     if (eventSource) { eventSource.close(); eventSource = null; }
     sseConnected.value = false;
     sendPresenceHeartbeat(false, true);
@@ -1122,6 +1237,9 @@ export const useMessengerStore = defineStore('messenger', () => {
           if (v.expiresAt <= now) delete typingByChat.value[k];
         }
       }, 2000);
+    }
+    if (!reminderTimer) {
+      reminderTimer = setInterval(checkAndSendUnreadReminders, 30_000);
     }
   }
 
@@ -1183,6 +1301,11 @@ export const useMessengerStore = defineStore('messenger', () => {
     quickSendInstant,
     dndUntil,
     isDndActive,
+    reminderEnabled,
+    reminderSnoozedUntil,
+    waitingDialogs,
+    toggleReminder,
+    snoozeReminders,
     setDndForMinutes,
     clearDnd,
     requestBrowserNotifications,

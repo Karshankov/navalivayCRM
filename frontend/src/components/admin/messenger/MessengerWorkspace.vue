@@ -90,6 +90,18 @@
               <button
                 type="button"
                 class="tg-dropdown__item"
+                @click="store.toggleReminder()"
+              >
+                <span class="tg-dropdown__ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15 14" /></svg>
+                </span>
+                <span>Напоминания 5 мин (10–21)</span>
+                <span class="tg-switch" :class="{ on: store.reminderEnabled }" />
+              </button>
+
+              <button
+                type="button"
+                class="tg-dropdown__item"
                 @click="toggleDnd"
               >
                 <span class="tg-dropdown__ico">
@@ -229,6 +241,26 @@
           </button>
         </div>
 
+        <!-- Умный баннер напоминаний о непрочитанных (10:00–21:00) -->
+        <div v-if="store.waitingDialogs.length && store.reminderEnabled" class="tg-wait-banner">
+          <button
+            type="button"
+            class="tg-wait-banner__open"
+            @click="openDialog(store.waitingDialogs[0].dlg.peer_id)"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15 14" /></svg>
+            <span>Ждут ответа: <strong>{{ store.waitingDialogs.length }}</strong> · до {{ store.waitingDialogs[0].waitMin }} мин</span>
+          </button>
+          <button
+            type="button"
+            class="tg-wait-banner__snooze"
+            title="Отложить напоминания на 15 минут"
+            @click="store.snoozeReminders(15); showToast('Напоминания отложены на 15 мин')"
+          >
+            +15м
+          </button>
+        </div>
+
         <!-- Компактная строка CRM-тегов (если есть) -->
         <div v-if="store.tags.length" class="tg-tag-strip">
           <button
@@ -363,7 +395,15 @@
                 </div>
               </div>
 
-              <div v-if="dlg.active_order_number || dlg.tags.length || dlg.viewers?.length" class="tg-dialog-meta">
+              <div v-if="dlg.active_order_number || dlg.tags.length || dlg.viewers?.length || dialogWaitMin(dlg) >= 5" class="tg-dialog-meta">
+                <span
+                  v-if="dialogWaitMin(dlg) >= 5"
+                  class="tg-mini-pill"
+                  :class="dialogWaitMin(dlg) >= 20 ? 'tg-mini-pill--wait-red' : 'tg-mini-pill--wait-amber'"
+                  title="Время ожидания ответа"
+                >
+                  {{ dialogWaitMin(dlg) }} мин
+                </span>
                 <span v-if="dlg.active_order_number" class="tg-mini-pill tg-mini-pill--order">
                   #{{ dlg.active_order_number }}
                 </span>
@@ -1200,6 +1240,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
+  getDialogWaitMinutes,
   renderCrmQuickReply,
   useMessengerStore,
   type CrmQuickReply,
@@ -1650,6 +1691,10 @@ const slashSuggestions = computed(() => {
 
 function initials(name: string) {
   return String(name || '?').trim().slice(0, 1).toUpperCase();
+}
+
+function dialogWaitMin(dlg: MessengerDialog) {
+  return getDialogWaitMinutes(dlg);
 }
 
 function previewText(dlg: MessengerDialog) {
@@ -2419,6 +2464,56 @@ onBeforeUnmount(() => {
   font-weight: 700;
   display: inline-grid;
   place-items: center;
+}
+
+.tg-wait-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 6px 10px 2px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  color: #fbbf24;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.tg-wait-banner__open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0;
+  text-align: left;
+}
+.tg-wait-banner__snooze {
+  border: 0;
+  border-radius: 6px;
+  padding: 2px 7px;
+  background: rgba(245, 158, 11, 0.24);
+  color: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.tg-mini-pill--wait-amber {
+  background: rgba(245, 158, 11, 0.2);
+  color: #f59e0b;
+}
+.tg-mini-pill--wait-red {
+  background: rgba(239, 68, 68, 0.22);
+  color: #ef4444;
+}
+.tg-dialog-item.active .tg-mini-pill--wait-amber,
+.tg-dialog-item.active .tg-mini-pill--wait-red {
+  background: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
 }
 
 /* Полоса тегов CRM */

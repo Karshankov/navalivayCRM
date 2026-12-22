@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { mount } from '@vue/test-utils';
-import { renderCrmQuickReply, useMessengerStore } from '@/stores/messenger';
+import { getDialogWaitMinutes, isWithinReminderHours, renderCrmQuickReply, useMessengerStore } from '@/stores/messenger';
 import { prepareOutgoingFormattedText, renderTelegramEntitiesHtml } from '@/utils/telegramFormat';
 import CrmMessages from '@/views/admin/crm/CrmMessages.vue';
 
@@ -131,5 +131,25 @@ describe('useMessengerStore & CRM quick reply interpolation', () => {
     const formatted = prepareOutgoingFormattedText('**Жирный** и ||секрет||');
     expect(formatted.parseMode).toBe('html');
     expect(formatted.text).toBe('<b>Жирный</b> и <tg-spoiler>секрет</tg-spoiler>');
+  });
+
+  it('evaluates smart unread reminder window (10:00-21:00 Minsk) and skips muted/archived chats', () => {
+    // 07:00 UTC = 10:00 Minsk (inside)
+    expect(isWithinReminderHours(new Date('2026-12-22T07:00:00Z'))).toBe(true);
+    // 18:00 UTC = 21:00 Minsk (outside)
+    expect(isWithinReminderHours(new Date('2026-12-22T18:00:00Z'))).toBe(false);
+    // 06:59 UTC = 09:59 Minsk (outside)
+    expect(isWithinReminderHours(new Date('2026-12-22T06:59:00Z'))).toBe(false);
+
+    const nowMs = new Date('2026-12-22T12:12:00Z').getTime();
+    expect(getDialogWaitMinutes({
+      is_archived: false, is_muted: false, unread_count: 1, last_message_out: false, last_message_at: '2026-12-22 12:00:00',
+    }, nowMs)).toBe(12);
+    expect(getDialogWaitMinutes({
+      is_archived: false, is_muted: true, unread_count: 1, last_message_out: false, last_message_at: '2026-12-22 12:00:00',
+    }, nowMs)).toBe(0);
+    expect(getDialogWaitMinutes({
+      is_archived: true, is_muted: false, unread_count: 1, last_message_out: false, last_message_at: '2026-12-22 12:00:00',
+    }, nowMs)).toBe(0);
   });
 });
