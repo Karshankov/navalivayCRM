@@ -269,9 +269,15 @@ export function migrateTelegramMessenger() {
       ON tg_internal_notes(account_id, peer_id, created_at DESC);
   `);
 
-  // Колонка is_muted для отключения звука/уведомлений по конкретному чату
+  // Колонки is_muted, pinned_msg_id, pinned_msg_text на tg_dialogs
   const dialogCols = db.prepare(`PRAGMA table_info(tg_dialogs)`).all();
   if (!dialogCols.some((c) => c.name === 'is_muted')) {
     db.exec(`ALTER TABLE tg_dialogs ADD COLUMN is_muted INTEGER NOT NULL DEFAULT 0`);
+  }
+  if (!dialogCols.some((c) => c.name === 'pinned_msg_id')) {
+    db.exec(`ALTER TABLE tg_dialogs ADD COLUMN pinned_msg_id INTEGER`);
+  }
+  if (!dialogCols.some((c) => c.name === 'pinned_msg_text')) {
+    db.exec(`ALTER TABLE tg_dialogs ADD COLUMN pinned_msg_text TEXT`);
   }
 }

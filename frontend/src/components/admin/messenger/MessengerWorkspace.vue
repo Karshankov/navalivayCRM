@@ -530,6 +530,29 @@
             </div>
           </header>
 
+          <!-- Закреплённое сообщение в шапке чата (как в Telegram Web) -->
+          <div v-if="store.activeDialog?.pinned_msg_id" class="tg-pinned-bar">
+            <button
+              type="button"
+              class="tg-pinned-bar__main"
+              @click="scrollToMessage(store.activeDialog.pinned_msg_id!)"
+            >
+              <span class="tg-pinned-bar__line" />
+              <span class="tg-pinned-bar__body">
+                <strong>Закреплённое сообщение</strong>
+                <small>{{ store.activeDialog.pinned_msg_text || `Сообщение #${store.activeDialog.pinned_msg_id}` }}</small>
+              </span>
+            </button>
+            <button
+              type="button"
+              class="tg-pinned-bar__unpin"
+              title="Открепить сообщение"
+              @click="unpinActiveMessage"
+            >
+              ✕
+            </button>
+          </div>
+
           <!-- Поиск внутри чата -->
           <div v-if="inChatSearchOpen" class="tg-inchat-search">
             <input
@@ -576,6 +599,11 @@
                   <span>{{ entry.label }}</span>
                 </div>
 
+                <!-- Разделитель «Непрочитанные сообщения» -->
+                <div v-else-if="entry.type === 'unread'" class="tg-unread-divider">
+                  <span>Непрочитанные сообщения</span>
+                </div>
+
                 <!-- Альбом из нескольких фото подряд -->
                 <div
                   v-else-if="entry.type === 'album'"
@@ -616,8 +644,20 @@
                     'tg-msg-row--out': entry.msg.direction === 'out',
                     'tg-msg-row--highlight': highlightedMsgId === entry.msg.telegram_msg_id,
                     'tg-msg-row--grouped': entry.grouped,
+                    'tg-msg-row--selectable': selectMode,
+                    'tg-msg-row--selected': selectedMsgIds.includes(entry.msg.telegram_msg_id),
                   }"
+                  @click="selectMode && toggleSelectMsg(entry.msg.telegram_msg_id)"
                 >
+                  <button
+                    v-if="selectMode"
+                    type="button"
+                    class="tg-select-check"
+                    :class="{ checked: selectedMsgIds.includes(entry.msg.telegram_msg_id) }"
+                    aria-label="Выбрать сообщение"
+                  >
+                    <svg v-if="selectedMsgIds.includes(entry.msg.telegram_msg_id)" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+                  </button>
                   <div
                     class="tg-bubble"
                     :class="[
@@ -879,8 +919,32 @@
                 </div>
               </div>
 
+              <!-- Панель действий мультивыбора (вместо поля ввода) -->
+              <div v-if="selectMode" class="tg-select-bar">
+                <button type="button" class="tg-select-bar__cancel" @click="exitSelectMode">Отмена</button>
+                <strong class="tg-select-bar__count">Выбрано: {{ selectedMsgIds.length }}</strong>
+                <div class="tg-select-bar__actions">
+                  <button
+                    type="button"
+                    class="tg-select-bar__btn"
+                    :disabled="!selectedMsgIds.length"
+                    @click="openBatchForward"
+                  >
+                    Переслать
+                  </button>
+                  <button
+                    type="button"
+                    class="tg-select-bar__btn tg-select-bar__btn--danger"
+                    :disabled="!selectedMsgIds.length"
+                    @click="confirmBatchDelete"
+                  >
+                    Удалить
+                  </button>
+                </div>
+              </div>
+
               <!-- Плавающая строка ввода + круглая кнопка -->
-              <div class="tg-composer-row">
+              <div v-else class="tg-composer-row">
                 <div class="tg-composer-pill">
                   <!-- Превью Reply / Edit внутри капсулы -->
                   <div v-if="replyingTo || editingMsg" class="tg-reply-bar">
@@ -1069,6 +1133,14 @@
       <button type="button" class="tg-ctx-item" @click="openForwardModal(msgCtxMenu.msg); msgCtxMenu = null">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 17 20 12 15 7" /><path d="M4 18v-2a4 4 0 0 1 4-4h12" /></svg>
         <span>Переслать</span>
+      </button>
+      <button type="button" class="tg-ctx-item" @click="togglePinMsgFromCtx(msgCtxMenu.msg)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5" /><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></svg>
+        <span>{{ store.activeDialog?.pinned_msg_id === msgCtxMenu.msg.telegram_msg_id ? 'Открепить' : 'Закрепить' }}</span>
+      </button>
+      <button type="button" class="tg-ctx-item" @click="enterSelectModeWith(msgCtxMenu.msg.telegram_msg_id)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4" /><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" /></svg>
+        <span>Выбрать</span>
       </button>
       <button v-if="msgCtxMenu.msg.text" type="button" class="tg-ctx-item" @click="copyMessageText(msgCtxMenu.msg)">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
@@ -1276,6 +1348,10 @@ const newChatQuery = ref('');
 const newChatBusy = ref(false);
 const newChatError = ref('');
 const forwardingMsg = ref<MessengerMessage | null>(null);
+const forwardMsgIds = ref<number[]>([]);
+const selectMode = ref(false);
+const selectedMsgIds = ref<number[]>([]);
+const unreadDividerMsgId = ref<number | null>(null);
 const forwardSearch = ref('');
 const forwardingBusy = ref(false);
 const showScrollDownBtn = ref(false);
@@ -1563,13 +1639,19 @@ const feedItems = computed(() => {
   const msgs = store.activeMessages;
   const out: Array<
     | { type: 'date'; key: string; label: string }
+    | { type: 'unread'; key: string }
     | { type: 'album'; key: string; direction: 'in' | 'out'; msgs: MessengerMessage[] }
     | { type: 'msg'; key: string; msg: MessengerMessage; grouped: boolean; isLastInGroup: boolean }
   > = [];
   let lastDayKey = '';
+  let insertedUnread = false;
 
   for (let i = 0; i < msgs.length; i++) {
     const msg = msgs[i];
+    if (!insertedUnread && unreadDividerMsgId.value && msg.telegram_msg_id === unreadDividerMsgId.value) {
+      insertedUnread = true;
+      out.push({ type: 'unread', key: 'unread-sep' });
+    }
     const dt = parseIso(msg.created_at);
     const dayKey = dt ? `${dt.getFullYear()}-${dt.getMonth()}-${dt.getDate()}` : '';
     if (dt && dayKey !== lastDayKey) {
@@ -1802,9 +1884,67 @@ async function openDialog(peerId: string) {
   mobileView.value = 'chat';
   inChatSearchOpen.value = false;
   inChatResults.value = [];
+  exitSelectMode();
+  unreadDividerMsgId.value = null;
+  const targetDlg = store.dialogs.find((d) => d.peer_id === peerId);
+  const unreadCount = targetDlg?.unread_count || 0;
   cancelReplyOrEdit();
   await store.selectChat(peerId);
+  if (unreadCount > 0) {
+    const incoming = store.activeMessages.filter((m) => m.direction === 'in' && m.telegram_msg_id > 0);
+    const idx = Math.max(0, incoming.length - unreadCount);
+    unreadDividerMsgId.value = incoming[idx]?.telegram_msg_id || null;
+  }
   scrollToBottom();
+}
+
+function enterSelectModeWith(msgId: number) {
+  msgCtxMenu.value = null;
+  selectMode.value = true;
+  selectedMsgIds.value = [msgId];
+}
+
+function exitSelectMode() {
+  selectMode.value = false;
+  selectedMsgIds.value = [];
+}
+
+function toggleSelectMsg(msgId: number) {
+  if (msgId <= 0) return;
+  if (selectedMsgIds.value.includes(msgId)) {
+    selectedMsgIds.value = selectedMsgIds.value.filter((id) => id !== msgId);
+  } else {
+    selectedMsgIds.value = [...selectedMsgIds.value, msgId];
+  }
+}
+
+function openBatchForward() {
+  if (!selectedMsgIds.value.length) return;
+  forwardMsgIds.value = [...selectedMsgIds.value];
+  forwardingMsg.value = store.activeMessages.find((m) => m.telegram_msg_id === selectedMsgIds.value[0]) || null;
+  forwardSearch.value = '';
+}
+
+async function confirmBatchDelete() {
+  if (!selectedMsgIds.value.length) return;
+  if (!window.confirm(`Удалить выбранные сообщения (${selectedMsgIds.value.length}) у обоих?`)) return;
+  const ids = [...selectedMsgIds.value];
+  exitSelectMode();
+  await store.batchDeleteMessages(ids, true);
+  showToast(`Удалено сообщений: ${ids.length}`);
+}
+
+async function togglePinMsgFromCtx(msg: MessengerMessage) {
+  msgCtxMenu.value = null;
+  const isPinned = store.activeDialog?.pinned_msg_id === msg.telegram_msg_id;
+  await store.pinMessage(msg.telegram_msg_id, isPinned);
+  showToast(isPinned ? 'Сообщение откреплено' : 'Сообщение закреплено');
+}
+
+async function unpinActiveMessage() {
+  if (!store.activeDialog?.pinned_msg_id) return;
+  await store.pinMessage(store.activeDialog.pinned_msg_id, true);
+  showToast('Сообщение откреплено');
 }
 
 const forwardTargets = computed(() => {
@@ -1816,17 +1956,21 @@ const forwardTargets = computed(() => {
 });
 
 function openForwardModal(msg: MessengerMessage) {
+  forwardMsgIds.value = [msg.telegram_msg_id];
   forwardingMsg.value = msg;
   forwardSearch.value = '';
 }
 
 async function confirmForward(toPeerId: string) {
-  if (!forwardingMsg.value || forwardingBusy.value) return;
+  const ids = forwardMsgIds.value.length ? forwardMsgIds.value : (forwardingMsg.value ? [forwardingMsg.value.telegram_msg_id] : []);
+  if (!ids.length || forwardingBusy.value) return;
   forwardingBusy.value = true;
   try {
-    await store.forwardMessages(toPeerId, [forwardingMsg.value.telegram_msg_id]);
+    await store.forwardMessages(toPeerId, ids);
     forwardingMsg.value = null;
-    showToast('Сообщение переслано');
+    forwardMsgIds.value = [];
+    if (selectMode.value) exitSelectMode();
+    showToast(ids.length > 1 ? `Переслано сообщений: ${ids.length}` : 'Сообщение переслано');
   } finally {
     forwardingBusy.value = false;
   }
@@ -3415,6 +3559,92 @@ onBeforeUnmount(() => {
   display: inline-block;
   object-fit: contain;
 }
+
+.tg-pinned-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 14px;
+  background: var(--tg-surface);
+  border-bottom: 1px solid var(--tg-border);
+  flex-shrink: 0;
+}
+.tg-pinned-bar__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink);
+  text-align: left;
+  cursor: pointer;
+  padding: 0;
+}
+.tg-pinned-bar__line {
+  width: 3px;
+  height: 30px;
+  border-radius: 2px;
+  background: var(--tg-accent);
+  flex-shrink: 0;
+}
+.tg-pinned-bar__body { display: flex; flex-direction: column; min-width: 0; }
+.tg-pinned-bar__body strong { font-size: 12.5px; color: var(--tg-accent); }
+.tg-pinned-bar__body small {
+  font-size: 12.5px; color: var(--tg-ink-secondary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tg-pinned-bar__unpin {
+  border: 0; background: transparent; color: var(--tg-ink-muted);
+  cursor: pointer; font-size: 15px; width: 30px; height: 30px; border-radius: 50%;
+}
+.tg-pinned-bar__unpin:hover { background: var(--tg-surface-hover); color: var(--tg-ink); }
+.tg-unread-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 10px 0;
+  padding: 4px 0;
+  background: rgba(135, 116, 225, 0.14);
+  border-radius: 8px;
+}
+.tg-unread-divider span {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tg-accent);
+}
+.tg-msg-row--selectable { align-items: center; gap: 10px; cursor: pointer; }
+.tg-msg-row--selected { background: rgba(135, 116, 225, 0.14); border-radius: 12px; padding: 2px 6px; margin: 2px -6px; }
+.tg-select-check {
+  width: 22px; height: 22px; border-radius: 50%;
+  border: 2px solid var(--tg-ink-muted); background: transparent; color: #fff;
+  display: grid; place-items: center; flex-shrink: 0; cursor: pointer;
+}
+.tg-select-check.checked { border-color: var(--tg-accent); background: var(--tg-accent); }
+.tg-select-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 20px;
+  background: var(--tg-surface);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.28);
+}
+.tg-select-bar__cancel {
+  border: 0; background: transparent; color: var(--tg-ink-secondary);
+  font-size: 13.5px; font-weight: 600; cursor: pointer;
+}
+.tg-select-bar__count { font-size: 14px; color: var(--tg-ink); }
+.tg-select-bar__actions { display: flex; gap: 6px; }
+.tg-select-bar__btn {
+  border: 0; border-radius: 10px; padding: 7px 14px;
+  background: var(--tg-accent); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.tg-select-bar__btn--danger { background: #e53935; }
+.tg-select-bar__btn:disabled { opacity: 0.45; cursor: default; }
 
 .tg-del-choice {
   width: 100%; padding: 9px 12px; border-radius: 10px;

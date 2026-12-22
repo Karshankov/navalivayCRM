@@ -290,6 +290,8 @@ crmMessengerRouter.get('/api/admin/crm/messenger/dialogs', authMiddleware, (req,
           is_pinned: Number(r.is_pinned) === 1,
           is_archived: Number(r.is_archived) === 1,
           is_muted: Number(r.is_muted) === 1,
+          pinned_msg_id: r.pinned_msg_id ? Number(r.pinned_msg_id) : null,
+          pinned_msg_text: r.pinned_msg_text || null,
           folder_ids: folders,
           last_message_id: r.last_message_id,
           last_message_text: r.last_message_text || '',
@@ -631,6 +633,42 @@ crmMessengerRouter.patch('/api/admin/crm/messenger/messages/:accountId/:peerId/:
         peer_id: req.params.peerId,
         msg_id: Number(req.params.msgId),
         text: req.body?.text,
+      },
+    });
+    res.json(data);
+  } catch (err) {
+    res.status(err.status || 500).json({ ok: false, error: err.message });
+  }
+});
+
+crmMessengerRouter.post('/api/admin/crm/messenger/messages/:accountId/:peerId/:msgId/pin', authMiddleware, async (req, res) => {
+  try {
+    const data = await callUserbot('/messenger/messages/pin', {
+      method: 'POST',
+      body: {
+        account_id: req.params.accountId,
+        peer_id: req.params.peerId,
+        msg_id: Number(req.params.msgId),
+        unpin: Boolean(req.body?.unpin),
+      },
+    });
+    res.json(data);
+  } catch (err) {
+    res.status(err.status || 500).json({ ok: false, error: err.message });
+  }
+});
+
+crmMessengerRouter.post('/api/admin/crm/messenger/messages/:accountId/:peerId/batch-delete', authMiddleware, async (req, res) => {
+  try {
+    const msgIds = Array.isArray(req.body?.msg_ids) ? req.body.msg_ids.map(Number).filter(Boolean) : [];
+    if (!msgIds.length) return res.status(400).json({ ok: false, error: 'msg_ids_required' });
+    const data = await callUserbot('/messenger/messages/delete', {
+      method: 'POST',
+      body: {
+        account_id: req.params.accountId,
+        peer_id: req.params.peerId,
+        msg_ids: msgIds,
+        revoke: req.body?.revoke !== false,
       },
     });
     res.json(data);

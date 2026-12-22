@@ -1136,6 +1136,37 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
     }
   });
 
+  app.post('/messenger/messages/pin', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { peer_id, msg_id, unpin = false } = req.body || {};
+    try {
+      const peer = resolvePeer(acc, peer_id);
+      await acc.client.invoke(
+        new Api.messages.UpdatePinnedMessage({
+          peer,
+          id: Number(msg_id),
+          unpin: Boolean(unpin),
+          silent: true,
+        }),
+      );
+      if (unpin) {
+        db.prepare(`UPDATE tg_dialogs SET pinned_msg_id = NULL, pinned_msg_text = NULL, updated_at = DATETIME('now') WHERE account_id = ? AND peer_id = ?`)
+          .run(acc.id, String(peer_id));
+      } else {
+        const msgRow = db.prepare(`SELECT text, media_type FROM tg_messages WHERE account_id = ? AND peer_id = ? AND telegram_msg_id = ?`)
+          .get(acc.id, String(peer_id), Number(msg_id));
+        const preview = msgRow?.text || (msgRow?.media_type ? `[${msgRow.media_type}]` : `Сообщение #${msg_id}`);
+        db.prepare(`UPDATE tg_dialogs SET pinned_msg_id = ?, pinned_msg_text = ?, updated_at = DATETIME('now') WHERE account_id = ? AND peer_id = ?`)
+          .run(Number(msg_id), String(preview).slice(0, 140), acc.id, String(peer_id));
+      }
+      pushEventToApi('dialogs:synced', { accountId: acc.id, peerId: String(peer_id) });
+      res.json({ ok: true, pinned_msg_id: unpin ? null : Number(msg_id) });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.errorMessage || err?.message || err) });
+    }
+  });
+
   app.post('/messenger/messages/delete', checkSecret, async (req, res) => {
     const acc = requireAcc(req, res);
     if (!acc) return;

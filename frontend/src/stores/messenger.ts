@@ -44,6 +44,8 @@ export interface MessengerDialog {
   is_pinned: boolean;
   is_archived: boolean;
   is_muted?: boolean;
+  pinned_msg_id?: number | null;
+  pinned_msg_text?: string | null;
   folder_ids: number[];
   last_message_id: number | null;
   last_message_text: string;
@@ -863,6 +865,35 @@ export const useMessengerStore = defineStore('messenger', () => {
     );
   }
 
+  async function batchDeleteMessages(msgIds: number[], revoke = true) {
+    if (!activeAccountId.value || !activePeerId.value || !msgIds.length) return;
+    await apiFetch(
+      `/messages/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(activePeerId.value)}/batch-delete`,
+      { method: 'POST', body: JSON.stringify({ msg_ids: msgIds, revoke }) },
+    );
+  }
+
+  async function pinMessage(msgId: number, unpin = false) {
+    if (!activeAccountId.value || !activePeerId.value) return;
+    await apiFetch(
+      `/messages/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(activePeerId.value)}/${msgId}/pin`,
+      { method: 'POST', body: JSON.stringify({ unpin }) },
+    );
+    const dlg = dialogs.value.find((d) => d.account_id === activeAccountId.value && d.peer_id === activePeerId.value);
+    if (dlg) {
+      if (unpin) {
+        dlg.pinned_msg_id = null;
+        dlg.pinned_msg_text = null;
+      } else {
+        const msg = (messagesByChat.value[chatKey(activeAccountId.value, activePeerId.value)] || []).find(
+          (m) => m.telegram_msg_id === msgId,
+        );
+        dlg.pinned_msg_id = msgId;
+        dlg.pinned_msg_text = msg?.text || (msg?.media_type ? `[${msg.media_type}]` : `Сообщение #${msgId}`);
+      }
+    }
+  }
+
   async function reactToMessage(msgId: number, emoticon: string) {
     if (!activeAccountId.value || !activePeerId.value) return;
     await apiFetch(
@@ -1337,6 +1368,8 @@ export const useMessengerStore = defineStore('messenger', () => {
     sendTelegramQuickReply,
     editMessage,
     deleteMessage,
+    batchDeleteMessages,
+    pinMessage,
     reactToMessage,
     forwardMessages,
     togglePinDialog,
