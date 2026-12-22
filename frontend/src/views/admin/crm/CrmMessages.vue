@@ -18,16 +18,16 @@ onMounted(() => {
 
 <style scoped>
 .tg-messages-page {
-  height: calc(100vh - 32px);
-  min-height: 540px;
+  height: 100%;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
 
 @media (max-width: 768px) {
   .tg-messages-page {
-    height: calc(100dvh - 16px);
-    margin: -16px;
+    height: 100dvh;
   }
 }
 </style>

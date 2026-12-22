@@ -1,5 +1,9 @@
 <template>
-  <div class="tg-crm tg-crm-shell" :data-theme="store.theme" @click="menuOpen = false">
+  <div
+    class="tg-crm tg-crm-shell"
+    :data-theme="store.theme"
+    @click="closeAllPopovers"
+  >
     <!-- 3-колоночное рабочее пространство 1-в-1 Telegram Web -->
     <div
       class="tg-crm-body"
@@ -53,8 +57,10 @@
                 class="tg-dropdown__item"
                 @click="authModalOpen = true; menuOpen = false"
               >
-                <span class="tg-dropdown__ico">＋</span>
-                <span>Добавить аккаунт (QR / SMS)</span>
+                <span class="tg-dropdown__ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+                </span>
+                <span>Добавить аккаунт</span>
               </button>
 
               <button
@@ -62,7 +68,9 @@
                 class="tg-dropdown__item"
                 @click="accountManagerOpen = true; menuOpen = false"
               >
-                <span class="tg-dropdown__ico">⚙️</span>
+                <span class="tg-dropdown__ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
+                </span>
                 <span>Управление аккаунтами</span>
               </button>
 
@@ -73,7 +81,9 @@
                 class="tg-dropdown__item"
                 @click="automationsModalOpen = true; menuOpen = false"
               >
-                <span class="tg-dropdown__ico">⚡</span>
+                <span class="tg-dropdown__ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>
+                </span>
                 <span>Автоматизации</span>
               </button>
 
@@ -83,7 +93,9 @@
                 :disabled="store.syncingDialogs || !store.activeAccountId"
                 @click="store.syncDialogs(); menuOpen = false"
               >
-                <span class="tg-dropdown__ico">↻</span>
+                <span class="tg-dropdown__ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" /></svg>
+                </span>
                 <span>{{ store.syncingDialogs ? 'Синхронизация…' : 'Синхронизировать чаты' }}</span>
               </button>
 
@@ -92,7 +104,9 @@
                 class="tg-dropdown__item"
                 @click="store.toggleSound()"
               >
-                <span class="tg-dropdown__ico">{{ store.soundEnabled ? '🔔' : '🔕' }}</span>
+                <span class="tg-dropdown__ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg>
+                </span>
                 <span>Звук сообщений</span>
                 <span class="tg-switch" :class="{ on: store.soundEnabled }" />
               </button>
@@ -102,8 +116,10 @@
                 class="tg-dropdown__item"
                 @click="store.toggleTheme()"
               >
-                <span class="tg-dropdown__ico">{{ store.theme === 'dark' ? '🌙' : '☀️' }}</span>
-                <span>Тёмная тема</span>
+                <span class="tg-dropdown__ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>
+                </span>
+                <span>Ночной режим</span>
                 <span class="tg-switch" :class="{ on: store.theme === 'dark' }" />
               </button>
 
@@ -216,6 +232,7 @@
             class="tg-dialog-item"
             :class="{ active: dlg.peer_id === store.activePeerId && dlg.account_id === store.activeAccountId }"
             @click="openDialog(dlg.peer_id)"
+            @contextmenu.prevent="openDialogContextMenu($event, dlg)"
           >
             <div class="tg-avatar" :style="{ background: avatarBg(dlg.peer_id) }">
               <img
@@ -251,7 +268,9 @@
                   </template>
                 </span>
                 <div class="tg-dialog-right2">
-                  <span v-if="dlg.is_pinned && !dlg.unread_count" class="tg-pin-ico" title="Закреплён">📌</span>
+                  <svg v-if="dlg.is_pinned && !dlg.unread_count" class="tg-pin-svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-label="Закреплён">
+                    <path d="M16 3a1 1 0 0 1 .7.3l4 4a1 1 0 0 1 0 1.4l-2.3 2.3.7 4.2a1 1 0 0 1-.28.87l-1.5 1.5a1 1 0 0 1-1.42 0L12 13.66l-5.3 5.3a1 1 0 0 1-1.4-1.42l5.3-5.3-3.9-3.9a1 1 0 0 1 0-1.42l1.5-1.5a1 1 0 0 1 .87-.28l4.2.7L15.3 3.3A1 1 0 0 1 16 3z" />
+                  </svg>
                   <span v-if="dlg.unread_count > 0" class="tg-unread-pill">{{ dlg.unread_count > 99 ? '99+' : dlg.unread_count }}</span>
                 </div>
               </div>
@@ -269,26 +288,9 @@
                   {{ tag.name }}
                 </span>
                 <span v-if="dlg.viewers?.length" class="tg-mini-pill tg-mini-pill--viewer" title="Коллега сейчас в чате">
-                  👀 {{ dlg.viewers[0].name }}
+                  {{ dlg.viewers[0].name }}
                 </span>
               </div>
-            </div>
-
-            <div class="tg-dialog-quick-actions" @click.stop>
-              <button
-                type="button"
-                :title="dlg.is_pinned ? 'Открепить' : 'Закрепить'"
-                @click="store.togglePinDialog(dlg.peer_id, !dlg.is_pinned)"
-              >
-                📌
-              </button>
-              <button
-                type="button"
-                :title="dlg.is_archived ? 'Вернуть из архива' : 'В архив'"
-                @click="store.toggleArchiveDialog(dlg.peer_id, !dlg.is_archived)"
-              >
-                📦
-              </button>
             </div>
           </div>
         </div>
@@ -437,7 +439,30 @@
                       entry.isLastInGroup ? 'tg-bubble--tail' : '',
                       entry.msg.media_type === 'sticker' ? 'tg-bubble--sticker' : '',
                     ]"
+                    @dblclick="startReply(entry.msg)"
+                    @contextmenu.prevent="openMsgContextMenu($event, entry.msg)"
                   >
+                    <!-- Нативный SVG-хвостик Telegram Web -->
+                    <svg
+                      v-if="entry.isLastInGroup && entry.msg.media_type !== 'sticker'"
+                      class="tg-bubble-tail-svg"
+                      :class="entry.msg.direction === 'out' ? 'tg-bubble-tail-svg--out' : 'tg-bubble-tail-svg--in'"
+                      width="11"
+                      height="20"
+                      viewBox="0 0 11 20"
+                      aria-hidden="true"
+                    >
+                      <path
+                        v-if="entry.msg.direction === 'out'"
+                        d="M0 0v20h11C5.2 18.6 2 13.8 2 7V0H0z"
+                        fill="currentColor"
+                      />
+                      <path
+                        v-else
+                        d="M11 0v20H0c5.8-1.4 9-6.2 9-13V0h2z"
+                        fill="currentColor"
+                      />
+                    </svg>
                     <!-- Цитата ответа (Reply) -->
                     <button
                       v-if="entry.msg.reply_to_msg_id"
@@ -540,30 +565,6 @@
                         @click="store.reactToMessage(entry.msg.telegram_msg_id, r.chosen ? '' : (r.emoticon || '👍'))"
                       >
                         {{ r.emoticon || '✨' }} <span>{{ r.count }}</span>
-                      </button>
-                    </div>
-
-                    <!-- Действия по наведению -->
-                    <div class="tg-msg-actions">
-                      <button type="button" title="Ответить" @click="startReply(entry.msg)">↩</button>
-                      <button type="button" title="Переслать" @click="openForwardModal(entry.msg)">↗</button>
-                      <button type="button" title="Реакция 👍" @click="store.reactToMessage(entry.msg.telegram_msg_id, '👍')">👍</button>
-                      <button type="button" title="Реакция ❤️" @click="store.reactToMessage(entry.msg.telegram_msg_id, '❤️')">❤️</button>
-                      <button
-                        v-if="entry.msg.direction === 'out' && entry.msg.text"
-                        type="button"
-                        title="Редактировать"
-                        @click="startEdit(entry.msg)"
-                      >
-                        ✎
-                      </button>
-                      <button
-                        v-if="entry.msg.direction === 'out'"
-                        type="button"
-                        title="Удалить"
-                        @click="confirmDeleteMessage(entry.msg.telegram_msg_id)"
-                      >
-                        🗑
                       </button>
                     </div>
                   </div>
@@ -737,7 +738,7 @@
                       placeholder="Сообщение"
                       @input="onInputChange"
                       @paste="onPaste"
-                      @keydown.enter.exact.prevent="submitMessage"
+                      @keydown="onComposerKeydown"
                     />
 
                     <button
@@ -843,6 +844,76 @@
       />
     </div>
 
+    <!-- Нативное контекстное меню сообщения (правый клик) -->
+    <div
+      v-if="msgCtxMenu"
+      class="tg-ctx-menu"
+      :style="{ left: `${msgCtxMenu.x}px`, top: `${msgCtxMenu.y}px` }"
+      @click.stop
+    >
+      <div class="tg-ctx-reactions">
+        <button
+          v-for="emo in ['👍', '❤️', '🔥', '😂', '😮', '😢', '🙏']"
+          :key="emo"
+          type="button"
+          @click="reactFromCtx(emo)"
+        >
+          {{ emo }}
+        </button>
+      </div>
+      <div class="tg-ctx-sep" />
+      <button type="button" class="tg-ctx-item" @click="startReply(msgCtxMenu.msg); msgCtxMenu = null">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7" /><path d="M20 18v-2a4 4 0 0 0-4-4H4" /></svg>
+        <span>Ответить</span>
+      </button>
+      <button type="button" class="tg-ctx-item" @click="openForwardModal(msgCtxMenu.msg); msgCtxMenu = null">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 17 20 12 15 7" /><path d="M4 18v-2a4 4 0 0 1 4-4h12" /></svg>
+        <span>Переслать</span>
+      </button>
+      <button v-if="msgCtxMenu.msg.text" type="button" class="tg-ctx-item" @click="copyMessageText(msgCtxMenu.msg)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+        <span>Копировать текст</span>
+      </button>
+      <button
+        v-if="msgCtxMenu.msg.direction === 'out' && msgCtxMenu.msg.text"
+        type="button"
+        class="tg-ctx-item"
+        @click="startEdit(msgCtxMenu.msg); msgCtxMenu = null"
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
+        <span>Редактировать</span>
+      </button>
+      <button
+        v-if="msgCtxMenu.msg.direction === 'out'"
+        type="button"
+        class="tg-ctx-item tg-ctx-item--danger"
+        @click="confirmDeleteMessage(msgCtxMenu.msg.telegram_msg_id); msgCtxMenu = null"
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /></svg>
+        <span>Удалить</span>
+      </button>
+    </div>
+
+    <!-- Нативное контекстное меню диалога (правый клик в левой колонке) -->
+    <div
+      v-if="dialogCtxMenu"
+      class="tg-ctx-menu"
+      :style="{ left: `${dialogCtxMenu.x}px`, top: `${dialogCtxMenu.y}px` }"
+      @click.stop
+    >
+      <button type="button" class="tg-ctx-item" @click="togglePinFromCtx">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5" /><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></svg>
+        <span>{{ dialogCtxMenu.dlg.is_pinned ? 'Открепить чат' : 'Закрепить чат' }}</span>
+      </button>
+      <button type="button" class="tg-ctx-item" @click="toggleArchiveFromCtx">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="21 8 21 21 3 21 3 8" /><rect x="1" y="3" width="22" height="5" /><line x1="10" y1="12" x2="14" y2="12" /></svg>
+        <span>{{ dialogCtxMenu.dlg.is_archived ? 'Вернуть из архива' : 'В архив' }}</span>
+      </button>
+    </div>
+
+    <!-- Нативный Telegram Toast-уведомитель -->
+    <div v-if="toastText" class="tg-toast">{{ toastText }}</div>
+
     <!-- Лайтбокс фото -->
     <div v-if="lightboxSrc" class="tg-lightbox" @click="lightboxSrc = ''">
       <img :src="lightboxSrc" alt="Фото" />
@@ -899,7 +970,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   renderCrmQuickReply,
   useMessengerStore,
@@ -932,6 +1003,111 @@ const forwardingMsg = ref<MessengerMessage | null>(null);
 const forwardSearch = ref('');
 const forwardingBusy = ref(false);
 const showScrollDownBtn = ref(false);
+const msgCtxMenu = ref<{ x: number; y: number; msg: MessengerMessage } | null>(null);
+const dialogCtxMenu = ref<{ x: number; y: number; dlg: MessengerDialog } | null>(null);
+const toastText = ref('');
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+function showToast(text: string) {
+  toastText.value = text;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastText.value = ''; }, 2200);
+}
+
+function closeAllPopovers() {
+  menuOpen.value = false;
+  msgCtxMenu.value = null;
+  dialogCtxMenu.value = null;
+}
+
+function clampMenuPos(x: number, y: number, w = 230, h = 240) {
+  const maxX = Math.max(12, window.innerWidth - w - 12);
+  const maxY = Math.max(12, window.innerHeight - h - 12);
+  return { x: Math.min(x, maxX), y: Math.min(y, maxY) };
+}
+
+function openMsgContextMenu(ev: MouseEvent, msg: MessengerMessage) {
+  closeAllPopovers();
+  const pos = clampMenuPos(ev.clientX, ev.clientY, 240, 260);
+  msgCtxMenu.value = { ...pos, msg };
+}
+
+function openDialogContextMenu(ev: MouseEvent, dlg: MessengerDialog) {
+  closeAllPopovers();
+  const pos = clampMenuPos(ev.clientX, ev.clientY, 210, 120);
+  dialogCtxMenu.value = { ...pos, dlg };
+}
+
+async function reactFromCtx(emo: string) {
+  if (!msgCtxMenu.value) return;
+  const msgId = msgCtxMenu.value.msg.telegram_msg_id;
+  msgCtxMenu.value = null;
+  await store.reactToMessage(msgId, emo);
+}
+
+async function copyMessageText(msg: MessengerMessage) {
+  msgCtxMenu.value = null;
+  if (!msg.text) return;
+  try {
+    await navigator.clipboard.writeText(msg.text);
+    showToast('Текст скопирован');
+  } catch {
+    showToast('Не удалось скопировать');
+  }
+}
+
+async function togglePinFromCtx() {
+  if (!dialogCtxMenu.value) return;
+  const dlg = dialogCtxMenu.value.dlg;
+  dialogCtxMenu.value = null;
+  await store.togglePinDialog(dlg.peer_id, !dlg.is_pinned);
+  showToast(dlg.is_pinned ? 'Чат откреплён' : 'Чат закреплён');
+}
+
+async function toggleArchiveFromCtx() {
+  if (!dialogCtxMenu.value) return;
+  const dlg = dialogCtxMenu.value.dlg;
+  dialogCtxMenu.value = null;
+  await store.toggleArchiveDialog(dlg.peer_id, !dlg.is_archived);
+  showToast(dlg.is_archived ? 'Возвращено из архива' : 'Чат перенесён в архив');
+}
+
+function onComposerKeydown(ev: KeyboardEvent) {
+  if (ev.key === 'Enter' && !ev.shiftKey) {
+    ev.preventDefault();
+    void submitMessage();
+    return;
+  }
+  // Стрелка вверх при пустом поле — редактирование последнего своего сообщения (как в Telegram!)
+  if (ev.key === 'ArrowUp' && !draftText.value.trim() && !editingMsg.value) {
+    const lastOut = [...store.activeMessages].reverse().find((m) => m.direction === 'out' && m.text);
+    if (lastOut) {
+      ev.preventDefault();
+      startEdit(lastOut);
+    }
+    return;
+  }
+  // Клавиатурные шорткаты форматирования (Ctrl/Cmd + B / I / E / Shift+X)
+  if (ev.metaKey || ev.ctrlKey) {
+    const k = ev.key.toLowerCase();
+    if (k === 'b') { ev.preventDefault(); wrapSelection('**', '**'); }
+    else if (k === 'i') { ev.preventDefault(); wrapSelection('__', '__'); }
+    else if (k === 'e') { ev.preventDefault(); wrapSelection('`', '`'); }
+    else if (k === 'x' && ev.shiftKey) { ev.preventDefault(); wrapSelection('~~', '~~'); }
+  }
+}
+
+function onGlobalKeydown(ev: KeyboardEvent) {
+  if (ev.key !== 'Escape') return;
+  if (lightboxSrc.value) { lightboxSrc.value = ''; return; }
+  if (msgCtxMenu.value || dialogCtxMenu.value || menuOpen.value) { closeAllPopovers(); return; }
+  if (forwardingMsg.value) { forwardingMsg.value = null; return; }
+  if (pickerOpen.value) { pickerOpen.value = false; return; }
+  if (inChatSearchOpen.value) { closeInChatSearch(); return; }
+  if (replyingTo.value || editingMsg.value) { cancelReplyOrEdit(); }
+}
+
+onMounted(() => window.addEventListener('keydown', onGlobalKeydown));
 const showRightPanel = ref(true);
 const showQuickReplies = ref(true);
 const mobileView = ref<'list' | 'chat' | 'client'>('list');
@@ -1234,6 +1410,7 @@ async function confirmForward(toPeerId: string) {
   try {
     await store.forwardMessages(toPeerId, [forwardingMsg.value.telegram_msg_id]);
     forwardingMsg.value = null;
+    showToast('Сообщение переслано');
   } finally {
     forwardingBusy.value = false;
   }
@@ -1533,8 +1710,10 @@ watch(() => store.activeMessages.length, (next, prev) => {
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onGlobalKeydown);
   if (recTimer) clearInterval(recTimer);
   if (searchDebounce) clearTimeout(searchDebounce);
+  if (toastTimer) clearTimeout(toastTimer);
 });
 </script>
 
@@ -2717,6 +2896,125 @@ onBeforeUnmount(() => {
   vertical-align: -4px;
   display: inline-block;
   object-fit: contain;
+}
+
+/* Нативный SVG-хвостик, контекстное меню, toast и анимации Telegram Web */
+.tg-dropdown {
+  backdrop-filter: blur(16px);
+  animation: tg-pop 120ms ease-out;
+}
+.tg-dropdown__ico {
+  width: 22px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--tg-ink-secondary);
+}
+.tg-pin-svg {
+  color: var(--tg-ink-muted);
+  opacity: 0.78;
+}
+.tg-dialog-item.active .tg-pin-svg {
+  color: #ffffff;
+  opacity: 0.9;
+}
+.tg-msg-row {
+  animation: tg-msg-in 150ms ease-out;
+}
+.tg-bubble-tail-svg {
+  position: absolute;
+  bottom: 0;
+  pointer-events: none;
+}
+.tg-bubble-tail-svg--in {
+  left: -8px;
+  color: var(--tg-bubble-in);
+}
+.tg-bubble-tail-svg--out {
+  right: -8px;
+  color: var(--tg-bubble-out);
+}
+.tg-ctx-menu {
+  position: fixed;
+  z-index: 160;
+  min-width: 215px;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(33, 33, 33, 0.92);
+  backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.48);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: tg-pop 110ms ease-out;
+}
+.tg-crm[data-theme="light"] .tg-ctx-menu {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(0, 0, 0, 0.08);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
+}
+.tg-ctx-reactions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 4px;
+  gap: 2px;
+}
+.tg-ctx-reactions button {
+  border: 0;
+  background: transparent;
+  font-size: 20px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+.tg-ctx-reactions button:hover {
+  transform: scale(1.22);
+  background: var(--tg-surface-hover);
+}
+.tg-ctx-sep {
+  height: 1px;
+  background: var(--tg-border);
+  margin: 3px 6px;
+}
+.tg-ctx-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.tg-ctx-item:hover { background: var(--tg-surface-hover); }
+.tg-ctx-item--danger { color: #ef4444; }
+.tg-ctx-item--danger:hover { background: rgba(239, 68, 68, 0.14); }
+.tg-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 26px;
+  transform: translateX(-50%);
+  z-index: 180;
+  padding: 9px 18px;
+  border-radius: 12px;
+  background: rgba(24, 24, 24, 0.92);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 500;
+  backdrop-filter: blur(12px);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.42);
+  animation: tg-toast-in 160ms ease-out;
+  pointer-events: none;
 }
 
 /* Кнопка скролла вниз и модалка пересылки */

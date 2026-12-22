@@ -2,7 +2,10 @@
   <div class="tg-qr-bar">
     <div class="tg-qr-bar__head">
       <div class="tg-qr-bar__title">
-        <span>⚡ Быстрые ответы</span>
+        <span class="tg-qr-bar__label">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>
+          Быстрые ответы
+        </span>
         <div class="tg-qr-bar__tabs">
           <button
             type="button"
@@ -192,9 +195,21 @@ async function createTemplate() {
 <style scoped>
 .tg-qr-bar {
   border-radius: 16px;
-  background: var(--tg-surface);
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.24);
+  background: rgba(33, 33, 33, 0.9);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--tg-border);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
   padding: 8px 12px 10px;
+}
+:global(.tg-crm[data-theme="light"]) .tg-qr-bar {
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+}
+.tg-qr-bar__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--tg-ink-secondary);
 }
 .tg-qr-bar__head {
   display: flex;

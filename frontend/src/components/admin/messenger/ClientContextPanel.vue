@@ -24,7 +24,16 @@
         </div>
         <div class="tg-client-hero__info">
           <strong>{{ fullName }}</strong>
-          <span v-if="ctx.customer.telegram_username">@{{ ctx.customer.telegram_username }}</span>
+          <button
+            v-if="ctx.customer.telegram_username"
+            type="button"
+            class="tg-client-username"
+            title="Нажмите, чтобы скопировать @username"
+            @click="copyUsername(ctx.customer.telegram_username)"
+          >
+            @{{ ctx.customer.telegram_username }}
+            <small v-if="copiedUsername">✓</small>
+          </button>
           <span v-if="ctx.customer.client_number" class="tg-client-num">Клиент №{{ ctx.customer.client_number }}</span>
         </div>
       </div>
@@ -134,20 +143,29 @@
       <!-- Действия с профилем -->
       <div class="tg-client-links">
         <button type="button" class="tg-client-link" @click="$emit('openProfile', ctx.customer.id)">
-          <span>👤 Профиль, кэшбэк и скидки</span>
-          <span>›</span>
+          <span class="tg-client-link__left">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>
+            Профиль, кэшбэк и скидки
+          </span>
+          <span class="tg-client-link__chev">›</span>
         </button>
         <button type="button" class="tg-client-link" @click="openOrdersList">
-          <span>🛍 Все заказы клиента</span>
-          <span>›</span>
+          <span class="tg-client-link__left">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" /><line x1="3" y1="6" x2="21" y2="6" /><path d="M16 10a4 4 0 0 1-8 0" /></svg>
+            Все заказы клиента
+          </span>
+          <span class="tg-client-link__chev">›</span>
         </button>
         <button
           type="button"
           class="tg-client-link tg-client-link--danger"
           @click="$emit('openProfile', ctx.customer.id)"
         >
-          <span>{{ ctx.active_block ? '🔓 Управление блокировкой' : '⛔ Заблокировать' }}</span>
-          <span>›</span>
+          <span class="tg-client-link__left">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg>
+            {{ ctx.active_block ? 'Управление блокировкой' : 'Заблокировать' }}
+          </span>
+          <span class="tg-client-link__chev">›</span>
         </button>
       </div>
     </div>
@@ -223,6 +241,7 @@ const avatarSrc = computed(() => {
 watch(() => `${store.activeAccountId}:${store.activePeerId}`, () => { avatarBroken.value = false; });
 const orderBusyId = ref<string | null>(null);
 const creatingCustomer = ref(false);
+const copiedUsername = ref(false);
 const creatingTag = ref(false);
 const newTagName = ref('');
 const newTagColor = ref('#8774e1');
@@ -237,6 +256,14 @@ const fullName = computed(() => {
 
 function initials(name: string) {
   return String(name || '?').trim().slice(0, 1).toUpperCase();
+}
+
+async function copyUsername(username: string) {
+  try {
+    await navigator.clipboard.writeText(`@${username}`);
+    copiedUsername.value = true;
+    setTimeout(() => { copiedUsername.value = false; }, 1600);
+  } catch { /* ignore */ }
 }
 
 function formatMoney(val: number) {
@@ -429,6 +456,28 @@ async function linkCustomer(customerId: string) {
 .tg-client-hero__info span {
   font-size: 12px;
   color: var(--tg-ink-secondary);
+}
+.tg-client-username {
+  align-self: flex-start;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--tg-accent);
+  font-size: 13px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.tg-client-username:hover { text-decoration: underline; }
+.tg-client-link__left {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.tg-client-link__chev {
+  color: var(--tg-ink-muted);
+  font-size: 16px;
 }
 .tg-client-num {
   font-size: 11px !important;
