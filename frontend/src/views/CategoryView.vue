@@ -806,9 +806,24 @@ const groupCards = computed<GroupCardNode[]>(() => {
   // Новинка выходит из своей линейки наверх, дальше обычный порядок.
   const arranged = arrangeLineups(roots);
 
-  return arranged.filter(
-    (node) => (node.totalProductCount ?? node.productCount ?? 0) > 0,
-  );
+  const pruneGroupCards = (list: GroupCardNode[]): GroupCardNode[] => {
+    const out: GroupCardNode[] = [];
+    for (const node of list) {
+      const prunedChildren = pruneGroupCards(node.children);
+      const childTotal = prunedChildren.reduce((s, c) => s + (c.totalProductCount ?? c.productCount ?? 0), 0);
+      const total = (node.productCount ?? 0) + childTotal;
+      if (total > 0) {
+        out.push({
+          ...node,
+          children: prunedChildren,
+          totalProductCount: total,
+        });
+      }
+    }
+    return out;
+  };
+
+  return pruneGroupCards(arranged);
 });
 
 const liquidStructure = computed(() => {
@@ -862,7 +877,19 @@ const liquidStructure = computed(() => {
   });
 
   const arranged = arrangeLineups(roots);
-  const liquidGroups = arranged.filter((g) => g.products.length > 0 || g.children.length > 0);
+
+  const pruneLiquidGroups = (list: LiquidGroup[]): LiquidGroup[] => {
+    const out: LiquidGroup[] = [];
+    for (const g of list) {
+      const prunedChildren = pruneLiquidGroups(g.children);
+      if (g.products.length > 0 || prunedChildren.length > 0) {
+        out.push({ ...g, children: prunedChildren });
+      }
+    }
+    return out;
+  };
+
+  const liquidGroups = pruneLiquidGroups(arranged);
 
   return { groups: liquidGroups, ungrouped };
 });
@@ -1054,6 +1081,14 @@ const effectiveGroupExpansionState = computed(() =>
 const liquidUngrouped = computed(() => liquidStructure.value.ungrouped);
 
 const liquidExpansionState = ref<Record<string, boolean>>({});
+
+watch(
+  () => [lotsStore.activeLot?.id, lotsStore.currentStepIndex],
+  () => {
+    liquidExpansionState.value = {};
+    groupExpansionState.value = {};
+  },
+);
 
 /* Линейки, которые открывали в этом посещении экрана: эффект «Новинка»
    у них больше не играет. Живёт вместе с раскрытием — отдельного
