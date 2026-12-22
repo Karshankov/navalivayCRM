@@ -2857,13 +2857,16 @@ crmOperationsRouter.post(
             console.error("[cashback] issue accrual failed:", cashbackError);
           }
         }
-        return cashbackIssueResult;
+        return {
+          cashbackIssueResult,
+          customerId: freshOrder.customer_id,
+        };
       });
 
-      const cashbackIssueResult = tx.immediate();
-      if (cashbackIssueResult?.crossedToLevel2 && freshOrder?.customer_id) {
+      const { cashbackIssueResult, customerId: issuedCustomerId } = tx.immediate();
+      if (cashbackIssueResult?.crossedToLevel2 && issuedCustomerId) {
         void notifyCustomerLevel2Upgrade({
-          customerId: freshOrder.customer_id,
+          customerId: issuedCustomerId,
           orderId: id,
         }).catch((err) => {
           console.error("[cashback] level 2 upgrade notify failed:", err);
