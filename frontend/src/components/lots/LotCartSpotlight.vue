@@ -1,6 +1,6 @@
 <template>
   <Teleport to="body">
-    <!-- 1. Экран успеха «Лот собран!» (1.45s плавное исчезновение) -->
+    <!-- 1. Экран успеха «Лот собран!» (1.48s плавное исчезновение, как в HTML-прототипе) -->
     <div v-if="lotsStore.showCompletionSuccess" class="lot-success" role="status" aria-live="polite">
       <div class="lot-success-card">
         <div class="lot-success-check">
@@ -19,7 +19,7 @@
       </div>
     </div>
 
-    <!-- 2. Spotlight-подсветка на кнопке «Оформить заказ» в TopCartBar -->
+    <!-- 2. Spotlight-подсветка вокруг кнопки «Оформить заказ» в нашем ассортименте -->
     <div v-if="lotsStore.showCartSpotlight && rect" class="lot-guide-root" @click="dismiss">
       <div
         class="lot-spotlight"
@@ -29,6 +29,7 @@
           top: `${rect.top}px`,
           width: `${rect.width}px`,
           height: `${rect.height}px`,
+          borderRadius: `${rect.radius}px`,
         }"
       />
 
@@ -42,18 +43,25 @@
           top: `${rect.top}px`,
           width: `${rect.width}px`,
           height: `${rect.height}px`,
+          borderRadius: `${rect.radius}px`,
         }"
         @click.stop="openCheckout"
       />
 
-      <!-- Белое облачко со стрелкой вверх, указывающей на кнопку корзины -->
+      <!-- Белое облачко со стрелкой, указывающей прямо на кнопку «Оформить заказ» -->
       <aside
         class="lot-guide"
+        :class="placeAbove ? 'lot-guide--above' : 'lot-guide--below'"
         role="status"
         :style="guideStyle"
         @click.stop
       >
-        <span class="lot-guide-arrow" :style="arrowStyle" aria-hidden="true"></span>
+        <span
+          class="lot-guide-arrow"
+          :class="placeAbove ? 'lot-guide-arrow--bottom' : 'lot-guide-arrow--top'"
+          :style="arrowStyle"
+          aria-hidden="true"
+        ></span>
         <strong>Лот уже в твоей корзине</strong>
         <p>Можешь сразу оформить заказ или добрать что-то ещё в нашем ассортименте.</p>
         <button type="button" class="lot-guide-dismiss" @click="dismiss">
@@ -77,46 +85,81 @@ interface RectBox {
   top: number
   width: number
   height: number
+  radius: number
 }
 
 const rect = ref<RectBox | null>(null)
+let measureTimers: ReturnType<typeof setTimeout>[] = []
+
+function clearMeasureTimers() {
+  for (const t of measureTimers) clearTimeout(t)
+  measureTimers = []
+}
+
+function findCheckoutButton(): HTMLElement | null {
+  const candidates = document.querySelectorAll<HTMLElement>(
+    '.qnav__checkout-button, [data-navalivay-cart-bar]',
+  )
+  for (const el of candidates) {
+    const r = el.getBoundingClientRect()
+    if (r.width > 10 && r.height > 10) {
+      return el
+    }
+  }
+  return null
+}
 
 function measureCartButton() {
-  const el = document.querySelector<HTMLElement>('[data-navalivay-cart-bar]')
-  if (!el) {
-    rect.value = null
-    return
-  }
+  const el = findCheckoutButton()
+  if (!el) return
   const r = el.getBoundingClientRect()
-  if (r.width <= 0 || r.height <= 0) {
-    rect.value = null
-    return
-  }
+  if (r.width <= 10 || r.height <= 10) return
   const pad = 4
+  const isQuickNav = el.classList.contains('qnav__checkout-button')
   rect.value = {
-    left: Math.max(6, r.left - pad),
-    top: Math.max(6, r.top - pad),
+    left: Math.max(4, r.left - pad),
+    top: Math.max(4, r.top - pad),
     width: r.width + pad * 2,
     height: r.height + pad * 2,
+    radius: isQuickNav ? 20 : 999,
   }
 }
 
-const guideBox = computed(() => {
-  if (!rect.value) return { left: 14, width: 320, top: 80 }
-  const width = Math.min(370, window.innerWidth - 28)
-  const left = Math.max(14, Math.min(window.innerWidth - width - 14, rect.value.left))
-  const top = rect.value.top + rect.value.height + 16
-  return { left, width, top }
+const placeAbove = computed(() => {
+  if (!rect.value || typeof window === 'undefined') return true
+  return rect.value.top > window.innerHeight * 0.45
 })
 
-const guideStyle = computed(() => ({
-  left: `${guideBox.value.left}px`,
-  width: `${guideBox.value.width}px`,
-  top: `${guideBox.value.top}px`,
-}))
+const guideBox = computed(() => {
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 390
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 844
+  if (!rect.value) return { left: 14, width: Math.min(370, vw - 28), top: 80, bottom: null as number | null }
+  const width = Math.min(370, vw - 28)
+  const centerX = rect.value.left + rect.value.width / 2
+  const left = Math.max(14, Math.min(vw - width - 14, centerX - width / 2))
+  if (placeAbove.value) {
+    const bottom = Math.max(16, vh - rect.value.top + 16)
+    return { left, width, top: null as number | null, bottom }
+  }
+  const top = rect.value.top + rect.value.height + 16
+  return { left, width, top, bottom: null as number | null }
+})
+
+const guideStyle = computed(() => {
+  const style: Record<string, string> = {
+    left: `${guideBox.value.left}px`,
+    width: `${guideBox.value.width}px`,
+  }
+  if (guideBox.value.bottom !== null) {
+    style.bottom = `${guideBox.value.bottom}px`
+  } else if (guideBox.value.top !== null) {
+    style.top = `${guideBox.value.top}px`
+  }
+  return style
+})
 
 const arrowStyle = computed(() => {
-  if (!rect.value) return { left: '48px' }
+  if (!rect.value) return { left: '50%' }
   const btnCenterX = rect.value.left + rect.value.width / 2
   const relativeX = Math.max(24, Math.min(guideBox.value.width - 24, btnCenterX - guideBox.value.left))
   return { left: `${relativeX}px` }
@@ -129,14 +172,17 @@ function onViewportChange() {
 watch(
   () => lotsStore.showCartSpotlight,
   async (visible) => {
+    clearMeasureTimers()
     if (!visible) {
       rect.value = null
       return
     }
     await nextTick()
     measureCartButton()
-    // Повторный замер после завершения transition раскрытия кнопки корзины
-    window.setTimeout(measureCartButton, 220)
+    // Повторные замеры на случай плавного раскрытия .qnav__checkout--open (0.48s)
+    for (const delay of [80, 220, 480, 700]) {
+      measureTimers.push(setTimeout(measureCartButton, delay))
+    }
   },
   { immediate: true },
 )
@@ -147,6 +193,7 @@ if (typeof window !== 'undefined') {
 }
 
 onBeforeUnmount(() => {
+  clearMeasureTimers()
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', onViewportChange)
     window.removeEventListener('scroll', onViewportChange)
@@ -158,8 +205,14 @@ function dismiss() {
 }
 
 function openCheckout() {
+  const origin = rect.value
+    ? { left: rect.value.left, top: rect.value.top, width: rect.value.width, height: rect.value.height }
+    : undefined
   lotsStore.dismissCartSpotlight()
-  void router.push('/checkout')
+  void router.push({
+    path: '/checkout',
+    ...(origin ? { state: { rezonanceCheckoutOrigin: origin } } : {}),
+  })
 }
 </script>
 
@@ -168,7 +221,7 @@ function openCheckout() {
 .lot-success {
   position: fixed;
   inset: 0;
-  z-index: 1250;
+  z-index: 9600;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -223,14 +276,13 @@ function openCheckout() {
 .lot-guide-root {
   position: fixed;
   inset: 0;
-  z-index: 1200;
+  z-index: 9500;
   overflow: hidden;
   font-family: 'Montserrat', -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
 .lot-spotlight {
   position: fixed;
-  border-radius: 999px;
   box-shadow:
     0 0 0 150vmax rgba(22, 25, 35, 0.65),
     0 0 0 2px #ffffff,
@@ -244,7 +296,6 @@ function openCheckout() {
   position: fixed;
   border: 0;
   background: transparent;
-  border-radius: 999px;
   cursor: pointer;
   z-index: 2;
 }
@@ -254,19 +305,26 @@ function openCheckout() {
   z-index: 3;
   background: #ffffff;
   border-radius: 17px;
-  padding: 13px 15px;
+  padding: 14px 16px;
   box-shadow: 0 8px 26px rgba(20, 23, 32, 0.2);
   animation: lot-guide-in 0.42s 0.1s cubic-bezier(0.22, 0.78, 0.18, 1) both;
 }
 
 .lot-guide-arrow {
   position: absolute;
-  top: -6px;
   width: 13px;
   height: 13px;
   background: #ffffff;
   transform: translateX(-50%) rotate(45deg);
   border-radius: 2px;
+}
+
+.lot-guide-arrow--bottom {
+  bottom: -6px;
+}
+
+.lot-guide-arrow--top {
+  top: -6px;
 }
 
 .lot-guide strong {
@@ -278,7 +336,7 @@ function openCheckout() {
 }
 
 .lot-guide p {
-  margin: 5px 0 10px;
+  margin: 5px 0 11px;
   color: #686e7a;
   font-size: 12px;
   line-height: 1.4;
@@ -290,12 +348,12 @@ function openCheckout() {
   display: inline-flex;
   align-items: center;
   min-height: 32px;
-  padding: 0 13px;
+  padding: 0 14px;
   border-radius: 10px;
   background: #ed1937;
   color: #ffffff;
   font-family: inherit;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   cursor: pointer;
 }
@@ -315,7 +373,7 @@ function openCheckout() {
 }
 
 @keyframes lot-guide-in {
-  from { opacity: 0; transform: translateY(-6px); }
+  from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: none; }
 }
 
