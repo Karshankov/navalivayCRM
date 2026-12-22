@@ -185,6 +185,46 @@
     <CustomerModalShell :open="compositionOpen" bottom title="Состав заказа"
       max-width="420px" @close="compositionOpen = false">
       <div id="active-order-items" class="order-items">
+        <article v-for="lot in orderLots" :key="lot.instanceId" class="ao-lot">
+          <div class="ao-lot-head">
+            <span class="thumb ao-lot-thumb">
+              <img v-if="lot.image" :src="lot.image" :alt="lot.title" loading="lazy" decoding="async" />
+            </span>
+            <div class="item-name">
+              <small class="ao-lot-label">ЛОТ</small>
+              <b>{{ lot.title }}</b>
+              <div class="ao-lot-heading">
+                <strong class="ao-lot-price">{{ formatPrice(lot.totalPrice) }} BYN</strong>
+                <button
+                  type="button"
+                  class="ao-lot-disclosure"
+                  :class="{ 'ao-lot-disclosure--open': Boolean(expandedOrderLots[lot.instanceId]) }"
+                  :aria-expanded="Boolean(expandedOrderLots[lot.instanceId])"
+                  @click="toggleOrderLot(lot.instanceId)"
+                >
+                  <span>{{ expandedOrderLots[lot.instanceId] ? 'Свернуть состав лота' : 'Посмотреть состав лота' }}</span>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m6 9 6 6 6-6" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="ao-lot-details" :class="{ 'ao-lot-details--open': Boolean(expandedOrderLots[lot.instanceId]) }">
+            <div class="ao-lot-details-inner">
+              <div class="ao-lot-composition">
+                <div v-for="(part, idx) in lot.parts" :key="`${lot.instanceId}-${idx}`" class="ao-lot-part">
+                  <div class="ao-lot-part-copy">
+                    <small v-if="part.stepLabel">{{ part.stepLabel }}</small>
+                    <b>{{ part.title }}<template v-if="part.quantity > 1"> ×{{ part.quantity }}</template></b>
+                    <span v-if="part.variantName" class="ao-lot-part-variant">{{ part.variantName }}</span>
+                  </div>
+                  <span v-if="part.isGift" class="ao-lot-part-gift">Подарок</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </article>
         <article v-for="item in displayItems" :key="item.id" class="item">
           <span class="thumb">
             <img v-if="item.image" :src="item.image" alt="" loading="lazy" decoding="async" />
@@ -311,9 +351,53 @@ const POLL_INTERVAL_MS = 2500;
 
 const isReady = computed(() => order.value?.status === "in_progress");
 const orderQuantity = computed(() => order.value?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0);
+const expandedOrderLots = ref<Record<string, boolean>>({});
+function toggleOrderLot(instanceId: string) {
+  expandedOrderLots.value = {
+    ...expandedOrderLots.value,
+    [instanceId]: !expandedOrderLots.value[instanceId],
+  };
+}
+
+const orderLots = computed(() => {
+  const buckets = new Map<string, {
+    instanceId: string;
+    title: string;
+    image: string | null;
+    totalPrice: number;
+    parts: Array<{ stepLabel: string; title: string; variantName: string | null; quantity: number; isGift: boolean }>;
+  }>();
+  for (const item of order.value?.items || []) {
+    if (!item.lot_instance_id) continue;
+    const key = String(item.lot_instance_id);
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = {
+        instanceId: key,
+        title: item.lot_title || "Лот",
+        image: item.lot_image || item.image || null,
+        totalPrice: 0,
+        parts: [],
+      };
+      buckets.set(key, bucket);
+    }
+    bucket.totalPrice += Number(item.total_price || 0);
+    if (!bucket.image && item.image) bucket.image = item.image;
+    bucket.parts.push({
+      stepLabel: item.lot_step_label || item.group_name || "",
+      title: item.base_product_title || item.product_title,
+      variantName: item.variant_name || null,
+      quantity: Number(item.quantity || 1),
+      isGift: Boolean(item.lot_is_gift),
+    });
+  }
+  return [...buckets.values()];
+});
+
 const displayItems = computed(() => {
   const grouped = new Map<string, NonNullable<typeof order.value>["items"][number]>();
   for (const item of order.value?.items || []) {
+    if (item.lot_instance_id) continue;
     const key = JSON.stringify([item.product_id, item.variant_id || null]);
     const current = grouped.get(key);
     if (current) { current.quantity += item.quantity; current.total_price += item.total_price; }
@@ -321,7 +405,13 @@ const displayItems = computed(() => {
   }
   return [...grouped.values()];
 });
-const previewItems = computed(() => displayItems.value.length > 5 ? displayItems.value.slice(0, 4) : displayItems.value);
+const previewItems = computed(() => {
+  const all = [
+    ...orderLots.value.map((l) => ({ id: `lot:${l.instanceId}`, image: l.image, quantity: 1 })),
+    ...displayItems.value.map((i) => ({ id: i.id, image: i.image, quantity: i.quantity })),
+  ];
+  return all.length > 5 ? all.slice(0, 4) : all;
+});
 
 function openComposition() {
   compositionOpen.value = true;
@@ -600,3 +690,116 @@ onUnmounted(() => {
 </script>
 
 <style scoped src="./my-order-rezonance.css"></style>
+<style scoped>
+.ao-lot {
+  border-bottom: 1px solid #ebebee;
+  padding: 2px 0 10px;
+}
+.ao-lot-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0 4px;
+}
+.ao-lot-thumb {
+  margin-top: 2px;
+  flex: none;
+}
+.ao-lot-label {
+  color: #797a84;
+  font-size: 10px;
+  font-weight: 600;
+}
+.ao-lot-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.ao-lot-price {
+  font-size: 13px;
+  font-weight: 650;
+  color: #202124;
+  font-variant-numeric: tabular-nums;
+}
+.ao-lot-disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #0867d6;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ao-lot-disclosure svg {
+  width: 12px;
+  height: 12px;
+  transition: transform 0.32s cubic-bezier(0.22, 0.8, 0.24, 1);
+}
+.ao-lot-disclosure--open svg {
+  transform: rotate(180deg);
+}
+.ao-lot-details {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition: grid-template-rows 0.36s cubic-bezier(0.22, 0.8, 0.24, 1), opacity 0.24s ease, visibility 0s 0.36s;
+}
+.ao-lot-details--open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition: grid-template-rows 0.36s cubic-bezier(0.22, 0.8, 0.24, 1), opacity 0.24s ease, visibility 0s;
+}
+.ao-lot-details-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+.ao-lot-composition {
+  margin: 4px 0 6px 55px;
+  padding: 3px 0 2px 10px;
+  border-left: 2px solid #e8ebf0;
+  display: grid;
+  gap: 10px;
+}
+.ao-lot-part {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+}
+.ao-lot-part-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.ao-lot-part-copy small {
+  color: #797a84;
+  font-size: 10px;
+  font-weight: 600;
+}
+.ao-lot-part-copy b {
+  font-size: 12px;
+  font-weight: 600;
+  color: #202124;
+  overflow-wrap: anywhere;
+}
+.ao-lot-part-variant {
+  font-size: 11px;
+  color: #797a84;
+}
+.ao-lot-part-gift {
+  font-size: 10px;
+  font-weight: 600;
+  color: #0867d6;
+  white-space: nowrap;
+}
+</style>

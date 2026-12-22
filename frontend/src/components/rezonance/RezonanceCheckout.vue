@@ -167,32 +167,66 @@
       </button>
     </section>
 
-    <RezonanceCheckoutSheet :open="sheet === 'items'" title="Состав заказа" @close="sheet = null">
+    <RezonanceCheckoutSheet :open="sheet === 'items'" title="Состав заказа" @close="closeItemsSheet">
       <div v-if="!hasAnyContent" class="rz-no-items">Корзина пуста</div>
-      <article v-for="lot in lots || []" :key="lot.instanceId" class="rz-lot-item">
+      <article v-for="lot in lots || []" :key="lot.instanceId" class="rz-lot">
         <div class="rz-lot-head">
-          <span class="rz-item-photo">
-            <img v-if="lot.image" :src="lot.image" :alt="lot.title" />
+          <span class="rz-item-photo rz-lot-thumb">
+            <img v-if="lotThumb(lot)" :src="lotThumb(lot)!" :alt="lot.title" />
             <CubeIcon v-else aria-hidden="true" />
           </span>
-          <span class="rz-item-copy">
-            <small class="rz-lot-badge">{{ lot.kicker || 'ЛОТ' }}</small>
+          <span class="rz-item-copy rz-lot-copy">
+            <small class="rz-lot-label">ЛОТ</small>
             <b>{{ lot.title }}</b>
-            <strong>{{ amount(lot.priceRub) }} BYN</strong>
+            <div class="rz-lot-heading">
+              <strong class="rz-lot-price">{{ amount(lot.priceRub) }} BYN</strong>
+              <button
+                type="button"
+                class="rz-lot-disclosure"
+                :class="{ 'rz-lot-disclosure--open': isLotExpanded(lot.instanceId) }"
+                :aria-expanded="isLotExpanded(lot.instanceId)"
+                @click="toggleLotExpanded(lot.instanceId)"
+              >
+                <span>{{ isLotExpanded(lot.instanceId) ? 'Свернуть состав лота' : 'Посмотреть состав лота' }}</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </button>
+            </div>
           </span>
         </div>
-        <ul class="rz-lot-subs">
-          <li v-for="(sel, sIdx) in lot.selections" :key="`${lot.instanceId}-${sIdx}`">
-            <span>
-              {{ sel.productTitle }}<template v-if="sel.variantName"> · {{ sel.variantName }}</template>
-              <template v-if="sel.quantity > 1"> ×{{ sel.quantity }}</template>
-            </span>
-            <em v-if="sel.isGift">В подарок</em>
-          </li>
-        </ul>
+
+        <div class="rz-lot-details" :class="{ 'rz-lot-details--open': isLotExpanded(lot.instanceId) }">
+          <div class="rz-lot-details-inner">
+            <div class="rz-lot-composition">
+              <div v-for="(sel, sIdx) in lot.selections" :key="`${lot.instanceId}-${sIdx}`" class="rz-lot-part">
+                <div class="rz-lot-part-copy">
+                  <small v-if="sel.stepLabel">{{ sel.stepLabel }}</small>
+                  <b>
+                    {{ sel.productTitle }}<template v-if="sel.quantity > 1"> ×{{ sel.quantity }}</template>
+                  </b>
+                  <span v-if="sel.variantName" class="rz-lot-part-variant">{{ sel.variantName }}</span>
+                </div>
+                <span v-if="sel.isGift" class="rz-lot-part-gift">Подарок</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div class="rz-lot-actions">
-          <button type="button" class="rz-lot-btn" @click="sheet = null; $emit('editLot', lot)">Изменить</button>
-          <button type="button" class="rz-lot-btn rz-lot-btn--danger" @click="$emit('removeLot', lot.instanceId)">Удалить</button>
+          <button type="button" class="rz-lot-action" @click="requestEditLot(lot)">
+            Изменить состав лота
+          </button>
+          <button
+            type="button"
+            class="rz-lot-action rz-lot-action--delete"
+            aria-label="Удалить лот"
+            @click="confirmDeleteLot = lot"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5" />
+            </svg>
+          </button>
         </div>
       </article>
       <article v-for="item in items" :key="itemKey(item)" class="rz-item">
@@ -210,9 +244,22 @@
       </article>
       <template #footer>
         <div class="rz-sheet-total"><span>Итого</span><strong>{{ amount(cartTotal) }} BYN</strong></div>
-        <button type="button" class="rz-action" @click="sheet = null">Готово</button>
+        <button type="button" class="rz-action" @click="closeItemsSheet">Готово</button>
       </template>
     </RezonanceCheckoutSheet>
+
+    <Teleport to="body">
+      <div v-if="confirmDeleteLot" class="rz-lot-dialog-wrap" @click="confirmDeleteLot = null">
+        <section class="rz-lot-dialog" role="alertdialog" aria-modal="true" aria-label="Удалить лот" @click.stop>
+          <h3>Удалить лот?</h3>
+          <p>Все позиции этого лота будут удалены из заказа.</p>
+          <div class="rz-lot-dialog-actions">
+            <button type="button" class="rz-lot-dialog-btn" @click="confirmDeleteLot = null">Отмена</button>
+            <button type="button" class="rz-lot-dialog-btn rz-lot-dialog-btn--danger" @click="confirmRemoveLot">Удалить</button>
+          </div>
+        </section>
+      </div>
+    </Teleport>
 
     <RezonanceCheckoutSheet :open="sheet === 'card'" title="Оплата картой временно недоступна" @close="sheet = null">
       <p class="rz-sheet-copy">{{ cardUnavailableText || 'Сейчас при самовывозе принимаем только наличные. Извини за неудобства!' }}</p>
@@ -342,6 +389,41 @@ const emit = defineEmits<{
 }>();
 
 const sheet = ref<"items" | "conditions" | "card" | "details" | null>(null);
+const expandedLotIds = ref<Record<string, boolean>>({});
+const confirmDeleteLot = ref<CartLot | null>(null);
+
+function lotThumb(lot: CartLot): string | null {
+  return lot.image || lot.selections[0]?.image || null;
+}
+
+function isLotExpanded(instanceId: string): boolean {
+  return Boolean(expandedLotIds.value[instanceId]);
+}
+
+function toggleLotExpanded(instanceId: string) {
+  expandedLotIds.value = {
+    ...expandedLotIds.value,
+    [instanceId]: !expandedLotIds.value[instanceId],
+  };
+}
+
+function closeItemsSheet() {
+  confirmDeleteLot.value = null;
+  sheet.value = null;
+}
+
+function requestEditLot(lot: CartLot) {
+  confirmDeleteLot.value = null;
+  sheet.value = null;
+  emit("editLot", lot);
+}
+
+function confirmRemoveLot() {
+  if (!confirmDeleteLot.value) return;
+  const id = confirmDeleteLot.value.instanceId;
+  confirmDeleteLot.value = null;
+  emit("removeLot", id);
+}
 const hintSeen = ref(false);
 const coach = ref(false);
 const entryActive = ref(true);
@@ -506,83 +588,302 @@ function showConditions() {
   box-shadow: none;
 }
 
-.rz-lot-item {
-  border-radius: 18px;
-  background: #f8f9fc;
-  border: 1px solid #eceef4;
-  padding: 12px;
-  display: grid;
-  gap: 10px;
-  margin-bottom: 10px;
+.rz-lot {
+  border-bottom: 1px solid #ebebee;
+  padding: 1px 0 11px;
 }
 
 .rz-lot-head {
   display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0 6px;
+}
+
+.rz-lot-thumb {
+  width: 45px;
+  height: 54px;
+  border-radius: 8px;
+  background: #f4f4f6;
+  padding: 3px;
+  margin-top: 3px;
+  flex: none;
+}
+
+.rz-lot-copy {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 3px;
+}
+
+.rz-lot-label {
+  color: #797a84;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0;
+}
+
+.rz-lot-copy b {
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.35;
+  color: #202124;
+  overflow-wrap: anywhere;
+}
+
+.rz-lot-heading {
+  display: flex;
   align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.rz-lot-price {
+  flex: none;
+  font-size: 13px;
+  font-weight: 650;
+  color: #202124;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.rz-lot-disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #0867d6;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.rz-lot-disclosure:active {
+  opacity: 0.65;
+}
+
+.rz-lot-disclosure svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  transition: transform 0.32s cubic-bezier(0.22, 0.8, 0.24, 1);
+}
+
+.rz-lot-disclosure--open svg {
+  transform: rotate(180deg);
+}
+
+.rz-lot-details {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows 0.36s cubic-bezier(0.22, 0.8, 0.24, 1),
+    opacity 0.24s ease,
+    visibility 0s 0.36s;
+}
+
+.rz-lot-details--open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows 0.36s cubic-bezier(0.22, 0.8, 0.24, 1),
+    opacity 0.24s ease,
+    visibility 0s;
+}
+
+.rz-lot-details-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.rz-lot-composition {
+  margin: 0 0 10px 55px;
+  padding: 3px 0 2px 10px;
+  border-left: 2px solid #e8ebf0;
+  display: grid;
   gap: 10px;
 }
 
-.rz-lot-badge {
-  display: inline-block;
-  width: max-content;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: #fff0f2;
-  color: #de1930;
-  font-size: 9px;
-  font-weight: 800;
-  text-transform: uppercase;
-}
-
-.rz-lot-subs {
-  list-style: none;
-  margin: 0;
-  padding: 8px 0 0;
-  border-top: 1px solid #e7eaf1;
-  display: grid;
-  gap: 5px;
-}
-
-.rz-lot-subs li {
+.rz-lot-part {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 12px;
-  color: #495060;
+  gap: 7px;
+  min-width: 0;
 }
 
-.rz-lot-subs em {
-  font-style: normal;
+.rz-lot-part-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.rz-lot-part-copy small {
+  color: #797a84;
   font-size: 10px;
-  font-weight: 700;
-  color: #d91936;
-  background: #fff0f2;
-  padding: 2px 6px;
-  border-radius: 6px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.rz-lot-part-copy b {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #202124;
+  overflow-wrap: anywhere;
+}
+
+.rz-lot-part-variant {
+  font-size: 11px;
+  color: #797a84;
+  line-height: 1.3;
+}
+
+.rz-lot-part-gift {
+  font-size: 10px;
+  font-weight: 600;
+  color: #0867d6;
   white-space: nowrap;
+  flex: none;
 }
 
 .rz-lot-actions {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 90px;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
 }
 
-.rz-lot-btn {
+.rz-lot-action {
+  height: 40px;
+  padding: 0 12px;
   border: 0;
   border-radius: 10px;
-  padding: 6px 12px;
+  background: #f4f4f6;
+  color: #202124;
   font: inherit;
   font-size: 12px;
+  font-weight: 650;
+  line-height: 1.2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  cursor: pointer;
+  transition: transform 0.14s cubic-bezier(0.22, 0.8, 0.24, 1), background 0.18s ease;
+}
+
+.rz-lot-action:active {
+  transform: scale(0.97);
+}
+
+.rz-lot-action--delete {
+  color: #e40c31;
+  background: #f4f4f6;
+  width: 90px;
+  padding: 0;
+}
+
+.rz-lot-action--delete svg {
+  width: 17px;
+  height: 17px;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.rz-lot-dialog-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 9800;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px 12px max(12px, env(safe-area-inset-bottom, 0px));
+  background: rgba(21, 21, 27, 0.35);
+  font-family: "Rezonance Checkout Montserrat", "Montserrat", Arial, sans-serif;
+}
+
+.rz-lot-dialog {
+  width: 100%;
+  max-width: 426px;
+  background: #ffffff;
+  border-radius: 21px;
+  padding: 17px;
+  display: grid;
+  gap: 12px;
+  box-shadow: 0 12px 32px rgba(20, 23, 32, 0.2);
+}
+
+.rz-lot-dialog h3 {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.3;
   font-weight: 700;
-  background: #eceef4;
-  color: #2c313d;
+  color: #202124;
+}
+
+.rz-lot-dialog p {
+  margin: 0;
+  color: #747680;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.rz-lot-dialog-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.rz-lot-dialog-btn {
+  height: 44px;
+  border: 0;
+  border-radius: 12px;
+  background: #f4f4f6;
+  color: #202124;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
   cursor: pointer;
 }
 
-.rz-lot-btn--danger {
-  background: #fff0f2;
-  color: #d91936;
+.rz-lot-dialog-btn--danger {
+  background: linear-gradient(120deg, #f01322, #c50c20);
+  color: #ffffff;
+}
+
+@media (max-width: 350px) {
+  .rz-lot-composition {
+    margin-left: 48px;
+  }
+  .rz-lot-actions {
+    grid-template-columns: minmax(0, 1fr) 77px;
+  }
+  .rz-lot-action--delete {
+    width: 77px;
+  }
+  .rz-lot-action:not(.rz-lot-action--delete) {
+    padding: 0 7px;
+    font-size: 11px;
+  }
 }
 </style>

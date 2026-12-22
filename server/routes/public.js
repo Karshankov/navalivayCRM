@@ -794,11 +794,19 @@ function loadCustomerOrderItems(orderId) {
         p.description AS product_description,
         p.excluded_from_wholesale_min AS excluded_from_wholesale_min,
         g.cover_image AS group_cover_image,
-        c.cover_image AS category_cover_image
+        c.cover_image AS category_cover_image,
+        l.image_url AS lot_image_url,
+        l.kicker AS lot_kicker,
+        l.pricing_mode AS lot_pricing_mode,
+        ls.short_label AS lot_step_short_label,
+        ls.title AS lot_step_title,
+        ls.step_pricing_mode AS lot_step_pricing_mode
       FROM order_items oi
       LEFT JOIN products p ON p.id = oi.product_id
       LEFT JOIN category_groups g ON g.id = p.groupId
       LEFT JOIN categories c ON c.id = p.categoryId
+      LEFT JOIN lots l ON l.id = oi.lot_id
+      LEFT JOIN lot_steps ls ON ls.id = oi.lot_step_id
       WHERE oi.order_id = ?
       ORDER BY oi.rowid ASC
     `,
@@ -848,6 +856,17 @@ function loadCustomerOrderItems(orderId) {
       loyalty_units_applied: Number(item.loyalty_units_applied || 0),
       total_price: Number(item.total_price || 0),
       total_cost: Number(item.total_cost || 0),
+      lot_id: item.lot_id || null,
+      lot_instance_id: item.lot_instance_id || null,
+      lot_title: item.lot_title || null,
+      lot_step_id: item.lot_step_id || null,
+      lot_step_label: item.lot_step_short_label || item.lot_step_title || null,
+      lot_image: item.lot_image_url || null,
+      lot_kicker: item.lot_kicker || null,
+      lot_is_gift: item.lot_pricing_mode === "dynamic" && item.lot_step_pricing_mode === "gift",
+      lot_cashback_accrual: item.lot_cashback_accrual ?? null,
+      lot_cashback_redemption: item.lot_cashback_redemption ?? null,
+      lot_cashback_level_progress: item.lot_cashback_level_progress ?? null,
       image,
       cart_item: {
         productId: item.product_id,

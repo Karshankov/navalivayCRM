@@ -25,7 +25,7 @@
                незачем. Отступ просто отделяет шапку от края экрана. -->
           <div v-if="!showCompatibilityNotice" class="category-top-space" aria-hidden="true" />
 
-          <div v-if="cartStore.editingOrderId" class="edit-order-banner">
+          <div v-if="cartStore.editingOrderId && !lotsStore.isAssembling" class="edit-order-banner">
             <div><b>Редактирование заказа</b><small>Изменения пока не сохранены</small></div>
             <button type="button" @click="exitOrderEdit">К заказу</button>
           </div>
@@ -53,6 +53,12 @@
                 type="button"
                 @click="lotsStore.goToStep(lotsStore.currentStepIndex - 1, router)"
               >Назад</button>
+              <button
+                v-if="lotsStore.editingCartInstance && lotsStore.isCurrentStepComplete"
+                type="button"
+                style="background:#0867d6;color:#fff;"
+                @click="lotsStore.nextOrComplete(router)"
+              >{{ lotsStore.currentStepIndex < lotsStore.activeLot.steps.length - 1 ? 'Далее' : 'Готово' }}</button>
               <button type="button" @click="lotsStore.cancelAssembly(router)">Отмена</button>
             </div>
           </div>

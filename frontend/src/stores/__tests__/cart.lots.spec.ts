@@ -84,4 +84,102 @@ describe('cart store lots support', () => {
     expect(cart.lots.length).toBe(0)
     expect(cart.totalAmount).toBe(20)
   })
+
+  it('reconstructs lots and regular items separately in replaceItemsFromOrder', () => {
+    const cart = useCartStore()
+    cart.replaceItemsFromOrder([
+      {
+        id: 'oi_1',
+        product_id: 'p_dev',
+        product_title: 'XROS CUBE',
+        base_product_title: 'XROS CUBE',
+        variant_id: 'v_blue',
+        variant_name: 'Glitter Blue',
+        quantity: 1,
+        price_per_unit: 60,
+        discount_amount: 0,
+        total_price: 60,
+        total_cost: 30,
+        lot_id: 'lot_combo',
+        lot_instance_id: 'inst_abc',
+        lot_title: 'Устройство + жидкость',
+        lot_step_id: 'step_dev',
+        lot_step_label: 'Устройство',
+        lot_is_gift: false,
+        lot_cashback_accrual: 0,
+        lot_cashback_redemption: 1,
+        lot_cashback_level_progress: 1,
+        image: '/img/xros.png',
+        cart_item: {
+          productId: 'p_dev',
+          title: 'XROS CUBE',
+          priceRub: 60,
+          quantity: 1,
+          variantId: 'v_blue',
+          variantName: 'Glitter Blue',
+          image: '/img/xros.png',
+        },
+      },
+      {
+        id: 'oi_2',
+        product_id: 'p_liq',
+        product_title: 'Сочный персик',
+        base_product_title: 'Сочный персик',
+        variant_id: null,
+        variant_name: null,
+        quantity: 1,
+        price_per_unit: 0,
+        discount_amount: 0,
+        total_price: 0,
+        total_cost: 5,
+        lot_id: 'lot_combo',
+        lot_instance_id: 'inst_abc',
+        lot_title: 'Устройство + жидкость',
+        lot_step_id: 'step_liq',
+        lot_step_label: 'Жидкость',
+        lot_is_gift: true,
+        lot_cashback_accrual: 0,
+        lot_cashback_redemption: 1,
+        lot_cashback_level_progress: 1,
+        image: '/img/peach.png',
+        cart_item: {
+          productId: 'p_liq',
+          title: 'Сочный персик',
+          priceRub: 0,
+          quantity: 1,
+          image: '/img/peach.png',
+        },
+      },
+      {
+        id: 'oi_3',
+        product_id: 'p_reg',
+        product_title: 'Барбарисовые конфеты',
+        quantity: 2,
+        price_per_unit: 16,
+        discount_amount: 0,
+        total_price: 32,
+        total_cost: 12,
+        cart_item: {
+          productId: 'p_reg',
+          title: 'Барбарисовые конфеты',
+          priceRub: 16,
+          quantity: 2,
+        },
+      },
+    ])
+
+    expect(cart.items).toHaveLength(1)
+    expect(cart.items[0].productId).toBe('p_reg')
+    expect(cart.items[0].quantity).toBe(2)
+
+    expect(cart.lots).toHaveLength(1)
+    expect(cart.lots[0].instanceId).toBe('inst_abc')
+    expect(cart.lots[0].lotId).toBe('lot_combo')
+    expect(cart.lots[0].title).toBe('Устройство + жидкость')
+    expect(cart.lots[0].priceRub).toBe(60)
+    expect(cart.lots[0].selections).toHaveLength(2)
+    expect(cart.lots[0].selections[0].stepLabel).toBe('Устройство')
+    expect(cart.lots[0].selections[1].isGift).toBe(true)
+    expect(cart.totalAmount).toBe(92)
+  })
 })

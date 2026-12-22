@@ -33,6 +33,17 @@ export interface CustomerOrderItem {
   bad_weather_discount_amount?: number;
   total_price: number;
   total_cost: number;
+  lot_id?: string | null;
+  lot_instance_id?: string | null;
+  lot_title?: string | null;
+  lot_step_id?: string | null;
+  lot_step_label?: string | null;
+  lot_image?: string | null;
+  lot_kicker?: string | null;
+  lot_is_gift?: boolean;
+  lot_cashback_accrual?: number | boolean | null;
+  lot_cashback_redemption?: number | boolean | null;
+  lot_cashback_level_progress?: number | boolean | null;
   image?: string | null;
   cart_item: CustomerOrderCartItem;
 }

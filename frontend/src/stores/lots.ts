@@ -291,12 +291,16 @@ export const useLotsStore = defineStore('lots', () => {
     const cartStore = useCartStore()
     const excludeInstanceId = editingCartInstance.value?.instanceId || null
     const usedInCart = cartStore.getTotalReservedQuantity(opt.productId, opt.variantId, excludeInstanceId)
+    const editReservedKey = JSON.stringify([opt.productId, opt.variantId || null])
+    const orderReserved = cartStore.editingOrderId
+      ? Number(cartStore.editingReservedStock[editReservedKey] || 0)
+      : 0
     let usedInOtherSteps = 0
     for (const [sId, map] of Object.entries(selectionsByStep.value)) {
       if (sId === stepId) continue
       usedInOtherSteps += map[opt.key]?.quantity || 0
     }
-    return Math.max(0, Number(opt.stock || 0) - usedInCart - usedInOtherSteps)
+    return Math.max(0, Number(opt.stock || 0) + orderReserved - usedInCart - usedInOtherSteps)
   }
 
   function scheduleAutoAdvanceIfComplete() {

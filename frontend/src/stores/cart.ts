@@ -484,30 +484,104 @@ export const useCartStore = defineStore('cart', () => {
   }
 
   function replaceItemsFromOrder(orderItems: Array<CustomerOrderItem | CartItem>) {
-    items.value = orderItems.map((item) => {
+    const regularItems: CartItem[] = []
+    const lotBuckets = new Map<string, {
+      instanceId: string
+      lotId: string
+      title: string
+      kicker: string
+      image: string | null
+      priceSum: number
+      cashbackAccrual: boolean
+      cashbackRedemption: boolean
+      cashbackLevelProgress: boolean
+      selections: CartLotSelection[]
+    }>()
+
+    for (const item of orderItems) {
+      if ('cart_item' in item && item.lot_instance_id && item.lot_id) {
+        const instId = String(item.lot_instance_id)
+        let bucket = lotBuckets.get(instId)
+        if (!bucket) {
+          bucket = {
+            instanceId: instId,
+            lotId: String(item.lot_id),
+            title: String(item.lot_title || 'Лот'),
+            kicker: String(item.lot_kicker || 'ЛОТ'),
+            image: item.lot_image || item.image || item.cart_item.image || null,
+            priceSum: 0,
+            cashbackAccrual: Number(item.lot_cashback_accrual || 0) === 1 || item.lot_cashback_accrual === true,
+            cashbackRedemption: item.lot_cashback_redemption === null || item.lot_cashback_redemption === undefined
+              ? true
+              : (Number(item.lot_cashback_redemption) === 1 || item.lot_cashback_redemption === true),
+            cashbackLevelProgress: item.lot_cashback_level_progress === null || item.lot_cashback_level_progress === undefined
+              ? true
+              : (Number(item.lot_cashback_level_progress) === 1 || item.lot_cashback_level_progress === true),
+            selections: [],
+          }
+          lotBuckets.set(instId, bucket)
+        }
+        const qty = Math.max(1, Number(item.quantity || 1))
+        const unitPrice = Number(item.price_per_unit || 0)
+        const lineTotal = Number.isFinite(Number(item.total_price))
+          ? Number(item.total_price)
+          : unitPrice * qty
+        bucket.priceSum += lineTotal
+        if (!bucket.image && (item.image || item.cart_item.image)) {
+          bucket.image = item.image || item.cart_item.image || null
+        }
+        bucket.selections.push({
+          stepId: String(item.lot_step_id || ''),
+          stepLabel: String(item.lot_step_label || item.group_name || ''),
+          productId: String(item.product_id || item.cart_item.productId || ''),
+          productTitle: String(item.base_product_title || item.product_title || item.cart_item.title || ''),
+          groupName: item.group_name || item.cart_item.groupName || null,
+          variantId: item.variant_id || item.cart_item.variantId || null,
+          variantName: item.variant_name || item.cart_item.variantName || null,
+          image: item.image || item.cart_item.image || null,
+          quantity: qty,
+          unitPriceRub: unitPrice,
+          isGift: Boolean(item.lot_is_gift),
+        })
+        continue
+      }
+
       if ('cart_item' in item) {
-        return {
+        regularItems.push({
           ...item.cart_item,
           // Старые payload без флага: прямые товары (без линейки) не считаются.
           excludedFromWholesaleMin: item.cart_item.excludedFromWholesaleMin
             ?? (item.cart_item.groupId == null),
-        }
+        })
+      } else {
+        regularItems.push({
+          ...item,
+          excludedFromWholesaleMin: item.excludedFromWholesaleMin
+            ?? (item.groupId == null),
+        })
       }
+    }
 
-      return {
-        ...item,
-        excludedFromWholesaleMin: item.excludedFromWholesaleMin
-          ?? (item.groupId == null),
-      }
-    })
     const combined = new Map<string, CartItem>()
-    for (const item of items.value) {
+    for (const item of regularItems) {
       const key = JSON.stringify([item.productId, item.variantId || null])
       const existing = combined.get(key)
       if (existing) existing.quantity += item.quantity
       else combined.set(key, { ...item })
     }
     items.value = [...combined.values()]
+    lots.value = [...lotBuckets.values()].map((b) => ({
+      instanceId: b.instanceId,
+      lotId: b.lotId,
+      title: b.title,
+      kicker: b.kicker,
+      image: b.image,
+      priceRub: Math.round(b.priceSum * 100) / 100,
+      cashbackAccrual: b.cashbackAccrual,
+      cashbackRedemption: b.cashbackRedemption,
+      cashbackLevelProgress: b.cashbackLevelProgress,
+      selections: b.selections,
+    }))
     saveToStorage()
   }
 
