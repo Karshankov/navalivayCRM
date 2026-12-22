@@ -57,7 +57,7 @@
             </div>
           </div>
           <div
-            v-if="showSearch"
+            v-if="showSearch && !lotsStore.isAssembling"
             ref="searchBar"
             class="category-content category-filters--last page-enter"
             :class="{

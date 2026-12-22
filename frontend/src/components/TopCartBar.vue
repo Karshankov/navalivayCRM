@@ -200,7 +200,7 @@ watch(
     }, 380);
     lotPulseTimer = setTimeout(() => {
       lotPulse.value = false;
-    }, 950);
+    }, 1450);
   },
 );
 
@@ -524,18 +524,29 @@ onBeforeUnmount(() => {
 }
 
 .nav-top-cart--lot-pulse {
-  animation: nav-cart-lot-pulse 0.9s cubic-bezier(0.22, 0.78, 0.18, 1);
+  animation: nav-cart-lot-pulse 1.35s cubic-bezier(0.22, 0.78, 0.18, 1);
 }
 
 @keyframes nav-cart-lot-pulse {
   0% {
-    box-shadow: 0 0 0 0 rgba(237, 23, 41, 0.55);
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(237, 23, 41, 0.65), 0 0 0 0 rgba(255, 255, 255, 0.9);
   }
-  55% {
-    box-shadow: 0 0 0 12px rgba(237, 23, 41, 0);
+  20% {
+    transform: scale(1.07);
+    box-shadow: 0 0 0 6px rgba(237, 23, 41, 0.35), 0 0 22px rgba(237, 23, 41, 0.45);
+  }
+  45% {
+    transform: scale(1);
+    box-shadow: 0 0 0 14px rgba(237, 23, 41, 0), 0 0 10px rgba(237, 23, 41, 0.15);
+  }
+  65% {
+    transform: scale(1.045);
+    box-shadow: 0 0 0 5px rgba(237, 23, 41, 0.3), 0 0 18px rgba(237, 23, 41, 0.35);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(237, 23, 41, 0);
+    transform: scale(1);
+    box-shadow: 0 0 0 16px rgba(237, 23, 41, 0), 0 0 0 rgba(237, 23, 41, 0);
   }
 }
 
