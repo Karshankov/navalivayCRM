@@ -26,17 +26,13 @@
     </div>
 
     <div class="main-content-wrapper">
-      <div
-        v-if="!wholesaleStore.isWholesale"
-        class="home-upcoming-hint rise"
+      <LotsCarousel
+        v-if="!wholesaleStore.isWholesale && lotsStore.lots.length > 0"
+        :lots="lotsStore.lots"
+        class="rise"
         style="--i: 0"
-        aria-label="Новые возможности уже в пути"
-      >
-        <p class="home-upcoming-hint__title">Новые возможности уже в пути</p>
-        <p class="home-upcoming-hint__subtitle">
-          Раздел ещё наполняется — мы постепенно дорабатываем интерфейс. Спасибо за терпение
-        </p>
-      </div>
+        @select="lotsStore.openLotBuilder($event)"
+      />
 
       <!-- Плитки «Избранное» / «Часто покупают» над категориями -->
       <section
@@ -230,6 +226,12 @@
         @submitted="handleReviewSubmitted"
         @submit-error="handleReviewSubmitError"
       />
+
+      <LotAssortmentGuide
+        :visible="lotsStore.showAssortmentGuide"
+        @dismiss="lotsStore.dismissAssortmentGuide()"
+        @open-assortment="openAssortment"
+      />
     </div>
   </div>
 </template>
@@ -254,6 +256,9 @@ import { useReviewsFeed } from "@/composables/useReviewsFeed";
 import ReviewsFeedPanel from "@/components/reviews/ReviewsFeedPanel.vue";
 import ReviewFormPanel from "@/components/reviews/ReviewFormPanel.vue";
 import HomeShortcuts from "@/components/HomeShortcuts.vue";
+import LotsCarousel from "@/components/lots/LotsCarousel.vue";
+import LotAssortmentGuide from "@/components/lots/LotAssortmentGuide.vue";
+import { useLotsStore } from "@/stores/lots";
 import SmokeParticles from "@/components/SmokeParticles.vue";
 import type { CustomerActiveOrder } from "@/utils/customerOrders";
 
@@ -263,6 +268,7 @@ const wholesaleStore = useWholesaleStore();
 const favoritesStore = useFavoritesStore();
 const userStore = useUserStore();
 const activeOrderStore = useActiveOrderStore();
+const lotsStore = useLotsStore();
 const reviewsStore = useReviewsStore();
 const router = useRouter();
 const activeOrder = computed<CustomerActiveOrder | null>(() =>
@@ -563,6 +569,8 @@ onMounted(async () => {
   // Персональный минимум мог смениться админом среди сессии.
   if (wholesaleStore.isWholesale) {
     void wholesaleStore.refreshEffectiveMinimum();
+  } else {
+    void lotsStore.fetchLots();
   }
 
   if (window.Telegram?.WebApp) {
@@ -576,6 +584,9 @@ onPageActivated(() => {
     void activeOrderStore.refresh({ maxAgeMs: 15_000 }).catch(() => {});
   }
   void loadReviewPrompt();
+  if (!wholesaleStore.isWholesale) {
+    void lotsStore.fetchLots(true);
+  }
 });
 
 onPageDeactivated(() => {

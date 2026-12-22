@@ -416,6 +416,9 @@
                 <svg v-else aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="m12 3 9 5v8l-9 5-9-5V8l9-5Zm0 9v9M3 8l9 4 9-4" /></svg>
               </div>
               <div class="order-detail-product-info">
+                <p v-if="item.lotTitle" class="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700 mb-1">
+                  Лот: {{ item.lotTitle }}
+                </p>
                 <p class="order-detail-product-name"><span v-if="item.groupName">{{ item.groupName }} - </span>{{ item.baseProductTitle || item.title }}<span v-if="item.variantName"> - {{ item.variantName }}</span></p>
                 <p class="order-detail-product-meta">Себестоимость: {{ formatCurrency(item.cost) }}<span v-if="item.stock !== null && item.stock !== undefined"> · Остаток: {{ item.stock }}</span></p>
                 <p v-if="item.description" class="order-detail-product-description">{{ item.description }}</p>
@@ -645,6 +648,9 @@ type FormItem = {
   title: string
   groupName?: string | null
   baseProductTitle?: string | null
+  lotId?: string | null
+  lotInstanceId?: string | null
+  lotTitle?: string | null
   variantName?: string | null
   description?: string | null
   imageUrl?: string | null
@@ -1075,6 +1081,9 @@ function initializeForm(order: Order) {
       title: item.product_title,
       groupName: item.group_name || null,
       baseProductTitle: item.base_product_title || null,
+      lotId: (item as any).lot_id || null,
+      lotInstanceId: (item as any).lot_instance_id || null,
+      lotTitle: (item as any).lot_title || null,
       variantName: item.variant_name || null,
       description: item.product_description || null,
       imageUrl: item.product_image_url || null,

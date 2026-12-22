@@ -179,23 +179,43 @@ export function setCashbackSettings(patch) {
   return next;
 }
 
-/** Сумма выданных розничных заказов клиента за всё время (копейки). Опт и POS не учитываются. */
+/** Сумма выданных розничных заказов клиента за всё время (копейки). Опт, POS и лоты с отключённым учётом прогресса не учитываются. */
 export function getLifetimeSpentMinor(customerId, { excludeOrderId = null } = {}) {
   const params = [customerId];
-  const excludeClause = excludeOrderId ? "AND id != ?" : "";
+  const excludeClause = excludeOrderId ? "AND o.id != ?" : "";
   if (excludeOrderId) params.push(excludeOrderId);
-  const row = db
+  const rows = db
     .prepare(
-      `SELECT COALESCE(SUM(final_amount), 0) AS s
-       FROM orders
-       WHERE customer_id = ?
-         AND status IN ('delivered', 'completed')
-         AND paid_at IS NOT NULL
-         AND COALESCE(is_wholesale, 0) = 0
+      `SELECT o.id, o.final_amount, o.total_amount,
+              COALESCE((
+                SELECT SUM(oi.total_price)
+                FROM order_items oi
+                WHERE oi.order_id = o.id
+                  AND oi.lot_instance_id IS NOT NULL
+                  AND COALESCE(oi.lot_cashback_level_progress, 1) = 0
+              ), 0) AS excluded_lot_amount
+       FROM orders o
+       WHERE o.customer_id = ?
+         AND o.status IN ('delivered', 'completed')
+         AND o.paid_at IS NOT NULL
+         AND COALESCE(o.is_wholesale, 0) = 0
          ${excludeClause}`,
     )
-    .get(...params);
-  return Math.round(Number(row?.s || 0) * 100);
+    .all(...params);
+  let totalMinor = 0;
+  for (const row of rows) {
+    const finalAmt = Math.max(0, Number(row.final_amount || 0));
+    const excludedAmt = Math.max(0, Number(row.excluded_lot_amount || 0));
+    if (excludedAmt <= 0) {
+      totalMinor += Math.round(finalAmt * 100);
+    } else {
+      const totalAmt = Number(row.total_amount || 0);
+      const ratio = totalAmt > 0 && finalAmt < totalAmt ? finalAmt / totalAmt : 1;
+      const eligibleAmt = Math.max(0, finalAmt - excludedAmt * ratio);
+      totalMinor += Math.round(eligibleAmt * 100);
+    }
+  }
+  return totalMinor;
 }
 
 /** @deprecated Используйте getLifetimeSpentMinor. Оставлено для совместимости. */
@@ -366,7 +386,38 @@ export function accrueForIssuedOrder({ orderId, customerId, finalAmountByn, isWh
   // а 2-й уровень начинает действовать со следующего заказа.
   const spentBeforeOrderMinor = getLifetimeSpentMinor(customerId, { excludeOrderId: orderId });
   const level = resolveLevel(spentBeforeOrderMinor, balanceRow?.manual_level_override ?? null, settings);
-  const baseMinor = toMinor(finalAmountByn);
+
+  // Исключаем из базы начисления кэшбэка позиции лотов с lot_cashback_accrual = 0,
+  // а из прогресса уровня — позиции с lot_cashback_level_progress = 0.
+  let eligibleAccrualByn = Number(finalAmountByn || 0);
+  let eligibleLevelProgressByn = Number(finalAmountByn || 0);
+  if (orderId) {
+    const orderAmounts = db
+      .prepare(
+        `SELECT o.total_amount,
+                COALESCE((
+                  SELECT SUM(oi.total_price) FROM order_items oi
+                  WHERE oi.order_id = o.id AND oi.lot_instance_id IS NOT NULL AND COALESCE(oi.lot_cashback_accrual, 1) = 0
+                ), 0) AS excluded_accrual_amount,
+                COALESCE((
+                  SELECT SUM(oi.total_price) FROM order_items oi
+                  WHERE oi.order_id = o.id AND oi.lot_instance_id IS NOT NULL AND COALESCE(oi.lot_cashback_level_progress, 1) = 0
+                ), 0) AS excluded_progress_amount
+         FROM orders o WHERE o.id = ?`,
+      )
+      .get(String(orderId));
+    if (orderAmounts) {
+      const totalAmt = Number(orderAmounts.total_amount || 0);
+      const ratio = totalAmt > 0 && eligibleAccrualByn < totalAmt ? eligibleAccrualByn / totalAmt : 1;
+      const excludedAccrual = Math.max(0, Number(orderAmounts.excluded_accrual_amount || 0)) * ratio;
+      const excludedProgress = Math.max(0, Number(orderAmounts.excluded_progress_amount || 0)) * ratio;
+      eligibleAccrualByn = Math.max(0, eligibleAccrualByn - excludedAccrual);
+      eligibleLevelProgressByn = Math.max(0, eligibleLevelProgressByn - excludedProgress);
+    }
+  }
+
+  const baseMinor = toMinor(eligibleAccrualByn);
+  const progressBaseMinor = toMinor(eligibleLevelProgressByn);
   const rate = getRateForOrder({ level, orderAmountMinor: baseMinor, wholesale: Boolean(isWholesale), settings });
 
   const level2ThresholdMinor = toMinor((settings.levels || []).find((l) => Number(l.level) === 2)?.min_byn ?? 500);
@@ -377,7 +428,7 @@ export function accrueForIssuedOrder({ orderId, customerId, finalAmountByn, isWh
     && !balanceRow?.level2_notified_at
     && settings.level2_notify_enabled !== false
     && spentBeforeOrderMinor < level2ThresholdMinor
-    && (spentBeforeOrderMinor + baseMinor) >= level2ThresholdMinor,
+    && (spentBeforeOrderMinor + progressBaseMinor) >= level2ThresholdMinor,
   );
 
   if (rate <= 0) return crossedToLevel2 ? { accrualMinor: 0, rate: 0, level, crossedToLevel2 } : null;

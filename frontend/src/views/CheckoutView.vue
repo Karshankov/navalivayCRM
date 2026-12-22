@@ -88,6 +88,7 @@
       :bad-weather-discount-byn="badWeatherDiscountByn"
       :payable-total="displayedFinalTotal"
       :items="cartStore.items"
+      :lots="cartStore.lots"
       :cart-total="cartStore.totalAmount"
       :item-total="cartStore.itemTotal"
       :delivery="rezonancePreview ? rezonancePreviewDelivery : form.deliveryType === 'delivery'"
@@ -97,7 +98,7 @@
       :preview="rezonancePreview"
       :card-unavailable-text="canChooseCheckoutPayment && isCardBlockedForOrder ? cardBlockToast : undefined"
       :busy="!rezonancePreview && (isSubmitting || isConfirmingOrder || isCheckingCardPaymentStatus || editingHydrating)"
-      :disabled="rezonancePreview ? !cartStore.items.length : isSubmitting || isConfirmingOrder || isCheckingCardPaymentStatus || checkoutCalculationPending || editingHydrating || !!editingHydrationError || !!redemptionError || !cartStore.items.length"
+      :disabled="rezonancePreview ? !cartStore.hasContent : isSubmitting || isConfirmingOrder || isCheckingCardPaymentStatus || checkoutCalculationPending || editingHydrating || !!editingHydrationError || !!redemptionError || !cartStore.hasContent"
       :has-details="!rezonancePreview && hasRezonanceDetails"
       :details-request="rezonanceDetailsRequest"
       :submit-label="rezonancePreview ? 'Оформить заказ' : checkoutCalculationPending ? 'Рассчитываем скидку…' : isSubmitting || isConfirmingOrder ? 'Оформляем…' : isEditingOrder ? 'Сохранить изменения' : 'Оформить заказ'"
@@ -113,6 +114,8 @@
       @payment="rezonancePreview ? rezonancePreviewPayment = $event : chooseRezonancePayment($event)"
       @increment="incrementQuantity($event.productId, $event.variantId)"
       @decrement="decrementQuantity($event.productId, $event.variantId)"
+      @edit-lot="handleEditCartLot"
+      @remove-lot="cartStore.removeLot($event)"
       @submit="rezonancePreview ? rezonanceStage = 'accepted' : submitRezonance()"
       @redeem="toggleCashback"
       @retry="hydrateEditingOrder"
@@ -131,7 +134,7 @@
         </button>
         <h1 class="checkout-title">{{ checkoutTitle }}</h1>
         <button
-          v-if="cartStore.items.length && !isOrderConfirmation"
+          v-if="cartStore.hasContent && !isOrderConfirmation"
           @click="handleClearCart"
           class="icon-button icon-button--muted"
           aria-label="Очистить корзину"
@@ -147,7 +150,7 @@
     <!-- main: единственный скроллируемый блок (демо). -->
     <main class="checkout-main">
     <div class="checkout-container">
-      <div v-if="!cartStore.items.length" class="empty-cart">
+      <div v-if="!cartStore.hasContent" class="empty-cart">
         <div class="empty-cart-icon">🛒</div>
         <p>Корзина пуста</p>
         <button @click="handleBack" class="back-to-shop-btn">
@@ -603,7 +606,7 @@
 
     <!-- Футер (демо .checkout-footer): обычный блок flex-колонки —
          НЕ fixed. main скроллится над ним, перекрытий нет. -->
-    <div class="checkout-footer" v-if="cartStore.items.length">
+    <div class="checkout-footer" v-if="cartStore.hasContent">
       <div v-if="submitError" class="submit-error">{{ submitError }}</div>
 
       <div class="checkout-actions">
@@ -750,6 +753,8 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount, watch, nextTick } 
 import { useRouter } from "vue-router";
 import { createReusableTemplate } from "@vueuse/core";
 import RezonanceCheckout from "@/components/rezonance/RezonanceCheckout.vue";
+import { useLotsStore } from "@/stores/lots";
+import type { CartLot } from "@/stores/cart";
 /* Иконки шаговых кнопок — те же, что в «Нашем ассортименте»
    (см. SingleProductCard.vue), чтобы управление количеством
    выглядело одинаково на обоих экранах. */
@@ -812,8 +817,13 @@ const rezonanceEntryOrigin = window.history.state?.rezonanceCheckoutOrigin as
 let checkoutMounted = true;
 onBeforeUnmount(() => { checkoutMounted = false; });
 const cartStore = useCartStore();
+const lotsStore = useLotsStore();
 const editingHydrating = ref(Boolean(cartStore.editingOrderId));
 const editingHydrationError = ref("");
+
+async function handleEditCartLot(lot: CartLot) {
+  await lotsStore.openLotBuilderById(lot.lotId, lot);
+}
 const settingsStore = useSettingsStore();
 const catalogStore = useCatalogStore();
 const wholesaleStore = useWholesaleStore();
@@ -1021,8 +1031,11 @@ const cashbackFrozen = computed(() => Boolean(cashbackSummary.value?.frozen));
 
 /** Сумма заказа до списания кэшбэка (база для лимита списания). */
 const cashbackBaseAmount = computed(() => Math.max(0, Number(finalTotal.value || 0)));
+const cashbackRedeemEligibleBase = computed(() =>
+  Math.max(0, Number(finalTotal.value || 0) - Number(cartStore.nonRedeemableLotsAmount || 0)),
+);
 
-/** Сколько целых рублей можно списать: баланс и лимит % от заказа. */
+/** Сколько целых рублей можно списать: баланс и лимит % от заказа (без лотов с запретом списания). */
 const cashbackRedeemableByn = computed(() => {
   // Без изменений сервер оставляет исходное списание даже при новых лимитах.
   if (unchangedOrder.value && previousRedemptionMinor.value > 0) return previousRedemptionMinor.value / 100;
@@ -1030,7 +1043,7 @@ const cashbackRedeemableByn = computed(() => {
   if (!summary || summary.frozen) return 0;
   const balanceByn = (Number(summary.balanceMinor || 0) + previousRedemptionMinor.value) / 100;
   const wholeRubleBalance = Math.floor(balanceByn);
-  const capByn = Math.floor((cashbackBaseAmount.value * Number(summary.maxRedemptionPercent ?? 50)) / 100);
+  const capByn = Math.floor((cashbackRedeemEligibleBase.value * Number(summary.maxRedemptionPercent ?? 50)) / 100);
   const minByn = Math.ceil(Number(summary.minRedemptionMinor || 0) / 100);
   const limit = Math.min(wholeRubleBalance, capByn);
   return limit >= minByn ? limit : 0;
@@ -2027,7 +2040,7 @@ let rezonanceAcceptanceOrigin: { width: number; from: number } | undefined;
 async function submitRezonance() {
   const bounds = pageEl.value?.querySelector(".rz-method > .rz-action")?.getBoundingClientRect();
   if (bounds?.width) rezonanceAcceptanceOrigin = { width: bounds.width, from: bounds.top + bounds.height / 2 - window.innerHeight / 2 + 18 };
-  if (isSubmitting.value || isConfirmingOrder.value || isCheckingCardPaymentStatus.value || editingHydrating.value || editingHydrationError.value || redemptionError.value || checkoutCalculationPending.value || !cartStore.items.length) return;
+  if (isSubmitting.value || isConfirmingOrder.value || isCheckingCardPaymentStatus.value || editingHydrating.value || editingHydrationError.value || redemptionError.value || checkoutCalculationPending.value || !cartStore.hasContent) return;
   if (!validateForm()) {
     if ((shouldShowManualUsernameInput.value && errors.telegramUsername) || errors.address || errors.phone) {
       rezonanceDetailsRequest.value += 1;
@@ -2241,6 +2254,16 @@ async function submitOrder(paymentMethod: "cash" | "card" = "cash") {
         price_per_unit: item.priceRub,
         product_title: item.productTitle || item.title,
         variant_name: item.variantName || null,
+      })),
+      lots: cartStore.lots.map((lot) => ({
+        instanceId: lot.instanceId,
+        lotId: lot.lotId,
+        selections: lot.selections.map((sel) => ({
+          stepId: sel.stepId,
+          productId: sel.productId,
+          variantId: sel.variantId || null,
+          quantity: sel.quantity,
+        })),
       })),
       payment_method: form.deliveryType === "delivery" ? "bank_transfer" : paymentMethod,
       updated_payment_method: form.deliveryType === "delivery" ? "bank_transfer" : paymentMethod,

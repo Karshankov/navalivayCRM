@@ -104,6 +104,7 @@ import { resolveCoverImage, getCachedCoverUrl, getCachedProductThumbUrl } from "
 import { getRateForOrder, getCustomerCashbackSummary, validateRedemption, revertAccrualForOrder, revertRedemptionForOrder, redeemForOrder } from "../utils/cashback-service.js";
 import { roundMoney } from "../utils/money.js";
 import { ensureCustomerClientNumber } from "../utils/client-number.js";
+import { getPublicLots, buildValidatedLotOrderItems } from "../utils/lots-service.js";
 
 // Ошибки списания кэшбэка — общие для создания и редактирования заказа.
 const CASHBACK_ERROR_CODES = new Set([
@@ -1082,6 +1083,7 @@ function upsertPublicCustomer({
 
 function validatePublicOrderPreflight({
   items,
+  lots = [],
   customerId,
   wholesaleContext,
   deliveryType,
@@ -1089,6 +1091,7 @@ function validatePublicOrderPreflight({
 }) {
   const orderBuild = buildPublicOrderItems({
     items,
+    lots,
     customerId,
     wholesaleContext,
     discountBlocked,
@@ -1110,7 +1113,8 @@ function validatePublicOrderPreflight({
 }
 
 function buildPublicOrderItems({
-  items,
+  items = [],
+  lots = [],
   customerId = null,
   existingOrderId = null,
   wholesaleContext = null,
@@ -1282,7 +1286,7 @@ function buildPublicOrderItems({
 
   // Штамповая лояльность удалена (заменена кэшбэком). Скидки каталога и
   // менеджера применяются к цене, кэшбэк начисляется после выдачи.
-  const finalizedItems = preparedItems.map((item) => ({
+  const finalizedRegularItems = preparedItems.map((item) => ({
     id: item.id,
     product_id: item.product_id,
     variant_id: item.variant_id || null,
@@ -1303,7 +1307,31 @@ function buildPublicOrderItems({
     total_price: roundMoney(Number(item.price_per_unit || 0) * Number(item.quantity || 0) - Number(item.manual_discount_amount || 0)),
     total_cost: Number(item.cost_per_unit || 0) * Number(item.quantity || 0),
     excludedFromWholesaleMin: Boolean(item.excludedFromWholesaleMin),
+    lot_id: null,
+    lot_instance_id: null,
+    lot_title: null,
+    lot_step_id: null,
+    lot_cashback_accrual: 1,
+    lot_cashback_redemption: 1,
+    lot_cashback_level_progress: 1,
   }));
+
+  const regularDemandByKey = new Map();
+  for (const item of finalizedRegularItems) {
+    const key = `${item.product_id}::${item.variant_id || ""}`;
+    regularDemandByKey.set(key, (regularDemandByKey.get(key) || 0) + Number(item.quantity || 0));
+  }
+
+  let finalizedItems = finalizedRegularItems;
+  if (Array.isArray(lots) && lots.length > 0) {
+    const lotBuild = buildValidatedLotOrderItems({
+      lotRequests: lots,
+      regularDemandByKey,
+    });
+    finalizedItems = [...finalizedRegularItems, ...lotBuild.items];
+    totalAmount = roundMoney(totalAmount + lotBuild.totalAmount);
+    totalCost = roundMoney(totalCost + lotBuild.totalCost);
+  }
 
   // Считаемые позиции: штуки товаров без флага исключения.
   const countableUnits = finalizedItems.reduce(
@@ -1313,12 +1341,22 @@ function buildPublicOrderItems({
     0,
   );
 
+  const nonRedeemableLotsAmount = roundMoney(
+    finalizedItems.reduce(
+      (sum, item) => (item.lot_instance_id && Number(item.lot_cashback_redemption) === 0
+        ? sum + Number(item.total_price || 0)
+        : sum),
+      0,
+    ),
+  );
+
   return {
     items: finalizedItems,
     totalAmount,
     totalCost,
     countableUnits,
     totalLoyaltyDiscount: 0,
+    nonRedeemableLotsAmount,
   };
 }
 
@@ -4075,7 +4113,8 @@ publicRouter.put(
         delivery_type = "pickup",
         delivery_address,
         notes,
-        items,
+        items = [],
+        lots = [],
         updated_payment_method,
         expected_audit_revision,
         expected_final_amount,
@@ -4087,14 +4126,16 @@ publicRouter.put(
       if (updated_payment_method !== undefined && !["cash", "card", "bank_transfer"].includes(updated_payment_method)) return res.status(400).json({ error: "invalid_payment_method" });
       if (updated_payment_method !== undefined && ((delivery_type === "delivery") !== (updated_payment_method === "bank_transfer"))) return res.status(400).json({ error: "invalid_payment_method" });
 
-      if (!Array.isArray(items) || items.length === 0) {
+      const hasRegularItems = Array.isArray(items) && items.length > 0;
+      const hasLotItems = Array.isArray(lots) && lots.length > 0;
+      if (!hasRegularItems && !hasLotItems) {
         return res.status(400).json({
           error: "items_required",
           message: "Товары обязательны",
         });
       }
       const requestKeys = new Set();
-      for (const item of items) {
+      for (const item of (Array.isArray(items) ? items : [])) {
         const key = JSON.stringify([item?.product_id || null, item?.variant_id || null]);
         if (requestKeys.has(key)) return res.status(400).json({ error: "duplicate_order_item" });
         requestKeys.add(key);
@@ -4184,7 +4225,8 @@ publicRouter.put(
           const key = JSON.stringify([oldItem.product_id || null, oldItem.variant_id || null]);
           oldQuantities.set(key, Number(oldQuantities.get(key) || 0) + Number(oldItem.quantity || 0));
         }
-        const sameItems = items.length === oldQuantities.size && items.every(item => {
+        const hasAnyLotsInEdit = (Array.isArray(lots) && lots.length > 0) || previousItems.some((i) => Boolean(i.lot_instance_id));
+        const sameItems = !hasAnyLotsInEdit && items.length === oldQuantities.size && items.every(item => {
           const key = JSON.stringify([item.product_id || null, item.variant_id || null]);
           return Number(item.quantity) === oldQuantities.get(key);
         });
@@ -4219,7 +4261,8 @@ publicRouter.put(
           manualDiscounts.set(key, roundMoney(Number(manualDiscounts.get(key) || 0) + Math.max(0, Number(oldItem.manual_discount_amount || 0))));
         }
         const orderBuild = buildPublicOrderItems({
-          items,
+          items: Array.isArray(items) ? items : [],
+          lots: Array.isArray(lots) ? lots : [],
           customerId: order.customer_id || null,
           existingOrderId: id,
           wholesaleContext,
@@ -4230,6 +4273,7 @@ publicRouter.put(
         // the current catalog price, and remain separate rows for later edits.
         const oldPriceLayers = new Map();
         for (const oldItem of previousItems) {
+          if (oldItem.lot_instance_id) continue;
           const key = JSON.stringify([oldItem.product_id || null, oldItem.variant_id || null]);
           const layers = oldPriceLayers.get(key) || [];
           layers.push(oldItem);
@@ -4238,6 +4282,11 @@ publicRouter.put(
         const repricedItems = [];
         let repricedTotal = 0;
         for (const item of orderBuild.items) {
+          if (item.lot_instance_id) {
+            repricedTotal = roundMoney(repricedTotal + Number(item.total_price || 0));
+            repricedItems.push(item);
+            continue;
+          }
           const key = JSON.stringify([item.product_id || null, item.variant_id || null]);
           let remaining = item.quantity;
           let remainingDiscount = Number(item.manual_discount_amount || 0);
@@ -4306,10 +4355,11 @@ publicRouter.put(
         const requestedNextRedeem = Number(req.body?.cashback_redeem_byn || 0);
         // No-op for logging removal
         if (requestedNextRedeem > 0 && order.customer_id && !wholesaleContext) {
+          const eligibleRedeemTotal = Math.max(0, roundMoney(nextBaseAmount - Number(orderBuild.nonRedeemableLotsAmount || 0)));
           const cashbackCheck = validateRedemption({
             customerId: order.customer_id,
             redemptionByn: requestedNextRedeem,
-            orderTotalByn: nextBaseAmount,
+            orderTotalByn: eligibleRedeemTotal,
           });
           if (!cashbackCheck.ok) {
             const error = new Error("Недействительное списание кэшбэка");
@@ -4438,8 +4488,9 @@ publicRouter.put(
           INSERT INTO order_items (
             id, order_id, product_id, product_title, group_name, base_product_title, base_product_id, variant_id, variant_name, quantity,
             price_per_unit, base_price_per_unit, catalog_discount_per_unit,
-            cost_per_unit, manual_discount_amount, discount_amount, total_price, total_cost
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            cost_per_unit, manual_discount_amount, discount_amount, total_price, total_cost,
+            lot_id, lot_instance_id, lot_title, lot_step_id, lot_cashback_accrual, lot_cashback_redemption, lot_cashback_level_progress
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
 
         for (const item of orderBuild.items) {
@@ -4462,6 +4513,13 @@ publicRouter.put(
             item.discount_amount,
             item.total_price,
             item.total_cost,
+            item.lot_id || null,
+            item.lot_instance_id || null,
+            item.lot_title || null,
+            item.lot_step_id || null,
+            item.lot_cashback_accrual !== undefined ? item.lot_cashback_accrual : 1,
+            item.lot_cashback_redemption !== undefined ? item.lot_cashback_redemption : 1,
+            item.lot_cashback_level_progress !== undefined ? item.lot_cashback_level_progress : 1,
           );
         }
 
@@ -4651,7 +4709,8 @@ publicRouter.post(
         delivery_type = "pickup",
         delivery_address,
         notes,
-        items,
+        items = [],
+        lots = [],
         accepted_agreement_ids,
         inviter_username,
         payment_method = "cash",
@@ -4670,7 +4729,9 @@ publicRouter.post(
           message: "Введите улицу и дом для доставки",
         });
       }
-      if (!Array.isArray(items) || items.length === 0) {
+      const hasRegularItemsOnCreate = Array.isArray(items) && items.length > 0;
+      const hasLotItemsOnCreate = Array.isArray(lots) && lots.length > 0;
+      if (!hasRegularItemsOnCreate && !hasLotItemsOnCreate) {
         return res
           .status(400)
           .json({ error: "items_required", message: "Товары обязательны" });
@@ -4758,7 +4819,8 @@ publicRouter.post(
         return res.status(403).json(discountBlockedError(discountBlockStatus));
       }
       const runBusinessPreflight = () => validatePublicOrderPreflight({
-        items,
+        items: Array.isArray(items) ? items : [],
+        lots: Array.isArray(lots) ? lots : [],
         customerId: preflightCustomerId,
         wholesaleContext,
         deliveryType: delivery_type,
@@ -4918,7 +4980,8 @@ publicRouter.post(
           throw error;
         }
         const orderBuild = buildPublicOrderItems({
-          items,
+          items: Array.isArray(items) ? items : [],
+          lots: Array.isArray(lots) ? lots : [],
           customerId: resolvedCustomerId,
           wholesaleContext,
           discountBlocked: txDiscountBlock.blocked,
@@ -4951,10 +5014,11 @@ publicRouter.post(
         const requestedCashbackRedeem = Number(req.body?.cashback_redeem_byn || 0);
         // No-op for logging removal
         if (requestedCashbackRedeem > 0 && resolvedCustomerId && !wholesaleContext) {
+          const eligibleRedeemTotal = Math.max(0, roundMoney(createdFinalAmount - Number(orderBuild.nonRedeemableLotsAmount || 0)));
           const check = validateRedemption({
             customerId: resolvedCustomerId,
             redemptionByn: requestedCashbackRedeem,
-            orderTotalByn: createdFinalAmount,
+            orderTotalByn: eligibleRedeemTotal,
           });
           if (!check.ok) {
             const error = new Error("Недействительное списание кэшбэка");
@@ -5059,8 +5123,9 @@ publicRouter.post(
           INSERT INTO order_items (
             id, order_id, product_id, product_title, group_name, base_product_title, base_product_id, variant_id, variant_name, quantity,
             price_per_unit, base_price_per_unit, catalog_discount_per_unit,
-            cost_per_unit, manual_discount_amount, discount_amount, total_price, total_cost
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            cost_per_unit, manual_discount_amount, discount_amount, total_price, total_cost,
+            lot_id, lot_instance_id, lot_title, lot_step_id, lot_cashback_accrual, lot_cashback_redemption, lot_cashback_level_progress
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
 
         for (const item of orderBuild.items) {
@@ -5083,6 +5148,13 @@ publicRouter.post(
             item.discount_amount,
             item.total_price,
             item.total_cost,
+            item.lot_id || null,
+            item.lot_instance_id || null,
+            item.lot_title || null,
+            item.lot_step_id || null,
+            item.lot_cashback_accrual !== undefined ? item.lot_cashback_accrual : 1,
+            item.lot_cashback_redemption !== undefined ? item.lot_cashback_redemption : 1,
+            item.lot_cashback_level_progress !== undefined ? item.lot_cashback_level_progress : 1,
           );
         }
 
@@ -5924,5 +5996,23 @@ publicRouter.post(
     const { redemption_byn, order_total_byn } = req.body;
     const result = validateRedemption({ customerId, redemptionByn: redemption_byn, orderTotalByn: order_total_byn });
     return res.json(result);
+  },
+);
+
+publicRouter.get(
+  "/api/lots",
+  publicMiniAppReadLimiter,
+  (req, res) => {
+    try {
+      const wholesaleCode = String(req.headers["x-wholesale-code"] || req.query?.wholesale_code || "").trim();
+      if (wholesaleCode) {
+        return res.json({ lots: [] });
+      }
+      const lots = getPublicLots();
+      return res.json({ lots });
+    } catch (error) {
+      console.error("[public/lots] load error:", error);
+      return res.status(500).json({ error: "lots_load_failed", lots: [] });
+    }
   },
 );

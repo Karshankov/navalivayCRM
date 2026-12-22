@@ -1,0 +1,1383 @@
+<template>
+  <div class="lot-wizard">
+    <!-- Шаговый индикатор -->
+    <nav class="lw-stepper" aria-label="Шаги настройки лота">
+      <button
+        v-for="(stepItem, idx) in wizardSteps"
+        :key="stepItem.id"
+        type="button"
+        class="lw-step-pill"
+        :class="{
+          'lw-step-pill--active': currentStep === idx,
+          'lw-step-pill--done': currentStep > idx,
+        }"
+        @click="tryGoStep(idx)"
+      >
+        <span class="lw-step-num">{{ currentStep > idx ? '✓' : idx + 1 }}</span>
+        <span class="lw-step-label">{{ stepItem.label }}</span>
+      </button>
+    </nav>
+
+    <div class="lw-body">
+      <!-- Основная форма шага -->
+      <div class="lw-form">
+        <!-- ШАГ 1: Основное и оформление -->
+        <section v-if="currentStep === 0" class="lw-section">
+          <h3 class="lw-heading">Шаг 1. Название, оформление и картинка</h3>
+
+          <div class="lw-grid-2">
+            <label class="lw-field">
+              <span>Название лота *</span>
+              <textarea
+                v-model="draft.title"
+                rows="2"
+                placeholder="Например: Снюс +&#10;пластинки"
+                class="lw-input"
+              ></textarea>
+              <small>Перенос строки сохраняется на карточке в Mini App</small>
+            </label>
+
+            <label class="lw-field">
+              <span>Бейдж сверху (кикер)</span>
+              <input
+                v-model="draft.kicker"
+                type="text"
+                placeholder="ЛОТ НЕДЕЛИ / ПОСТОЯННАЯ АКЦИЯ"
+                class="lw-input"
+              />
+              <small>Короткий акцент над заголовком</small>
+            </label>
+          </div>
+
+          <label class="lw-field">
+            <span>Описание на карточке</span>
+            <input
+              v-model="draft.description"
+              type="text"
+              placeholder="Любой снюс и любые пластинки. Вкусы на выбор."
+              class="lw-input"
+            />
+          </label>
+
+          <div class="lw-grid-2">
+            <label class="lw-field">
+              <span>Текст кнопки</span>
+              <input
+                v-model="draft.cta_label"
+                type="text"
+                placeholder="Собрать / Выбрать устройство"
+                class="lw-input"
+              />
+            </label>
+
+            <div class="lw-field">
+              <span>Цветовая тема карточки</span>
+              <div class="lw-theme-row">
+                <button
+                  v-for="t in themeOptions"
+                  :key="t.value"
+                  type="button"
+                  class="lw-theme-btn"
+                  :class="{ 'lw-theme-btn--active': draft.theme === t.value }"
+                  @click="draft.theme = t.value"
+                >
+                  <i class="lw-theme-dot" :style="{ background: t.color }"></i>
+                  <span>{{ t.label }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="lw-field">
+            <span>Картинка для карточки лота (PNG / WebP)</span>
+            <div class="lw-upload-box">
+              <div v-if="draft.image_url" class="lw-upload-preview">
+                <img :src="draft.image_url" alt="Картинка лота" />
+                <button type="button" class="lw-btn lw-btn--danger-sm" @click="draft.image_url = null">
+                  Убрать картинку
+                </button>
+              </div>
+              <label class="lw-upload-trigger">
+                <input
+                  type="file"
+                  accept="image/*"
+                  class="sr-only"
+                  :disabled="isUploadingImage"
+                  @change="handleImageUpload"
+                />
+                <span>{{ isUploadingImage ? 'Загрузка…' : draft.image_url ? 'Заменить картинку' : 'Загрузить картинку' }}</span>
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <!-- ШАГ 2: Шаги сборки и участвующие товары -->
+        <section v-else-if="currentStep === 1" class="lw-section">
+          <div class="lw-section-head">
+            <div>
+              <h3 class="lw-heading">Шаг 2. Шаги сборки и участвующие товары</h3>
+              <p class="lw-sub">Настрой, что клиент выбирает на каждом шаге (как при сборке комбо).</p>
+            </div>
+            <button type="button" class="lw-btn lw-btn--secondary" @click="addLotStep">
+              + Добавить шаг
+            </button>
+          </div>
+
+          <div class="lw-steps-list">
+            <div
+              v-for="(step, sIdx) in draft.steps"
+              :key="step._uid"
+              class="lw-step-card"
+            >
+              <div class="lw-step-card-head">
+                <strong>Шаг {{ sIdx + 1 }}: {{ step.short_label || 'Без названия' }}</strong>
+                <div class="lw-step-card-actions">
+                  <button
+                    type="button"
+                    class="lw-icon-btn"
+                    :disabled="sIdx === 0"
+                    title="Выше"
+                    @click="moveStep(sIdx, -1)"
+                  >↑</button>
+                  <button
+                    type="button"
+                    class="lw-icon-btn"
+                    :disabled="sIdx === draft.steps.length - 1"
+                    title="Ниже"
+                    @click="moveStep(sIdx, 1)"
+                  >↓</button>
+                  <button
+                    type="button"
+                    class="lw-icon-btn lw-icon-btn--danger"
+                    :disabled="draft.steps.length <= 1"
+                    title="Удалить шаг"
+                    @click="removeStep(sIdx)"
+                  >✕</button>
+                </div>
+              </div>
+
+              <div class="lw-grid-3">
+                <label class="lw-field">
+                  <span>Короткое имя (в прогресс-баре) *</span>
+                  <input v-model="step.short_label" type="text" placeholder="Устройство / Жидкость" class="lw-input" />
+                </label>
+                <label class="lw-field">
+                  <span>Заголовок экрана *</span>
+                  <input v-model="step.title" type="text" placeholder="Начнём с устройства" class="lw-input" />
+                </label>
+                <label class="lw-field">
+                  <span>Сколько выбрать (шт.)</span>
+                  <input v-model.number="step.required_qty" type="number" min="1" max="20" class="lw-input" />
+                </label>
+              </div>
+
+              <label class="lw-field">
+                <span>Подсказка под заголовком</span>
+                <input v-model="step.subtitle" type="text" placeholder="Выбери модель и цвет / Выбери линейку и вкус" class="lw-input" />
+              </label>
+
+              <!-- Выбранные цели -->
+              <div class="lw-targets-selected">
+                <span class="lw-targets-title">Участвуют в этом шаге ({{ step.targets.length }}):</span>
+                <div v-if="step.targets.length === 0" class="lw-targets-empty">
+                  Пока ничего не выбрано — добавьте категории, линейки или товары ниже
+                </div>
+                <div v-else class="lw-chips">
+                  <span
+                    v-for="(t, tIdx) in step.targets"
+                    :key="`${t.target_type}:${t.target_id}`"
+                    class="lw-chip"
+                    :class="`lw-chip--${t.target_type}`"
+                  >
+                    <small>{{ targetTypeBadge(t.target_type) }}</small>
+                    <b>{{ resolveTargetLabel(t.target_type, t.target_id) }}</b>
+                    <button type="button" @click="step.targets.splice(tIdx, 1)" aria-label="Удалить">×</button>
+                  </span>
+                </div>
+              </div>
+
+              <!-- Пикер категорий / линеек / товаров -->
+              <div class="lw-picker">
+                <div class="lw-picker-tabs">
+                  <button
+                    v-for="tab in pickerTabs"
+                    :key="tab.value"
+                    type="button"
+                    class="lw-picker-tab"
+                    :class="{ 'lw-picker-tab--active': step._pickerTab === tab.value }"
+                    @click="step._pickerTab = tab.value"
+                  >
+                    {{ tab.label }}
+                  </button>
+                  <input
+                    v-model="step._search"
+                    type="search"
+                    placeholder="Поиск…"
+                    class="lw-picker-search"
+                  />
+                </div>
+
+                <div class="lw-picker-list">
+                  <button
+                    v-for="opt in filteredPickerOptions(step)"
+                    :key="`${step._pickerTab}:${opt.id}`"
+                    type="button"
+                    class="lw-picker-row"
+                    :class="{ 'lw-picker-row--selected': hasTarget(step, step._pickerTab, opt.id) }"
+                    @click="toggleTarget(step, step._pickerTab, opt.id)"
+                  >
+                    <span class="lw-picker-check">{{ hasTarget(step, step._pickerTab, opt.id) ? '✓' : '+' }}</span>
+                    <span class="lw-picker-name">{{ opt.name }}</span>
+                    <small v-if="opt.meta" class="lw-picker-meta">{{ opt.meta }}</small>
+                  </button>
+                  <div v-if="filteredPickerOptions(step).length === 0" class="lw-picker-empty">
+                    Ничего не найдено
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ШАГ 3: Цена и кэшбэк -->
+        <section v-else-if="currentStep === 2" class="lw-section">
+          <h3 class="lw-heading">Шаг 3. Ценообразование и правила кэшбэка</h3>
+
+          <div class="lw-mode-grid">
+            <button
+              type="button"
+              class="lw-mode-card"
+              :class="{ 'lw-mode-card--active': draft.pricing_mode === 'fixed' }"
+              @click="draft.pricing_mode = 'fixed'"
+            >
+              <strong>Фиксированная цена за лот</strong>
+              <span>Например: «Снюс + пластинки за 25 BYN» или «2 жидкости + расходник за 30 BYN»</span>
+            </button>
+            <button
+              type="button"
+              class="lw-mode-card"
+              :class="{ 'lw-mode-card--active': draft.pricing_mode === 'dynamic' }"
+              @click="draft.pricing_mode = 'dynamic'"
+            >
+              <strong>Динамическая цена (с подарком / скидкой)</strong>
+              <span>Например: «Под по своей цене + жидкость в подарок (0 BYN)»</span>
+            </button>
+          </div>
+
+          <div v-if="draft.pricing_mode === 'fixed'" class="lw-grid-2 lw-mt">
+            <label class="lw-field">
+              <span>Цена лота (BYN) *</span>
+              <input v-model.number="draft.fixed_price" type="number" min="0" step="0.01" placeholder="25" class="lw-input" />
+            </label>
+            <label class="lw-field">
+              <span>Старая цена для зачёркивания (опционально)</span>
+              <input v-model.number="draft.old_price" type="number" min="0" step="0.01" placeholder="32" class="lw-input" />
+            </label>
+          </div>
+
+          <div v-else class="lw-dynamic-steps lw-mt">
+            <p class="lw-sub">Настройте правило цены для каждого шага:</p>
+            <div v-for="(step, idx) in draft.steps" :key="step._uid" class="lw-dyn-row">
+              <div class="lw-dyn-title">
+                <strong>{{ idx + 1 }}. {{ step.short_label }}</strong>
+                <small>{{ step.required_qty }} шт.</small>
+              </div>
+              <select v-model="step.step_pricing_mode" class="lw-input">
+                <option value="catalog">По цене каталога</option>
+                <option value="gift">В подарок (0 BYN)</option>
+                <option value="fixed_price">Фиксированная цена шага (BYN)</option>
+                <option value="percent_discount">Скидка на шаг (%)</option>
+              </select>
+              <input
+                v-if="step.step_pricing_mode === 'fixed_price' || step.step_pricing_mode === 'percent_discount'"
+                v-model.number="step.step_price_value"
+                type="number"
+                min="0"
+                :max="step.step_pricing_mode === 'percent_discount' ? 100 : undefined"
+                step="0.01"
+                :placeholder="step.step_pricing_mode === 'percent_discount' ? 'Скидка %' : 'Цена BYN'"
+                class="lw-input lw-dyn-val"
+              />
+              <input
+                v-model="step.badge_label"
+                type="text"
+                :placeholder="step.step_pricing_mode === 'gift' ? 'В подарок' : 'Бейдж (опц.)'"
+                class="lw-input lw-dyn-badge"
+              />
+            </div>
+          </div>
+
+          <div class="lw-cashback-box">
+            <h4>Настройки кэшбэка для этого лота</h4>
+            <label class="lw-check-row">
+              <input v-model="draft.cashback_accrual_enabled" type="checkbox" />
+              <span>
+                <strong>Начислять кэшбэк за этот лот</strong>
+                <small>Если выключено, при выдаче заказа кэшбэк на стоимость этого лота начисляться не будет</small>
+              </span>
+            </label>
+            <label class="lw-check-row">
+              <input v-model="draft.cashback_redemption_enabled" type="checkbox" />
+              <span>
+                <strong>Разрешить оплату (списание) кэшбэком</strong>
+                <small>Если выключено, сумму этого лота нельзя будет оплатить накопленным кэшбэком в корзине</small>
+              </span>
+            </label>
+            <label class="lw-check-row">
+              <input v-model="draft.cashback_level_progress_enabled" type="checkbox" />
+              <span>
+                <strong>Учитывать сумму лота в прогрессе к уровню кэшбэка</strong>
+                <small>Если выключено, покупка этого лота не приближает клиента к переходу на 2-й уровень</small>
+              </span>
+            </label>
+          </div>
+        </section>
+
+        <!-- ШАГ 4: Проверка и публикация -->
+        <section v-else class="lw-section">
+          <h3 class="lw-heading">Шаг 4. Проверка и сохранение</h3>
+
+          <div class="lw-summary-card">
+            <div class="lw-summary-row">
+              <span>Название</span>
+              <strong>{{ draft.title.replace(/\n/g, ' ') }}</strong>
+            </div>
+            <div class="lw-summary-row">
+              <span>Ценообразование</span>
+              <strong>
+                {{
+                  draft.pricing_mode === 'fixed'
+                    ? `Фиксированная цена: ${draft.fixed_price ?? 0} BYN`
+                    : 'Динамическая (по шагам)'
+                }}
+              </strong>
+            </div>
+            <div class="lw-summary-row">
+              <span>Шаги сборки ({{ draft.steps.length }})</span>
+              <strong>{{ draft.steps.map((s) => `${s.short_label} (${s.required_qty} шт.)`).join(' → ') }}</strong>
+            </div>
+            <div class="lw-summary-row">
+              <span>Начисление кэшбэка</span>
+              <strong>{{ draft.cashback_accrual_enabled ? 'Да' : 'Нет' }}</strong>
+            </div>
+            <div class="lw-summary-row">
+              <span>Списание кэшбэка</span>
+              <strong>{{ draft.cashback_redemption_enabled ? 'Разрешено' : 'Запрещено' }}</strong>
+            </div>
+            <div class="lw-summary-row">
+              <span>Учёт в прогрессе уровня</span>
+              <strong>{{ draft.cashback_level_progress_enabled ? 'Да' : 'Нет' }}</strong>
+            </div>
+          </div>
+
+          <label class="lw-check-row lw-mt">
+            <input v-model="draft.is_active" type="checkbox" />
+            <span>
+              <strong>Опубликовать лот на витрине сразу</strong>
+              <small>Показывается розничным клиентам, пока во всех шагах есть товары в наличии</small>
+            </span>
+          </label>
+        </section>
+
+        <p v-if="validationError" class="lw-error" role="alert">{{ validationError }}</p>
+      </div>
+
+      <!-- Живое превью карточки лота -->
+      <aside class="lw-preview-pane">
+        <span class="lw-preview-caption">Предпросмотр карточки в Mini App</span>
+        <div class="lw-preview-wrap">
+          <LotsCarousel :lots="[previewLot]" />
+        </div>
+      </aside>
+    </div>
+
+    <!-- Футер мастера -->
+    <footer class="lw-footer">
+      <button type="button" class="lw-btn lw-btn--ghost" @click="$emit('cancel')">Отмена</button>
+      <div class="lw-footer-right">
+        <button
+          v-if="currentStep > 0"
+          type="button"
+          class="lw-btn lw-btn--secondary"
+          @click="currentStep -= 1; validationError = ''"
+        >
+          ← Назад
+        </button>
+        <button
+          v-if="currentStep < wizardSteps.length - 1"
+          type="button"
+          class="lw-btn lw-btn--primary"
+          @click="handleNextStep"
+        >
+          Далее →
+        </button>
+        <button
+          v-else
+          type="button"
+          class="lw-btn lw-btn--primary"
+          :disabled="isSaving"
+          @click="handleSubmit"
+        >
+          {{ isSaving ? 'Сохранение…' : initialLot ? 'Сохранить изменения' : 'Создать лот' }}
+        </button>
+      </div>
+    </footer>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, reactive, ref } from 'vue'
+import LotsCarousel from '@/components/lots/LotsCarousel.vue'
+import type { PublicLot } from '@/stores/lots'
+
+export interface WizardTarget {
+  target_type: 'category' | 'group' | 'product'
+  target_id: string
+}
+
+interface WizardStep {
+  _uid: string
+  _pickerTab: 'category' | 'group' | 'product'
+  _search: string
+  short_label: string
+  title: string
+  subtitle: string
+  required_qty: number
+  step_pricing_mode: 'included' | 'catalog' | 'gift' | 'fixed_price' | 'percent_discount'
+  step_price_value: number
+  badge_label: string
+  targets: WizardTarget[]
+}
+
+const props = defineProps<{
+  initialLot?: any | null
+  categories: Array<{ id: string; name: string }>
+  groups: Array<{ id: string; name: string; categoryId?: string }>
+  products: Array<{ id: string; title: string; priceRub?: number; stock?: number; categoryId?: string; groupId?: string }>
+  isSaving?: boolean
+}>()
+
+const emit = defineEmits<{
+  (e: 'cancel'): void
+  (e: 'submit', payload: any): void
+}>()
+
+const wizardSteps = [
+  { id: 'basics', label: 'Название и вид' },
+  { id: 'steps', label: 'Шаги и товары' },
+  { id: 'pricing', label: 'Цена и кэшбэк' },
+  { id: 'review', label: 'Публикация' },
+]
+
+const themeOptions = [
+  { value: 'red' as const, label: 'Красный', color: '#ed1729' },
+  { value: 'blue' as const, label: 'Синий', color: '#155be9' },
+  { value: 'graphite' as const, label: 'Графит', color: '#24262c' },
+]
+
+const pickerTabs = [
+  { value: 'category' as const, label: 'Категории' },
+  { value: 'group' as const, label: 'Линейки' },
+  { value: 'product' as const, label: 'Товары' },
+]
+
+let uidCounter = 1
+function makeStep(seed?: any): WizardStep {
+  return {
+    _uid: `ws_${uidCounter++}`,
+    _pickerTab: 'group',
+    _search: '',
+    short_label: seed?.short_label || '',
+    title: seed?.title || '',
+    subtitle: seed?.subtitle || '',
+    required_qty: Number(seed?.required_qty || 1),
+    step_pricing_mode: seed?.step_pricing_mode || 'catalog',
+    step_price_value: Number(seed?.step_price_value || 0),
+    badge_label: seed?.badge_label || '',
+    targets: Array.isArray(seed?.targets)
+      ? seed.targets.map((t: any) => ({ target_type: t.target_type, target_id: t.target_id }))
+      : [],
+  }
+}
+
+const initialSteps: WizardStep[] =
+  Array.isArray(props.initialLot?.steps) && props.initialLot.steps.length > 0
+    ? props.initialLot.steps.map((s: any) => makeStep(s))
+    : [
+        makeStep({ short_label: 'Шаг 1', title: 'Выбери первую позицию', subtitle: 'Выбери вариант из подборки', required_qty: 1, step_pricing_mode: 'catalog' }),
+        makeStep({ short_label: 'Шаг 2', title: 'Выбери вторую позицию', subtitle: 'Выбери вариант из подборки', required_qty: 1, step_pricing_mode: 'gift', badge_label: 'В подарок' }),
+      ]
+
+const draft = reactive({
+  title: props.initialLot?.title || '',
+  kicker: props.initialLot?.kicker || 'ЛОТ НЕДЕЛИ',
+  description: props.initialLot?.description || '',
+  image_url: (props.initialLot?.image_url || null) as string | null,
+  theme: (props.initialLot?.theme || 'red') as 'red' | 'blue' | 'graphite',
+  cta_label: props.initialLot?.cta_label || 'Собрать',
+  pricing_mode: (props.initialLot?.pricing_mode || 'fixed') as 'fixed' | 'dynamic',
+  fixed_price: props.initialLot?.fixed_price ?? 25,
+  old_price: props.initialLot?.old_price ?? null as number | null,
+  cashback_accrual_enabled: Boolean(props.initialLot?.cashback_accrual_enabled ?? false),
+  cashback_redemption_enabled: Boolean(props.initialLot?.cashback_redemption_enabled ?? true),
+  cashback_level_progress_enabled: Boolean(props.initialLot?.cashback_level_progress_enabled ?? true),
+  is_active: Boolean(props.initialLot?.is_active ?? true),
+  steps: initialSteps,
+})
+
+const currentStep = ref(0)
+const validationError = ref('')
+const isUploadingImage = ref(false)
+
+const previewLot = computed<PublicLot>(() => ({
+  id: props.initialLot?.id || 'preview',
+  title: draft.title || 'Название лота',
+  kicker: draft.kicker || '',
+  description: draft.description || 'Описание лота появится здесь',
+  image_url: draft.image_url,
+  theme: draft.theme,
+  cta_label: draft.cta_label || 'Собрать',
+  pricing_mode: draft.pricing_mode,
+  fixed_price: draft.pricing_mode === 'fixed' ? Number(draft.fixed_price || 0) : null,
+  old_price: draft.pricing_mode === 'fixed' && draft.old_price ? Number(draft.old_price) : null,
+  cashback_accrual_enabled: draft.cashback_accrual_enabled,
+  cashback_redemption_enabled: draft.cashback_redemption_enabled,
+  cashback_level_progress_enabled: draft.cashback_level_progress_enabled,
+  is_active: draft.is_active,
+  display_order: 0,
+  steps: [],
+}))
+
+function addLotStep() {
+  const num = draft.steps.length + 1
+  draft.steps.push(
+    makeStep({
+      short_label: `Шаг ${num}`,
+      title: `Выбери позицию ${num}`,
+      subtitle: '',
+      required_qty: 1,
+      step_pricing_mode: 'catalog',
+    }),
+  )
+}
+
+function removeStep(index: number) {
+  if (draft.steps.length <= 1) return
+  draft.steps.splice(index, 1)
+}
+
+function moveStep(index: number, delta: -1 | 1) {
+  const target = index + delta
+  if (target < 0 || target >= draft.steps.length) return
+  const [moved] = draft.steps.splice(index, 1)
+  draft.steps.splice(target, 0, moved)
+}
+
+function targetTypeBadge(type: 'category' | 'group' | 'product') {
+  if (type === 'category') return 'Кат.'
+  if (type === 'group') return 'Лин.'
+  return 'Тов.'
+}
+
+function resolveTargetLabel(type: 'category' | 'group' | 'product', id: string): string {
+  if (type === 'category') return props.categories.find((c) => c.id === id)?.name || id
+  if (type === 'group') return props.groups.find((g) => g.id === id)?.name || id
+  return props.products.find((p) => p.id === id)?.title || id
+}
+
+function hasTarget(step: WizardStep, type: 'category' | 'group' | 'product', id: string): boolean {
+  return step.targets.some((t) => t.target_type === type && t.target_id === id)
+}
+
+function toggleTarget(step: WizardStep, type: 'category' | 'group' | 'product', id: string) {
+  const idx = step.targets.findIndex((t) => t.target_type === type && t.target_id === id)
+  if (idx >= 0) {
+    step.targets.splice(idx, 1)
+  } else {
+    step.targets.push({ target_type: type, target_id: id })
+  }
+}
+
+function filteredPickerOptions(step: WizardStep): Array<{ id: string; name: string; meta?: string }> {
+  const q = step._search.trim().toLowerCase()
+  if (step._pickerTab === 'category') {
+    return props.categories
+      .filter((c) => !q || c.name.toLowerCase().includes(q))
+      .slice(0, 60)
+      .map((c) => ({ id: c.id, name: c.name }))
+  }
+  if (step._pickerTab === 'group') {
+    return props.groups
+      .filter((g) => !q || g.name.toLowerCase().includes(q))
+      .slice(0, 80)
+      .map((g) => ({
+        id: g.id,
+        name: g.name,
+        meta: props.categories.find((c) => c.id === g.categoryId)?.name || '',
+      }))
+  }
+  return props.products
+    .filter((p) => !q || p.title.toLowerCase().includes(q))
+    .slice(0, 80)
+    .map((p) => ({
+      id: p.id,
+      name: p.title,
+      meta: `${p.priceRub ?? 0} BYN · ост. ${p.stock ?? 0}`,
+    }))
+}
+
+async function handleImageUpload(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  isUploadingImage.value = true
+  validationError.value = ''
+  try {
+    const fd = new FormData()
+    fd.append('files', file)
+    const res = await fetch('/api/admin/upload', {
+      method: 'POST',
+      credentials: 'include',
+      body: fd,
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data?.error || 'Ошибка загрузки картинки')
+    const url = Array.isArray(data?.urls) ? data.urls[0] : data?.url
+    if (url) draft.image_url = url
+  } catch (err: any) {
+    validationError.value = err?.message || 'Не удалось загрузить картинку'
+  } finally {
+    isUploadingImage.value = false
+    input.value = ''
+  }
+}
+
+function validateStep(stepIdx: number): boolean {
+  validationError.value = ''
+  if (stepIdx === 0) {
+    if (!draft.title.trim()) {
+      validationError.value = 'Укажите название лота'
+      return false
+    }
+  }
+  if (stepIdx === 1) {
+    for (let i = 0; i < draft.steps.length; i++) {
+      const s = draft.steps[i]
+      if (!s.short_label.trim()) {
+        validationError.value = `Укажите короткое название для шага ${i + 1}`
+        return false
+      }
+      if (!s.targets.length) {
+        validationError.value = `Выберите хотя бы одну категорию, линейку или товар для шага «${s.short_label}»`
+        return false
+      }
+    }
+  }
+  if (stepIdx === 2) {
+    if (draft.pricing_mode === 'fixed' && (!Number.isFinite(Number(draft.fixed_price)) || Number(draft.fixed_price) < 0)) {
+      validationError.value = 'Укажите корректную фиксированную цену лота'
+      return false
+    }
+  }
+  return true
+}
+
+function tryGoStep(targetIdx: number) {
+  if (targetIdx <= currentStep.value) {
+    currentStep.value = targetIdx
+    validationError.value = ''
+    return
+  }
+  for (let i = currentStep.value; i < targetIdx; i++) {
+    if (!validateStep(i)) return
+  }
+  currentStep.value = targetIdx
+}
+
+function handleNextStep() {
+  if (!validateStep(currentStep.value)) return
+  currentStep.value += 1
+}
+
+function handleSubmit() {
+  for (let i = 0; i < 3; i++) {
+    if (!validateStep(i)) {
+      currentStep.value = i
+      return
+    }
+  }
+  emit('submit', {
+    title: draft.title.trim(),
+    kicker: draft.kicker.trim(),
+    description: draft.description.trim(),
+    image_url: draft.image_url,
+    theme: draft.theme,
+    cta_label: draft.cta_label.trim() || 'Собрать',
+    pricing_mode: draft.pricing_mode,
+    fixed_price: draft.pricing_mode === 'fixed' ? Number(draft.fixed_price || 0) : null,
+    old_price: draft.pricing_mode === 'fixed' && draft.old_price ? Number(draft.old_price) : null,
+    cashback_accrual_enabled: draft.cashback_accrual_enabled,
+    cashback_redemption_enabled: draft.cashback_redemption_enabled,
+    cashback_level_progress_enabled: draft.cashback_level_progress_enabled,
+    is_active: draft.is_active,
+    steps: draft.steps.map((s) => ({
+      short_label: s.short_label.trim(),
+      title: s.title.trim() || s.short_label.trim(),
+      subtitle: s.subtitle.trim(),
+      required_qty: Math.max(1, Number(s.required_qty || 1)),
+      step_pricing_mode: draft.pricing_mode === 'fixed' ? 'included' : s.step_pricing_mode,
+      step_price_value: Number(s.step_price_value || 0),
+      badge_label: s.badge_label.trim(),
+      targets: s.targets,
+    })),
+  })
+}
+</script>
+
+<style scoped>
+.lot-wizard {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.lw-stepper {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.lw-step-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid #e5e7eb;
+  background: #f9fafb;
+  color: #6b7280;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.lw-step-pill--active {
+  border-color: #ed1729;
+  background: #fff5f6;
+  color: #111827;
+}
+
+.lw-step-pill--done {
+  border-color: #d1fae5;
+  background: #ecfdf5;
+  color: #065f46;
+}
+
+.lw-step-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  background: #e5e7eb;
+  color: #374151;
+  font-size: 11px;
+  font-weight: 800;
+  flex: none;
+}
+
+.lw-step-pill--active .lw-step-num {
+  background: #ed1729;
+  color: #ffffff;
+}
+
+.lw-step-pill--done .lw-step-num {
+  background: #10b981;
+  color: #ffffff;
+}
+
+.lw-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 18px;
+  align-items: start;
+}
+
+@media (max-width: 960px) {
+  .lw-body {
+    grid-template-columns: 1fr;
+  }
+  .lw-stepper {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.lw-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lw-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.lw-heading {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.lw-sub {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: #6b7280;
+}
+
+.lw-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.lw-grid-3 {
+  display: grid;
+  grid-template-columns: 1fr 1.3fr 110px;
+  gap: 10px;
+}
+
+.lw-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.lw-field small {
+  font-weight: 400;
+  color: #6b7280;
+  font-size: 11px;
+}
+
+.lw-input {
+  width: 100%;
+  border: 1px solid #d1d5db;
+  border-radius: 10px;
+  padding: 8px 11px;
+  font-size: 13px;
+  color: #111827;
+  background: #ffffff;
+  outline: none;
+}
+
+.lw-input:focus {
+  border-color: #ed1729;
+}
+
+.lw-theme-row {
+  display: flex;
+  gap: 8px;
+}
+
+.lw-theme-btn {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid #d1d5db;
+  background: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lw-theme-btn--active {
+  border-color: #111827;
+  background: #f3f4f6;
+}
+
+.lw-theme-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+
+.lw-upload-box {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.lw-upload-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.lw-upload-preview img {
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+}
+
+.lw-upload-trigger {
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: #111827;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lw-steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lw-step-card {
+  border: 1px solid #e5e7eb;
+  border-radius: 14px;
+  padding: 14px;
+  background: #fafbfc;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lw-step-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.lw-step-card-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.lw-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid #d1d5db;
+  background: #ffffff;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.lw-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.lw-icon-btn--danger {
+  color: #dc2626;
+}
+
+.lw-targets-selected {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lw-targets-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #374151;
+}
+
+.lw-targets-empty {
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+.lw-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lw-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #1e3a8a;
+  font-size: 12px;
+}
+
+.lw-chip--category {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.lw-chip--product {
+  background: #ecfdf5;
+  color: #065f46;
+}
+
+.lw-chip small {
+  font-size: 10px;
+  opacity: 0.75;
+  font-weight: 700;
+}
+
+.lw-chip button {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font-weight: 800;
+  color: inherit;
+  padding: 0 2px;
+}
+
+.lw-picker {
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.lw-picker-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  background: #f3f4f6;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.lw-picker-tab {
+  border: 0;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: transparent;
+  color: #4b5563;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lw-picker-tab--active {
+  background: #ffffff;
+  color: #111827;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.lw-picker-search {
+  margin-left: auto;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  padding: 5px 9px;
+  font-size: 12px;
+  width: 170px;
+  background: #ffffff;
+}
+
+.lw-picker-list {
+  max-height: 175px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.lw-picker-row {
+  border: 0;
+  border-bottom: 1px solid #f3f4f6;
+  background: #ffffff;
+  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  font-size: 12.5px;
+}
+
+.lw-picker-row:hover {
+  background: #f9fafb;
+}
+
+.lw-picker-row--selected {
+  background: #fff5f6;
+}
+
+.lw-picker-check {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  background: #f3f4f6;
+  font-weight: 800;
+  font-size: 11px;
+  flex: none;
+}
+
+.lw-picker-row--selected .lw-picker-check {
+  background: #ed1729;
+  color: #ffffff;
+}
+
+.lw-picker-name {
+  flex: 1;
+  color: #111827;
+  font-weight: 500;
+}
+
+.lw-picker-meta {
+  color: #6b7280;
+  font-size: 11px;
+}
+
+.lw-picker-empty {
+  padding: 14px;
+  text-align: center;
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+.lw-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.lw-mode-card {
+  border: 1.5px solid #e5e7eb;
+  border-radius: 14px;
+  padding: 12px;
+  background: #ffffff;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lw-mode-card--active {
+  border-color: #ed1729;
+  background: #fff5f6;
+}
+
+.lw-mode-card strong {
+  font-size: 13px;
+  color: #111827;
+}
+
+.lw-mode-card span {
+  font-size: 11.5px;
+  color: #6b7280;
+}
+
+.lw-mt {
+  margin-top: 6px;
+}
+
+.lw-dynamic-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lw-dyn-row {
+  display: grid;
+  grid-template-columns: 140px 1fr 100px 120px;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+}
+
+.lw-dyn-title {
+  display: flex;
+  flex-direction: column;
+  font-size: 12.5px;
+}
+
+.lw-dyn-title small {
+  font-size: 11px;
+  color: #6b7280;
+}
+
+.lw-cashback-box {
+  margin-top: 8px;
+  padding: 14px;
+  border-radius: 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lw-cashback-box h4 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.lw-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.lw-check-row input {
+  margin-top: 3px;
+  width: 16px;
+  height: 16px;
+  accent-color: #ed1729;
+}
+
+.lw-check-row span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+}
+
+.lw-check-row small {
+  font-size: 11.5px;
+  color: #6b7280;
+}
+
+.lw-summary-card {
+  border: 1px solid #e5e7eb;
+  border-radius: 14px;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.lw-summary-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid #f3f4f6;
+  font-size: 13px;
+}
+
+.lw-summary-row:last-child {
+  border-bottom: 0;
+}
+
+.lw-summary-row span {
+  color: #6b7280;
+}
+
+.lw-summary-row strong {
+  color: #111827;
+  text-align: right;
+}
+
+.lw-preview-pane {
+  position: sticky;
+  top: 0;
+  padding: 14px;
+  border-radius: 16px;
+  background: #f1f4f9;
+  border: 1px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lw-preview-caption {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #64748b;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.lw-preview-wrap {
+  margin: 0 -10px;
+}
+
+.lw-error {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.lw-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 12px;
+  border-top: 1px solid #e5e7eb;
+}
+
+.lw-footer-right {
+  display: flex;
+  gap: 8px;
+}
+
+.lw-btn {
+  border: 0;
+  border-radius: 10px;
+  padding: 9px 16px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.lw-btn--primary {
+  background: linear-gradient(135deg, #fb3848, #ed1729 60%, #d81022);
+  color: #ffffff;
+}
+
+.lw-btn--primary:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.lw-btn--secondary {
+  background: #f3f4f6;
+  color: #111827;
+}
+
+.lw-btn--ghost {
+  background: transparent;
+  color: #6b7280;
+}
+
+.lw-btn--danger-sm {
+  padding: 5px 10px;
+  font-size: 11.5px;
+  background: #fee2e2;
+  color: #b91c1c;
+}
+</style>

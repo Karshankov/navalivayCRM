@@ -99,6 +99,16 @@
         </svg>
         <span>Оптовые ссылки</span>
       </button>
+      <button
+        type="button"
+        class="crm-ref-button crm-ref-button--gray"
+        @click="$emit('manage-lots')"
+      >
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+        </svg>
+        <span>Конструктор лотов</span>
+      </button>
       <span class="crm-ref-toolbar-spacer" aria-hidden="true" />
       <span class="crm-ref-counter">{{ localCategories.length }} всего</span>
       <span v-if="searchQuery" class="crm-ref-counter crm-ref-counter--accent">
@@ -317,6 +327,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   (e: 'create'): void
   (e: 'manage-wholesale-links'): void
+  (e: 'manage-lots'): void
   (e: 'edit', category: Category): void
   (e: 'delete', id: string): void
   (e: 'reorder', list: { id: string; order: number }[]): void

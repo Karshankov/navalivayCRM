@@ -96,6 +96,15 @@ import {
   listRecentBlockedBetaSends,
   removeBetaTester,
 } from '../utils/beta-guard.js';
+import {
+  listAdminLots,
+  getAdminLotById,
+  createLot,
+  updateLot,
+  reorderLots,
+  toggleLotActive,
+  deleteLot,
+} from '../utils/lots-service.js';
 
 const baseUploads = resolveUploadsDir();
 
@@ -4479,5 +4488,122 @@ adminRouter.delete('/api/admin/beta/testers/:telegramId', authMiddleware, (req, 
     res.status(Number(error.status || 400)).json({
       error: error.message || 'failed',
     });
+  }
+});
+
+// ======================== LOTS (КОНСТРУКТОР ЛОТОВ) ========================
+
+function promoteTempLotImage(imageUrl, lotId) {
+  if (!imageUrl || typeof imageUrl !== 'string' || !imageUrl.startsWith('/uploads/temp/')) {
+    return imageUrl || null;
+  }
+  try {
+    const filename = path.basename(imageUrl);
+    const oldPath = path.join(baseUploads, 'temp', filename);
+    if (!fs.existsSync(oldPath)) return imageUrl;
+    const targetDir = path.join(baseUploads, 'lots', lotId);
+    fs.mkdirSync(targetDir, { recursive: true });
+    const newPath = path.join(targetDir, filename);
+    fs.renameSync(oldPath, newPath);
+    return `/uploads/lots/${lotId}/${filename}`;
+  } catch (err) {
+    console.error('[lots] failed to promote temp image:', err);
+    return imageUrl;
+  }
+}
+
+adminRouter.get('/api/admin/lots', authMiddleware, (req, res) => {
+  try {
+    res.json({ lots: listAdminLots() });
+  } catch (error) {
+    console.error('[admin/lots] list error:', error);
+    res.status(500).json({ error: error.message || 'failed_to_load_lots' });
+  }
+});
+
+adminRouter.get('/api/admin/lots/:id', authMiddleware, (req, res) => {
+  try {
+    const lot = getAdminLotById(req.params.id);
+    if (!lot) return res.status(404).json({ error: 'lot_not_found' });
+    res.json({ lot });
+  } catch (error) {
+    console.error('[admin/lots] get error:', error);
+    res.status(500).json({ error: error.message || 'failed_to_load_lot' });
+  }
+});
+
+adminRouter.post('/api/admin/lots', authMiddleware, (req, res) => {
+  try {
+    const created = createLot(req.body || {});
+    if (created?.image_url && created.image_url.startsWith('/uploads/temp/')) {
+      const promoted = promoteTempLotImage(created.image_url, created.id);
+      if (promoted !== created.image_url) {
+        db.prepare('UPDATE lots SET image_url = ? WHERE id = ?').run(promoted, created.id);
+        created.image_url = promoted;
+      }
+    }
+    res.status(201).json({ lot: created });
+  } catch (error) {
+    console.error('[admin/lots] create error:', error);
+    res.status(Number(error.status || 400)).json({
+      error: error.code || 'lot_create_failed',
+      message: error.message || 'Не удалось создать лот',
+    });
+  }
+});
+
+adminRouter.put('/api/admin/lots/:id', authMiddleware, (req, res) => {
+  try {
+    const body = { ...(req.body || {}) };
+    if (body.image_url && typeof body.image_url === 'string' && body.image_url.startsWith('/uploads/temp/')) {
+      body.image_url = promoteTempLotImage(body.image_url, req.params.id);
+    }
+    const updated = updateLot(req.params.id, body);
+    res.json({ lot: updated });
+  } catch (error) {
+    console.error('[admin/lots] update error:', error);
+    res.status(Number(error.status || 400)).json({
+      error: error.code || 'lot_update_failed',
+      message: error.message || 'Не удалось обновить лот',
+    });
+  }
+});
+
+adminRouter.patch('/api/admin/lots/reorder', authMiddleware, (req, res) => {
+  try {
+    const { ordered_ids } = req.body || {};
+    if (!Array.isArray(ordered_ids)) {
+      return res.status(400).json({ error: 'ordered_ids_required' });
+    }
+    reorderLots(ordered_ids);
+    res.json({ ok: true, lots: listAdminLots() });
+  } catch (error) {
+    console.error('[admin/lots] reorder error:', error);
+    res.status(500).json({ error: error.message || 'lot_reorder_failed' });
+  }
+});
+
+adminRouter.patch('/api/admin/lots/:id/toggle', authMiddleware, (req, res) => {
+  try {
+    const { is_active } = req.body || {};
+    const updated = toggleLotActive(req.params.id, is_active);
+    res.json({ lot: updated });
+  } catch (error) {
+    console.error('[admin/lots] toggle error:', error);
+    res.status(Number(error.status || 400)).json({
+      error: error.code || 'lot_toggle_failed',
+      message: error.message || 'Не удалось изменить статус лота',
+    });
+  }
+});
+
+adminRouter.delete('/api/admin/lots/:id', authMiddleware, (req, res) => {
+  try {
+    const deleted = deleteLot(req.params.id);
+    if (!deleted) return res.status(404).json({ error: 'lot_not_found' });
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('[admin/lots] delete error:', error);
+    res.status(500).json({ error: error.message || 'lot_delete_failed' });
   }
 });

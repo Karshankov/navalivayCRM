@@ -24,29 +24,29 @@
     <section v-else-if="stage === 'review'" class="rz-card rz-review">
       <header class="rz-review-copy">
         <h1>{{ editing ? 'Проверьте изменения' : 'Проверьте заказ' }}</h1>
-        <p v-if="!items.length">Корзина пуста</p>
+        <p v-if="!hasAnyContent">Корзина пуста</p>
         <p v-if="editing && error" class="rz-error" role="alert">{{ error }}</p>
         <button v-if="editing && error" type="button" class="rz-back" :disabled="busy" @click="$emit('retry')">Повторить</button>
       </header>
-      <button v-if="items.length" type="button" class="rz-gallery" aria-label="Посмотреть и изменить состав заказа" aria-haspopup="dialog" @click="openItems">
+      <button v-if="hasAnyContent" type="button" class="rz-gallery" aria-label="Посмотреть и изменить состав заказа" aria-haspopup="dialog" @click="openItems">
         <span class="rz-gallery-heading">
           <span>Состав заказа <small>· {{ quantityLabel }}</small></span>
           <strong>{{ amount(cartTotal) }} <small>BYN</small></strong>
         </span>
         <span class="rz-photos">
-          <span v-for="item in gallery" :key="itemKey(item)" class="rz-thumb">
-            <img v-if="item.image" :src="item.image" :alt="item.title" />
+          <span v-for="thumb in gallery" :key="thumb.key" class="rz-thumb">
+            <img v-if="thumb.image" :src="thumb.image" :alt="thumb.title" />
             <CubeIcon v-else aria-hidden="true" />
-            <small v-if="item.quantity > 1">×{{ item.quantity }}</small>
+            <small v-if="thumb.badge">{{ thumb.badge }}</small>
           </span>
-          <span v-if="items.length > 5" class="rz-thumb rz-overflow">+{{ items.length - 4 }}</span>
+          <span v-if="totalThumbCount > 5" class="rz-thumb rz-overflow">+{{ totalThumbCount - 4 }}</span>
           <span v-if="!hintSeen" class="rz-tap" aria-hidden="true"><i /><i /><i /></span>
         </span>
       </button>
       <div class="rz-actions">
-        <button v-if="items.length" type="button" class="rz-action" :disabled="busy || disabled" @click="next">Да, заказ верен <ChevronRightIcon /></button>
+        <button v-if="hasAnyContent" type="button" class="rz-action" :disabled="busy || disabled" @click="next">Да, заказ верен <ChevronRightIcon /></button>
         <button type="button" class="rz-action rz-action-dark" @click="$emit('back')">
-          {{ items.length ? (editing ? 'Продолжить редактирование' : 'Хочу изменить заказ') : 'В ассортимент' }} <ArrowLeftIcon v-if="items.length" />
+          {{ hasAnyContent ? (editing ? 'Продолжить редактирование' : 'Хочу изменить заказ') : 'В ассортимент' }} <ArrowLeftIcon v-if="hasAnyContent" />
         </button>
       </div>
     </section>
@@ -168,7 +168,33 @@
     </section>
 
     <RezonanceCheckoutSheet :open="sheet === 'items'" title="Состав заказа" @close="sheet = null">
-      <div v-if="!items.length" class="rz-no-items">Корзина пуста</div>
+      <div v-if="!hasAnyContent" class="rz-no-items">Корзина пуста</div>
+      <article v-for="lot in lots || []" :key="lot.instanceId" class="rz-lot-item">
+        <div class="rz-lot-head">
+          <span class="rz-item-photo">
+            <img v-if="lot.image" :src="lot.image" :alt="lot.title" />
+            <CubeIcon v-else aria-hidden="true" />
+          </span>
+          <span class="rz-item-copy">
+            <small class="rz-lot-badge">{{ lot.kicker || 'ЛОТ' }}</small>
+            <b>{{ lot.title }}</b>
+            <strong>{{ amount(lot.priceRub) }} BYN</strong>
+          </span>
+        </div>
+        <ul class="rz-lot-subs">
+          <li v-for="(sel, sIdx) in lot.selections" :key="`${lot.instanceId}-${sIdx}`">
+            <span>
+              {{ sel.productTitle }}<template v-if="sel.variantName"> · {{ sel.variantName }}</template>
+              <template v-if="sel.quantity > 1"> ×{{ sel.quantity }}</template>
+            </span>
+            <em v-if="sel.isGift">В подарок</em>
+          </li>
+        </ul>
+        <div class="rz-lot-actions">
+          <button type="button" class="rz-lot-btn" @click="sheet = null; $emit('editLot', lot)">Изменить</button>
+          <button type="button" class="rz-lot-btn rz-lot-btn--danger" @click="$emit('removeLot', lot.instanceId)">Удалить</button>
+        </div>
+      </article>
       <article v-for="item in items" :key="itemKey(item)" class="rz-item">
         <span class="rz-item-photo"><img v-if="item.image" :src="item.image" alt="" /><CubeIcon v-else aria-hidden="true" /></span>
         <span class="rz-item-copy">
@@ -252,7 +278,7 @@ import {
   ArrowLeftIcon, ArrowRightIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, CubeIcon,
   InformationCircleIcon, MinusIcon, PlusIcon, PencilIcon, ShoppingCartIcon,
 } from "@heroicons/vue/24/outline";
-import type { CartItem } from "@/stores/cart";
+import type { CartItem, CartLot } from "@/stores/cart";
 import RezonanceCheckoutSheet from "./RezonanceCheckoutSheet.vue";
 import "./checkout.css";
 
@@ -280,6 +306,7 @@ const props = defineProps<{
   badWeatherDiscountByn?: number;
   payableTotal: number;
   items: CartItem[];
+  lots?: CartLot[];
   cartTotal: number;
   itemTotal?: (item: CartItem) => number;
   payment: Payment;
@@ -308,6 +335,8 @@ const emit = defineEmits<{
   payment: [method: Payment];
   increment: [item: CartItem];
   decrement: [item: CartItem];
+  editLot: [lot: CartLot];
+  removeLot: [instanceId: string];
   redeem: [enabled: boolean];
   retry: [];
 }>();
@@ -349,13 +378,29 @@ const cashbackForOrder = computed(() => {
   return Math.floor(props.payableTotal * 100 * cashbackRate.value / 100) / 100;
 });
 const rewardAmount = (value: number) => value.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const quantity = computed(() => props.items.reduce((sum, item) => sum + item.quantity, 0));
+const hasAnyContent = computed(() => props.items.length > 0 || (props.lots?.length ?? 0) > 0);
+const quantity = computed(() => props.items.reduce((sum, item) => sum + item.quantity, 0) + (props.lots?.length ?? 0));
 const quantityLabel = computed(() => {
   const n = quantity.value;
-  const word = n % 100 >= 11 && n % 100 <= 14 ? "товаров" : n % 10 === 1 ? "товар" : n % 10 >= 2 && n % 10 <= 4 ? "товара" : "товаров";
+  const word = n % 100 >= 11 && n % 100 <= 14 ? "позиций" : n % 10 === 1 ? "позиция" : n % 10 >= 2 && n % 10 <= 4 ? "позиции" : "позиций";
   return `${n} ${word}`;
 });
-const gallery = computed(() => props.items.slice(0, props.items.length > 5 ? 4 : 5));
+const allThumbs = computed(() => [
+  ...(props.lots || []).map((l) => ({
+    key: `lot:${l.instanceId}`,
+    image: l.image || l.selections[0]?.image || null,
+    title: l.title,
+    badge: "ЛОТ",
+  })),
+  ...props.items.map((item) => ({
+    key: itemKey(item),
+    image: item.image || null,
+    title: item.title,
+    badge: item.quantity > 1 ? `×${item.quantity}` : "",
+  })),
+]);
+const totalThumbCount = computed(() => allThumbs.value.length);
+const gallery = computed(() => allThumbs.value.slice(0, allThumbs.value.length > 5 ? 4 : 5));
 const currency = new Intl.NumberFormat("ru-BY", { maximumFractionDigits: 2 });
 const amount = (value: number) => currency.format(value);
 const itemKey = (item: CartItem) => JSON.stringify([item.productId, item.variantId ?? null]);
@@ -415,7 +460,7 @@ function openItems() {
 }
 
 function next() {
-  if (props.items.length) emit("next");
+  if (hasAnyContent.value) emit("next");
 }
 
 function selectDelivery() {
@@ -459,5 +504,85 @@ function showConditions() {
 .rz-delivery-address-input:focus {
   border-color: #bfc6d6;
   box-shadow: none;
+}
+
+.rz-lot-item {
+  border-radius: 18px;
+  background: #f8f9fc;
+  border: 1px solid #eceef4;
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.rz-lot-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.rz-lot-badge {
+  display: inline-block;
+  width: max-content;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #fff0f2;
+  color: #de1930;
+  font-size: 9px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.rz-lot-subs {
+  list-style: none;
+  margin: 0;
+  padding: 8px 0 0;
+  border-top: 1px solid #e7eaf1;
+  display: grid;
+  gap: 5px;
+}
+
+.rz-lot-subs li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  color: #495060;
+}
+
+.rz-lot-subs em {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  color: #d91936;
+  background: #fff0f2;
+  padding: 2px 6px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.rz-lot-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.rz-lot-btn {
+  border: 0;
+  border-radius: 10px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  background: #eceef4;
+  color: #2c313d;
+  cursor: pointer;
+}
+
+.rz-lot-btn--danger {
+  background: #fff0f2;
+  color: #d91936;
 }
 </style>

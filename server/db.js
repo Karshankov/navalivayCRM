@@ -60,6 +60,7 @@ import { migrateCashbackTables } from './migrations/add_cashback_tables.js';
 import { migrateCardPaymentLimits } from './migrations/add_card_payment_limits.js';
 import { migrateCardPaymentTariffLimits } from './migrations/add_card_payment_tariff_limits.js';
 import { migrateBetaAccess } from './migrations/add_beta_access.js';
+import { migrateLots } from './migrations/add_lots.js';
 import { seedBetaTestersFromEnv } from './utils/beta-guard.js';
 import { migrateWholesalePricing } from './migrations/add_wholesale_pricing.js';
 import { migrateWholesaleQuantityTiers } from './migrations/add_wholesale_quantity_tiers.js';
@@ -310,6 +311,7 @@ export function initDb() {
   // Промокоды и рулетка удалены из проекта — сносим их таблицы и колонки.
   migrateRemovePromoAndWheel();
   migrateBetaAccess(db);
+  migrateLots();
   seedBetaTestersFromEnv(db);
 
   seedIfEmpty();

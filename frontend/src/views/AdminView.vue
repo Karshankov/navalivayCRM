@@ -933,6 +933,7 @@
                 @delete="handleDeleteCategory"
                 @reorder="handleReorderCategories"
                 @manage-wholesale-links="openWholesaleLinksModal"
+                @manage-lots="showLotsModal = true"
                 @manage-groups="handleManageGroups"
                 @manage-cross-sell="handleManageCrossSell"
                 @open-group="handleOpenIncompleteGroup"
@@ -979,6 +980,13 @@
           </template>
         </template>
       </AdminLayout>
+
+    <AdminLotsModal
+      :is-open="showLotsModal"
+      :categories="adminStore.categories || []"
+      :groups="searchableGroups || []"
+      @close="showLotsModal = false"
+    />
 
     <!-- Category Modal - УЛУЧШЕННОЕ -->
     <AdminModal 
@@ -1407,6 +1415,7 @@ import AdminGroupMinStockEditor from '@/components/admin/AdminGroupMinStockEdito
 import AdminCategoryGroupOrderModal from '@/components/admin/AdminCategoryGroupOrderModal.vue'
 import ProductDiscountModal from '@/components/admin/ProductDiscountModal.vue'
 import AdminWholesaleLinksPanel from '@/components/admin/AdminWholesaleLinksPanel.vue'
+import AdminLotsModal from '@/components/admin/lots/AdminLotsModal.vue'
 import IncompleteGroupsPanel from '@/components/admin/IncompleteGroupsPanel.vue'
 import AdminBotSection from '@/components/admin/AdminBotSection.vue'
 import AdminBetaSection from '@/components/admin/AdminBetaSection.vue'
@@ -1555,6 +1564,7 @@ const modalTitle = ref('')
 const showGroupModal = ref(false)
 const showGroupFormModal = ref(false)
 const showWholesaleLinksModal = ref(false)
+const showLotsModal = ref(false)
 const groupFormSubmitting = ref(false)
 const groupModalLoading = ref(false)
 const wholesaleLinksLoading = ref(false)
