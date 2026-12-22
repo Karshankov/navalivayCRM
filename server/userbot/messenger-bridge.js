@@ -20,6 +20,7 @@ import { assertOutgoingRecipientAllowed, isBetaTesterAllowed } from '../utils/be
 import { isBetaEnv } from '../utils/env-config.js';
 import { normalizeProxyConfig } from './account-manager.js';
 import { encryptJson } from './session-crypto.js';
+import { evaluateIncomingAutomations } from './messenger-automations.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -110,6 +111,20 @@ function detectMediaInfo(msg) {
       return {
         mediaType: 'video_note',
         mediaMeta: { duration: Number(videoAttr.duration || 0), mimeType: mime },
+      };
+    }
+
+    if (videoAttr || mime.startsWith('video/')) {
+      return {
+        mediaType: 'video',
+        mediaMeta: {
+          duration: Number(videoAttr?.duration || 0),
+          width: Number(videoAttr?.w || 0) || null,
+          height: Number(videoAttr?.h || 0) || null,
+          fileName: fileAttr?.fileName || 'video.mp4',
+          size: Number(doc.size || 0),
+          mimeType: mime || 'video/mp4',
+        },
       };
     }
 
@@ -467,6 +482,30 @@ export function attachMessengerListeners(accountEntry) {
       );
 
       pushEventToApi('message:new', { accountId, peerId, message: saved, unreadCount: nextUnread });
+
+      // Запуск автоматизаций CRM на входящее сообщение (нерабочее время, авто-теги, ключевые слова)
+      if (!msg.out && saved.text) {
+        void evaluateIncomingAutomations({
+          accountEntry,
+          peerId,
+          text: saved.text,
+          db,
+          sendReply: async (replyText) => {
+            await accountEntry.rateLimitedDelay();
+            const peer = resolvePeer(accountEntry, peerId);
+            const sent = await accountEntry.client.sendMessage(peer, buildUserbotSendOptions(replyText, null));
+            const outSaved = upsertGramJsMessage(accountId, peerId, sent, 'automation');
+            if (outSaved) {
+              db.prepare(`UPDATE tg_dialogs SET last_message_id = ?, last_message_text = ?, last_message_media_type = NULL, last_message_out = 1, last_message_at = ?, updated_at = DATETIME('now') WHERE account_id = ? AND peer_id = ?`)
+                .run(outSaved.telegram_msg_id, outSaved.text, outSaved.created_at, accountId, peerId);
+              pushEventToApi('message:new', { accountId, peerId, message: outSaved, unreadCount: nextUnread });
+            }
+          },
+          onDialogUpdated: (accId, pId) => {
+            pushEventToApi('dialogs:synced', { accountId: accId, peerId: pId });
+          },
+        });
+      }
     } catch (err) {
       console.error(`[messenger] NewMessage(${accountId}):`, redactSecrets(err?.message || err));
     }
@@ -830,6 +869,48 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
       });
       const saved = upsertGramJsMessage(acc.id, String(peer_id), sent, employee_id || null);
       if (saved) {
+        db.prepare(`UPDATE tg_dialogs SET last_message_id = ?, last_message_text = ?, last_message_media_type = ?, last_message_out = 1, last_message_at = ?, unread_count = 0, updated_at = DATETIME('now') WHERE account_id = ? AND peer_id = ?`)
+          .run(saved.telegram_msg_id, saved.text || '', saved.media_type || 'photo', saved.created_at, acc.id, String(peer_id));
+        pushEventToApi('message:new', { accountId: acc.id, peerId: String(peer_id), message: saved, unreadCount: 0 });
+      }
+      res.json({ ok: true, message: saved });
+    } catch (err) {
+      res.status(err.status || 500).json({ ok: false, error: redactSecrets(err?.errorMessage || err?.message || err) });
+    }
+  });
+
+  app.post('/messenger/messages/file', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const {
+      peer_id,
+      file_base64,
+      filename = 'file.bin',
+      mime_type = '',
+      caption = '',
+      reply_to_msg_id,
+      force_document = false,
+      employee_id,
+    } = req.body || {};
+    try {
+      assertOutgoingRecipientAllowed(String(peer_id), { db });
+      await acc.rateLimitedDelay();
+      const buf = Buffer.from(String(file_base64 || '').replace(/^data:[^;]+;base64,/, ''), 'base64');
+      if (!buf.length) return res.status(400).json({ ok: false, error: 'empty_file' });
+      const safeName = String(filename || 'file.bin').replace(/[/\\]/g, '_');
+      const peer = resolvePeer(acc, peer_id);
+      const file = new CustomFile(safeName, buf.length, '', buf);
+      const isMediaNative = /^image\/|^video\//i.test(String(mime_type || ''));
+      const sent = await acc.client.sendFile(peer, {
+        file,
+        caption: String(caption || ''),
+        forceDocument: Boolean(force_document || !isMediaNative),
+        replyTo: reply_to_msg_id ? Number(reply_to_msg_id) : undefined,
+      });
+      const saved = upsertGramJsMessage(acc.id, String(peer_id), sent, employee_id || null);
+      if (saved) {
+        db.prepare(`UPDATE tg_dialogs SET last_message_id = ?, last_message_text = ?, last_message_media_type = ?, last_message_out = 1, last_message_at = ?, unread_count = 0, updated_at = DATETIME('now') WHERE account_id = ? AND peer_id = ?`)
+          .run(saved.telegram_msg_id, saved.text || '', saved.media_type || 'document', saved.created_at, acc.id, String(peer_id));
         pushEventToApi('message:new', { accountId: acc.id, peerId: String(peer_id), message: saved, unreadCount: 0 });
       }
       res.json({ ok: true, message: saved });
@@ -1097,9 +1178,13 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
       if (!buf || !buf.length) return res.status(404).json({ ok: false, error: 'media_empty' });
 
       const { mediaType, mediaMeta } = detectMediaInfo(msg);
+      const docExt = mediaMeta?.fileName && /\.[a-z0-9]{1,8}$/i.test(mediaMeta.fileName)
+        ? mediaMeta.fileName.split('.').pop().toLowerCase()
+        : 'bin';
       const ext = mediaType === 'voice' ? 'ogg'
         : mediaType === 'sticker' ? (mediaMeta?.mimeType === 'video/webm' ? 'webm' : 'webp')
-        : mediaType === 'gif' || mediaType === 'video_note' ? 'mp4'
+        : mediaType === 'gif' || mediaType === 'video_note' || mediaType === 'video' ? 'mp4'
+        : mediaType === 'document' ? docExt
         : 'jpg';
       const filePath = path.join(dir, `msg_${peer_id}_${msg_id}.${ext}`);
       fs.writeFileSync(filePath, buf);
@@ -1111,26 +1196,95 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
     }
   });
 
+  const avatarMissCache = new Map();
+
   app.post('/messenger/avatar/download', checkSecret, async (req, res) => {
     const acc = requireAcc(req, res);
     if (!acc) return;
     const { peer_id } = req.body || {};
+    const missKey = `${acc.id}:${peer_id}`;
+    const missUntil = avatarMissCache.get(missKey) || 0;
+    if (missUntil > Date.now()) {
+      return res.status(404).json({ ok: false, error: 'no_avatar' });
+    }
     try {
       const dir = path.join(MEDIA_ROOT, acc.id, 'avatars');
       fs.mkdirSync(dir, { recursive: true });
-      const filePath = path.join(dir, `${peer_id}.jpg`);
+      const filePath = path.join(dir, `${String(peer_id).replace(/[^0-9a-z_-]/gi, '')}.jpg`);
       if (fs.existsSync(filePath)) {
         return res.json({ ok: true, file_path: filePath });
       }
       const peer = resolvePeer(acc, peer_id);
       const buf = await acc.client.downloadProfilePhoto(peer, { isBig: false });
-      if (!buf || !buf.length) return res.status(404).json({ ok: false, error: 'no_avatar' });
+      if (!buf || !buf.length) {
+        avatarMissCache.set(missKey, Date.now() + 10 * 60 * 1000);
+        return res.status(404).json({ ok: false, error: 'no_avatar' });
+      }
       fs.writeFileSync(filePath, buf);
       db.prepare(`UPDATE tg_dialogs SET avatar_path = ? WHERE account_id = ? AND peer_id = ?`)
         .run(filePath, acc.id, String(peer_id));
       res.json({ ok: true, file_path: filePath });
     } catch {
+      avatarMissCache.set(missKey, Date.now() + 10 * 60 * 1000);
       res.status(404).json({ ok: false, error: 'no_avatar' });
+    }
+  });
+
+  app.post('/messenger/doc-thumb/download', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { document_id, access_hash, file_reference_b64, mime_type = 'image/webp' } = req.body || {};
+    if (!document_id || !access_hash) return res.status(400).json({ ok: false, error: 'missing_doc_ref' });
+    try {
+      const dir = path.join(MEDIA_ROOT, acc.id, 'thumbs');
+      fs.mkdirSync(dir, { recursive: true });
+      const ext = mime_type === 'video/webm' ? 'webm' : mime_type === 'video/mp4' ? 'mp4' : 'webp';
+      const safeId = String(document_id).replace(/[^0-9]/g, '');
+      const filePath = path.join(dir, `${safeId}.${ext}`);
+      if (fs.existsSync(filePath)) {
+        return res.json({ ok: true, file_path: filePath });
+      }
+      const loc = new Api.InputDocumentFileLocation({
+        id: BigInt(document_id),
+        accessHash: BigInt(access_hash),
+        fileReference: Buffer.from(String(file_reference_b64 || ''), 'base64'),
+        thumbSize: '',
+      });
+      const buf = await acc.client.downloadFile(loc, {});
+      if (!buf || !buf.length) return res.status(404).json({ ok: false, error: 'thumb_empty' });
+      fs.writeFileSync(filePath, buf);
+      res.json({ ok: true, file_path: filePath });
+    } catch {
+      res.status(404).json({ ok: false, error: 'thumb_unavailable' });
+    }
+  });
+
+  app.post('/messenger/custom-emoji/download', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { document_id } = req.body || {};
+    if (!document_id) return res.status(400).json({ ok: false, error: 'missing_document_id' });
+    try {
+      const dir = path.join(MEDIA_ROOT, acc.id, 'custom-emoji');
+      fs.mkdirSync(dir, { recursive: true });
+      const safeId = String(document_id).replace(/[^0-9]/g, '');
+      for (const ext of ['webp', 'webm']) {
+        const p = path.join(dir, `${safeId}.${ext}`);
+        if (fs.existsSync(p)) return res.json({ ok: true, file_path: p });
+      }
+      const docs = await acc.client.invoke(
+        new Api.messages.GetCustomEmojiDocuments({ documentId: [BigInt(safeId)] }),
+      );
+      const doc = docs?.[0];
+      if (!doc || !doc.id) return res.status(404).json({ ok: false, error: 'emoji_not_found' });
+      const buf = await acc.client.downloadMedia(doc, {});
+      if (!buf || !buf.length) return res.status(404).json({ ok: false, error: 'emoji_empty' });
+      const ext = doc.mimeType === 'video/webm' ? 'webm' : 'webp';
+      const filePath = path.join(dir, `${safeId}.${ext}`);
+      fs.writeFileSync(filePath, buf);
+      res.json({ ok: true, file_path: filePath });
+    } catch {
+      res.status(404).json({ ok: false, error: 'emoji_unavailable' });
     }
   });
 }

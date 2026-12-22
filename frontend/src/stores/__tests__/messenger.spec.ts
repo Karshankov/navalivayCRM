@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { mount } from '@vue/test-utils';
 import { renderCrmQuickReply, useMessengerStore } from '@/stores/messenger';
+import { prepareOutgoingFormattedText, renderTelegramEntitiesHtml } from '@/utils/telegramFormat';
 import CrmMessages from '@/views/admin/crm/CrmMessages.vue';
 
 describe('useMessengerStore & CRM quick reply interpolation', () => {
@@ -107,5 +108,28 @@ describe('useMessengerStore & CRM quick reply interpolation', () => {
     });
     expect(wrapper.text()).toContain('Выберите чат');
     expect(wrapper.text()).toContain('паўлік');
+  });
+
+  it('renders Telegram entities (bold, spoiler, custom emoji) safely and parses outgoing markup', () => {
+    const html = renderTelegramEntitiesHtml(
+      'Привет <script>🔥 мир',
+      [
+        { type: 'MessageEntityBold', offset: 0, length: 6 },
+        { type: 'MessageEntityCustomEmoji', offset: 15, length: 2, documentId: '555123' },
+        { type: 'MessageEntitySpoiler', offset: 18, length: 3 },
+      ],
+      { accountId: 'acc_default', token: 'tok' },
+    );
+    expect(html).toContain('<strong>Привет</strong>');
+    expect(html).toContain('&lt;script&gt;');
+    expect(html).toContain('/api/admin/crm/messenger/custom-emoji/acc_default/555123');
+    expect(html).toContain('class="tg-spoiler"');
+
+    const plain = prepareOutgoingFormattedText('Обычный текст без разметки');
+    expect(plain).toEqual({ text: 'Обычный текст без разметки', parseMode: 'plain' });
+
+    const formatted = prepareOutgoingFormattedText('**Жирный** и ||секрет||');
+    expect(formatted.parseMode).toBe('html');
+    expect(formatted.text).toBe('<b>Жирный</b> и <tg-spoiler>секрет</tg-spoiler>');
   });
 });

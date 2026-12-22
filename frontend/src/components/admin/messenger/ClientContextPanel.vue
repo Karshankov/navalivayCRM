@@ -12,7 +12,16 @@
     <!-- Клиент найден в CRM -->
     <div v-else-if="ctx.matched && ctx.customer" class="tg-client-panel__body">
       <div class="tg-client-hero">
-        <div class="tg-client-avatar">{{ initials(ctx.customer.first_name || ctx.customer.telegram_username || '?') }}</div>
+        <div class="tg-client-avatar">
+          <img
+            v-if="avatarSrc && !avatarBroken"
+            :src="avatarSrc"
+            :alt="fullName"
+            class="tg-client-avatar__img"
+            @error="avatarBroken = true"
+          />
+          <span v-else>{{ initials(ctx.customer.first_name || ctx.customer.telegram_username || '?') }}</span>
+        </div>
         <div class="tg-client-hero__info">
           <strong>{{ fullName }}</strong>
           <span v-if="ctx.customer.telegram_username">@{{ ctx.customer.telegram_username }}</span>
@@ -90,6 +99,15 @@
                 @click="markAssembled(ord.id)"
               >
                 Собрать
+              </button>
+              <button
+                v-else-if="ord.status === 'completed'"
+                type="button"
+                class="tg-client-order__btn tg-client-order__btn--success"
+                :disabled="orderBusyId === ord.id"
+                @click="markDelivered(ord.id)"
+              >
+                Выдать
               </button>
               <button
                 type="button"
@@ -172,19 +190,27 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useMessengerStore } from '@/stores/messenger';
 import { useCrmStore } from '@/stores/crm';
+import { useAdminStore } from '@/stores/admin';
 
 defineProps<{ closable?: boolean }>();
 defineEmits<{ close: []; openProfile: [customerId: string] }>();
 
 const store = useMessengerStore();
 const crmStore = useCrmStore();
+const adminStore = useAdminStore();
 const router = useRouter();
 
 const ctx = computed(() => store.activeCustomerContext);
+const avatarBroken = ref(false);
+const avatarSrc = computed(() => {
+  if (!store.activeAccountId || !store.activePeerId) return '';
+  return `/api/admin/crm/messenger/avatar/${encodeURIComponent(store.activeAccountId)}/${encodeURIComponent(store.activePeerId)}?token=${encodeURIComponent(adminStore.token || '')}`;
+});
+watch(() => `${store.activeAccountId}:${store.activePeerId}`, () => { avatarBroken.value = false; });
 const orderBusyId = ref<string | null>(null);
 const creatingCustomer = ref(false);
 const linkSearch = ref('');
@@ -230,6 +256,19 @@ async function markAssembled(orderId: string) {
   orderBusyId.value = orderId;
   try {
     await crmStore.updateOrderStatus(orderId, 'completed');
+    if (store.activeAccountId && store.activePeerId) {
+      await store.fetchCustomerContext(store.activeAccountId, store.activePeerId);
+    }
+  } finally {
+    orderBusyId.value = null;
+  }
+}
+
+async function markDelivered(orderId: string) {
+  if (!window.confirm('Отметить заказ как выданный?')) return;
+  orderBusyId.value = orderId;
+  try {
+    await crmStore.updateOrderStatus(orderId, 'delivered');
     if (store.activeAccountId && store.activePeerId) {
       await store.fetchCustomerContext(store.activeAccountId, store.activePeerId);
     }
@@ -481,9 +520,21 @@ async function linkCustomer(customerId: string) {
   font-weight: 600;
   cursor: pointer;
 }
+.tg-client-avatar__img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
 .tg-client-order__btn--primary {
   border: 0;
   background: var(--tg-primary);
+  color: #fff;
+}
+.tg-client-order__btn--success {
+  border: 0;
+  background: #22c55e;
   color: #fff;
 }
 .tg-client-links {

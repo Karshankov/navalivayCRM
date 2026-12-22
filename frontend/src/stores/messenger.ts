@@ -491,13 +491,17 @@ export const useMessengerStore = defineStore('messenger', () => {
     }
   }
 
-  async function sendTextMessage(text: string, replyToMsgId: number | null = null) {
+  async function sendTextMessage(
+    text: string,
+    replyToMsgId: number | null = null,
+    parseMode: 'plain' | 'html' = 'plain',
+  ) {
     if (!activeAccountId.value || !activePeerId.value || !text.trim()) return;
     const data = await apiFetch<{ ok: boolean; message?: MessengerMessage }>(
       `/messages/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(activePeerId.value)}/send`,
       {
         method: 'POST',
-        body: JSON.stringify({ text: text.trim(), reply_to_msg_id: replyToMsgId }),
+        body: JSON.stringify({ text: text.trim(), reply_to_msg_id: replyToMsgId, parse_mode: parseMode }),
       },
     );
     if (data.message) appendOrUpdateMessage(activeAccountId.value, activePeerId.value, data.message);
@@ -510,6 +514,30 @@ export const useMessengerStore = defineStore('messenger', () => {
       {
         method: 'POST',
         body: JSON.stringify({ image_base64: imageBase64, filename, caption, reply_to_msg_id: replyToMsgId }),
+      },
+    );
+    if (data.message) appendOrUpdateMessage(activeAccountId.value, activePeerId.value, data.message);
+  }
+
+  async function sendFileMessage(
+    fileBase64: string,
+    filename: string,
+    mimeType = '',
+    caption = '',
+    replyToMsgId: number | null = null,
+  ) {
+    if (!activeAccountId.value || !activePeerId.value) return;
+    const data = await apiFetch<{ ok: boolean; message?: MessengerMessage }>(
+      `/messages/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(activePeerId.value)}/file`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          file_base64: fileBase64,
+          filename,
+          mime_type: mimeType,
+          caption,
+          reply_to_msg_id: replyToMsgId,
+        }),
       },
     );
     if (data.message) appendOrUpdateMessage(activeAccountId.value, activePeerId.value, data.message);
@@ -958,6 +986,7 @@ export const useMessengerStore = defineStore('messenger', () => {
     selectChat,
     sendTextMessage,
     sendPhotoMessage,
+    sendFileMessage,
     sendVoiceMessage,
     sendDocumentByRef,
     sendTelegramQuickReply,

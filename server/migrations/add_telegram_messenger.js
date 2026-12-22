@@ -199,4 +199,58 @@ export function migrateTelegramMessenger() {
       4,
     );
   }
+
+  // Автоматизации мессенджера (нерабочее время, авто-теги, автоответ по слову, триггеры по статусу заказа)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS tg_automations (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      trigger_type TEXT NOT NULL,
+      is_enabled INTEGER NOT NULL DEFAULT 0,
+      account_id TEXT,
+      config_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL DEFAULT (DATETIME('now')),
+      updated_at TEXT NOT NULL DEFAULT (DATETIME('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS tg_automation_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      rule_id TEXT NOT NULL,
+      account_id TEXT,
+      peer_id TEXT NOT NULL,
+      action_summary TEXT,
+      created_at TEXT NOT NULL DEFAULT (DATETIME('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_tg_automation_runs_lookup
+      ON tg_automation_runs(rule_id, peer_id, created_at DESC);
+  `);
+
+  const autoCount = db.prepare(`SELECT COUNT(*) AS cnt FROM tg_automations`).get()?.cnt || 0;
+  if (autoCount === 0) {
+    const insAuto = db.prepare(
+      `INSERT OR IGNORE INTO tg_automations (id, name, trigger_type, is_enabled, config_json) VALUES (?, ?, ?, ?, ?)`,
+    );
+    insAuto.run(
+      'auto_off_hours',
+      'Автоответ в нерабочее время',
+      'off_hours',
+      0,
+      JSON.stringify({
+        workStart: '10:30',
+        workEnd: '21:00',
+        cooldownHours: 6,
+        replyText: 'Здравствуйте! Сейчас нерабочее время (мы работаем с 10:30 до 21:00). Ответим вам сразу после открытия!',
+      }),
+    );
+    insAuto.run(
+      'auto_tag_wholesale',
+      'Авто-тег «Опт» по ключевым словам',
+      'keyword_tag',
+      0,
+      JSON.stringify({
+        keywords: ['опт', 'оптом', 'прайс'],
+        tagId: 'tag_wholesale',
+      }),
+    );
+  }
 }

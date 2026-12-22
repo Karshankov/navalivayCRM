@@ -62,6 +62,15 @@
               <button
                 type="button"
                 class="tg-dropdown__item"
+                @click="automationsModalOpen = true; menuOpen = false"
+              >
+                <span class="tg-dropdown__ico">⚡</span>
+                <span>Автоматизации</span>
+              </button>
+
+              <button
+                type="button"
+                class="tg-dropdown__item"
                 :disabled="store.syncingDialogs || !store.activeAccountId"
                 @click="store.syncDialogs(); menuOpen = false"
               >
@@ -200,7 +209,15 @@
             @click="openDialog(dlg.peer_id)"
           >
             <div class="tg-avatar" :style="{ background: avatarBg(dlg.peer_id) }">
-              <span>{{ initials(dlg.title) }}</span>
+              <img
+                v-if="!failedAvatars[`${dlg.account_id}:${dlg.peer_id}`]"
+                :src="avatarUrl(dlg.account_id, dlg.peer_id)"
+                :alt="dlg.title"
+                class="tg-avatar__img"
+                loading="lazy"
+                @error="markAvatarFailed(dlg.account_id, dlg.peer_id)"
+              />
+              <span v-else>{{ initials(dlg.title) }}</span>
               <i v-if="dlg.online_status === 'online'" class="tg-online-dot" />
             </div>
 
@@ -290,7 +307,14 @@
                 </svg>
               </button>
               <div class="tg-avatar tg-avatar--sm" :style="{ background: avatarBg(store.activePeerId) }" @click="toggleClientPanel">
-                <span>{{ initials(store.activeDialog?.title || store.activePeerId) }}</span>
+                <img
+                  v-if="store.activeAccountId && !failedAvatars[`${store.activeAccountId}:${store.activePeerId}`]"
+                  :src="avatarUrl(store.activeAccountId, store.activePeerId)"
+                  :alt="store.activeDialog?.title || ''"
+                  class="tg-avatar__img"
+                  @error="markAvatarFailed(store.activeAccountId, store.activePeerId)"
+                />
+                <span v-else>{{ initials(store.activeDialog?.title || store.activePeerId) }}</span>
                 <i v-if="store.activeDialog?.online_status === 'online'" class="tg-online-dot" />
               </div>
               <div class="tg-chat-header__info" @click="toggleClientPanel">
@@ -452,6 +476,16 @@
                       playsinline
                     />
 
+                    <!-- Медиа: Видео -->
+                    <video
+                      v-else-if="entry.msg.media_type === 'video'"
+                      :src="mediaUrl(entry.msg)"
+                      class="tg-msg-video"
+                      controls
+                      preload="metadata"
+                      playsinline
+                    />
+
                     <!-- Медиа: Документ -->
                     <a
                       v-else-if="entry.msg.media_type === 'document'"
@@ -460,25 +494,14 @@
                       rel="noopener"
                       class="tg-msg-doc"
                     >
-                      📎 {{ entry.msg.media_meta?.fileName || 'Файл' }}
+                      <span>📎</span>
+                      <span>{{ entry.msg.media_meta?.fileName || 'Файл' }}</span>
+                      <small v-if="entry.msg.media_meta?.size">{{ formatBytes(entry.msg.media_meta.size) }}</small>
                     </a>
 
-                    <!-- Текст сообщения с кликабельными ссылками и встроенным временем -->
-                    <div v-if="entry.msg.text" class="tg-msg-text-wrap">
-                      <span class="tg-msg-text">
-                        <template v-for="(part, pIdx) in splitLinks(entry.msg.text)" :key="pIdx">
-                          <a
-                            v-if="part.href"
-                            :href="part.href"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            class="tg-msg-link"
-                          >
-                            {{ part.text }}
-                          </a>
-                          <template v-else>{{ part.text }}</template>
-                        </template>
-                      </span>
+                    <!-- Текст сообщения с форматированием Telegram и Premium Emoji -->
+                    <div v-if="entry.msg.text" class="tg-msg-text-wrap" @click="onMessageContentClick">
+                      <span class="tg-msg-text" v-html="formatMessageHtml(entry.msg)" />
                       <span class="tg-msg-meta-inline">
                         <span v-if="entry.msg.is_edited" class="tg-edited">изм.</span>
                         <span>{{ formatClock(entry.msg.created_at) }}</span>
@@ -581,24 +604,53 @@
                         :key="st.id"
                         type="button"
                         class="tg-picker__sticker-btn"
+                        :title="st.alt || 'Стикер'"
                         @click="sendStickerOrGif(st)"
                       >
-                        {{ st.alt || '🧩' }}
+                        <img
+                          v-if="st.mime_type !== 'video/webm' && !failedThumbs[st.id]"
+                          :src="docThumbUrl(st)"
+                          :alt="st.alt || '🧩'"
+                          class="tg-picker__thumb"
+                          loading="lazy"
+                          @error="failedThumbs[st.id] = true"
+                        />
+                        <video
+                          v-else-if="st.mime_type === 'video/webm' && !failedThumbs[st.id]"
+                          :src="docThumbUrl(st)"
+                          class="tg-picker__thumb"
+                          autoplay
+                          loop
+                          muted
+                          playsinline
+                          @error="failedThumbs[st.id] = true"
+                        />
+                        <span v-else>{{ st.alt || '🧩' }}</span>
                       </button>
                     </div>
                   </template>
                   <p v-if="!stickerSets.length" class="tg-picker__empty">Стикеры не загружены</p>
                 </div>
                 <div v-else class="tg-picker__docs">
-                  <div class="tg-picker__set-grid">
+                  <div class="tg-picker__gif-grid">
                     <button
                       v-for="(g, i) in savedGifs"
                       :key="g.id"
                       type="button"
-                      class="tg-picker__sticker-btn"
+                      class="tg-picker__gif-btn"
                       @click="sendStickerOrGif(g)"
                     >
-                      GIF #{{ i + 1 }}
+                      <video
+                        v-if="!failedThumbs[g.id]"
+                        :src="docThumbUrl(g)"
+                        class="tg-picker__gif-vid"
+                        autoplay
+                        loop
+                        muted
+                        playsinline
+                        @error="failedThumbs[g.id] = true"
+                      />
+                      <span v-else>GIF #{{ i + 1 }}</span>
                     </button>
                   </div>
                   <p v-if="!savedGifs.length" class="tg-picker__empty">Нет сохранённых GIF</p>
@@ -618,19 +670,33 @@
                     <button type="button" class="tg-reply-bar__close" @click="cancelReplyOrEdit">✕</button>
                   </div>
 
-                  <!-- Превью прикреплённого фото -->
-                  <div v-if="pendingPhoto" class="tg-photo-preview">
-                    <img :src="pendingPhoto.dataUrl" alt="Превью" />
-                    <span>{{ pendingPhoto.name }}</span>
-                    <button type="button" @click="pendingPhoto = null">✕</button>
+                  <!-- Превью прикреплённого фото / файла / видео -->
+                  <div v-if="pendingAttachment" class="tg-photo-preview">
+                    <img v-if="pendingAttachment.isImage" :src="pendingAttachment.dataUrl" alt="Превью" />
+                    <span v-else class="tg-file-ico">{{ pendingAttachment.isVideo ? '🎬' : '📄' }}</span>
+                    <div class="tg-file-meta">
+                      <strong>{{ pendingAttachment.name }}</strong>
+                      <small v-if="pendingAttachment.size">{{ formatBytes(pendingAttachment.size) }}</small>
+                    </div>
+                    <button type="button" @click="pendingAttachment = null">✕</button>
+                  </div>
+
+                  <!-- Мини-панель форматирования (показывается по кнопке Aa) -->
+                  <div v-if="formatBarOpen" class="tg-format-bar">
+                    <button type="button" title="Жирный (**текст**)" @click="wrapSelection('**', '**')"><b>B</b></button>
+                    <button type="button" title="Курсив (__текст__)" @click="wrapSelection('__', '__')"><i>I</i></button>
+                    <button type="button" title="Зачёркнутый (~~текст~~)" @click="wrapSelection('~~', '~~')"><s>S</s></button>
+                    <button type="button" title="Моноширинный (`код`)" @click="wrapSelection('`', '`')">&lt;/&gt;</button>
+                    <button type="button" title="Спойлер (||текст||)" @click="wrapSelection('||', '||')">||</button>
+                    <button type="button" title="Цитата (> текст)" @click="wrapSelection('> ', '')">❝</button>
                   </div>
 
                   <div class="tg-composer-line">
-                    <label class="tg-composer-ico" title="Прикрепить фото (или Ctrl+V)">
+                    <label class="tg-composer-ico" title="Прикрепить фото, видео или файл (или Ctrl+V)">
                       <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
                       </svg>
-                      <input type="file" accept="image/*" hidden @change="onFileSelect" />
+                      <input type="file" hidden @change="onFileSelect" />
                     </label>
 
                     <template v-if="recordingVoice">
@@ -652,6 +718,16 @@
                       @paste="onPaste"
                       @keydown.enter.exact.prevent="submitMessage"
                     />
+
+                    <button
+                      type="button"
+                      class="tg-composer-ico tg-composer-ico--text"
+                      :class="{ active: formatBarOpen }"
+                      title="Форматирование текста (жирный, курсив, спойлер, цитата)"
+                      @click="formatBarOpen = !formatBarOpen"
+                    >
+                      Aa
+                    </button>
 
                     <button
                       type="button"
@@ -695,7 +771,7 @@
                   </svg>
                 </button>
                 <button
-                  v-else-if="!draftText.trim() && !pendingPhoto && !editingMsg"
+                  v-else-if="!draftText.trim() && !pendingAttachment && !editingMsg"
                   type="button"
                   class="tg-fab-btn"
                   title="Записать голосовое сообщение"
@@ -754,6 +830,9 @@
     <!-- Модалка добавления аккаунта (QR / SMS / 2FA / Proxy) -->
     <AccountAuthModal :open="authModalOpen" @close="authModalOpen = false" />
 
+    <!-- Модалка автоматизаций Telegram -->
+    <AutomationsModal :open="automationsModalOpen" @close="automationsModalOpen = false" />
+
     <!-- Полная карточка клиента (переиспользуем существующий CustomerHubModal) -->
     <CustomerHubModal
       v-if="hubCustomerId"
@@ -775,7 +854,9 @@ import {
   type TelegramQuickReply,
 } from '@/stores/messenger';
 import { useAdminStore } from '@/stores/admin';
+import { prepareOutgoingFormattedText, renderTelegramEntitiesHtml } from '@/utils/telegramFormat';
 import AccountAuthModal from './AccountAuthModal.vue';
+import AutomationsModal from './AutomationsModal.vue';
 import ClientContextPanel from './ClientContextPanel.vue';
 import QuickRepliesBar from './QuickRepliesBar.vue';
 import VoiceMessagePlayer from './VoiceMessagePlayer.vue';
@@ -789,6 +870,7 @@ const adminStore = useAdminStore();
 
 const menuOpen = ref(false);
 const authModalOpen = ref(false);
+const automationsModalOpen = ref(false);
 const showRightPanel = ref(true);
 const showQuickReplies = ref(true);
 const mobileView = ref<'list' | 'chat' | 'client'>('list');
@@ -799,7 +881,10 @@ const draftText = ref('');
 const sending = ref(false);
 const replyingTo = ref<MessengerMessage | null>(null);
 const editingMsg = ref<MessengerMessage | null>(null);
-const pendingPhoto = ref<{ dataUrl: string; name: string } | null>(null);
+const pendingAttachment = ref<{ dataUrl: string; name: string; mimeType: string; size: number; isImage: boolean; isVideo: boolean } | null>(null);
+const formatBarOpen = ref(false);
+const failedAvatars = ref<Record<string, boolean>>({});
+const failedThumbs = ref<Record<string, boolean>>({});
 const isDraggingFile = ref(false);
 const lightboxSrc = ref('');
 const hubCustomerId = ref<string | null>(null);
@@ -911,22 +996,56 @@ const feedItems = computed(() => {
   return out;
 });
 
-function splitLinks(text: string): Array<{ text: string; href?: string }> {
-  const regex = /(https?:\/\/[^\s]+)/gi;
-  const parts: Array<{ text: string; href?: string }> = [];
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      parts.push({ text: text.slice(lastIndex, match.index) });
-    }
-    parts.push({ text: match[0], href: match[0] });
-    lastIndex = match.index + match[0].length;
+function avatarUrl(accountId: string, peerId: string) {
+  const token = adminStore.token || '';
+  return `/api/admin/crm/messenger/avatar/${encodeURIComponent(accountId)}/${encodeURIComponent(peerId)}?token=${encodeURIComponent(token)}`;
+}
+
+function markAvatarFailed(accountId: string, peerId: string) {
+  failedAvatars.value[`${accountId}:${peerId}`] = true;
+}
+
+function docThumbUrl(doc: { id: string; access_hash: string; file_reference_b64: string; mime_type?: string }) {
+  const token = adminStore.token || '';
+  const accId = store.activeAccountId || '';
+  return `/api/admin/crm/messenger/doc-thumb/${encodeURIComponent(accId)}/${encodeURIComponent(doc.id)}?accessHash=${encodeURIComponent(doc.access_hash)}&fileRef=${encodeURIComponent(doc.file_reference_b64 || '')}&mime=${encodeURIComponent(doc.mime_type || 'image/webp')}&token=${encodeURIComponent(token)}`;
+}
+
+function formatMessageHtml(msg: MessengerMessage) {
+  return renderTelegramEntitiesHtml(msg.text || '', msg.entities || [], {
+    accountId: msg.account_id,
+    token: adminStore.token || '',
+  });
+}
+
+function onMessageContentClick(ev: MouseEvent) {
+  const target = ev.target as HTMLElement | null;
+  if (target?.classList?.contains('tg-spoiler')) {
+    target.classList.toggle('revealed');
   }
-  if (lastIndex < text.length) {
-    parts.push({ text: text.slice(lastIndex) });
+}
+
+function formatBytes(bytes: number) {
+  if (!bytes || bytes < 1024) return `${bytes || 0} Б`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+}
+
+function wrapSelection(prefix: string, suffix: string) {
+  const el = inputEl.value;
+  if (!el) {
+    draftText.value += `${prefix}текст${suffix}`;
+    return;
   }
-  return parts;
+  const start = el.selectionStart ?? draftText.value.length;
+  const end = el.selectionEnd ?? draftText.value.length;
+  const selected = draftText.value.slice(start, end) || 'текст';
+  draftText.value = `${draftText.value.slice(0, start)}${prefix}${selected}${suffix}${draftText.value.slice(end)}`;
+  void nextTick(() => {
+    autoResizeInput();
+    el.focus();
+    el.setSelectionRange(start + prefix.length, start + prefix.length + selected.length);
+  });
 }
 
 const slashSuggestions = computed(() => {
@@ -1120,16 +1239,27 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
-async function attachImageFile(file: File) {
-  if (!file.type.startsWith('image/')) return;
+async function attachAnyFile(file: File) {
+  if (file.size > 18 * 1024 * 1024) {
+    window.alert('Максимальный размер файла — 18 МБ.');
+    return;
+  }
   const dataUrl = await readFileAsDataUrl(file);
-  pendingPhoto.value = { dataUrl, name: file.name || 'image.png' };
+  const mime = file.type || '';
+  pendingAttachment.value = {
+    dataUrl,
+    name: file.name || 'file',
+    mimeType: mime,
+    size: file.size || 0,
+    isImage: mime.startsWith('image/'),
+    isVideo: mime.startsWith('video/'),
+  };
 }
 
 async function onFileSelect(ev: Event) {
   const input = ev.target as HTMLInputElement;
   const file = input.files?.[0];
-  if (file) await attachImageFile(file);
+  if (file) await attachAnyFile(file);
   input.value = '';
 }
 
@@ -1137,11 +1267,11 @@ async function onPaste(ev: ClipboardEvent) {
   const items = ev.clipboardData?.items;
   if (!items) return;
   for (const item of items) {
-    if (item.type.startsWith('image/')) {
+    if (item.kind === 'file') {
       const file = item.getAsFile();
       if (file) {
         ev.preventDefault();
-        await attachImageFile(file);
+        await attachAnyFile(file);
         return;
       }
     }
@@ -1151,13 +1281,13 @@ async function onPaste(ev: ClipboardEvent) {
 async function onDropFile(ev: DragEvent) {
   isDraggingFile.value = false;
   const file = ev.dataTransfer?.files?.[0];
-  if (file) await attachImageFile(file);
+  if (file) await attachAnyFile(file);
 }
 
 async function submitMessage() {
   if (sending.value) return;
   const text = draftText.value.trim();
-  if (!text && !pendingPhoto.value) return;
+  if (!text && !pendingAttachment.value) return;
   sending.value = true;
   try {
     if (editingMsg.value) {
@@ -1168,12 +1298,18 @@ async function submitMessage() {
       return;
     }
     const replyId = replyingTo.value?.telegram_msg_id || null;
-    if (pendingPhoto.value) {
-      await store.sendPhotoMessage(pendingPhoto.value.dataUrl, pendingPhoto.value.name, text, replyId);
-      pendingPhoto.value = null;
+    if (pendingAttachment.value) {
+      const att = pendingAttachment.value;
+      if (att.isImage) {
+        await store.sendPhotoMessage(att.dataUrl, att.name, text, replyId);
+      } else {
+        await store.sendFileMessage(att.dataUrl, att.name, att.mimeType, text, replyId);
+      }
+      pendingAttachment.value = null;
       draftText.value = '';
     } else {
-      await store.sendTextMessage(text, replyId);
+      const prepared = prepareOutgoingFormattedText(text);
+      await store.sendTextMessage(prepared.text, replyId, prepared.parseMode);
       draftText.value = '';
     }
     replyingTo.value = null;
@@ -2395,6 +2531,100 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .tg-picker__empty { margin: 8px 0; font-size: 12px; color: var(--tg-ink-muted); }
+
+.tg-avatar__img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+.tg-msg-video {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  border-radius: 10px;
+  margin-bottom: 4px;
+  background: #000;
+}
+.tg-file-ico { font-size: 24px; }
+.tg-file-meta { display: flex; flex-direction: column; min-width: 0; }
+.tg-file-meta strong { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-file-meta small { font-size: 11px; color: var(--tg-ink-secondary); }
+.tg-format-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px 2px;
+  border-bottom: 1px solid var(--tg-border);
+}
+.tg-format-bar button {
+  border: 0;
+  background: var(--tg-surface-muted);
+  color: var(--tg-ink);
+  border-radius: 7px;
+  padding: 3px 9px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.tg-format-bar button:hover { background: var(--tg-accent-soft); color: var(--tg-accent); }
+.tg-composer-ico--text { font-size: 13px; font-weight: 700; }
+.tg-picker__thumb { width: 52px; height: 52px; object-fit: contain; display: block; }
+.tg-picker__gif-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.tg-picker__gif-btn {
+  border: 1px solid var(--tg-border);
+  background: var(--tg-surface-muted);
+  border-radius: 10px;
+  overflow: hidden;
+  padding: 0;
+  height: 82px;
+  cursor: pointer;
+}
+.tg-picker__gif-vid { width: 100%; height: 100%; object-fit: cover; display: block; }
+:deep(.tg-inline-code) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.22);
+}
+:deep(.tg-code-block) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  padding: 8px 10px;
+  margin: 4px 0;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.28);
+  overflow-x: auto;
+}
+:deep(.tg-quote) {
+  margin: 4px 0;
+  padding: 4px 10px;
+  border-left: 3px solid var(--tg-accent);
+  background: rgba(135, 116, 225, 0.14);
+  border-radius: 6px;
+}
+:deep(.tg-spoiler) {
+  background: currentColor;
+  color: transparent;
+  border-radius: 4px;
+  padding: 0 3px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+:deep(.tg-spoiler.revealed) {
+  background: rgba(255, 255, 255, 0.14);
+  color: inherit;
+  user-select: text;
+}
+:deep(.tg-custom-emoji) {
+  width: 20px;
+  height: 20px;
+  vertical-align: -4px;
+  display: inline-block;
+  object-fit: contain;
+}
 
 /* Лайтбокс */
 .tg-lightbox {

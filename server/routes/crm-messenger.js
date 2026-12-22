@@ -539,6 +539,29 @@ crmMessengerRouter.post('/api/admin/crm/messenger/messages/:accountId/:peerId/ph
   }
 });
 
+crmMessengerRouter.post('/api/admin/crm/messenger/messages/:accountId/:peerId/file', authMiddleware, express.json({ limit: '25mb' }), async (req, res) => {
+  try {
+    const data = await callUserbot('/messenger/messages/file', {
+      method: 'POST',
+      body: {
+        account_id: req.params.accountId,
+        peer_id: req.params.peerId,
+        file_base64: req.body?.file_base64,
+        filename: req.body?.filename || 'file.bin',
+        mime_type: req.body?.mime_type || '',
+        caption: req.body?.caption || '',
+        reply_to_msg_id: req.body?.reply_to_msg_id,
+        force_document: Boolean(req.body?.force_document),
+        employee_id: req.staff?.employeeId || null,
+      },
+      timeoutMs: 60_000,
+    });
+    res.json(data);
+  } catch (err) {
+    res.status(err.status || 500).json({ ok: false, error: err.message });
+  }
+});
+
 crmMessengerRouter.post('/api/admin/crm/messenger/messages/:accountId/:peerId/voice', authMiddleware, express.json({ limit: '16mb' }), async (req, res) => {
   try {
     const data = await callUserbot('/messenger/messages/voice', {
@@ -668,7 +691,7 @@ crmMessengerRouter.get('/api/admin/crm/messenger/media/:accountId/:peerId/:msgId
   }
 });
 
-crmMessengerRouter.get('/api/admin/crm/messenger/avatar/:accountId/:peerId', authMiddleware, async (req, res) => {
+crmMessengerRouter.get('/api/admin/crm/messenger/avatar/:accountId/:peerId', queryTokenToHeader, authMiddleware, async (req, res) => {
   try {
     const data = await callUserbot('/messenger/avatar/download', {
       method: 'POST',
@@ -679,6 +702,49 @@ crmMessengerRouter.get('/api/admin/crm/messenger/avatar/:accountId/:peerId', aut
       return res.status(404).end();
     }
     res.setHeader('Cache-Control', 'private, max-age=86400');
+    return res.sendFile(data.file_path);
+  } catch {
+    return res.status(404).end();
+  }
+});
+
+crmMessengerRouter.get('/api/admin/crm/messenger/doc-thumb/:accountId/:docId', queryTokenToHeader, authMiddleware, async (req, res) => {
+  try {
+    const data = await callUserbot('/messenger/doc-thumb/download', {
+      method: 'POST',
+      body: {
+        account_id: req.params.accountId,
+        document_id: req.params.docId,
+        access_hash: String(req.query.accessHash || ''),
+        file_reference_b64: String(req.query.fileRef || ''),
+        mime_type: String(req.query.mime || 'image/webp'),
+      },
+      timeoutMs: 15_000,
+    });
+    if (!data?.file_path || !fs.existsSync(data.file_path)) {
+      return res.status(404).end();
+    }
+    res.setHeader('Cache-Control', 'private, max-age=604800');
+    return res.sendFile(data.file_path);
+  } catch {
+    return res.status(404).end();
+  }
+});
+
+crmMessengerRouter.get('/api/admin/crm/messenger/custom-emoji/:accountId/:docId', queryTokenToHeader, authMiddleware, async (req, res) => {
+  try {
+    const data = await callUserbot('/messenger/custom-emoji/download', {
+      method: 'POST',
+      body: {
+        account_id: req.params.accountId,
+        document_id: req.params.docId,
+      },
+      timeoutMs: 15_000,
+    });
+    if (!data?.file_path || !fs.existsSync(data.file_path)) {
+      return res.status(404).end();
+    }
+    res.setHeader('Cache-Control', 'private, max-age=604800');
     return res.sendFile(data.file_path);
   } catch {
     return res.status(404).end();
@@ -907,4 +973,79 @@ crmMessengerRouter.get('/api/admin/crm/messenger/customer-context/:accountId/:pe
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
+});
+
+// ---------------------------------------------------------------------------
+// 8. Автоматизации мессенджера (нерабочее время, авто-теги, ключевые слова, статус заказа)
+// ---------------------------------------------------------------------------
+crmMessengerRouter.get('/api/admin/crm/messenger/automations', authMiddleware, (_req, res) => {
+  try {
+    const rows = db.prepare(`
+      SELECT a.*,
+        (SELECT COUNT(*) FROM tg_automation_runs r WHERE r.rule_id = a.id) AS runs_count
+      FROM tg_automations a
+      ORDER BY a.created_at ASC
+    `).all();
+    res.json({
+      ok: true,
+      rules: rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        trigger_type: r.trigger_type,
+        is_enabled: Number(r.is_enabled) === 1,
+        account_id: r.account_id || null,
+        config: (() => { try { return JSON.parse(r.config_json || '{}'); } catch { return {}; } })(),
+        runs_count: Number(r.runs_count || 0),
+        created_at: r.created_at,
+      })),
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+crmMessengerRouter.post('/api/admin/crm/messenger/automations', authMiddleware, (req, res) => {
+  try {
+    const name = String(req.body?.name || '').trim();
+    const triggerType = String(req.body?.trigger_type || '').trim();
+    const allowed = ['off_hours', 'keyword_tag', 'keyword_reply', 'order_status'];
+    if (!name || !allowed.includes(triggerType)) {
+      return res.status(400).json({ ok: false, error: 'invalid_automation_payload' });
+    }
+    const id = `auto_${crypto.randomBytes(5).toString('hex')}`;
+    const isEnabled = req.body?.is_enabled ? 1 : 0;
+    const accountId = req.body?.account_id ? String(req.body.account_id) : null;
+    const configJson = JSON.stringify(req.body?.config || {});
+    db.prepare(`
+      INSERT INTO tg_automations (id, name, trigger_type, is_enabled, account_id, config_json)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(id, name, triggerType, isEnabled, accountId, configJson);
+    res.json({ ok: true, id });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+crmMessengerRouter.patch('/api/admin/crm/messenger/automations/:id', authMiddleware, (req, res) => {
+  try {
+    const existing = db.prepare(`SELECT * FROM tg_automations WHERE id = ?`).get(req.params.id);
+    if (!existing) return res.status(404).json({ ok: false, error: 'not_found' });
+    const name = req.body?.name != null ? String(req.body.name).trim() : existing.name;
+    const isEnabled = req.body?.is_enabled != null ? (req.body.is_enabled ? 1 : 0) : existing.is_enabled;
+    const configJson = req.body?.config != null ? JSON.stringify(req.body.config) : existing.config_json;
+    db.prepare(`
+      UPDATE tg_automations
+      SET name = ?, is_enabled = ?, config_json = ?, updated_at = DATETIME('now')
+      WHERE id = ?
+    `).run(name, isEnabled, configJson, req.params.id);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+crmMessengerRouter.delete('/api/admin/crm/messenger/automations/:id', authMiddleware, (req, res) => {
+  db.prepare(`DELETE FROM tg_automation_runs WHERE rule_id = ?`).run(req.params.id);
+  db.prepare(`DELETE FROM tg_automations WHERE id = ?`).run(req.params.id);
+  res.json({ ok: true });
 });
