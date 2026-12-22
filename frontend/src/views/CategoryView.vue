@@ -29,7 +29,33 @@
             <div><b>Редактирование заказа</b><small>Изменения пока не сохранены</small></div>
             <button type="button" @click="exitOrderEdit">К заказу</button>
           </div>
-          <LotAssemblyTopBar v-if="lotsStore.isAssembling" />
+          <div
+            v-if="lotsStore.isAssembling && lotsStore.activeLot && lotsStore.currentStep"
+            class="edit-order-banner"
+          >
+            <div>
+              <b>
+                {{ lotsStore.activeLot.title.replace(/\n/g, ' ') }} · Шаг {{ lotsStore.currentStepIndex + 1 }}/{{ lotsStore.activeLot.steps.length }}
+              </b>
+              <small>
+                {{ lotsStore.currentStep.title }}
+                <template v-if="lotsStore.currentStep.required_qty > 1">
+                  ({{ lotsStore.currentStepSelectedCount }}/{{ lotsStore.currentStep.required_qty }})
+                </template>
+                <template v-else-if="lotsStore.currentStep.badge_label || lotsStore.currentStep.step_pricing_mode === 'gift'">
+                  · {{ lotsStore.currentStep.badge_label || 'В подарок' }}
+                </template>
+              </small>
+            </div>
+            <div style="display:flex;gap:6px;flex:none;">
+              <button
+                v-if="lotsStore.currentStepIndex > 0"
+                type="button"
+                @click="lotsStore.goToStep(lotsStore.currentStepIndex - 1, router)"
+              >Назад</button>
+              <button type="button" @click="lotsStore.cancelAssembly(router)">Отмена</button>
+            </div>
+          </div>
           <div
             v-if="showSearch"
             ref="searchBar"
@@ -376,7 +402,6 @@ import { hasDiscountForProduct } from "@/components/product/groupPrice";
 import { useProductCardLayout } from "@/composables/useProductCardLayout";
 import { useCategoryFilters, hasCachedTopSales, type StrengthTier } from "@/composables/useCategoryFilters";
 import CategoryQuickNav from "@/components/CategoryQuickNav.vue";
-import LotAssemblyTopBar from "@/components/lots/LotAssemblyTopBar.vue";
 import { useLotsStore } from "@/stores/lots";
 
 const props = defineProps<{

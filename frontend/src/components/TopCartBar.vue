@@ -1,5 +1,5 @@
 <template>
-  <header v-if="!lotsStore.isAssembling" class="nav-topbar" :class="{ 'nav-topbar--admin': isAdmin }">
+  <header class="nav-topbar" :class="{ 'nav-topbar--admin': isAdmin }">
     <button
       ref="cartBarRef"
       type="button"
@@ -7,6 +7,7 @@
       :class="{
         'nav-top-cart--expanded': expandedVisual,
         'nav-top-cart--bump': bumping,
+        'nav-top-cart--lot-pulse': lotPulse,
         'nav-top-cart--disabled': isCartEmpty,
       }"
       data-navalivay-cart-bar
@@ -177,6 +178,8 @@ function goHome() {
 // без тряски. Реализован классом-модификатором, снимается по окончании.
 let bumpTimer: ReturnType<typeof setTimeout> | null = null;
 const bumping = ref(false);
+let lotPulseTimer: ReturnType<typeof setTimeout> | null = null;
+const lotPulse = ref(false);
 watch(arrivalTick, () => {
   bumping.value = true;
   if (bumpTimer) clearTimeout(bumpTimer);
@@ -184,6 +187,22 @@ watch(arrivalTick, () => {
     bumping.value = false;
   }, 320);
 });
+watch(
+  () => lotsStore.lotAddedTick,
+  () => {
+    syncExpandedVisualOnMount();
+    bumping.value = true;
+    lotPulse.value = true;
+    if (bumpTimer) clearTimeout(bumpTimer);
+    if (lotPulseTimer) clearTimeout(lotPulseTimer);
+    bumpTimer = setTimeout(() => {
+      bumping.value = false;
+    }, 380);
+    lotPulseTimer = setTimeout(() => {
+      lotPulse.value = false;
+    }, 950);
+  },
+);
 
 function syncCartTarget() {
   // Полёт целится в иконку корзины, как в демо; на кнопку оставляем
@@ -197,6 +216,7 @@ function syncCartTarget() {
 onMounted(syncCartTarget);
 onBeforeUnmount(() => {
   if (bumpTimer) clearTimeout(bumpTimer);
+  if (lotPulseTimer) clearTimeout(lotPulseTimer);
 });
 </script>
 
@@ -500,6 +520,22 @@ onBeforeUnmount(() => {
 
   .nav-top-cart__title {
     font-size: 11px;
+  }
+}
+
+.nav-top-cart--lot-pulse {
+  animation: nav-cart-lot-pulse 0.9s cubic-bezier(0.22, 0.78, 0.18, 1);
+}
+
+@keyframes nav-cart-lot-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(237, 23, 41, 0.55);
+  }
+  55% {
+    box-shadow: 0 0 0 12px rgba(237, 23, 41, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(237, 23, 41, 0);
   }
 }
 

@@ -92,11 +92,11 @@ export const useLotsStore = defineStore('lots', () => {
   const currentStepIndex = ref(0)
   // stepId -> optionKey -> { option, quantity }
   const selectionsByStep = ref<Record<string, Record<string, { option: PublicLotOption; quantity: number }>>>({})
+  let activeRouter: Router | null = null
+  let autoAdvanceTimer: ReturnType<typeof setTimeout> | null = null
 
-  // После завершения сборки: анимация «Лот собран!» + spotlight на «Наш ассортимент»
-  const showCompletionSuccess = ref(false)
-  const completionWasEdit = ref(false)
-  const showAssortmentGuide = ref(false)
+  // Триггер анимации на родной кнопке корзины в TopCartBar после сборки лота
+  const lotAddedTick = ref(0)
 
   const isAssembling = computed(() => Boolean(activeLot.value))
 
@@ -225,6 +225,11 @@ export const useLotsStore = defineStore('lots', () => {
   }
 
   async function startLotAssembly(lot: PublicLot, router: Router, editingInstance: CartLot | null = null) {
+    if (autoAdvanceTimer) {
+      clearTimeout(autoAdvanceTimer)
+      autoAdvanceTimer = null
+    }
+    activeRouter = router
     activeLot.value = lot
     editingCartInstance.value = editingInstance
     currentStepIndex.value = 0
@@ -292,6 +297,16 @@ export const useLotsStore = defineStore('lots', () => {
     return Math.max(0, Number(opt.stock || 0) - usedInCart - usedInOtherSteps)
   }
 
+  function scheduleAutoAdvanceIfComplete() {
+    if (!activeLot.value || !isCurrentStepComplete.value || !activeRouter) return
+    const routerRef = activeRouter
+    if (autoAdvanceTimer) clearTimeout(autoAdvanceTimer)
+    autoAdvanceTimer = setTimeout(() => {
+      autoAdvanceTimer = null
+      void nextOrComplete(routerRef)
+    }, 160)
+  }
+
   function selectOptionInCurrentStep(productId: string, variantId: string | null, delta: number) {
     const step = currentStep.value
     if (!step) return
@@ -310,6 +325,7 @@ export const useLotsStore = defineStore('lots', () => {
           ...selectionsByStep.value,
           [step.id]: { [key]: { option: opt, quantity: 1 } },
         }
+        scheduleAutoAdvanceIfComplete()
         return
       }
       if (currentStepSelectedCount.value >= step.required_qty) return
@@ -321,6 +337,7 @@ export const useLotsStore = defineStore('lots', () => {
         ...selectionsByStep.value,
         [step.id]: nextStepMap,
       }
+      scheduleAutoAdvanceIfComplete()
     } else if (delta < 0) {
       if (currentQty <= 0) return
       haptic('light')
@@ -411,24 +428,18 @@ export const useLotsStore = defineStore('lots', () => {
     currentStepIndex.value = 0
 
     haptic('success')
-    completionWasEdit.value = wasEditing
-    showCompletionSuccess.value = true
+    lotAddedTick.value += 1
 
     if (wasEditing) {
       await router.push({ name: 'checkout' })
-    } else {
-      await router.push({ name: 'home' })
     }
-
-    window.setTimeout(() => {
-      showCompletionSuccess.value = false
-      if (!wasEditing) {
-        showAssortmentGuide.value = true
-      }
-    }, 1520)
   }
 
   async function cancelAssembly(router: Router) {
+    if (autoAdvanceTimer) {
+      clearTimeout(autoAdvanceTimer)
+      autoAdvanceTimer = null
+    }
     const wasEditing = Boolean(editingCartInstance.value)
     activeLot.value = null
     editingCartInstance.value = null
@@ -436,13 +447,7 @@ export const useLotsStore = defineStore('lots', () => {
     currentStepIndex.value = 0
     if (wasEditing) {
       await router.push({ name: 'checkout' })
-    } else {
-      await router.push({ name: 'home' })
     }
-  }
-
-  function dismissAssortmentGuide() {
-    showAssortmentGuide.value = false
   }
 
   return {
@@ -459,9 +464,7 @@ export const useLotsStore = defineStore('lots', () => {
     currentStepSelectedCount,
     isCurrentStepComplete,
     computedLotTotal,
-    showCompletionSuccess,
-    completionWasEdit,
-    showAssortmentGuide,
+    lotAddedTick,
     fetchLots,
     startLotAssembly,
     startLotAssemblyById,
@@ -472,6 +475,5 @@ export const useLotsStore = defineStore('lots', () => {
     nextOrComplete,
     completeAssembly,
     cancelAssembly,
-    dismissAssortmentGuide,
   }
 })

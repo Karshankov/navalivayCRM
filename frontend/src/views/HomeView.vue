@@ -226,13 +226,6 @@
         @submitted="handleReviewSubmitted"
         @submit-error="handleReviewSubmitError"
       />
-
-      <LotAssortmentGuide
-        :visible="lotsStore.showAssortmentGuide"
-        :target-el="assortmentRef"
-        @dismiss="lotsStore.dismissAssortmentGuide()"
-        @open-assortment="openAssortment"
-      />
     </div>
   </div>
 </template>
@@ -258,7 +251,6 @@ import ReviewsFeedPanel from "@/components/reviews/ReviewsFeedPanel.vue";
 import ReviewFormPanel from "@/components/reviews/ReviewFormPanel.vue";
 import HomeShortcuts from "@/components/HomeShortcuts.vue";
 import LotsCarousel from "@/components/lots/LotsCarousel.vue";
-import LotAssortmentGuide from "@/components/lots/LotAssortmentGuide.vue";
 import { useLotsStore } from "@/stores/lots";
 import SmokeParticles from "@/components/SmokeParticles.vue";
 import type { CustomerActiveOrder } from "@/utils/customerOrders";
