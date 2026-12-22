@@ -30,6 +30,7 @@ import {
   hasAutoNotifyBeenSent,
 } from './auto-notify-retry.js';
 import { db } from '../db.js';
+import { triggerOrderStatusAutomations } from '../userbot/messenger-automations.js';
 import { isCustomerAccessAuthorized } from './referral-authorization.js';
 import { assertOutgoingRecipientAllowed } from './beta-guard.js';
 import {
@@ -514,7 +515,9 @@ export async function autoNotifyForStatusChange({
     return { sent: false, skipped: true, reason: 'no_event_for_status' };
   }
 
-  return executeAutoNotify({ orderId, event });
+  const result = await executeAutoNotify({ orderId, event });
+  void triggerOrderStatusAutomations({ orderId, newStatus, db }).catch(() => {});
+  return result;
 }
 
 /**

@@ -61,7 +61,17 @@
 
       <!-- Теги CRM на чате -->
       <div class="tg-client-section">
-        <div class="tg-client-section__title">Теги чата</div>
+        <div class="tg-client-section__head">
+          <div class="tg-client-section__title">Теги чата</div>
+          <button type="button" class="tg-client-add-tag-btn" @click="creatingTag = !creatingTag">
+            {{ creatingTag ? '✕' : '+ Тег' }}
+          </button>
+        </div>
+        <div v-if="creatingTag" class="tg-client-tag-form">
+          <input v-model="newTagName" type="text" placeholder="Название тега" @keyup.enter="submitNewTag" />
+          <input v-model="newTagColor" type="color" title="Цвет тега" />
+          <button type="button" :disabled="!newTagName.trim()" @click="submitNewTag">Ок</button>
+        </div>
         <div class="tg-client-tags">
           <button
             v-for="tag in store.tags"
@@ -213,6 +223,9 @@ const avatarSrc = computed(() => {
 watch(() => `${store.activeAccountId}:${store.activePeerId}`, () => { avatarBroken.value = false; });
 const orderBusyId = ref<string | null>(null);
 const creatingCustomer = ref(false);
+const creatingTag = ref(false);
+const newTagName = ref('');
+const newTagColor = ref('#8774e1');
 const linkSearch = ref('');
 const foundCustomers = ref<Array<{ id: string; first_name?: string; last_name?: string; telegram_username?: string }>>([]);
 
@@ -250,6 +263,17 @@ async function toggleTag(tagId: string) {
   const current = (ctx.value?.tags || []).map((t) => t.id);
   const next = current.includes(tagId) ? current.filter((id) => id !== tagId) : [...current, tagId];
   await store.updateDialogTags(store.activePeerId, next);
+}
+
+async function submitNewTag() {
+  const name = newTagName.value.trim();
+  if (!name) return;
+  const created = await store.createTag(name, newTagColor.value);
+  newTagName.value = '';
+  creatingTag.value = false;
+  if (created?.id && store.activePeerId) {
+    await toggleTag(created.id);
+  }
 }
 
 async function markAssembled(orderId: string) {
@@ -450,6 +474,52 @@ async function linkCustomer(customerId: string) {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.tg-client-section__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.tg-client-add-tag-btn {
+  border: 0;
+  background: transparent;
+  color: var(--tg-accent);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.tg-client-tag-form {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.tg-client-tag-form input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--tg-border-strong);
+  background: var(--tg-surface-muted);
+  color: var(--tg-ink);
+  font-size: 12px;
+}
+.tg-client-tag-form input[type="color"] {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+}
+.tg-client-tag-form button {
+  border: 0;
+  border-radius: 7px;
+  padding: 5px 9px;
+  background: var(--tg-accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
 }
 .tg-client-section__title {
   font-size: 11px;

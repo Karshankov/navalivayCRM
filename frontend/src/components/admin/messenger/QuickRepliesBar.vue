@@ -111,14 +111,24 @@
         >
           <div class="tg-qr-card__top">
             <span class="tg-qr-card__name">{{ tpl.title }}</span>
-            <button
-              type="button"
-              class="tg-qr-card__del"
-              title="Удалить шаблон"
-              @click.stop="store.deleteCrmTemplate(tpl.id)"
-            >
-              ✕
-            </button>
+            <div class="tg-qr-card__icons">
+              <button
+                type="button"
+                class="tg-qr-card__del"
+                title="Редактировать шаблон"
+                @click.stop="startEditTemplate(tpl)"
+              >
+                ✎
+              </button>
+              <button
+                type="button"
+                class="tg-qr-card__del"
+                title="Удалить шаблон"
+                @click.stop="store.deleteCrmTemplate(tpl.id)"
+              >
+                ✕
+              </button>
+            </div>
           </div>
           <span class="tg-qr-card__preview">{{ tpl.body }}</span>
         </div>
@@ -146,9 +156,18 @@ const tab = ref<'business' | 'crm'>(tgItems.value.length > 0 ? 'business' : 'crm
 const userPickedTab = ref(false);
 const collapsed = ref(false);
 const showNewForm = ref(false);
+const editingId = ref<string | null>(null);
 const newTitle = ref('');
 const newShortcut = ref('');
 const newBody = ref('');
+
+function startEditTemplate(tpl: CrmQuickReply) {
+  editingId.value = tpl.id;
+  newTitle.value = tpl.title;
+  newShortcut.value = tpl.shortcut || '';
+  newBody.value = tpl.body;
+  showNewForm.value = true;
+}
 
 watch(() => tgItems.value.length, (len) => {
   if (!userPickedTab.value && len > 0) tab.value = 'business';
@@ -157,10 +176,12 @@ watch(() => tgItems.value.length, (len) => {
 async function createTemplate() {
   if (!newTitle.value.trim() || !newBody.value.trim()) return;
   await store.saveCrmTemplate({
+    id: editingId.value || undefined,
     title: newTitle.value.trim(),
     shortcut: newShortcut.value.trim() || undefined,
     body: newBody.value.trim(),
   });
+  editingId.value = null;
   newTitle.value = '';
   newShortcut.value = '';
   newBody.value = '';
@@ -287,6 +308,7 @@ async function createTemplate() {
   overflow: hidden;
   line-height: 1.3;
 }
+.tg-qr-card__icons { display: inline-flex; gap: 3px; flex-shrink: 0; }
 .tg-qr-card__del {
   border: 0;
   background: transparent;

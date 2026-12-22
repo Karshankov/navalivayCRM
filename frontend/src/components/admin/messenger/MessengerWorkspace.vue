@@ -57,6 +57,15 @@
                 <span>Добавить аккаунт (QR / SMS)</span>
               </button>
 
+              <button
+                type="button"
+                class="tg-dropdown__item"
+                @click="accountManagerOpen = true; menuOpen = false"
+              >
+                <span class="tg-dropdown__ico">⚙️</span>
+                <span>Управление аккаунтами</span>
+              </button>
+
               <div class="tg-dropdown__sep" />
 
               <button
@@ -537,6 +546,7 @@
                     <!-- Действия по наведению -->
                     <div class="tg-msg-actions">
                       <button type="button" title="Ответить" @click="startReply(entry.msg)">↩</button>
+                      <button type="button" title="Переслать" @click="openForwardModal(entry.msg)">↗</button>
                       <button type="button" title="Реакция 👍" @click="store.reactToMessage(entry.msg.telegram_msg_id, '👍')">👍</button>
                       <button type="button" title="Реакция ❤️" @click="store.reactToMessage(entry.msg.telegram_msg_id, '❤️')">❤️</button>
                       <button
@@ -560,6 +570,17 @@
                 </div>
               </template>
             </div>
+
+            <!-- Плавающая кнопка «Вниз ↓» как в Telegram Web -->
+            <button
+              v-if="showScrollDownBtn"
+              type="button"
+              class="tg-scroll-down-btn"
+              title="Вниз к новым сообщениям"
+              @click="scrollToBottom(true)"
+            >
+              ↓
+            </button>
           </div>
 
           <!-- Нижний плавающий блок ввода (капсула + круглая кнопка микрофона/отправки, как в Telegram Web) -->
@@ -827,8 +848,42 @@
       <img :src="lightboxSrc" alt="Фото" />
     </div>
 
+    <!-- Модалка пересылки сообщения -->
+    <div v-if="forwardingMsg" class="tg-fwd-backdrop" @click.self="forwardingMsg = null">
+      <div class="tg-fwd-modal">
+        <div class="tg-fwd-head">
+          <strong>Переслать сообщение</strong>
+          <button type="button" @click="forwardingMsg = null">✕</button>
+        </div>
+        <input v-model="forwardSearch" type="search" class="tg-fwd-search" placeholder="Найти чат…" />
+        <div class="tg-fwd-list">
+          <button
+            v-for="dlg in forwardTargets"
+            :key="dlg.peer_id"
+            type="button"
+            class="tg-fwd-item"
+            :disabled="forwardingBusy"
+            @click="confirmForward(dlg.peer_id)"
+          >
+            <span class="tg-mini-avatar" :style="{ background: avatarBg(dlg.peer_id) }">
+              {{ initials(dlg.title) }}
+            </span>
+            <span>{{ dlg.title }}</span>
+          </button>
+          <p v-if="!forwardTargets.length" class="tg-fwd-empty">Чаты не найдены</p>
+        </div>
+      </div>
+    </div>
+
     <!-- Модалка добавления аккаунта (QR / SMS / 2FA / Proxy) -->
     <AccountAuthModal :open="authModalOpen" @close="authModalOpen = false" />
+
+    <!-- Модалка управления аккаунтами -->
+    <AccountManagerModal
+      :open="accountManagerOpen"
+      @close="accountManagerOpen = false"
+      @add-account="accountManagerOpen = false; authModalOpen = true"
+    />
 
     <!-- Модалка автоматизаций Telegram -->
     <AutomationsModal :open="automationsModalOpen" @close="automationsModalOpen = false" />
@@ -856,6 +911,7 @@ import {
 import { useAdminStore } from '@/stores/admin';
 import { prepareOutgoingFormattedText, renderTelegramEntitiesHtml } from '@/utils/telegramFormat';
 import AccountAuthModal from './AccountAuthModal.vue';
+import AccountManagerModal from './AccountManagerModal.vue';
 import AutomationsModal from './AutomationsModal.vue';
 import ClientContextPanel from './ClientContextPanel.vue';
 import QuickRepliesBar from './QuickRepliesBar.vue';
@@ -870,7 +926,12 @@ const adminStore = useAdminStore();
 
 const menuOpen = ref(false);
 const authModalOpen = ref(false);
+const accountManagerOpen = ref(false);
 const automationsModalOpen = ref(false);
+const forwardingMsg = ref<MessengerMessage | null>(null);
+const forwardSearch = ref('');
+const forwardingBusy = ref(false);
+const showScrollDownBtn = ref(false);
 const showRightPanel = ref(true);
 const showQuickReplies = ref(true);
 const mobileView = ref<'list' | 'chat' | 'client'>('list');
@@ -1154,9 +1215,39 @@ async function openDialog(peerId: string) {
   scrollToBottom();
 }
 
-function scrollToBottom() {
+const forwardTargets = computed(() => {
+  const q = forwardSearch.value.trim().toLowerCase();
+  return store.dialogs.filter((d) => {
+    if (!q) return true;
+    return (d.title || '').toLowerCase().includes(q) || (d.username || '').toLowerCase().includes(q);
+  });
+});
+
+function openForwardModal(msg: MessengerMessage) {
+  forwardingMsg.value = msg;
+  forwardSearch.value = '';
+}
+
+async function confirmForward(toPeerId: string) {
+  if (!forwardingMsg.value || forwardingBusy.value) return;
+  forwardingBusy.value = true;
+  try {
+    await store.forwardMessages(toPeerId, [forwardingMsg.value.telegram_msg_id]);
+    forwardingMsg.value = null;
+  } finally {
+    forwardingBusy.value = false;
+  }
+}
+
+function scrollToBottom(smooth = false) {
   void nextTick(() => {
-    if (feedEl.value) feedEl.value.scrollTop = feedEl.value.scrollHeight;
+    if (!feedEl.value) return;
+    if (smooth) {
+      feedEl.value.scrollTo({ top: feedEl.value.scrollHeight, behavior: 'smooth' });
+    } else {
+      feedEl.value.scrollTop = feedEl.value.scrollHeight;
+    }
+    showScrollDownBtn.value = false;
   });
 }
 
@@ -1176,8 +1267,10 @@ async function loadOlderMessages() {
 }
 
 function onFeedScroll() {
-  if (!feedEl.value || store.loadingMessages || !canLoadOlder.value) return;
-  if (feedEl.value.scrollTop < 40) {
+  if (!feedEl.value) return;
+  const distFromBottom = feedEl.value.scrollHeight - feedEl.value.scrollTop - feedEl.value.clientHeight;
+  showScrollDownBtn.value = distFromBottom > 180;
+  if (!store.loadingMessages && canLoadOlder.value && feedEl.value.scrollTop < 40) {
     void loadOlderMessages();
   }
 }
@@ -2625,6 +2718,75 @@ onBeforeUnmount(() => {
   display: inline-block;
   object-fit: contain;
 }
+
+/* Кнопка скролла вниз и модалка пересылки */
+.tg-scroll-down-btn {
+  position: sticky;
+  bottom: 12px;
+  left: calc(100% - 52px);
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 1px solid var(--tg-border-strong);
+  background: var(--tg-surface);
+  color: var(--tg-ink);
+  font-size: 18px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  z-index: 10;
+}
+.tg-scroll-down-btn:hover { background: var(--tg-surface-hover); }
+.tg-fwd-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  background: rgba(0, 0, 0, 0.6);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.tg-fwd-modal {
+  width: 100%;
+  max-width: 360px;
+  max-height: 70vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  background: var(--tg-surface);
+  color: var(--tg-ink);
+  border: 1px solid var(--tg-border-strong);
+  overflow: hidden;
+}
+.tg-fwd-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--tg-border);
+  font-size: 14px;
+}
+.tg-fwd-head button { border: 0; background: transparent; color: var(--tg-ink-secondary); cursor: pointer; font-size: 15px; }
+.tg-fwd-search {
+  margin: 10px 12px 6px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--tg-border-strong);
+  background: var(--tg-surface-muted);
+  color: var(--tg-ink);
+  font-size: 13px;
+  outline: none;
+}
+.tg-fwd-list { flex: 1; overflow-y: auto; padding: 6px 8px 10px; display: flex; flex-direction: column; gap: 2px; }
+.tg-fwd-item {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+  border-radius: 10px; border: 0; background: transparent; color: var(--tg-ink);
+  font-size: 13px; font-weight: 500; text-align: left; cursor: pointer;
+}
+.tg-fwd-item:hover { background: var(--tg-surface-hover); }
+.tg-fwd-empty { text-align: center; font-size: 12px; color: var(--tg-ink-muted); padding: 14px; }
 
 /* Лайтбокс */
 .tg-lightbox {

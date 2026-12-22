@@ -126,3 +126,80 @@ export async function evaluateIncomingAutomations({
     }
   }
 }
+
+/**
+ * Запускает включённые правила типа 'order_status' при смене статуса заказа.
+ * Вызывается неблокирующе из auto-notify.js.
+ */
+export async function triggerOrderStatusAutomations({ orderId, newStatus, db }) {
+  if (!db || !orderId || !newStatus) return;
+  let rules = [];
+  try {
+    rules = db.prepare(`
+      SELECT * FROM tg_automations
+      WHERE is_enabled = 1 AND trigger_type = 'order_status'
+    `).all();
+  } catch {
+    return;
+  }
+  if (!rules.length) return;
+
+  const order = db.prepare(`
+    SELECT o.id, o.order_number, COALESCE(o.final_amount, o.total_amount) AS final_amount,
+           c.id AS customer_id, c.first_name, c.telegram_id
+    FROM orders o
+    LEFT JOIN customers c ON c.id = o.customer_id
+    WHERE o.id = ?
+  `).get(orderId);
+  if (!order?.telegram_id) return;
+
+  const peerId = String(order.telegram_id);
+  const userbotBase = `http://127.0.0.1:${process.env.USERBOT_HTTP_PORT || 8083}`;
+  const secret = (process.env.USERBOT_SECRET || '').trim();
+
+  for (const rule of rules) {
+    let cfg = {};
+    try {
+      cfg = rule.config_json ? JSON.parse(rule.config_json) : {};
+    } catch {
+      continue;
+    }
+    if (String(cfg.status || '') !== String(newStatus)) continue;
+    const rawText = String(cfg.replyText || '').trim();
+    if (!rawText) continue;
+
+    // Дедупликация по заказу (не шлём повторно за тот же заказ и правило)
+    const runKey = `${peerId}:ord:${orderId}`;
+    const already = db.prepare(
+      `SELECT id FROM tg_automation_runs WHERE rule_id = ? AND peer_id = ? LIMIT 1`,
+    ).get(rule.id, runKey);
+    if (already) continue;
+
+    const text = rawText
+      .replace(/\{имя\}/gi, order.first_name || 'клиент')
+      .replace(/\{заказ\}/gi, order.order_number ? `#${order.order_number}` : '')
+      .replace(/\{сумма_заказа\}/gi, order.final_amount != null ? `${order.final_amount} BYN` : '');
+
+    try {
+      assertOutgoingRecipientAllowed(peerId, { db });
+      const headers = { 'Content-Type': 'application/json' };
+      if (secret) headers['X-Userbot-Secret'] = secret;
+      const resp = await fetch(`${userbotBase}/messenger/messages/send`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          account_id: rule.account_id || undefined,
+          peer_id: peerId,
+          text,
+          employee_id: 'automation',
+        }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (resp.ok) {
+        logRun(db, rule.id, rule.account_id || null, runKey, `order:${newStatus}`);
+      }
+    } catch (err) {
+      console.warn(`[messenger:automation] order_status rule ${rule.id} skipped:`, err?.message || err);
+    }
+  }
+}

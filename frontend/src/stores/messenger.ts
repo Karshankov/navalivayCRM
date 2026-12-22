@@ -612,6 +612,15 @@ export const useMessengerStore = defineStore('messenger', () => {
     );
   }
 
+  async function forwardMessages(toPeerId: string, msgIds: number[]) {
+    if (!activeAccountId.value || !activePeerId.value || !toPeerId || !msgIds.length) return;
+    await apiFetch(
+      `/messages/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(activePeerId.value)}/forward`,
+      { method: 'POST', body: JSON.stringify({ to_peer_id: toPeerId, msg_ids: msgIds }) },
+    );
+    await fetchDialogs();
+  }
+
   async function togglePinDialog(peerId: string, pinned: boolean) {
     if (!activeAccountId.value) return;
     await apiFetch(`/dialogs/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(peerId)}/pin`, {
@@ -993,6 +1002,7 @@ export const useMessengerStore = defineStore('messenger', () => {
     editMessage,
     deleteMessage,
     reactToMessage,
+    forwardMessages,
     togglePinDialog,
     toggleArchiveDialog,
     updateDialogTags,

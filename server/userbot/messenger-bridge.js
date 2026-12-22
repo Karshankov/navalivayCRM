@@ -999,6 +999,25 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
     }
   });
 
+  app.post('/messenger/messages/forward', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { from_peer_id, to_peer_id, msg_ids } = req.body || {};
+    try {
+      assertOutgoingRecipientAllowed(String(to_peer_id), { db });
+      const ids = (Array.isArray(msg_ids) ? msg_ids : [msg_ids]).map(Number).filter(Boolean);
+      if (!ids.length) return res.status(400).json({ ok: false, error: 'msg_ids_required' });
+      await acc.rateLimitedDelay();
+      const fromPeer = resolvePeer(acc, from_peer_id);
+      const toPeer = resolvePeer(acc, to_peer_id);
+      await acc.client.forwardMessages(toPeer, { messages: ids, fromPeer });
+      pushEventToApi('dialogs:synced', { accountId: acc.id, peerId: String(to_peer_id) });
+      res.json({ ok: true, forwarded: ids.length });
+    } catch (err) {
+      res.status(err.status || 500).json({ ok: false, error: redactSecrets(err?.errorMessage || err?.message || err) });
+    }
+  });
+
   app.post('/messenger/messages/delete', checkSecret, async (req, res) => {
     const acc = requireAcc(req, res);
     if (!acc) return;

@@ -601,6 +601,23 @@ crmMessengerRouter.post('/api/admin/crm/messenger/messages/:accountId/:peerId/do
   }
 });
 
+crmMessengerRouter.post('/api/admin/crm/messenger/messages/:accountId/:peerId/forward', authMiddleware, async (req, res) => {
+  try {
+    const data = await callUserbot('/messenger/messages/forward', {
+      method: 'POST',
+      body: {
+        account_id: req.params.accountId,
+        from_peer_id: req.params.peerId,
+        to_peer_id: req.body?.to_peer_id,
+        msg_ids: req.body?.msg_ids,
+      },
+    });
+    res.json(data);
+  } catch (err) {
+    res.status(err.status || 500).json({ ok: false, error: err.message });
+  }
+});
+
 crmMessengerRouter.patch('/api/admin/crm/messenger/messages/:accountId/:peerId/:msgId', authMiddleware, async (req, res) => {
   try {
     const data = await callUserbot('/messenger/messages/edit', {
