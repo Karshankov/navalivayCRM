@@ -211,6 +211,24 @@
           </button>
         </div>
 
+        <!-- Поисковые результаты по всем сообщениям -->
+        <div v-if="store.searchQuery.trim().length >= 2 && globalResults.length" class="tg-global-results">
+          <div class="tg-global-results__head">Сообщения ({{ globalResults.length }})</div>
+          <button
+            v-for="res in globalResults"
+            :key="`g-${res.peer_id}-${res.telegram_msg_id}`"
+            type="button"
+            class="tg-global-results__item"
+            @click="jumpToGlobalResult(res)"
+          >
+            <div class="tg-global-results__top">
+              <strong>{{ res.dialog_title || `ID ${res.peer_id}` }}</strong>
+              <small>{{ formatShortTime(res.created_at) }}</small>
+            </div>
+            <span class="tg-global-results__text">{{ res.text }}</span>
+          </button>
+        </div>
+
         <!-- Список диалогов -->
         <div class="tg-dialog-list">
           <div v-if="!store.accounts.length" class="tg-empty-left">
@@ -304,6 +322,13 @@
         @dragleave.self="isDraggingFile = false"
         @drop.prevent="onDropFile"
       >
+        <div v-if="isDraggingFile && store.activePeerId" class="tg-drop-overlay">
+          <div class="tg-drop-card">
+            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" /></svg>
+            <strong>Отпустите файл, чтобы отправить</strong>
+            <span>Фото, видео или документ (до 18 МБ)</span>
+          </div>
+        </div>
         <div v-if="!store.activePeerId" class="tg-center-empty">
           <div class="tg-empty-pill">Выберите чат, чтобы начать общение</div>
         </div>
@@ -390,6 +415,13 @@
               placeholder="Найти сообщение в этом чате…"
               @keyup.enter="runInChatSearch"
             />
+            <input
+              v-model="inChatDate"
+              type="date"
+              class="tg-inchat-date"
+              title="Перейти к дате"
+              @change="jumpToDate"
+            />
             <button type="button" class="tg-mini-btn" @click="runInChatSearch">Найти</button>
             <button type="button" class="tg-mini-btn" @click="closeInChatSearch">✕</button>
           </div>
@@ -419,6 +451,37 @@
                 <!-- Плашка даты (Сегодня / Вчера / 21 декабря) -->
                 <div v-if="entry.type === 'date'" class="tg-date-divider">
                   <span>{{ entry.label }}</span>
+                </div>
+
+                <!-- Альбом из нескольких фото подряд -->
+                <div
+                  v-else-if="entry.type === 'album'"
+                  class="tg-msg-row"
+                  :class="{ 'tg-msg-row--out': entry.direction === 'out' }"
+                >
+                  <div class="tg-bubble tg-bubble--album" :class="entry.direction === 'out' ? 'tg-bubble--out tg-bubble--tail' : 'tg-bubble--in tg-bubble--tail'">
+                    <div class="tg-album-grid" :class="{ 'tg-album-grid--2': entry.msgs.length === 2, 'tg-album-grid--many': entry.msgs.length >= 3 }">
+                      <img
+                        v-for="p in entry.msgs"
+                        :key="p.telegram_msg_id"
+                        :data-msg-id="p.telegram_msg_id"
+                        :src="mediaUrl(p)"
+                        alt="Фото"
+                        class="tg-album-img"
+                        loading="lazy"
+                        @click="lightboxSrc = mediaUrl(p)"
+                      />
+                    </div>
+                    <div v-if="entry.msgs[entry.msgs.length - 1]?.text" class="tg-msg-text-wrap tg-album-caption">
+                      <span class="tg-msg-text" v-html="formatMessageHtml(entry.msgs[entry.msgs.length - 1])" />
+                    </div>
+                    <div class="tg-msg-foot">
+                      <span>{{ formatClock(entry.msgs[entry.msgs.length - 1].created_at) }}</span>
+                      <span v-if="entry.direction === 'out'" class="tg-check">
+                        {{ entry.msgs[entry.msgs.length - 1].telegram_msg_id <= (store.activeDialog?.last_read_outbox_max_id || 0) ? '✓✓' : '✓' }}
+                      </span>
+                    </div>
+                  </div>
                 </div>
 
                 <!-- Сообщение -->
@@ -539,9 +602,23 @@
                       <span class="tg-msg-meta-inline">
                         <span v-if="entry.msg.is_edited" class="tg-edited">изм.</span>
                         <span>{{ formatClock(entry.msg.created_at) }}</span>
-                        <span v-if="entry.msg.direction === 'out'" class="tg-check">
-                          {{ entry.msg.telegram_msg_id <= (store.activeDialog?.last_read_outbox_max_id || 0) ? '✓✓' : '✓' }}
-                        </span>
+                        <template v-if="entry.msg.direction === 'out'">
+                          <span v-if="entry.msg.send_state === 'sending'" class="tg-send-clock" title="Отправляется…">
+                            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15 14" /></svg>
+                          </span>
+                          <button
+                            v-else-if="entry.msg.send_state === 'error'"
+                            type="button"
+                            class="tg-send-err"
+                            title="Не отправлено. Нажмите, чтобы повторить"
+                            @click.stop="store.retryFailedMessage(entry.msg)"
+                          >
+                            !
+                          </button>
+                          <span v-else class="tg-check">
+                            {{ entry.msg.telegram_msg_id <= (store.activeDialog?.last_read_outbox_max_id || 0) ? '✓✓' : '✓' }}
+                          </span>
+                        </template>
                       </span>
                     </div>
 
@@ -1128,7 +1205,18 @@ const hubCustomerId = ref<string | null>(null);
 
 const inChatSearchOpen = ref(false);
 const inChatQuery = ref('');
+const inChatDate = ref('');
 const inChatResults = ref<MessengerMessage[]>([]);
+const globalResults = ref<Array<{
+  account_id: string;
+  peer_id: string;
+  telegram_msg_id: number;
+  direction: 'in' | 'out';
+  text: string;
+  created_at: string;
+  dialog_title: string | null;
+  dialog_username: string | null;
+}>>([]);
 const highlightedMsgId = ref<number | null>(null);
 
 const pickerOpen = ref(false);
@@ -1196,11 +1284,12 @@ function formatDateLabel(d: Date): string {
   });
 }
 
-// Лента с автоматическими разделителями дат и группировкой подряд идущих сообщений
+// Лента с автоматическими разделителями дат, группировкой альбомов и сообщений
 const feedItems = computed(() => {
   const msgs = store.activeMessages;
   const out: Array<
     | { type: 'date'; key: string; label: string }
+    | { type: 'album'; key: string; direction: 'in' | 'out'; msgs: MessengerMessage[] }
     | { type: 'msg'; key: string; msg: MessengerMessage; grouped: boolean; isLastInGroup: boolean }
   > = [];
   let lastDayKey = '';
@@ -1213,6 +1302,29 @@ const feedItems = computed(() => {
       lastDayKey = dayKey;
       out.push({ type: 'date', key: `d-${dayKey}-${i}`, label: formatDateLabel(dt) });
     }
+
+    // Группировка подряд идущих фото (альбом Telegram)
+    if (msg.media_type === 'photo' && !msg.reply_to_msg_id && msg.telegram_msg_id > 0) {
+      const group: MessengerMessage[] = [msg];
+      let j = i + 1;
+      while (j < msgs.length && group.length < 10) {
+        const cand = msgs[j];
+        const candDt = parseIso(cand.created_at);
+        const within2Min = dt && candDt && Math.abs(candDt.getTime() - dt.getTime()) <= 120_000;
+        if (cand.media_type === 'photo' && cand.direction === msg.direction && !cand.reply_to_msg_id && within2Min) {
+          group.push(cand);
+          j++;
+        } else {
+          break;
+        }
+      }
+      if (group.length >= 2) {
+        out.push({ type: 'album', key: `alb-${msg.telegram_msg_id}`, direction: msg.direction, msgs: group });
+        i = j - 1;
+        continue;
+      }
+    }
+
     const prev = i > 0 ? msgs[i - 1] : null;
     const next = i + 1 < msgs.length ? msgs[i + 1] : null;
     const prevDt = parseIso(prev?.created_at);
@@ -1379,7 +1491,33 @@ function selectTag(tagId: string) {
 let searchDebounce: ReturnType<typeof setTimeout> | null = null;
 function debouncedFetchDialogs() {
   if (searchDebounce) clearTimeout(searchDebounce);
-  searchDebounce = setTimeout(() => void store.fetchDialogs(), 220);
+  searchDebounce = setTimeout(async () => {
+    void store.fetchDialogs();
+    const q = store.searchQuery.trim();
+    if (q.length >= 2) {
+      globalResults.value = await store.searchGlobalMessages(q);
+    } else {
+      globalResults.value = [];
+    }
+  }, 240);
+}
+
+async function jumpToGlobalResult(res: { peer_id: string; telegram_msg_id: number }) {
+  globalResults.value = [];
+  await openDialog(res.peer_id);
+  void nextTick(() => scrollToMessage(res.telegram_msg_id));
+}
+
+function jumpToDate() {
+  if (!inChatDate.value) return;
+  const target = inChatDate.value;
+  const found = store.activeMessages.find((m) => String(m.created_at || '').startsWith(target));
+  if (found) {
+    scrollToMessage(found.telegram_msg_id);
+    showToast(`Переход к ${target}`);
+  } else {
+    showToast('В загруженной истории сообщений за эту дату нет');
+  }
 }
 
 async function openDialog(peerId: string) {
@@ -1447,6 +1585,9 @@ function onFeedScroll() {
   if (!feedEl.value) return;
   const distFromBottom = feedEl.value.scrollHeight - feedEl.value.scrollTop - feedEl.value.clientHeight;
   showScrollDownBtn.value = distFromBottom > 180;
+  if (distFromBottom < 40 && (store.activeDialog?.unread_count || 0) > 0) {
+    void store.markActiveChatRead();
+  }
   if (!store.loadingMessages && canLoadOlder.value && feedEl.value.scrollTop < 40) {
     void loadOlderMessages();
   }
@@ -2896,6 +3037,86 @@ onBeforeUnmount(() => {
   vertical-align: -4px;
   display: inline-block;
   object-fit: contain;
+}
+
+/* Этап 5: альбомы, drag-drop оверлей, глобальный поиск, статус отправки */
+.tg-global-results {
+  border-bottom: 1px solid var(--tg-border);
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--tg-surface-muted);
+  flex-shrink: 0;
+}
+.tg-global-results__head {
+  padding: 6px 12px 2px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--tg-ink-muted);
+}
+.tg-global-results__item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--tg-border);
+  background: transparent;
+  color: var(--tg-ink);
+  text-align: left;
+  cursor: pointer;
+}
+.tg-global-results__item:hover { background: var(--tg-surface-hover); }
+.tg-global-results__top { display: flex; justify-content: space-between; gap: 6px; font-size: 12.5px; }
+.tg-global-results__top small { color: var(--tg-ink-muted); font-size: 11px; }
+.tg-global-results__text {
+  font-size: 12px;
+  color: var(--tg-ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tg-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: rgba(15, 15, 15, 0.72);
+  backdrop-filter: blur(6px);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.tg-drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 28px 36px;
+  border-radius: 20px;
+  border: 2px dashed var(--tg-accent);
+  background: rgba(33, 33, 33, 0.9);
+  color: #fff;
+  font-size: 14px;
+}
+.tg-drop-card span { font-size: 12px; color: var(--tg-ink-secondary); }
+.tg-inchat-date {
+  max-width: 135px;
+  padding: 5px 8px !important;
+  font-size: 12px !important;
+}
+.tg-bubble--album { padding: 4px; max-width: min(360px, 82%); }
+.tg-album-grid { display: grid; gap: 3px; border-radius: 12px; overflow: hidden; }
+.tg-album-grid--2 { grid-template-columns: 1fr 1fr; }
+.tg-album-grid--many { grid-template-columns: 1fr 1fr; }
+.tg-album-img { width: 100%; height: 150px; object-fit: cover; display: block; cursor: zoom-in; }
+.tg-album-caption { padding: 6px 7px 0; }
+.tg-send-clock { display: inline-flex; align-items: center; opacity: 0.8; }
+.tg-send-err {
+  width: 16px; height: 16px; border-radius: 50%; border: 0;
+  background: #ef4444; color: #fff; font-size: 11px; font-weight: 800;
+  display: inline-grid; place-items: center; cursor: pointer;
 }
 
 /* Нативный SVG-хвостик, контекстное меню, toast и анимации Telegram Web */

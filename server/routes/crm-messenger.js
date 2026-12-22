@@ -8,6 +8,8 @@ import { db } from '../db.js';
 import { authMiddleware } from '../auth.js';
 import { getCustomerCashbackSummary } from '../utils/cashback-service.js';
 import { getActiveBlockForCustomerId } from '../utils/customer-blocks.js';
+import { pickupBarcode } from '../utils/pickup-barcode.js';
+import { renderBarcodePhoto } from '../utils/barcode-image.js';
 import {
   broadcastMessengerEvent,
   consumeMessengerSseTicket,
@@ -1065,4 +1067,178 @@ crmMessengerRouter.delete('/api/admin/crm/messenger/automations/:id', authMiddle
   db.prepare(`DELETE FROM tg_automation_runs WHERE rule_id = ?`).run(req.params.id);
   db.prepare(`DELETE FROM tg_automations WHERE id = ?`).run(req.params.id);
   res.json({ ok: true });
+});
+
+// ---------------------------------------------------------------------------
+// 9. Глобальный поиск, общие медиа/файлы/ссылки, внутренние заметки, штрихкод заказа
+// ---------------------------------------------------------------------------
+crmMessengerRouter.get('/api/admin/crm/messenger/search-global', authMiddleware, (req, res) => {
+  try {
+    const accountId = String(req.query.accountId || '').trim();
+    const q = String(req.query.q || '').trim();
+    if (!accountId || q.length < 2) {
+      return res.json({ ok: true, results: [] });
+    }
+    const like = `%${q}%`;
+    const rows = db.prepare(`
+      SELECT m.account_id, m.peer_id, m.telegram_msg_id, m.direction, m.text, m.created_at,
+             d.title AS dialog_title, d.username AS dialog_username
+      FROM tg_messages m
+      LEFT JOIN tg_dialogs d ON d.account_id = m.account_id AND d.peer_id = m.peer_id
+      WHERE m.account_id = ? AND m.is_deleted = 0 AND m.text LIKE ?
+      ORDER BY m.created_at DESC
+      LIMIT 30
+    `).all(accountId, like);
+    res.json({ ok: true, results: rows });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+crmMessengerRouter.get('/api/admin/crm/messenger/shared-media/:accountId/:peerId', authMiddleware, (req, res) => {
+  try {
+    const { accountId, peerId } = req.params;
+    const mediaRows = db.prepare(`
+      SELECT telegram_msg_id, media_type, media_meta_json, text, created_at
+      FROM tg_messages
+      WHERE account_id = ? AND peer_id = ? AND is_deleted = 0
+        AND media_type IN ('photo', 'video', 'document')
+      ORDER BY telegram_msg_id DESC
+      LIMIT 60
+    `).all(accountId, peerId);
+
+    const photos = [];
+    const files = [];
+    for (const r of mediaRows) {
+      let meta = null;
+      try { meta = r.media_meta_json ? JSON.parse(r.media_meta_json) : null; } catch { meta = null; }
+      const item = {
+        account_id: accountId,
+        peer_id: peerId,
+        telegram_msg_id: r.telegram_msg_id,
+        media_type: r.media_type,
+        media_meta: meta,
+        text: r.text || '',
+        created_at: r.created_at,
+      };
+      if (r.media_type === 'photo' || r.media_type === 'video') photos.push(item);
+      else files.push(item);
+    }
+
+    const linkRows = db.prepare(`
+      SELECT telegram_msg_id, text, created_at
+      FROM tg_messages
+      WHERE account_id = ? AND peer_id = ? AND is_deleted = 0
+        AND (text LIKE '%http://%' OR text LIKE '%https://%')
+      ORDER BY telegram_msg_id DESC
+      LIMIT 40
+    `).all(accountId, peerId);
+
+    const links = [];
+    const urlRx = /https?:\/\/[^\s<>"']+/gi;
+    for (const r of linkRows) {
+      const matches = String(r.text || '').match(urlRx) || [];
+      for (const url of matches) {
+        links.push({ url, telegram_msg_id: r.telegram_msg_id, created_at: r.created_at });
+      }
+    }
+
+    res.json({ ok: true, photos: photos.slice(0, 40), files: files.slice(0, 40), links: links.slice(0, 40) });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+crmMessengerRouter.get('/api/admin/crm/messenger/notes/:accountId/:peerId', authMiddleware, (req, res) => {
+  try {
+    const notes = db.prepare(`
+      SELECT id, account_id, peer_id, author_id, author_name, body, created_at
+      FROM tg_internal_notes
+      WHERE account_id = ? AND peer_id = ?
+      ORDER BY created_at DESC
+      LIMIT 50
+    `).all(req.params.accountId, req.params.peerId);
+    res.json({ ok: true, notes });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+crmMessengerRouter.post('/api/admin/crm/messenger/notes/:accountId/:peerId', authMiddleware, (req, res) => {
+  try {
+    const body = String(req.body?.body || '').trim();
+    if (!body) return res.status(400).json({ ok: false, error: 'body_required' });
+    const id = `note_${crypto.randomBytes(5).toString('hex')}`;
+    const authorId = req.staff?.employeeId || req.user?.id || null;
+    const authorName = String(req.staff?.name || 'Администратор');
+    db.prepare(`
+      INSERT INTO tg_internal_notes (id, account_id, peer_id, author_id, author_name, body)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(id, req.params.accountId, req.params.peerId, authorId, authorName, body);
+    const created = db.prepare(`SELECT * FROM tg_internal_notes WHERE id = ?`).get(id);
+    res.json({ ok: true, note: created });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+crmMessengerRouter.delete('/api/admin/crm/messenger/notes/:id', authMiddleware, (req, res) => {
+  db.prepare(`DELETE FROM tg_internal_notes WHERE id = ?`).run(req.params.id);
+  res.json({ ok: true });
+});
+
+crmMessengerRouter.post('/api/admin/crm/messenger/messages/:accountId/:peerId/send-order-barcode', authMiddleware, async (req, res) => {
+  try {
+    const { accountId, peerId } = req.params;
+    const orderId = String(req.body?.order_id || '').trim();
+    if (!orderId) return res.status(400).json({ ok: false, error: 'order_id_required' });
+    const order = db.prepare(`
+      SELECT id, order_number, customer_id, delivery_type, delivery_address, status,
+             COALESCE(final_amount, total_amount) AS final_amount
+      FROM orders WHERE id = ?
+    `).get(orderId);
+    if (!order) return res.status(404).json({ ok: false, error: 'order_not_found' });
+
+    const amount = Number(order.final_amount || 0).toLocaleString('ru-RU', { maximumFractionDigits: 2 });
+    const lines = [
+      `Заказ #${order.order_number}`,
+      `Сумма к оплате: ${amount} BYN`,
+      order.delivery_type === 'delivery'
+        ? `Доставка: ${order.delivery_address || 'Яндекс Доставка (по тарифу)'}`
+        : 'Способ получения: Самовывоз',
+    ];
+    const caption = lines.join('\n');
+
+    if (order.delivery_type !== 'delivery' && order.customer_id) {
+      const code = pickupBarcode(db, order.customer_id);
+      const photoBuf = await renderBarcodePhoto(code, { label: 'Штрих-код для получения' });
+      const data = await callUserbot('/messenger/messages/photo', {
+        method: 'POST',
+        body: {
+          account_id: accountId,
+          peer_id: peerId,
+          image_base64: photoBuf.toString('base64'),
+          filename: `order_${order.order_number}_barcode.png`,
+          caption,
+          employee_id: req.staff?.employeeId || null,
+        },
+        timeoutMs: 30_000,
+      });
+      return res.json(data);
+    }
+
+    const data = await callUserbot('/messenger/messages/send', {
+      method: 'POST',
+      body: {
+        account_id: accountId,
+        peer_id: peerId,
+        text: caption,
+        parse_mode: 'plain',
+        employee_id: req.staff?.employeeId || null,
+      },
+    });
+    return res.json(data);
+  } catch (err) {
+    res.status(err.status || 500).json({ ok: false, error: err.message });
+  }
 });

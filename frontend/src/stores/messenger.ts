@@ -71,13 +71,15 @@ export interface MessengerMessage {
   text: string;
   entities: Array<{ type: string; offset: number; length: number; url?: string; documentId?: string }>;
   reply_to_msg_id: number | null;
-  media_type: 'photo' | 'voice' | 'sticker' | 'gif' | 'video_note' | 'document' | null;
+  media_type: 'photo' | 'video' | 'voice' | 'sticker' | 'gif' | 'video_note' | 'document' | null;
   media_meta: Record<string, any> | null;
   reactions: Array<{ emoticon: string | null; documentId: string | null; count: number; chosen: boolean }>;
   is_edited: boolean;
   is_deleted: boolean;
   sent_by_employee_id: string | null;
   created_at: string;
+  send_state?: 'sending' | 'error';
+  retry_payload?: { text: string; replyToMsgId: number | null; parseMode: 'plain' | 'html' };
 }
 
 export interface MessengerFolder {
@@ -491,20 +493,109 @@ export const useMessengerStore = defineStore('messenger', () => {
     }
   }
 
+  async function markActiveChatRead() {
+    if (!activeAccountId.value || !activePeerId.value) return;
+    const accId = activeAccountId.value;
+    const peerId = activePeerId.value;
+    const dlg = dialogs.value.find((d) => d.account_id === accId && d.peer_id === peerId);
+    const msgs = messagesByChat.value[chatKey(accId, peerId)] || [];
+    const realMsgs = msgs.filter((m) => m.telegram_msg_id > 0);
+    const maxId = realMsgs.length ? realMsgs[realMsgs.length - 1].telegram_msg_id : (dlg?.last_message_id || 0);
+    if (dlg && dlg.unread_count > 0 && maxId > 0) {
+      dlg.unread_count = 0;
+      const acc = accounts.value.find((a) => a.id === accId);
+      if (acc) acc.unread_total = dialogs.value.reduce((s, d) => s + (d.is_archived ? 0 : d.unread_count), 0);
+      await apiFetch(`/dialogs/${encodeURIComponent(accId)}/${encodeURIComponent(peerId)}/read`, {
+        method: 'POST',
+        body: JSON.stringify({ max_id: maxId }),
+      }).catch(() => {});
+    }
+  }
+
+  let tempMsgSeq = 1;
   async function sendTextMessage(
     text: string,
     replyToMsgId: number | null = null,
     parseMode: 'plain' | 'html' = 'plain',
   ) {
     if (!activeAccountId.value || !activePeerId.value || !text.trim()) return;
+    const accId = activeAccountId.value;
+    const peerId = activePeerId.value;
+    const cleanText = text.trim();
+    const key = chatKey(accId, peerId);
+    const tempId = -(Date.now() + tempMsgSeq++);
+    const optimistic: MessengerMessage = {
+      account_id: accId,
+      peer_id: peerId,
+      telegram_msg_id: tempId,
+      direction: 'out',
+      sender_id: null,
+      text: cleanText,
+      entities: [],
+      reply_to_msg_id: replyToMsgId,
+      media_type: null,
+      media_meta: null,
+      reactions: [],
+      is_edited: false,
+      is_deleted: false,
+      sent_by_employee_id: null,
+      created_at: new Date().toISOString().replace('T', ' ').slice(0, 19),
+      send_state: 'sending',
+      retry_payload: { text: cleanText, replyToMsgId, parseMode },
+    };
+    appendOrUpdateMessage(accId, peerId, optimistic);
+    try {
+      const data = await apiFetch<{ ok: boolean; message?: MessengerMessage }>(
+        `/messages/${encodeURIComponent(accId)}/${encodeURIComponent(peerId)}/send`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ text: cleanText, reply_to_msg_id: replyToMsgId, parse_mode: parseMode }),
+        },
+      );
+      const list = messagesByChat.value[key] || [];
+      messagesByChat.value[key] = list.filter((m) => m.telegram_msg_id !== tempId);
+      if (data.message) appendOrUpdateMessage(accId, peerId, data.message);
+    } catch {
+      const list = messagesByChat.value[key] || [];
+      const found = list.find((m) => m.telegram_msg_id === tempId);
+      if (found) found.send_state = 'error';
+    }
+  }
+
+  async function retryFailedMessage(msg: MessengerMessage) {
+    if (!msg.retry_payload || msg.send_state !== 'error') return;
+    const key = chatKey(msg.account_id, msg.peer_id);
+    messagesByChat.value[key] = (messagesByChat.value[key] || []).filter(
+      (m) => m.telegram_msg_id !== msg.telegram_msg_id,
+    );
+    await sendTextMessage(msg.retry_payload.text, msg.retry_payload.replyToMsgId, msg.retry_payload.parseMode);
+  }
+
+  async function sendOrderBarcode(orderId: string) {
+    if (!activeAccountId.value || !activePeerId.value || !orderId) return;
     const data = await apiFetch<{ ok: boolean; message?: MessengerMessage }>(
-      `/messages/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(activePeerId.value)}/send`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ text: text.trim(), reply_to_msg_id: replyToMsgId, parse_mode: parseMode }),
-      },
+      `/messages/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(activePeerId.value)}/send-order-barcode`,
+      { method: 'POST', body: JSON.stringify({ order_id: orderId }) },
     );
     if (data.message) appendOrUpdateMessage(activeAccountId.value, activePeerId.value, data.message);
+  }
+
+  async function searchGlobalMessages(q: string) {
+    if (!activeAccountId.value || q.trim().length < 2) return [];
+    const data = await apiFetch<{
+      ok: boolean;
+      results: Array<{
+        account_id: string;
+        peer_id: string;
+        telegram_msg_id: number;
+        direction: 'in' | 'out';
+        text: string;
+        created_at: string;
+        dialog_title: string | null;
+        dialog_username: string | null;
+      }>;
+    }>(`/search-global?accountId=${encodeURIComponent(activeAccountId.value)}&q=${encodeURIComponent(q.trim())}`);
+    return data.results || [];
   }
 
   async function sendPhotoMessage(imageBase64: string, filename: string, caption = '', replyToMsgId: number | null = null) {
@@ -994,6 +1085,10 @@ export const useMessengerStore = defineStore('messenger', () => {
     fetchTags,
     selectChat,
     sendTextMessage,
+    retryFailedMessage,
+    sendOrderBarcode,
+    markActiveChatRead,
+    searchGlobalMessages,
     sendPhotoMessage,
     sendFileMessage,
     sendVoiceMessage,

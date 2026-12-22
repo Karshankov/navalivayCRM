@@ -253,4 +253,19 @@ export function migrateTelegramMessenger() {
       }),
     );
   }
+
+  // Внутренние заметки менеджеров внутри чата (видны только команде CRM, не уходят в Telegram)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS tg_internal_notes (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      peer_id TEXT NOT NULL,
+      author_id TEXT,
+      author_name TEXT NOT NULL DEFAULT 'Менеджер',
+      body TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (DATETIME('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_tg_internal_notes_chat
+      ON tg_internal_notes(account_id, peer_id, created_at DESC);
+  `);
 }

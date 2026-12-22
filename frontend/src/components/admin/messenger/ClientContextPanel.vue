@@ -9,6 +9,103 @@
       Выберите чат, чтобы увидеть данные клиента
     </div>
 
+    <template v-else>
+      <!-- Вкладки как в профиле Telegram Web -->
+      <div class="tg-cp-tabs">
+        <button type="button" :class="{ active: panelTab === 'info' }" @click="panelTab = 'info'">Инфо</button>
+        <button type="button" :class="{ active: panelTab === 'media' }" @click="openMediaTab">Медиа</button>
+        <button type="button" :class="{ active: panelTab === 'notes' }" @click="openNotesTab">
+          Заметки <span v-if="internalNotes.length" class="tg-cp-count">{{ internalNotes.length }}</span>
+        </button>
+      </div>
+
+      <!-- Вкладка МЕДИА (Фото, Файлы, Ссылки) -->
+      <div v-if="panelTab === 'media'" class="tg-client-panel__body">
+        <div class="tg-cp-subtabs">
+          <button type="button" :class="{ active: mediaSubTab === 'photos' }" @click="mediaSubTab = 'photos'">
+            Фото ({{ sharedMedia.photos.length }})
+          </button>
+          <button type="button" :class="{ active: mediaSubTab === 'files' }" @click="mediaSubTab = 'files'">
+            Файлы ({{ sharedMedia.files.length }})
+          </button>
+          <button type="button" :class="{ active: mediaSubTab === 'links' }" @click="mediaSubTab = 'links'">
+            Ссылки ({{ sharedMedia.links.length }})
+          </button>
+        </div>
+
+        <div v-if="mediaSubTab === 'photos'" class="tg-cp-photo-grid">
+          <a
+            v-for="p in sharedMedia.photos"
+            :key="p.telegram_msg_id"
+            :href="mediaItemUrl(p)"
+            target="_blank"
+            rel="noopener"
+            class="tg-cp-photo-cell"
+          >
+            <img v-if="p.media_type === 'photo'" :src="mediaItemUrl(p)" alt="Фото" loading="lazy" />
+            <span v-else class="tg-cp-video-badge">▶</span>
+          </a>
+          <p v-if="!sharedMedia.photos.length" class="tg-cp-empty-note">Нет фото или видео</p>
+        </div>
+
+        <div v-else-if="mediaSubTab === 'files'" class="tg-cp-list">
+          <a
+            v-for="f in sharedMedia.files"
+            :key="f.telegram_msg_id"
+            :href="mediaItemUrl(f)"
+            target="_blank"
+            rel="noopener"
+            class="tg-cp-list-item"
+          >
+            <strong>📎 {{ f.media_meta?.fileName || 'Файл' }}</strong>
+            <small>{{ String(f.created_at || '').slice(0, 10) }}</small>
+          </a>
+          <p v-if="!sharedMedia.files.length" class="tg-cp-empty-note">Нет файлов</p>
+        </div>
+
+        <div v-else class="tg-cp-list">
+          <a
+            v-for="(l, idx) in sharedMedia.links"
+            :key="`${l.telegram_msg_id}-${idx}`"
+            :href="l.url"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="tg-cp-list-item tg-cp-link-item"
+          >
+            <strong>{{ l.url }}</strong>
+            <small>{{ String(l.created_at || '').slice(0, 10) }}</small>
+          </a>
+          <p v-if="!sharedMedia.links.length" class="tg-cp-empty-note">Нет ссылок</p>
+        </div>
+      </div>
+
+      <!-- Вкладка ЗАМЕТКИ (видны только команде CRM, не уходят в Telegram) -->
+      <div v-else-if="panelTab === 'notes'" class="tg-client-panel__body">
+        <div class="tg-cp-note-hint">Внутренние заметки видны только команде CRM — клиент их не увидит.</div>
+        <div class="tg-cp-note-form">
+          <textarea
+            v-model="newNoteBody"
+            rows="2"
+            placeholder="Например: попросил отложить заказ до вечера…"
+            @keydown.ctrl.enter.prevent="submitNote"
+          />
+          <button type="button" class="tg-client-btn-primary" :disabled="!newNoteBody.trim() || savingNote" @click="submitNote">
+            {{ savingNote ? 'Сохраняем…' : 'Добавить заметку' }}
+          </button>
+        </div>
+        <div class="tg-cp-notes-list">
+          <div v-for="n in internalNotes" :key="n.id" class="tg-cp-note-card">
+            <div class="tg-cp-note-card__head">
+              <strong>{{ n.author_name }}</strong>
+              <button type="button" class="tg-cp-note-del" title="Удалить" @click="removeNote(n.id)">✕</button>
+            </div>
+            <p>{{ n.body }}</p>
+            <small>{{ String(n.created_at || '').slice(0, 16) }}</small>
+          </div>
+          <p v-if="!internalNotes.length" class="tg-cp-empty-note">Заметок пока нет</p>
+        </div>
+      </div>
+
     <!-- Клиент найден в CRM -->
     <div v-else-if="ctx.matched && ctx.customer" class="tg-client-panel__body">
       <div class="tg-client-hero">
@@ -131,6 +228,15 @@
               <button
                 type="button"
                 class="tg-client-order__btn"
+                :disabled="orderBusyId === ord.id"
+                :title="ord.delivery_type === 'delivery' ? 'Отправить сводку заказа в чат' : 'Отправить штрих-код получения в чат'"
+                @click="sendOrderBarcodeToChat(ord.id)"
+              >
+                {{ ord.delivery_type === 'delivery' ? 'Чек' : 'Штрихкод' }}
+              </button>
+              <button
+                type="button"
+                class="tg-client-order__btn"
                 @click="openOrder(ord.id)"
               >
                 Открыть →
@@ -142,6 +248,13 @@
 
       <!-- Действия с профилем -->
       <div class="tg-client-links">
+        <button type="button" class="tg-client-link" @click="openOrdersList">
+          <span class="tg-client-link__left">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+            Создать заказ в CRM
+          </span>
+          <span class="tg-client-link__chev">›</span>
+        </button>
         <button type="button" class="tg-client-link" @click="$emit('openProfile', ctx.customer.id)">
           <span class="tg-client-link__left">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>
@@ -214,6 +327,7 @@
         </div>
       </div>
     </div>
+    </template>
   </aside>
 </template>
 
@@ -238,8 +352,85 @@ const avatarSrc = computed(() => {
   if (!store.activeAccountId || !store.activePeerId) return '';
   return `/api/admin/crm/messenger/avatar/${encodeURIComponent(store.activeAccountId)}/${encodeURIComponent(store.activePeerId)}?token=${encodeURIComponent(adminStore.token || '')}`;
 });
-watch(() => `${store.activeAccountId}:${store.activePeerId}`, () => { avatarBroken.value = false; });
+watch(() => `${store.activeAccountId}:${store.activePeerId}`, () => {
+  avatarBroken.value = false;
+  panelTab.value = 'info';
+  sharedMedia.value = { photos: [], files: [], links: [] };
+  internalNotes.value = [];
+  if (store.activeAccountId && store.activePeerId) {
+    void fetchNotes();
+  }
+});
+
+function mediaItemUrl(item: { account_id: string; peer_id: string; telegram_msg_id: number }) {
+  return `/api/admin/crm/messenger/media/${encodeURIComponent(item.account_id)}/${encodeURIComponent(item.peer_id)}/${item.telegram_msg_id}?token=${encodeURIComponent(adminStore.token || '')}`;
+}
+
+async function openMediaTab() {
+  panelTab.value = 'media';
+  if (!store.activeAccountId || !store.activePeerId) return;
+  try {
+    const data = await store.apiFetch<{ ok: boolean; photos: any[]; files: any[]; links: any[] }>(
+      `/shared-media/${encodeURIComponent(store.activeAccountId)}/${encodeURIComponent(store.activePeerId)}`,
+    );
+    sharedMedia.value = {
+      photos: data.photos || [],
+      files: data.files || [],
+      links: data.links || [],
+    };
+  } catch { /* ignore */ }
+}
+
+async function fetchNotes() {
+  if (!store.activeAccountId || !store.activePeerId) return;
+  try {
+    const data = await store.apiFetch<{ ok: boolean; notes: any[] }>(
+      `/notes/${encodeURIComponent(store.activeAccountId)}/${encodeURIComponent(store.activePeerId)}`,
+    );
+    internalNotes.value = data.notes || [];
+  } catch { /* ignore */ }
+}
+
+function openNotesTab() {
+  panelTab.value = 'notes';
+  void fetchNotes();
+}
+
+async function submitNote() {
+  if (!newNoteBody.value.trim() || !store.activeAccountId || !store.activePeerId) return;
+  savingNote.value = true;
+  try {
+    const data = await store.apiFetch<{ ok: boolean; note?: any }>(
+      `/notes/${encodeURIComponent(store.activeAccountId)}/${encodeURIComponent(store.activePeerId)}`,
+      { method: 'POST', body: JSON.stringify({ body: newNoteBody.value.trim() }) },
+    );
+    if (data.note) internalNotes.value.unshift(data.note);
+    newNoteBody.value = '';
+  } finally {
+    savingNote.value = false;
+  }
+}
+
+async function removeNote(id: string) {
+  await store.apiFetch(`/notes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  internalNotes.value = internalNotes.value.filter((n) => n.id !== id);
+}
+
+async function sendOrderBarcodeToChat(orderId: string) {
+  orderBusyId.value = orderId;
+  try {
+    await store.sendOrderBarcode(orderId);
+  } finally {
+    orderBusyId.value = null;
+  }
+}
 const orderBusyId = ref<string | null>(null);
+const panelTab = ref<'info' | 'media' | 'notes'>('info');
+const mediaSubTab = ref<'photos' | 'files' | 'links'>('photos');
+const sharedMedia = ref<{ photos: any[]; files: any[]; links: any[] }>({ photos: [], files: [], links: [] });
+const internalNotes = ref<Array<{ id: string; author_name: string; body: string; created_at: string }>>([]);
+const newNoteBody = ref('');
+const savingNote = ref(false);
 const creatingCustomer = ref(false);
 const copiedUsername = ref(false);
 const creatingTag = ref(false);
@@ -384,6 +575,87 @@ async function linkCustomer(customerId: string) {
   background: var(--tg-surface);
   overflow: hidden;
 }
+.tg-cp-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-bottom: 1px solid var(--tg-border);
+  flex-shrink: 0;
+}
+.tg-cp-tabs button {
+  position: relative;
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 10px 6px;
+  cursor: pointer;
+}
+.tg-cp-tabs button.active { color: var(--tg-accent); }
+.tg-cp-tabs button.active::after {
+  content: '';
+  position: absolute;
+  left: 10px; right: 10px; bottom: 0;
+  height: 2.5px; border-radius: 3px 3px 0 0;
+  background: var(--tg-accent);
+}
+.tg-cp-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--tg-accent-soft);
+  color: var(--tg-accent);
+  font-size: 10px;
+  margin-left: 3px;
+}
+.tg-cp-subtabs { display: flex; gap: 5px; }
+.tg-cp-subtabs button {
+  flex: 1; border: 0; border-radius: 8px; padding: 6px 6px;
+  background: var(--tg-surface-muted); color: var(--tg-ink-secondary);
+  font-size: 11px; font-weight: 600; cursor: pointer;
+}
+.tg-cp-subtabs button.active { background: var(--tg-accent-soft); color: var(--tg-accent); }
+.tg-cp-photo-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.tg-cp-photo-cell {
+  aspect-ratio: 1; border-radius: 8px; overflow: hidden;
+  background: var(--tg-surface-muted); display: grid; place-items: center;
+  text-decoration: none; color: var(--tg-ink);
+}
+.tg-cp-photo-cell img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tg-cp-video-badge { font-size: 18px; }
+.tg-cp-list { display: flex; flex-direction: column; gap: 6px; }
+.tg-cp-list-item {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 8px 10px; border-radius: 10px;
+  background: var(--tg-surface-muted); border: 1px solid var(--tg-border);
+  text-decoration: none; color: var(--tg-ink); font-size: 12px;
+}
+.tg-cp-list-item strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-cp-list-item small { color: var(--tg-ink-muted); font-size: 11px; }
+.tg-cp-link-item strong { color: var(--tg-accent); }
+.tg-cp-empty-note { grid-column: 1 / -1; text-align: center; font-size: 12px; color: var(--tg-ink-muted); padding: 14px 0; margin: 0; }
+.tg-cp-note-hint {
+  font-size: 11.5px; color: #f59e0b; padding: 8px 10px; border-radius: 10px;
+  background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.25);
+}
+.tg-cp-note-form { display: flex; flex-direction: column; gap: 7px; }
+.tg-cp-note-form textarea {
+  padding: 8px 10px; border-radius: 10px; border: 1px solid var(--tg-border-strong);
+  background: var(--tg-surface-muted); color: var(--tg-ink); font-size: 12.5px; resize: vertical;
+}
+.tg-cp-notes-list { display: flex; flex-direction: column; gap: 7px; }
+.tg-cp-note-card {
+  padding: 9px 11px; border-radius: 10px;
+  background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.22);
+  display: flex; flex-direction: column; gap: 3px; font-size: 12.5px;
+}
+.tg-cp-note-card__head { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; }
+.tg-cp-note-card p { margin: 0; white-space: pre-wrap; line-height: 1.4; }
+.tg-cp-note-card small { font-size: 10.5px; color: var(--tg-ink-muted); }
+.tg-cp-note-del { border: 0; background: transparent; color: var(--tg-ink-muted); cursor: pointer; font-size: 11px; }
 .tg-client-panel__head {
   display: flex;
   align-items: center;
