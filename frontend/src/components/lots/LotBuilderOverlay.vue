@@ -538,7 +538,7 @@ function completeLot() {
     if (!wasEditing) {
       lotsStore.triggerAssortmentGuide()
     }
-  }, 1350)
+  }, 1520)
 }
 
 function formatPrice(val: number): string {
@@ -1110,6 +1110,13 @@ function formatPrice(val: number): string {
   justify-content: center;
   padding: 22px 22px 80px;
   background: #f3f4f9;
+  animation: lot-success-hide 1.52s ease both;
+  pointer-events: none;
+}
+
+@keyframes lot-success-hide {
+  0%, 66% { opacity: 1; }
+  100% { opacity: 0; }
 }
 
 .lot-success-card {

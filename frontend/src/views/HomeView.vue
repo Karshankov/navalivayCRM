@@ -229,6 +229,7 @@
 
       <LotAssortmentGuide
         :visible="lotsStore.showAssortmentGuide"
+        :target-el="assortmentRef"
         @dismiss="lotsStore.dismissAssortmentGuide()"
         @open-assortment="openAssortment"
       />
