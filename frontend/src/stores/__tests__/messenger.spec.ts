@@ -47,9 +47,9 @@ describe('useMessengerStore & CRM quick reply interpolation', () => {
 
   it('toggles theme, sound and computes totalUnreadCount across accounts', () => {
     const store = useMessengerStore();
-    expect(store.theme).toBe('light');
-    store.toggleTheme();
     expect(store.theme).toBe('dark');
+    store.toggleTheme();
+    expect(store.theme).toBe('light');
 
     store.accounts = [
       {
@@ -105,7 +105,7 @@ describe('useMessengerStore & CRM quick reply interpolation', () => {
         mocks: { $router: { push: vi.fn() } },
       },
     });
-    expect(wrapper.text()).toContain('NAVALIVAY · Сообщения');
+    expect(wrapper.text()).toContain('Выберите чат');
     expect(wrapper.text()).toContain('паўлік');
   });
 });

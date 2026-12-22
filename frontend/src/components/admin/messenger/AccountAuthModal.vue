@@ -316,7 +316,7 @@ onBeforeUnmount(stopPoll);
   position: fixed;
   inset: 0;
   z-index: 120;
-  background: rgba(8, 27, 75, 0.45);
+  background: rgba(0, 0, 0, 0.6);
   backdrop-filter: blur(4px);
   display: grid;
   place-items: center;

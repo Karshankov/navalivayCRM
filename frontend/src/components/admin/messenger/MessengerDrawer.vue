@@ -41,7 +41,7 @@ function openFullScreen() {
   position: fixed;
   inset: 0;
   z-index: 95;
-  background: rgba(8, 27, 75, 0.35);
+  background: rgba(0, 0, 0, 0.5);
   backdrop-filter: blur(2px);
   display: flex;
   justify-content: flex-end;

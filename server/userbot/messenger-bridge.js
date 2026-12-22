@@ -797,7 +797,7 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
       assertOutgoingRecipientAllowed(String(peer_id), { db });
       await acc.rateLimitedDelay();
       const peer = resolvePeer(acc, peer_id);
-      const sendOpts = buildUserbotSendOptions({ text: String(text || ''), parseMode: parse_mode || 'plain' });
+      const sendOpts = buildUserbotSendOptions(String(text || ''), parse_mode === 'html' ? 'html' : null);
       if (reply_to_msg_id) sendOpts.replyTo = Number(reply_to_msg_id);
       const sent = await acc.client.sendMessage(peer, sendOpts);
       const saved = upsertGramJsMessage(acc.id, String(peer_id), sent, employee_id || null);

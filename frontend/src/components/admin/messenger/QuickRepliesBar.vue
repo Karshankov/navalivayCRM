@@ -7,14 +7,14 @@
           <button
             type="button"
             :class="{ active: tab === 'business' }"
-            @click="tab = 'business'"
+            @click="tab = 'business'; userPickedTab = true"
           >
             Telegram Business ({{ tgItems.length }})
           </button>
           <button
             type="button"
             :class="{ active: tab === 'crm' }"
-            @click="tab = 'crm'"
+            @click="tab = 'crm'; userPickedTab = true"
           >
             Шаблоны CRM ({{ crmItems.length }})
           </button>
@@ -131,7 +131,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useMessengerStore, type CrmQuickReply, type TelegramQuickReply } from '@/stores/messenger';
 
 defineEmits<{
@@ -140,15 +140,19 @@ defineEmits<{
 }>();
 
 const store = useMessengerStore();
-const tab = ref<'business' | 'crm'>('business');
+const tgItems = computed(() => store.activeQuickReplies.telegram_business || []);
+const crmItems = computed(() => store.activeQuickReplies.crm_templates || []);
+const tab = ref<'business' | 'crm'>(tgItems.value.length > 0 ? 'business' : 'crm');
+const userPickedTab = ref(false);
 const collapsed = ref(false);
 const showNewForm = ref(false);
 const newTitle = ref('');
 const newShortcut = ref('');
 const newBody = ref('');
 
-const tgItems = computed(() => store.activeQuickReplies.telegram_business || []);
-const crmItems = computed(() => store.activeQuickReplies.crm_templates || []);
+watch(() => tgItems.value.length, (len) => {
+  if (!userPickedTab.value && len > 0) tab.value = 'business';
+});
 
 async function createTemplate() {
   if (!newTitle.value.trim() || !newBody.value.trim()) return;
@@ -166,9 +170,10 @@ async function createTemplate() {
 
 <style scoped>
 .tg-qr-bar {
-  border-top: 1px solid var(--tg-border);
+  border-radius: 16px;
   background: var(--tg-surface);
-  padding: 8px 14px 10px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.24);
+  padding: 8px 12px 10px;
 }
 .tg-qr-bar__head {
   display: flex;

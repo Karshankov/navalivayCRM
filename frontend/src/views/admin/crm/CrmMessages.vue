@@ -18,7 +18,7 @@ onMounted(() => {
 
 <style scoped>
 .tg-messages-page {
-  height: calc(100vh - 48px);
+  height: calc(100vh - 32px);
   min-height: 540px;
   display: flex;
   flex-direction: column;

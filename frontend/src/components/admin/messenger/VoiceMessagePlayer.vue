@@ -170,17 +170,31 @@ onBeforeUnmount(() => {
 .tg-voice__bar {
   flex: 1;
   border-radius: 2px;
-  background: rgba(24, 93, 255, 0.25);
+  background: var(--tg-accent-soft);
   transition: background-color 120ms ease;
 }
 .tg-voice__bar--active {
-  background: var(--tg-primary-solid);
+  background: var(--tg-accent);
 }
 .tg-voice--out .tg-voice__bar {
   background: rgba(255, 255, 255, 0.35);
 }
 .tg-voice--out .tg-voice__bar--active {
   background: #ffffff;
+}
+:global(.tg-crm[data-theme="light"]) .tg-voice--out .tg-voice__play {
+  background: #4fae4e;
+  color: #ffffff;
+}
+:global(.tg-crm[data-theme="light"]) .tg-voice--out .tg-voice__bar {
+  background: rgba(79, 174, 78, 0.28);
+}
+:global(.tg-crm[data-theme="light"]) .tg-voice--out .tg-voice__bar--active {
+  background: #4fae4e;
+}
+:global(.tg-crm[data-theme="light"]) .tg-voice--out .tg-voice__speed {
+  background: rgba(79, 174, 78, 0.16);
+  color: #2c6f2b;
 }
 .tg-voice__meta {
   display: flex;

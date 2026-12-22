@@ -298,15 +298,27 @@ async function linkCustomer(customerId: string) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 16px;
+  height: 56px;
+  padding: 0 16px;
   border-bottom: 1px solid var(--tg-border);
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 15px;
+  font-weight: 600;
   color: var(--tg-ink);
+  flex-shrink: 0;
 }
 .tg-client-panel__close {
-  border: 0; background: transparent; color: var(--tg-ink-muted); cursor: pointer; font-size: 15px;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink-secondary);
+  cursor: pointer;
+  font-size: 15px;
+  display: grid;
+  place-items: center;
 }
+.tg-client-panel__close:hover { background: var(--tg-surface-hover); color: var(--tg-ink); }
 .tg-client-panel__empty {
   padding: 28px 16px;
   text-align: center;
@@ -327,13 +339,13 @@ async function linkCustomer(customerId: string) {
   gap: 12px;
 }
 .tg-client-avatar {
-  width: 48px;
-  height: 48px;
-  border-radius: 16px;
-  background: var(--tg-primary);
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #8774e1, #665fff);
   color: #fff;
-  font-size: 18px;
-  font-weight: 700;
+  font-size: 20px;
+  font-weight: 600;
   display: grid;
   place-items: center;
   flex-shrink: 0;

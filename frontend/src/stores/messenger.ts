@@ -231,7 +231,7 @@ export const useMessengerStore = defineStore('messenger', () => {
 
   const drawerOpen = ref(false);
   const theme = ref<'light' | 'dark'>(
-    (typeof localStorage !== 'undefined' && localStorage.getItem(THEME_STORAGE_KEY) === 'dark') ? 'dark' : 'light',
+    (typeof localStorage !== 'undefined' && localStorage.getItem(THEME_STORAGE_KEY) === 'light') ? 'light' : 'dark',
   );
   const soundEnabled = ref<boolean>(
     typeof localStorage === 'undefined' ? true : localStorage.getItem(SOUND_STORAGE_KEY) !== '0',
