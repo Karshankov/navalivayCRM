@@ -101,6 +101,9 @@
             <button type="button" class="lm-btn lm-btn--soft" @click="openEdit(lot)">
               Изменить
             </button>
+            <button type="button" class="lm-btn lm-btn--soft" @click="openDuplicate(lot)">
+              Копия
+            </button>
             <button type="button" class="lm-btn lm-btn--danger" @click="handleDelete(lot)">
               Удалить
             </button>
@@ -185,6 +188,16 @@ function openCreate() {
 
 function openEdit(lot: any) {
   editingLot.value = lot
+  wizardOpen.value = true
+}
+
+function openDuplicate(lot: any) {
+  editingLot.value = {
+    ...lot,
+    id: undefined,
+    title: `${lot.title} (копия)`,
+    steps: (lot.steps || []).map((s: any) => ({ ...s, id: undefined })),
+  }
   wizardOpen.value = true
 }
 

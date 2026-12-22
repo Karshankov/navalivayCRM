@@ -25,6 +25,22 @@
         <section v-if="currentStep === 0" class="lw-section">
           <h3 class="lw-heading">Шаг 1. Название, оформление и картинка</h3>
 
+          <!-- Быстрые шаблоны для создания за 10 секунд -->
+          <div v-if="!initialLot" class="lw-presets">
+            <span class="lw-presets-label">Быстрый шаблон:</span>
+            <div class="lw-presets-row">
+              <button
+                v-for="preset in quickPresets"
+                :key="preset.id"
+                type="button"
+                class="lw-preset-btn"
+                @click="applyPreset(preset)"
+              >
+                {{ preset.label }}
+              </button>
+            </div>
+          </div>
+
           <div class="lw-grid-2">
             <label class="lw-field">
               <span>Название лота *</span>
@@ -130,7 +146,20 @@
               class="lw-step-card"
             >
               <div class="lw-step-card-head">
-                <strong>Шаг {{ sIdx + 1 }}: {{ step.short_label || 'Без названия' }}</strong>
+                <div class="lw-step-head-left">
+                  <strong>Шаг {{ sIdx + 1 }}: {{ step.short_label || 'Без названия' }}</strong>
+                  <span
+                    v-if="step.targets.length > 0"
+                    class="lw-step-stock-badge"
+                    :class="stepAvailableStock(step) >= step.required_qty ? 'lw-step-stock-badge--ok' : 'lw-step-stock-badge--warn'"
+                  >
+                    {{
+                      stepAvailableStock(step) >= step.required_qty
+                        ? `✓ В наличии: ${stepAvailableStock(step)} шт.`
+                        : `⚠ Остаток: ${stepAvailableStock(step)} шт. (нужно ${step.required_qty})`
+                    }}
+                  </span>
+                </div>
                 <div class="lw-step-card-actions">
                   <button
                     type="button"
@@ -209,6 +238,10 @@
                   >
                     {{ tab.label }}
                   </button>
+                  <label class="lw-only-stock">
+                    <input v-model="step._onlyInStock" type="checkbox" />
+                    <span>В наличии</span>
+                  </label>
                   <input
                     v-model="step._search"
                     type="search"
@@ -388,6 +421,16 @@
         <div class="lw-preview-wrap">
           <LotsCarousel :lots="[previewLot]" />
         </div>
+        <div class="lw-preview-steps">
+          <span class="lw-preview-caption">Шаги сборки ({{ draft.steps.length }})</span>
+          <div class="lw-preview-pills">
+            <span v-for="(s, idx) in draft.steps" :key="s._uid" class="lw-preview-step-chip">
+              <i>{{ idx + 1 }}</i>
+              <b>{{ s.short_label || `Шаг ${idx + 1}` }}</b>
+              <small v-if="s.required_qty > 1">×{{ s.required_qty }}</small>
+            </span>
+          </div>
+        </div>
       </aside>
     </div>
 
@@ -418,7 +461,7 @@
           :disabled="isSaving"
           @click="handleSubmit"
         >
-          {{ isSaving ? 'Сохранение…' : initialLot ? 'Сохранить изменения' : 'Создать лот' }}
+          {{ isSaving ? 'Сохранение…' : initialLot?.id ? 'Сохранить изменения' : 'Создать лот' }}
         </button>
       </div>
     </footer>
@@ -439,6 +482,7 @@ interface WizardStep {
   _uid: string
   _pickerTab: 'category' | 'group' | 'product'
   _search: string
+  _onlyInStock: boolean
   short_label: string
   title: string
   subtitle: string
@@ -487,6 +531,7 @@ function makeStep(seed?: any): WizardStep {
     _uid: `ws_${uidCounter++}`,
     _pickerTab: 'group',
     _search: '',
+    _onlyInStock: true,
     short_label: seed?.short_label || '',
     title: seed?.title || '',
     subtitle: seed?.subtitle || '',
@@ -498,6 +543,84 @@ function makeStep(seed?: any): WizardStep {
       ? seed.targets.map((t: any) => ({ target_type: t.target_type, target_id: t.target_id }))
       : [],
   }
+}
+
+const quickPresets = [
+  {
+    id: 'pod-gift',
+    label: 'Под + жидкость в подарок',
+    title: 'Под + жидкость\nв подарок',
+    kicker: 'ПОСТОЯННАЯ АКЦИЯ',
+    description: 'Выбираешь устройство — получаешь жидкость из подборки в подарок',
+    theme: 'blue' as const,
+    cta_label: 'Выбрать устройство',
+    pricing_mode: 'dynamic' as const,
+    fixed_price: null,
+    steps: [
+      { short_label: 'Устройство', title: 'Начнём с устройства', subtitle: 'Выбери модель и цвет', required_qty: 1, step_pricing_mode: 'catalog' },
+      { short_label: 'Жидкость', title: 'Теперь выбери жидкость', subtitle: 'Выбери линейку и вкус из подборки', required_qty: 1, step_pricing_mode: 'gift', badge_label: 'В подарок' },
+    ],
+  },
+  {
+    id: 'combo-25',
+    label: 'Комбо 1+1 за 25 BYN',
+    title: 'Снюс +\nпластинки',
+    kicker: 'ЛОТ НЕДЕЛИ',
+    description: 'Любой снюс и любые пластинки. Вкусы на выбор.',
+    theme: 'red' as const,
+    cta_label: 'Собрать',
+    pricing_mode: 'fixed' as const,
+    fixed_price: 25,
+    steps: [
+      { short_label: 'Позиция 1', title: 'Выбери первую позицию', subtitle: 'Любой вкус из подборки', required_qty: 1, step_pricing_mode: 'included' },
+      { short_label: 'Позиция 2', title: 'Выбери вторую позицию', subtitle: 'Любой вкус из подборки', required_qty: 1, step_pricing_mode: 'included' },
+    ],
+  },
+  {
+    id: 'two-plus-one',
+    label: '2 жидкости + расходник (30 BYN)',
+    title: '2 жидкости\n+ расходник',
+    kicker: 'ВЫГОДНЫЙ ЛОТ',
+    description: 'Два любых вкуса линейки + расходник из подборки',
+    theme: 'graphite' as const,
+    cta_label: 'Собрать',
+    pricing_mode: 'fixed' as const,
+    fixed_price: 30,
+    steps: [
+      { short_label: '2 жидкости', title: 'Выбери 2 жидкости', subtitle: 'Можно разные вкусы', required_qty: 2, step_pricing_mode: 'included' },
+      { short_label: 'Расходник', title: 'Теперь выбери расходник', subtitle: 'Картридж или испаритель', required_qty: 1, step_pricing_mode: 'included' },
+    ],
+  },
+]
+
+function applyPreset(preset: (typeof quickPresets)[number]) {
+  draft.title = preset.title
+  draft.kicker = preset.kicker
+  draft.description = preset.description
+  draft.theme = preset.theme
+  draft.cta_label = preset.cta_label
+  draft.pricing_mode = preset.pricing_mode
+  draft.fixed_price = preset.fixed_price ?? 25
+  draft.steps = preset.steps.map((s) => makeStep(s))
+}
+
+function stepAvailableStock(step: WizardStep): number {
+  const catIds = new Set(step.targets.filter((t) => t.target_type === 'category').map((t) => t.target_id))
+  const grpIds = new Set(step.targets.filter((t) => t.target_type === 'group').map((t) => t.target_id))
+  const prodIds = new Set(step.targets.filter((t) => t.target_type === 'product').map((t) => t.target_id))
+  let total = 0
+  for (const p of props.products) {
+    const stock = Number(p.stock || 0)
+    if (stock <= 0) continue
+    if (
+      prodIds.has(p.id) ||
+      (p.groupId && grpIds.has(p.groupId)) ||
+      (p.categoryId && catIds.has(p.categoryId))
+    ) {
+      total += stock
+    }
+  }
+  return total
 }
 
 const initialSteps: WizardStep[] =
@@ -600,24 +723,39 @@ function toggleTarget(step: WizardStep, type: 'category' | 'group' | 'product', 
 
 function filteredPickerOptions(step: WizardStep): Array<{ id: string; name: string; meta?: string }> {
   const q = step._search.trim().toLowerCase()
+  const onlyInStock = step._onlyInStock
   if (step._pickerTab === 'category') {
     return props.categories
       .filter((c) => !q || c.name.toLowerCase().includes(q))
+      .map((c) => {
+        const stockSum = props.products
+          .filter((p) => p.categoryId === c.id)
+          .reduce((s, p) => s + Number(p.stock || 0), 0)
+        return { id: c.id, name: c.name, meta: `ост. ${stockSum} шт.`, stockSum }
+      })
+      .filter((c) => !onlyInStock || c.stockSum > 0)
       .slice(0, 60)
-      .map((c) => ({ id: c.id, name: c.name }))
   }
   if (step._pickerTab === 'group') {
     return props.groups
       .filter((g) => !q || g.name.toLowerCase().includes(q))
+      .map((g) => {
+        const stockSum = props.products
+          .filter((p) => p.groupId === g.id)
+          .reduce((s, p) => s + Number(p.stock || 0), 0)
+        const catName = props.categories.find((c) => c.id === g.categoryId)?.name || ''
+        return {
+          id: g.id,
+          name: g.name,
+          meta: `${catName ? `${catName} · ` : ''}ост. ${stockSum}`,
+          stockSum,
+        }
+      })
+      .filter((g) => !onlyInStock || g.stockSum > 0)
       .slice(0, 80)
-      .map((g) => ({
-        id: g.id,
-        name: g.name,
-        meta: props.categories.find((c) => c.id === g.categoryId)?.name || '',
-      }))
   }
   return props.products
-    .filter((p) => !q || p.title.toLowerCase().includes(q))
+    .filter((p) => (!q || p.title.toLowerCase().includes(q)) && (!onlyInStock || Number(p.stock || 0) > 0))
     .slice(0, 80)
     .map((p) => ({
       id: p.id,
@@ -1379,5 +1517,128 @@ function handleSubmit() {
   font-size: 11.5px;
   background: #fee2e2;
   color: #b91c1c;
+}
+
+.lw-presets {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.lw-presets-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #64748b;
+}
+
+.lw-presets-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lw-preset-btn {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #1e293b;
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lw-preset-btn:hover {
+  border-color: #ed1729;
+  color: #ed1729;
+  background: #fff5f6;
+}
+
+.lw-step-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lw-step-stock-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.lw-step-stock-badge--ok {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.lw-step-stock-badge--warn {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.lw-only-stock {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #4b5563;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.lw-only-stock input {
+  accent-color: #ed1729;
+}
+
+.lw-preview-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.lw-preview-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lw-preview-step-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 9px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  font-size: 11.5px;
+  color: #1f2937;
+}
+
+.lw-preview-step-chip i {
+  font-style: normal;
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+  background: #ed1729;
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.lw-preview-step-chip small {
+  color: #6b7280;
+  font-weight: 700;
 }
 </style>

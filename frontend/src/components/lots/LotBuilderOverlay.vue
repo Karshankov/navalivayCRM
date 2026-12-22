@@ -65,15 +65,33 @@
             <p v-else-if="currentStep.required_qty > 1" class="df-subtitle">
               Выбери {{ currentStep.required_qty }} шт. из доступных вариантов
             </p>
+
+            <!-- Быстрый поиск внутри шага, если линеек больше 4 -->
+            <div v-if="currentStep.families.length > 4" class="df-search-wrap">
+              <input
+                v-model="stepSearchQuery"
+                type="search"
+                placeholder="Поиск по линейке или вкусу…"
+                class="df-search-input"
+                aria-label="Поиск по линейке или вкусу"
+              />
+              <button
+                v-if="stepSearchQuery"
+                type="button"
+                class="df-search-clear"
+                aria-label="Очистить поиск"
+                @click="stepSearchQuery = ''"
+              >×</button>
+            </div>
           </div>
 
           <div class="df-catalog">
             <div
-              v-for="family in currentStep.families"
+              v-for="family in filteredCurrentStepFamilies"
               :key="family.id"
               class="df-family"
               :class="{
-                'df-family--open': isFamilyOpen(family.id),
+                'df-family--open': isFamilyOpen(family.id) || Boolean(stepSearchQuery.trim()),
                 'df-family--selected': familySelectedCount(family) > 0,
               }"
             >
@@ -105,7 +123,12 @@
                 </span>
 
                 <span class="df-family-copy">
-                  <strong>{{ family.title }}</strong>
+                  <span class="df-family-title-row">
+                    <strong>{{ family.title }}</strong>
+                    <span v-if="familySelectedCount(family) > 0" class="df-family-picked-pill">
+                      Выбрано: {{ familySelectedCount(family) }}
+                    </span>
+                  </span>
                   <span v-if="family.description" class="df-family-desc">{{ family.description }}</span>
                   <span
                     v-if="lot.pricing_mode === 'dynamic' && family.minPrice !== null && family.minPrice > 0"
@@ -129,7 +152,7 @@
                 <span class="df-chevron" aria-hidden="true"></span>
               </button>
 
-              <div v-if="isFamilyOpen(family.id)" class="df-expanded">
+              <div v-if="isFamilyOpen(family.id) || Boolean(stepSearchQuery.trim())" class="df-expanded">
                 <div v-for="(model, mIdx) in family.models" :key="model.productId || mIdx" class="df-model-block">
                   <div class="df-model">
                     <b>{{ model.title }}</b>
@@ -165,11 +188,19 @@
 
                     <div class="df-color-meta">
                       <span class="df-color-name">{{ opt.label }}</span>
-                      <span
-                        v-if="lot.pricing_mode === 'dynamic' && opt.displayPrice !== null && opt.displayPrice > 0"
-                        class="df-color-price"
-                      >
-                        {{ formatPrice(opt.displayPrice) }} BYN
+                      <span class="df-color-sub-row">
+                        <span
+                          v-if="lot.pricing_mode === 'dynamic' && opt.displayPrice !== null && opt.displayPrice > 0"
+                          class="df-color-price"
+                        >
+                          {{ formatPrice(opt.displayPrice) }} BYN
+                        </span>
+                        <span
+                          v-if="getRemainingStockForOption(currentStep.id, opt) > 0 && getRemainingStockForOption(currentStep.id, opt) <= 3"
+                          class="df-color-low-stock"
+                        >
+                          Осталось {{ getRemainingStockForOption(currentStep.id, opt) }} шт.
+                        </span>
                       </span>
                     </div>
 
@@ -197,6 +228,9 @@
                   </div>
                 </div>
               </div>
+            </div>
+            <div v-if="filteredCurrentStepFamilies.length === 0" class="df-empty-search">
+              По запросу «{{ stepSearchQuery }}» ничего не найдено
             </div>
           </div>
         </main>
@@ -252,6 +286,45 @@ const isEditing = computed(() => Boolean(lotsStore.editingCartInstance))
 const currentStepIndex = ref(0)
 const showSuccess = ref(false)
 const scrollRef = ref<HTMLElement | null>(null)
+const stepSearchQuery = ref('')
+
+function haptic(type: 'light' | 'selection' | 'success') {
+  try {
+    const hf = (window as any)?.Telegram?.WebApp?.HapticFeedback
+    if (!hf) return
+    if (type === 'light') hf.impactOccurred?.('light')
+    else if (type === 'selection') hf.selectionChanged?.()
+    else if (type === 'success') hf.notificationOccurred?.('success')
+  } catch {
+    // ignore
+  }
+}
+
+const filteredCurrentStepFamilies = computed(() => {
+  const q = stepSearchQuery.value.trim().toLowerCase()
+  const families = currentStep.value.families || []
+  if (!q) return families
+  return families
+    .map((fam) => {
+      if (fam.title.toLowerCase().includes(q) || (fam.description || '').toLowerCase().includes(q)) {
+        return fam
+      }
+      const matchedModels = fam.models
+        .map((m) => ({
+          ...m,
+          options: m.options.filter(
+            (o) =>
+              o.label.toLowerCase().includes(q) ||
+              o.productTitle.toLowerCase().includes(q) ||
+              (o.groupName || '').toLowerCase().includes(q),
+          ),
+        }))
+        .filter((m) => m.options.length > 0)
+      if (!matchedModels.length) return null
+      return { ...fam, models: matchedModels }
+    })
+    .filter((f): f is NonNullable<typeof f> => Boolean(f))
+})
 
 // stepId -> Map<optionKey, { option, quantity }>
 const selectionsByStep = ref<Record<string, Record<string, { option: PublicLotOption; quantity: number }>>>({})
@@ -373,6 +446,7 @@ function canIncrementOption(step: PublicLotStep, opt: PublicLotOption): boolean 
 
 function incrementOption(step: PublicLotStep, opt: PublicLotOption) {
   if (!canIncrementOption(step, opt)) return
+  haptic('light')
   const nextStepMap = step.required_qty === 1 ? {} : { ...(selectionsByStep.value[step.id] || {}) }
   const prev = nextStepMap[opt.key]?.quantity || 0
   nextStepMap[opt.key] = { option: opt, quantity: prev + 1 }
@@ -385,6 +459,7 @@ function incrementOption(step: PublicLotStep, opt: PublicLotOption) {
 function decrementOption(step: PublicLotStep, opt: PublicLotOption) {
   const current = getOptionQty(step.id, opt.key)
   if (current <= 0) return
+  haptic('light')
   const nextStepMap = { ...(selectionsByStep.value[step.id] || {}) }
   if (current <= 1) {
     delete nextStepMap[opt.key]
@@ -466,7 +541,9 @@ const nextButtonText = computed(() => {
 })
 
 function goToStep(idx: number) {
+  haptic('selection')
   currentStepIndex.value = idx
+  stepSearchQuery.value = ''
   autoOpenStepFamilies(lot.value?.steps[idx])
   nextTick(() => {
     if (scrollRef.value) scrollRef.value.scrollTop = 0
@@ -532,6 +609,7 @@ function completeLot() {
   }
 
   showSuccess.value = true
+  haptic('success')
   window.setTimeout(() => {
     showSuccess.value = false
     lotsStore.closeLotBuilder()
@@ -793,12 +871,87 @@ function formatPrice(val: number): string {
   min-width: 0;
 }
 
-.df-family-copy > strong {
+.df-family-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.df-family-title-row > strong {
   font-size: 15px;
   line-height: 1.15;
   letter-spacing: -0.36px;
   font-weight: 800;
   color: #24262d;
+}
+
+.df-family-picked-pill {
+  font-size: 10px;
+  font-weight: 800;
+  color: #d91936;
+  background: #fff0f2;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.df-search-wrap {
+  position: relative;
+  margin-top: 12px;
+}
+
+.df-search-input {
+  width: 100%;
+  height: 40px;
+  border: 1.5px solid #e2e5ed;
+  border-radius: 13px;
+  background: #ffffff;
+  padding: 0 34px 0 13px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: #20232b;
+  outline: none;
+}
+
+.df-search-input:focus {
+  border-color: #ed1937;
+}
+
+.df-search-clear {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 50%;
+  background: #eceef3;
+  color: #555a66;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.df-color-sub-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.df-color-low-stock {
+  font-size: 10px;
+  font-weight: 700;
+  color: #b45309;
+}
+
+.df-empty-search {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: #858b95;
 }
 
 .df-family-desc {

@@ -941,10 +941,11 @@ onBeforeUnmount(() => {
    Обёртка задаёт боковые отступы и фон: строка стоит
    вне .main-content-wrapper, и без них прилипала бы к краям экрана. */
 .home-page {
-  height: calc(100dvh - max(var(--tg-content-safe-top, 0px), env(safe-area-inset-top, 0px)));
-  max-height: calc(100dvh - max(var(--tg-content-safe-top, 0px), env(safe-area-inset-top, 0px)));
-  overflow: hidden;
-  overscroll-behavior: none;
+  min-height: calc(100dvh - max(var(--tg-content-safe-top, 0px), env(safe-area-inset-top, 0px)));
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
   display: flex;
   flex-direction: column;
 }

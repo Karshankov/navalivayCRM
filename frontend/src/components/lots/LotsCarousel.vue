@@ -4,93 +4,195 @@
     class="lots-promo-section"
     aria-label="Акции и лоты"
   >
-    <div class="lots-carousel">
-      <article
-        v-for="lot in lots"
-        :key="lot.id"
-        class="lot-deal"
-        :class="themeClass(lot)"
+    <div class="lots-carousel-wrap">
+      <button
+        v-if="lots.length > 1 && canScrollLeft"
+        type="button"
+        class="lots-nav-arrow lots-nav-arrow--left"
+        aria-label="Предыдущий лот"
+        @click="scrollByCard(-1)"
       >
-        <div class="lot-ribbon" aria-hidden="true"></div>
-        <div class="lot-shine" aria-hidden="true"></div>
+        ‹
+      </button>
 
-        <div class="lot-copy">
-          <span v-if="lot.kicker" class="lot-kicker">{{ lot.kicker }}</span>
-          <h3 class="lot-title">
-            <template v-for="(line, idx) in splitLines(lot.title)" :key="idx">
-              <br v-if="idx > 0" />
-              {{ line }}
-            </template>
-          </h3>
-          <p v-if="lot.description" class="lot-desc">{{ lot.description }}</p>
-          <div
-            v-if="lot.pricing_mode === 'fixed' && lot.old_price && lot.fixed_price !== null && lot.old_price > lot.fixed_price"
-            class="lot-savings-row"
-          >
-            <span class="lot-old-price">{{ formatPrice(lot.old_price) }} <small>BYN</small></span>
-            <span class="lot-savings-tag">−{{ formatPrice(lot.old_price - lot.fixed_price) }} BYN</span>
+      <div
+        ref="carouselRef"
+        class="lots-carousel"
+        @scroll.passive="handleScroll"
+      >
+        <article
+          v-for="lot in lots"
+          :key="lot.id"
+          class="lot-deal"
+          :class="themeClass(lot)"
+          @click="$emit('select', lot)"
+        >
+          <div class="lot-ribbon" aria-hidden="true"></div>
+          <div class="lot-shine" aria-hidden="true"></div>
+
+          <div class="lot-copy">
+            <span v-if="lot.kicker" class="lot-kicker">{{ lot.kicker }}</span>
+            <h3 class="lot-title">
+              <template v-for="(line, idx) in splitLines(lot.title)" :key="idx">
+                <br v-if="idx > 0" />
+                {{ line }}
+              </template>
+            </h3>
+            <p v-if="lot.description" class="lot-desc">{{ lot.description }}</p>
+            <div
+              v-if="lot.pricing_mode === 'fixed' && lot.old_price && lot.fixed_price !== null && lot.old_price > lot.fixed_price"
+              class="lot-savings-row"
+            >
+              <span class="lot-old-price">{{ formatPrice(lot.old_price) }} <small>BYN</small></span>
+              <span class="lot-savings-tag">−{{ formatPrice(lot.old_price - lot.fixed_price) }} BYN</span>
+            </div>
           </div>
-        </div>
 
-        <div class="lot-footer" :class="{ 'lot-footer--action': lot.pricing_mode === 'dynamic' }">
-          <button
-            v-if="lot.pricing_mode === 'fixed' && lot.fixed_price !== null"
-            type="button"
-            class="lot-cta lot-cta--price"
-            @click="$emit('select', lot)"
-          >
-            <span class="lot-cta-label">{{ lot.cta_label || 'Собрать' }}</span>
-            <span class="lot-cta-price">
-              {{ formatPrice(lot.fixed_price) }} <small>BYN</small>
-            </span>
-          </button>
+          <div class="lot-footer" :class="{ 'lot-footer--action': lot.pricing_mode === 'dynamic' }">
+            <button
+              v-if="lot.pricing_mode === 'fixed' && lot.fixed_price !== null"
+              type="button"
+              class="lot-cta lot-cta--price"
+              @click.stop="$emit('select', lot)"
+            >
+              <span class="lot-cta-label">{{ lot.cta_label || 'Собрать' }}</span>
+              <span class="lot-cta-price">
+                {{ formatPrice(lot.fixed_price) }} <small>BYN</small>
+              </span>
+            </button>
 
-          <button
-            v-else
-            type="button"
-            class="lot-cta"
-            @click="$emit('select', lot)"
-          >
-            <span>{{ lot.cta_label || 'Собрать' }}</span>
-            <span class="lot-cta-arrow" aria-hidden="true">→</span>
-          </button>
-        </div>
-
-        <div class="lot-art" aria-hidden="true">
-          <img
-            v-if="lot.image_url"
-            :src="lot.image_url"
-            :alt="lot.title"
-            loading="lazy"
-            decoding="async"
-          />
-          <div v-else class="lot-art-fallback">
-            <svg width="44" height="44" viewBox="0 0 24 24" fill="none">
-              <path
-                d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"
-                stroke="currentColor"
-                stroke-width="1.6"
-                stroke-linejoin="round"
-              />
-              <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" stroke="currentColor" stroke-width="1.6" />
-            </svg>
+            <button
+              v-else
+              type="button"
+              class="lot-cta"
+              @click.stop="$emit('select', lot)"
+            >
+              <span>{{ lot.cta_label || 'Собрать' }}</span>
+              <span class="lot-cta-arrow" aria-hidden="true">→</span>
+            </button>
           </div>
-        </div>
-      </article>
+
+          <div class="lot-art" aria-hidden="true">
+            <img
+              v-if="lot.image_url"
+              :src="lot.image_url"
+              :alt="lot.title"
+              loading="lazy"
+              decoding="async"
+            />
+            <div v-else class="lot-art-fallback">
+              <svg width="44" height="44" viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linejoin="round"
+                />
+                <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" stroke="currentColor" stroke-width="1.6" />
+              </svg>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <button
+        v-if="lots.length > 1 && canScrollRight"
+        type="button"
+        class="lots-nav-arrow lots-nav-arrow--right"
+        aria-label="Следующий лот"
+        @click="scrollByCard(1)"
+      >
+        ›
+      </button>
+    </div>
+
+    <!-- Индикатор страниц при 2+ лотах (удобно видеть все 5+ лотов и перелистывать) -->
+    <div v-if="lots.length > 1" class="lots-dots" role="tablist" aria-label="Навигация по лотам">
+      <button
+        v-for="(lot, idx) in lots"
+        :key="lot.id"
+        type="button"
+        class="lots-dot"
+        :class="{ 'lots-dot--active': idx === activeIndex }"
+        :aria-label="`Показать лот ${idx + 1}: ${lot.title.replace(/\n/g, ' ')}`"
+        :aria-selected="idx === activeIndex"
+        role="tab"
+        @click="scrollToIndex(idx)"
+      />
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
+import { nextTick, onMounted, ref, watch } from 'vue'
 import type { PublicLot } from '@/stores/lots'
 
-defineProps<{
+const props = defineProps<{
   lots: PublicLot[]
 }>()
 
 defineEmits<{
   (e: 'select', lot: PublicLot): void
 }>()
+
+const carouselRef = ref<HTMLElement | null>(null)
+const activeIndex = ref(0)
+const canScrollLeft = ref(false)
+const canScrollRight = ref(false)
+
+function updateScrollState() {
+  const el = carouselRef.value
+  if (!el) return
+  const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth)
+  canScrollLeft.value = el.scrollLeft > 8
+  canScrollRight.value = el.scrollLeft < maxScroll - 8
+
+  const cards = Array.from(el.querySelectorAll<HTMLElement>('.lot-deal'))
+  if (!cards.length) return
+  const padLeft = 16
+  let closestIdx = 0
+  let minDiff = Infinity
+  cards.forEach((card, idx) => {
+    const diff = Math.abs(card.offsetLeft - padLeft - el.scrollLeft)
+    if (diff < minDiff) {
+      minDiff = diff
+      closestIdx = idx
+    }
+  })
+  activeIndex.value = closestIdx
+}
+
+function handleScroll() {
+  updateScrollState()
+}
+
+function scrollToIndex(idx: number) {
+  const el = carouselRef.value
+  if (!el) return
+  const cards = el.querySelectorAll<HTMLElement>('.lot-deal')
+  const target = cards[idx]
+  if (!target) return
+  el.scrollTo({
+    left: Math.max(0, target.offsetLeft - 16),
+    behavior: 'smooth',
+  })
+}
+
+function scrollByCard(delta: -1 | 1) {
+  const nextIdx = Math.max(0, Math.min(props.lots.length - 1, activeIndex.value + delta))
+  scrollToIndex(nextIdx)
+}
+
+onMounted(() => {
+  nextTick(updateScrollState)
+})
+
+watch(
+  () => props.lots.length,
+  () => {
+    nextTick(updateScrollState)
+  },
+)
 
 function themeClass(lot: PublicLot) {
   if (lot.theme === 'blue') return 'lot-deal--blue'
@@ -112,21 +214,28 @@ function formatPrice(val: number): string {
 .lots-promo-section {
   position: relative;
   margin: 0 -16px 8px;
-  padding: 2px 0 8px;
+  padding: 2px 0 4px;
   overflow: hidden;
   --lot-card-width: min(86vw, 368px);
   --lot-edge: 16px;
   --lot-pad: 15px;
 }
 
+.lots-carousel-wrap {
+  position: relative;
+}
+
 .lots-carousel {
   display: flex;
+  flex-wrap: nowrap;
   gap: 10px;
   align-items: stretch;
   overflow-x: auto;
+  overflow-y: hidden;
   scroll-snap-type: x mandatory;
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
   scrollbar-width: none;
   padding: 2px max(var(--lot-edge), calc(100% - var(--lot-card-width) - var(--lot-edge))) 8px var(--lot-edge);
   scroll-padding-left: var(--lot-edge);
@@ -137,12 +246,69 @@ function formatPrice(val: number): string {
   display: none;
 }
 
+.lots-nav-arrow {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lots-nav-arrow {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 12;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    background: rgba(255, 255, 255, 0.92);
+    color: #1f2430;
+    font-size: 20px;
+    line-height: 1;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+    transition: transform 0.15s ease, background 0.15s ease;
+  }
+  .lots-nav-arrow:hover {
+    background: #ffffff;
+    transform: translateY(-50%) scale(1.06);
+  }
+  .lots-nav-arrow--left { left: 6px; }
+  .lots-nav-arrow--right { right: 6px; }
+}
+
+.lots-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 2px 0 4px;
+}
+
+.lots-dot {
+  border: 0;
+  padding: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(23, 24, 30, 0.16);
+  cursor: pointer;
+  transition: width 0.22s ease, background 0.22s ease;
+}
+
+.lots-dot--active {
+  width: 18px;
+  background: #ed1729;
+}
+
 .lot-deal {
   position: relative;
   flex: 0 0 var(--lot-card-width);
-  min-height: 200px;
+  min-height: 188px;
   padding: var(--lot-pad);
   scroll-snap-align: start;
+  scroll-snap-stop: always;
   border-radius: 25px;
   background: #ffffff;
   overflow: hidden;
@@ -159,6 +325,12 @@ function formatPrice(val: number): string {
   align-items: start;
   font-family: 'Montserrat', -apple-system, BlinkMacSystemFont, sans-serif;
   color: #131419;
+  cursor: pointer;
+  transition: transform 0.16s ease;
+}
+
+.lot-deal:active {
+  transform: scale(0.988);
 }
 
 .lot-deal::before {
@@ -399,7 +571,7 @@ function formatPrice(val: number): string {
   position: relative;
   width: 100%;
   height: 100%;
-  max-height: 160px;
+  max-height: 152px;
   min-width: 0;
   min-height: 0;
   align-self: center;
@@ -493,6 +665,6 @@ function formatPrice(val: number): string {
 @media (prefers-reduced-motion: reduce) {
   .lots-carousel { scroll-behavior: auto; }
   .lot-art, .lot-shine { animation: none; }
-  .lot-cta { transition: none; }
+  .lot-cta, .lot-deal { transition: none; }
 }
 </style>
