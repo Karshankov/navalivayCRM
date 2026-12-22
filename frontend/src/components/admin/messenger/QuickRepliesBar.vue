@@ -222,25 +222,25 @@ async function createTemplate() {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 12px;
+  font-size: 13.5px;
   font-weight: 700;
   color: var(--tg-ink);
 }
 .tg-qr-bar__tabs {
   display: inline-flex;
   background: var(--tg-surface-muted);
-  border-radius: 8px;
-  padding: 2px;
-  gap: 2px;
+  border-radius: 9px;
+  padding: 3px;
+  gap: 3px;
 }
 .tg-qr-bar__tabs button {
   border: 0;
   background: transparent;
   color: var(--tg-ink-secondary);
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 600;
-  padding: 4px 8px;
-  border-radius: 6px;
+  padding: 5px 10px;
+  border-radius: 7px;
   cursor: pointer;
 }
 .tg-qr-bar__tabs button.active {
@@ -256,8 +256,8 @@ async function createTemplate() {
 .tg-qr-bar__mode {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 11px;
+  gap: 6px;
+  font-size: 12.5px;
   color: var(--tg-ink-secondary);
   cursor: pointer;
 }
@@ -265,29 +265,29 @@ async function createTemplate() {
   border: 1px solid var(--tg-border);
   background: var(--tg-surface-muted);
   color: var(--tg-ink-secondary);
-  border-radius: 7px;
-  padding: 3px 8px;
-  font-size: 11px;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
 }
 .tg-qr-bar__mini-btn:hover { background: var(--tg-surface-hover); color: var(--tg-ink); }
 .tg-qr-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(155px, 1fr));
-  gap: 6px;
-  margin-top: 8px;
-  max-height: 118px;
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  gap: 8px;
+  margin-top: 9px;
+  max-height: 148px;
   overflow-y: auto;
 }
 .tg-qr-card {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: 3px;
   text-align: left;
-  padding: 7px 10px;
-  border-radius: 10px;
+  padding: 9px 12px;
+  border-radius: 11px;
   border: 1px solid var(--tg-border);
   background: var(--tg-surface-muted);
   color: var(--tg-ink);
@@ -306,7 +306,7 @@ async function createTemplate() {
   gap: 4px;
 }
 .tg-qr-card__name {
-  font-size: 12px;
+  font-size: 13.5px;
   font-weight: 700;
   color: var(--tg-ink);
   overflow: hidden;
@@ -315,13 +315,13 @@ async function createTemplate() {
   max-width: 100%;
 }
 .tg-qr-card__preview {
-  font-size: 11px;
+  font-size: 12.5px;
   color: var(--tg-ink-secondary);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  line-height: 1.3;
+  line-height: 1.35;
 }
 .tg-qr-card__icons { display: inline-flex; gap: 3px; flex-shrink: 0; }
 .tg-qr-card__del {

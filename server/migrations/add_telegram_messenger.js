@@ -280,4 +280,7 @@ export function migrateTelegramMessenger() {
   if (!dialogCols.some((c) => c.name === 'pinned_msg_text')) {
     db.exec(`ALTER TABLE tg_dialogs ADD COLUMN pinned_msg_text TEXT`);
   }
+  if (!dialogCols.some((c) => c.name === 'is_tg_blocked')) {
+    db.exec(`ALTER TABLE tg_dialogs ADD COLUMN is_tg_blocked INTEGER NOT NULL DEFAULT 0`);
+  }
 }

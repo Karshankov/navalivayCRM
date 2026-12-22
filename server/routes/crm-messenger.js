@@ -7,7 +7,7 @@ import express from 'express';
 import { db } from '../db.js';
 import { authMiddleware } from '../auth.js';
 import { getCustomerCashbackSummary } from '../utils/cashback-service.js';
-import { getActiveBlockForCustomerId } from '../utils/customer-blocks.js';
+import { createBlock, getActiveBlockForCustomerId, unblockCustomerBlock } from '../utils/customer-blocks.js';
 import { pickupBarcode } from '../utils/pickup-barcode.js';
 import { renderBarcodePhoto } from '../utils/barcode-image.js';
 import {
@@ -290,6 +290,7 @@ crmMessengerRouter.get('/api/admin/crm/messenger/dialogs', authMiddleware, (req,
           is_pinned: Number(r.is_pinned) === 1,
           is_archived: Number(r.is_archived) === 1,
           is_muted: Number(r.is_muted) === 1,
+          is_tg_blocked: Number(r.is_tg_blocked) === 1,
           pinned_msg_id: r.pinned_msg_id ? Number(r.pinned_msg_id) : null,
           pinned_msg_text: r.pinned_msg_text || null,
           folder_ids: folders,
@@ -790,6 +791,17 @@ crmMessengerRouter.get('/api/admin/crm/messenger/doc-thumb/:accountId/:docId', q
   }
 });
 
+crmMessengerRouter.get('/api/admin/crm/messenger/custom-emoji-sets/:accountId', authMiddleware, async (req, res) => {
+  try {
+    const data = await callUserbot(`/messenger/custom-emoji/sets?account_id=${encodeURIComponent(req.params.accountId)}`, {
+      timeoutMs: 20_000,
+    });
+    res.json(data);
+  } catch {
+    res.json({ ok: true, sets: [] });
+  }
+});
+
 crmMessengerRouter.get('/api/admin/crm/messenger/custom-emoji/:accountId/:docId', queryTokenToHeader, authMiddleware, async (req, res) => {
   try {
     const data = await callUserbot('/messenger/custom-emoji/download', {
@@ -967,7 +979,9 @@ crmMessengerRouter.get('/api/admin/crm/messenger/customer-context/:accountId/:pe
           title: dialog?.title || `ID ${peerId}`,
           username: dialog?.username || null,
           phone: dialog?.phone || null,
+          is_tg_blocked: Number(dialog?.is_tg_blocked || 0) === 1,
         },
+        is_tg_blocked: Number(dialog?.is_tg_blocked || 0) === 1,
         tags,
       });
     }
@@ -1049,6 +1063,7 @@ crmMessengerRouter.get('/api/admin/crm/messenger/customer-context/:accountId/:pe
           }
         : null,
       active_block: activeBlock || null,
+      is_tg_blocked: Number(dialog?.is_tg_blocked || 0) === 1,
       invite_ban: inviteBan,
       referrals,
       referrals_count: referrals.length,
@@ -1280,11 +1295,54 @@ crmMessengerRouter.post('/api/admin/crm/messenger/dialogs/resolve', authMiddlewa
   }
 });
 
+crmMessengerRouter.post('/api/admin/crm/messenger/blocks/sync', authMiddleware, async (req, res) => {
+  try {
+    const data = await callUserbot('/messenger/blocks/sync', {
+      method: 'POST',
+      body: { account_id: req.body?.account_id },
+      timeoutMs: 45_000,
+    });
+    res.json(data);
+  } catch (err) {
+    res.status(err.status || 500).json({ ok: false, error: err.message });
+  }
+});
+
+crmMessengerRouter.post('/api/admin/crm/messenger/crm-block', authMiddleware, (req, res) => {
+  try {
+    const { customer_id, telegram_username, reason } = req.body || {};
+    const block = createBlock({
+      customer_id: customer_id || undefined,
+      telegram_username: telegram_username || undefined,
+      block_until: null,
+      reason: String(reason || 'Заблокирован из чата Telegram CRM').trim(),
+      blocked_by: req.user?.u || req.staff?.name || 'admin',
+      block_type: 'full',
+      replace: false,
+    });
+    res.json({ ok: true, block });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+crmMessengerRouter.delete('/api/admin/crm/messenger/crm-block/:blockId', authMiddleware, (req, res) => {
+  try {
+    const out = unblockCustomerBlock(req.params.blockId, {
+      unblocked_by: req.user?.u || req.staff?.name || 'admin',
+      unblock_reason: 'Разблокирован из чата Telegram CRM',
+    });
+    res.json({ ok: true, block: out });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
 crmMessengerRouter.post('/api/admin/crm/messenger/dialogs/:accountId/:peerId/block', authMiddleware, async (req, res) => {
   try {
     const data = await callUserbot('/messenger/peer/block', {
       method: 'POST',
-      body: { account_id: req.params.accountId, peer_id: req.params.peerId },
+      body: { account_id: req.params.accountId, peer_id: req.params.peerId, actor: req.user?.u || req.staff?.name || 'messenger_ui' },
     });
     res.json(data);
   } catch (err) {

@@ -135,34 +135,60 @@
         </div>
       </div>
 
-      <div v-if="ctx.active_block" class="tg-client-blocked-banner">
-        ⛔ Клиент заблокирован
+      <div v-if="ctx.is_tg_blocked || store.activeDialog?.is_tg_blocked" class="tg-client-blocked-banner">
+        Заблокирован в Telegram
+        <small>Переписка недоступна, пока не разблокируете</small>
+      </div>
+      <div v-else-if="ctx.active_block" class="tg-client-blocked-banner">
+        Клиент заблокирован в CRM
         <small v-if="ctx.active_block.reason">{{ ctx.active_block.reason }}</small>
       </div>
 
-      <!-- Метрики (как на референсе, в стиле CRM) -->
+      <!-- Кликабельные метрики (всё раскрывается нативно прямо здесь) -->
       <div class="tg-client-stats">
-        <div v-if="ctx.cashback" class="tg-client-stat">
+        <button
+          v-if="ctx.cashback"
+          type="button"
+          class="tg-client-stat tg-client-stat--btn"
+          title="Нажмите, чтобы изменить кэшбэк"
+          @click="cashbackFormOpen = !cashbackFormOpen"
+        >
           <span class="tg-client-stat__label">Уровень</span>
           <strong class="tg-client-stat__value tg-client-stat__value--gold">
             Уровень {{ ctx.cashback.level }} · {{ ctx.cashback.rate }}%
           </strong>
-        </div>
-        <div class="tg-client-stat">
+        </button>
+        <button
+          type="button"
+          class="tg-client-stat tg-client-stat--btn"
+          title="Нажмите, чтобы раскрыть историю заказов"
+          @click="historyExpanded = !historyExpanded"
+        >
           <span class="tg-client-stat__label">Всего покупок</span>
           <strong class="tg-client-stat__value">{{ formatMoney(ctx.customer.total_spent_byn) }} BYN</strong>
-        </div>
-        <div v-if="ctx.cashback" class="tg-client-stat">
+        </button>
+        <button
+          v-if="ctx.cashback"
+          type="button"
+          class="tg-client-stat tg-client-stat--btn"
+          title="Нажмите, чтобы начислить или списать кэшбэк"
+          @click="cashbackFormOpen = !cashbackFormOpen"
+        >
           <span class="tg-client-stat__label">Кэшбэк</span>
           <strong class="tg-client-stat__value tg-client-stat__value--green">
             {{ formatMoney(ctx.cashback.balance_byn) }} BYN
             <small v-if="ctx.cashback.frozen">(заморожен)</small>
           </strong>
-        </div>
-        <div class="tg-client-stat">
+        </button>
+        <button
+          type="button"
+          class="tg-client-stat tg-client-stat--btn"
+          title="Нажмите, чтобы раскрыть заказы"
+          @click="historyExpanded = !historyExpanded"
+        >
           <span class="tg-client-stat__label">Заказы</span>
           <strong class="tg-client-stat__value">{{ ctx.customer.orders_count }}</strong>
-        </div>
+        </button>
       </div>
 
       <!-- Теги CRM на чате -->
@@ -351,28 +377,40 @@
           </span>
           <span class="tg-client-link__chev">›</span>
         </button>
-        <button type="button" class="tg-client-link" @click="toggleTgBlock(false)">
+        <button
+          v-if="ctx.is_tg_blocked || store.activeDialog?.is_tg_blocked"
+          type="button"
+          class="tg-client-link tg-client-link--success"
+          @click="toggleTgBlock(false)"
+        >
           <span class="tg-client-link__left">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4" /><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" /></svg>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4" /><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" /></svg>
             Разблокировать в Telegram
           </span>
           <span class="tg-client-link__chev">›</span>
         </button>
-        <button type="button" class="tg-client-link tg-client-link--danger" @click="toggleTgBlock(true)">
+        <button
+          v-else
+          type="button"
+          class="tg-client-link tg-client-link--danger"
+          @click="toggleTgBlock(true)"
+        >
           <span class="tg-client-link__left">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg>
-            Заблокировать в Telegram
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg>
+            Заблокировать в Telegram (+ CRM)
           </span>
           <span class="tg-client-link__chev">›</span>
         </button>
         <button
           type="button"
-          class="tg-client-link tg-client-link--danger"
-          @click="$emit('openProfile', ctx.customer.id)"
+          class="tg-client-link"
+          :class="ctx.active_block ? 'tg-client-link--success' : 'tg-client-link--danger'"
+          :disabled="crmBlockBusy"
+          @click="toggleNativeCrmBlock"
         >
           <span class="tg-client-link__left">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg>
-            {{ ctx.active_block ? 'Управление блокировкой' : 'Заблокировать' }}
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
+            {{ ctx.active_block ? 'Разблокировать в CRM' : 'Заблокировать только в CRM' }}
           </span>
           <span class="tg-client-link__chev">›</span>
         </button>
@@ -588,10 +626,37 @@ async function toggleInviteBan() {
 
 async function toggleTgBlock(block: boolean) {
   if (!store.activePeerId) return;
-  const msg = block ? 'Заблокировать этого человека в Telegram?' : 'Разблокировать этого человека в Telegram?';
+  const msg = block
+    ? 'Заблокировать этого человека в Telegram и навсегда в CRM?'
+    : 'Разблокировать этого человека в Telegram?';
   if (!window.confirm(msg)) return;
   if (block) await store.blockPeer(store.activePeerId);
   else await store.unblockPeer(store.activePeerId);
+}
+
+async function toggleNativeCrmBlock() {
+  const customerId = ctx.value?.customer?.id;
+  if (!customerId) return;
+  crmBlockBusy.value = true;
+  try {
+    const existing = ctx.value?.active_block;
+    if (existing?.id) {
+      if (!window.confirm('Снять блокировку клиента в CRM?')) return;
+      await store.apiFetch(`/crm-block/${encodeURIComponent(existing.id)}`, { method: 'DELETE' });
+    } else {
+      const reason = window.prompt('Причина блокировки в CRM (навсегда):', 'Заблокирован из чата') ?? null;
+      if (reason === null) return;
+      await store.apiFetch('/crm-block', {
+        method: 'POST',
+        body: JSON.stringify({ customer_id: customerId, reason }),
+      });
+    }
+    if (store.activeAccountId && store.activePeerId) {
+      await store.fetchCustomerContext(store.activeAccountId, store.activePeerId);
+    }
+  } finally {
+    crmBlockBusy.value = false;
+  }
 }
 const orderBusyId = ref<string | null>(null);
 const panelTab = ref<'info' | 'media' | 'notes'>('info');
@@ -609,6 +674,7 @@ const cashbackNote = ref('');
 const cashbackBusy = ref(false);
 const cashbackFeedback = ref('');
 const inviteBanBusy = ref(false);
+const crmBlockBusy = ref(false);
 const creatingCustomer = ref(false);
 const copiedUsername = ref(false);
 const creatingTag = ref(false);
@@ -959,20 +1025,27 @@ async function linkCustomer(customerId: string) {
   gap: 8px;
 }
 .tg-client-stat {
-  padding: 10px 11px;
-  border-radius: 12px;
+  padding: 11px 13px;
+  border-radius: 13px;
   background: var(--tg-surface-muted);
   border: 1px solid var(--tg-border);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
+  text-align: left;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.tg-client-stat--btn { cursor: pointer; }
+.tg-client-stat--btn:hover {
+  border-color: var(--tg-accent);
+  background: var(--tg-surface-hover);
 }
 .tg-client-stat__label {
-  font-size: 11px;
+  font-size: 12.5px;
   color: var(--tg-ink-muted);
 }
 .tg-client-stat__value {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 700;
   color: var(--tg-ink);
 }
@@ -1127,17 +1200,18 @@ async function linkCustomer(customerId: string) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 9px 10px;
-  border-radius: 10px;
+  padding: 11px 12px;
+  border-radius: 11px;
   border: 0;
   background: transparent;
   color: var(--tg-ink);
-  font-size: 13px;
+  font-size: 14.5px;
   font-weight: 600;
   cursor: pointer;
 }
 .tg-client-link:hover { background: var(--tg-surface-hover); }
 .tg-client-link--danger { color: #ef4444; }
+.tg-client-link--success { color: #4dcd5e; }
 .tg-client-unmatched {
   margin: 0;
   font-size: 12px;

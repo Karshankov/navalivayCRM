@@ -44,6 +44,7 @@ export interface MessengerDialog {
   is_pinned: boolean;
   is_archived: boolean;
   is_muted?: boolean;
+  is_tg_blocked?: boolean;
   pinned_msg_id?: number | null;
   pinned_msg_text?: string | null;
   folder_ids: number[];
@@ -130,6 +131,7 @@ export interface MessengerCustomerContext {
     frozen: boolean;
   } | null;
   active_block?: { id: string; reason?: string; block_until?: string | null } | null;
+  is_tg_blocked?: boolean;
   invite_ban?: { id: string; reason?: string | null; created_at?: string | null } | null;
   referrals?: Array<{
     id: string;
@@ -1017,6 +1019,9 @@ export const useMessengerStore = defineStore('messenger', () => {
     await apiFetch(`/dialogs/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(peerId)}/block`, {
       method: 'POST',
     });
+    const dlg = dialogs.value.find((d) => d.account_id === activeAccountId.value && d.peer_id === peerId);
+    if (dlg) dlg.is_tg_blocked = true;
+    await fetchCustomerContext(activeAccountId.value, peerId);
   }
 
   async function unblockPeer(peerId: string) {
@@ -1024,6 +1029,25 @@ export const useMessengerStore = defineStore('messenger', () => {
     await apiFetch(`/dialogs/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(peerId)}/unblock`, {
       method: 'POST',
     });
+    const dlg = dialogs.value.find((d) => d.account_id === activeAccountId.value && d.peer_id === peerId);
+    if (dlg) dlg.is_tg_blocked = false;
+    await fetchCustomerContext(activeAccountId.value, peerId);
+  }
+
+  async function syncTelegramBlocks() {
+    if (!activeAccountId.value) return { total_blocked_tg: 0, crm_created: 0, crm_already_blocked: 0 };
+    const data = await apiFetch<{
+      ok: boolean;
+      total_blocked_tg: number;
+      crm_created: number;
+      crm_already_blocked: number;
+    }>('/blocks/sync', {
+      method: 'POST',
+      body: JSON.stringify({ account_id: activeAccountId.value }),
+    });
+    await fetchDialogs();
+    if (activePeerId.value) await fetchCustomerContext(activeAccountId.value, activePeerId.value);
+    return data;
   }
 
   async function deleteDialogHistory(peerId: string, revoke: boolean) {
@@ -1342,6 +1366,7 @@ export const useMessengerStore = defineStore('messenger', () => {
     requestBrowserNotifications,
     blockPeer,
     unblockPeer,
+    syncTelegramBlocks,
     deleteDialogHistory,
     apiFetch,
     init,

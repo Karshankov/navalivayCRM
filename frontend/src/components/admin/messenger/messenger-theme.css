@@ -119,14 +119,14 @@
 
 .tg-crm-body {
   display: grid;
-  grid-template-columns: 360px minmax(0, 1fr) 320px;
+  grid-template-columns: 384px minmax(0, 1fr) 356px;
   flex: 1;
   min-height: 0;
   overflow: hidden;
 }
 
 .tg-crm-body--no-right {
-  grid-template-columns: 360px minmax(0, 1fr);
+  grid-template-columns: 384px minmax(0, 1fr);
 }
 
 .tg-crm-body--compact {

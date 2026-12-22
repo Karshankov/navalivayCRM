@@ -21,6 +21,7 @@ import { isBetaEnv } from '../utils/env-config.js';
 import { normalizeProxyConfig } from './account-manager.js';
 import { encryptJson } from './session-crypto.js';
 import { evaluateIncomingAutomations } from './messenger-automations.js';
+import { createBlock, getActiveBlockForCustomerId, getPendingBanForUsername } from '../utils/customer-blocks.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -516,6 +517,18 @@ export function attachMessengerListeners(accountEntry) {
     try {
       const cls = update?.className;
       if (!cls) return;
+
+      if (cls === 'UpdatePeerBlocked' && update.peerId?.userId) {
+        const peerId = String(update.peerId.userId);
+        const blocked = Boolean(update.blocked);
+        db.prepare(`UPDATE tg_dialogs SET is_tg_blocked = ?, updated_at = DATETIME('now') WHERE account_id = ? AND peer_id = ?`)
+          .run(blocked ? 1 : 0, accountId, peerId);
+        if (blocked) {
+          ensurePermanentCrmBlockForPeer(peerId, null, 'telegram_app');
+        }
+        pushEventToApi('dialogs:synced', { accountId, peerId });
+        return;
+      }
 
       if (cls === 'UpdateEditMessage' && update.message?.peerId?.userId) {
         const peerId = String(update.message.peerId.userId);
@@ -1110,14 +1123,53 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
     }
   });
 
+  function ensurePermanentCrmBlockForPeer(peerId, usernameHint = null, actor = 'telegram_sync') {
+    try {
+      const customer = db.prepare(`SELECT id, telegram_username FROM customers WHERE telegram_id = ? AND deleted_at IS NULL LIMIT 1`).get(String(peerId));
+      if (customer?.id) {
+        if (getActiveBlockForCustomerId(customer.id)) return { alreadyBlocked: true, kind: 'active' };
+        createBlock({
+          customer_id: customer.id,
+          block_until: null, // Навсегда
+          reason: 'Заблокирован в Telegram',
+          blocked_by: actor,
+          block_type: 'full',
+          replace: false,
+        });
+        return { created: true, kind: 'active', customer_id: customer.id };
+      }
+      const dlg = db.prepare(`SELECT username FROM tg_dialogs WHERE peer_id = ? AND username IS NOT NULL LIMIT 1`).get(String(peerId));
+      const uname = usernameHint || dlg?.username || null;
+      if (uname) {
+        if (getPendingBanForUsername(uname)) return { alreadyBlocked: true, kind: 'pending' };
+        createBlock({
+          telegram_username: uname,
+          block_until: null, // Навсегда
+          reason: 'Заблокирован в Telegram',
+          blocked_by: actor,
+          block_type: 'full',
+          replace: false,
+        });
+        return { created: true, kind: 'pending', telegram_username: uname };
+      }
+      return { skipped: true };
+    } catch (err) {
+      return { skipped: true, error: err?.message };
+    }
+  }
+
   app.post('/messenger/peer/block', checkSecret, async (req, res) => {
     const acc = requireAcc(req, res);
     if (!acc) return;
-    const { peer_id } = req.body || {};
+    const { peer_id, actor } = req.body || {};
     try {
       const peer = resolvePeer(acc, peer_id);
       await acc.client.invoke(new Api.contacts.Block({ id: peer }));
-      res.json({ ok: true, blocked: true });
+      db.prepare(`UPDATE tg_dialogs SET is_tg_blocked = 1, updated_at = DATETIME('now') WHERE account_id = ? AND peer_id = ?`)
+        .run(acc.id, String(peer_id));
+      const crmBlock = ensurePermanentCrmBlockForPeer(peer_id, null, actor || 'messenger_ui');
+      pushEventToApi('dialogs:synced', { accountId: acc.id, peerId: String(peer_id) });
+      res.json({ ok: true, blocked: true, crm_block: crmBlock });
     } catch (err) {
       res.status(500).json({ ok: false, error: redactSecrets(err?.errorMessage || err?.message || err) });
     }
@@ -1130,7 +1182,54 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
     try {
       const peer = resolvePeer(acc, peer_id);
       await acc.client.invoke(new Api.contacts.Unblock({ id: peer }));
+      db.prepare(`UPDATE tg_dialogs SET is_tg_blocked = 0, updated_at = DATETIME('now') WHERE account_id = ? AND peer_id = ?`)
+        .run(acc.id, String(peer_id));
+      pushEventToApi('dialogs:synced', { accountId: acc.id, peerId: String(peer_id) });
       res.json({ ok: true, blocked: false });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.errorMessage || err?.message || err) });
+    }
+  });
+
+  app.post('/messenger/blocks/sync', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    try {
+      let offset = 0;
+      const limit = 100;
+      let totalBlocked = 0;
+      let crmCreated = 0;
+      let crmAlready = 0;
+
+      for (let page = 0; page < 10; page++) {
+        const result = await acc.client.invoke(new Api.contacts.GetBlocked({ offset, limit }));
+        const users = Array.isArray(result?.users) ? result.users : [];
+        const blockedList = Array.isArray(result?.blocked) ? result.blocked : [];
+        if (!blockedList.length && !users.length) break;
+
+        const userMap = new Map();
+        for (const u of users) {
+          if (u?.id) userMap.set(String(u.id), u);
+        }
+
+        for (const b of blockedList) {
+          const uid = b?.peerId?.userId ? String(b.peerId.userId) : (b?.userId ? String(b.userId) : null);
+          if (!uid) continue;
+          totalBlocked += 1;
+          db.prepare(`UPDATE tg_dialogs SET is_tg_blocked = 1, updated_at = DATETIME('now') WHERE account_id = ? AND peer_id = ?`)
+            .run(acc.id, uid);
+          const u = userMap.get(uid);
+          const resBlock = ensurePermanentCrmBlockForPeer(uid, u?.username || null, 'telegram_blocked_sync');
+          if (resBlock?.created) crmCreated += 1;
+          else if (resBlock?.alreadyBlocked) crmAlready += 1;
+        }
+
+        if (blockedList.length < limit) break;
+        offset += blockedList.length;
+      }
+
+      pushEventToApi('dialogs:synced', { accountId: acc.id });
+      res.json({ ok: true, total_blocked_tg: totalBlocked, crm_created: crmCreated, crm_already_blocked: crmAlready });
     } catch (err) {
       res.status(500).json({ ok: false, error: redactSecrets(err?.errorMessage || err?.message || err) });
     }
@@ -1424,6 +1523,35 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
       res.json({ ok: true, file_path: filePath });
     } catch {
       res.status(404).json({ ok: false, error: 'thumb_unavailable' });
+    }
+  });
+
+  app.get('/messenger/custom-emoji/sets', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    try {
+      const emojiStickers = await acc.client.invoke(new Api.messages.GetEmojiStickers({ hash: 0n }));
+      const sets = [];
+      for (const s of (emojiStickers?.sets || []).slice(0, 6)) {
+        const full = await acc.client.invoke(
+          new Api.messages.GetStickerSet({
+            stickerset: new Api.InputStickerSetID({ id: s.id, accessHash: s.accessHash }),
+            hash: 0,
+          }),
+        );
+        const items = (full?.documents || []).slice(0, 32).map((d) => {
+          const ceAttr = (d.attributes || []).find((a) => a.className === 'DocumentAttributeCustomEmoji');
+          return {
+            id: String(d.id),
+            alt: ceAttr?.alt || '✨',
+            mime_type: d.mimeType || 'image/webp',
+          };
+        });
+        if (items.length) sets.push({ id: String(s.id), title: s.title, emojis: items });
+      }
+      res.json({ ok: true, sets });
+    } catch (err) {
+      res.json({ ok: true, sets: [], note: redactSecrets(err?.message || err) });
     }
   });
 

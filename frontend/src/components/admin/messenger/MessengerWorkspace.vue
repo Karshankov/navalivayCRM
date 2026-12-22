@@ -136,6 +136,18 @@
               <button
                 type="button"
                 class="tg-dropdown__item"
+                :disabled="syncingBlocks || !store.activeAccountId"
+                @click="runSyncBlocks(); menuOpen = false"
+              >
+                <span class="tg-dropdown__ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg>
+                </span>
+                <span>{{ syncingBlocks ? 'Синхронизация ЧС…' : 'Синхронизировать ЧС TG → CRM' }}</span>
+              </button>
+
+              <button
+                type="button"
+                class="tg-dropdown__item"
                 :disabled="store.syncingDialogs || !store.activeAccountId"
                 @click="store.syncDialogs(); menuOpen = false"
               >
@@ -479,7 +491,10 @@
               <div class="tg-chat-header__info" @click="toggleClientPanel">
                 <strong>{{ store.activeDialog?.title || `ID ${store.activePeerId}` }}</strong>
                 <span class="tg-chat-status">
-                  <template v-if="store.activePeerTyping">
+                  <template v-if="isActivePeerBlocked">
+                    <span class="tg-status-blocked">заблокирован</span>
+                  </template>
+                  <template v-else-if="store.activePeerTyping">
                     <em class="tg-typing-text">{{ store.activePeerTyping.includes('Audio') ? 'записывает голосовое…' : 'печатает…' }}</em>
                   </template>
                   <template v-else-if="store.activeDialog?.online_status === 'online'">
@@ -840,10 +855,11 @@
                 </button>
               </div>
 
-              <!-- Пикер эмодзи / стикеров / GIF -->
+              <!-- Пикер эмодзи / Premium Emoji / стикеров / GIF -->
               <div v-if="pickerOpen" class="tg-picker">
                 <div class="tg-picker__tabs">
                   <button type="button" :class="{ active: pickerTab === 'emoji' }" @click="pickerTab = 'emoji'">Эмодзи</button>
+                  <button type="button" :class="{ active: pickerTab === 'premium' }" @click="openPremiumEmojiTab">Premium</button>
                   <button type="button" :class="{ active: pickerTab === 'stickers' }" @click="openStickersTab">Стикеры</button>
                   <button type="button" :class="{ active: pickerTab === 'gifs' }" @click="openGifsTab">GIF</button>
                 </div>
@@ -856,6 +872,39 @@
                   >
                     {{ e }}
                   </button>
+                </div>
+                <div v-else-if="pickerTab === 'premium'" class="tg-picker__docs">
+                  <template v-for="set in customEmojiSets" :key="set.id">
+                    <div class="tg-picker__set-title">{{ set.title }}</div>
+                    <div class="tg-picker__set-grid">
+                      <button
+                        v-for="em in set.emojis"
+                        :key="em.id"
+                        type="button"
+                        class="tg-picker__premium-btn"
+                        :title="em.alt || 'Premium Emoji'"
+                        @click="draftText += (em.alt || '✨')"
+                      >
+                        <video
+                          v-if="em.mime_type === 'video/webm'"
+                          :src="customEmojiUrl(em.id)"
+                          class="tg-picker__premium-img"
+                          autoplay
+                          loop
+                          muted
+                          playsinline
+                        />
+                        <img
+                          v-else
+                          :src="customEmojiUrl(em.id)"
+                          :alt="em.alt || '✨'"
+                          class="tg-picker__premium-img"
+                          loading="lazy"
+                        />
+                      </button>
+                    </div>
+                  </template>
+                  <p v-if="!customEmojiSets.length" class="tg-picker__empty">Загрузка Premium Emoji или наборов нет…</p>
                 </div>
                 <div v-else-if="pickerTab === 'stickers'" class="tg-picker__docs">
                   <template v-for="set in stickerSets" :key="set.id">
@@ -919,8 +968,18 @@
                 </div>
               </div>
 
+              <!-- Нативная полоса «РАЗБЛОКИРОВАТЬ» 1-в-1 как в Telegram Web (писать нельзя) -->
+              <button
+                v-if="isActivePeerBlocked"
+                type="button"
+                class="tg-unblock-bar"
+                @click="unblockActivePeer"
+              >
+                РАЗБЛОКИРОВАТЬ
+              </button>
+
               <!-- Панель действий мультивыбора (вместо поля ввода) -->
-              <div v-if="selectMode" class="tg-select-bar">
+              <div v-else-if="selectMode" class="tg-select-bar">
                 <button type="button" class="tg-select-bar__cancel" @click="exitSelectMode">Отмена</button>
                 <strong class="tg-select-bar__count">Выбрано: {{ selectedMsgIds.length }}</strong>
                 <div class="tg-select-bar__actions">
@@ -1186,9 +1245,9 @@
         <span>{{ dialogCtxMenu.dlg.is_archived ? 'Вернуть из архива' : 'В архив' }}</span>
       </button>
       <div class="tg-ctx-sep" />
-      <button type="button" class="tg-ctx-item" @click="blockFromCtx">
+      <button type="button" class="tg-ctx-item" :class="dialogCtxMenu.dlg.is_tg_blocked ? '' : 'tg-ctx-item--danger'" @click="blockFromCtx">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg>
-        <span>Заблокировать в Telegram</span>
+        <span>{{ dialogCtxMenu.dlg.is_tg_blocked ? 'Разблокировать в Telegram' : 'Заблокировать в Telegram (+ CRM)' }}</span>
       </button>
       <button type="button" class="tg-ctx-item tg-ctx-item--danger" @click="openDeleteDialogModal(dialogCtxMenu.dlg)">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /></svg>
@@ -1473,12 +1532,46 @@ async function blockFromCtx() {
   if (!dialogCtxMenu.value) return;
   const dlg = dialogCtxMenu.value.dlg;
   dialogCtxMenu.value = null;
-  if (!window.confirm(`Заблокировать «${dlg.title}» в Telegram?`)) return;
-  try {
+  if (dlg.is_tg_blocked) {
+    if (!window.confirm(`Разблокировать «${dlg.title}» в Telegram?`)) return;
+    await store.unblockPeer(dlg.peer_id);
+    showToast('Пользователь разблокирован в Telegram');
+  } else {
+    if (!window.confirm(`Заблокировать «${dlg.title}» в Telegram и навсегда в CRM?`)) return;
     await store.blockPeer(dlg.peer_id);
-    showToast('Пользователь заблокирован в Telegram');
+    showToast('Заблокирован в Telegram и CRM');
+  }
+}
+
+async function unblockActivePeer() {
+  if (!store.activePeerId) return;
+  await store.unblockPeer(store.activePeerId);
+  showToast('Пользователь разблокирован в Telegram');
+}
+
+async function runSyncBlocks() {
+  if (syncingBlocks.value) return;
+  syncingBlocks.value = true;
+  try {
+    const res = await store.syncTelegramBlocks();
+    showToast(`ЧС Telegram: ${res.total_blocked_tg} · Новых в CRM: ${res.crm_created}`);
   } catch {
-    showToast('Не удалось заблокировать');
+    showToast('Ошибка синхронизации блокировок');
+  } finally {
+    syncingBlocks.value = false;
+  }
+}
+
+function customEmojiUrl(docId: string) {
+  const token = adminStore.token || '';
+  return `/api/admin/crm/messenger/custom-emoji/${encodeURIComponent(store.activeAccountId || '')}/${encodeURIComponent(docId)}?token=${encodeURIComponent(token)}`;
+}
+
+async function openPremiumEmojiTab() {
+  pickerTab.value = 'premium';
+  if (!customEmojiSets.value.length && store.activeAccountId) {
+    const res = await store.apiFetch(`/custom-emoji-sets/${encodeURIComponent(store.activeAccountId)}`);
+    customEmojiSets.value = res.sets || [];
   }
 }
 
@@ -1570,9 +1663,15 @@ const globalResults = ref<Array<{
 const highlightedMsgId = ref<number | null>(null);
 
 const pickerOpen = ref(false);
-const pickerTab = ref<'emoji' | 'stickers' | 'gifs'>('emoji');
+const pickerTab = ref<'emoji' | 'premium' | 'stickers' | 'gifs'>('emoji');
 const stickerSets = ref<any[]>([]);
+const customEmojiSets = ref<any[]>([]);
 const savedGifs = ref<any[]>([]);
+const syncingBlocks = ref(false);
+
+const isActivePeerBlocked = computed(() =>
+  Boolean(store.activeDialog?.is_tg_blocked || store.activeCustomerContext?.is_tg_blocked),
+);
 const quickEmojis = ['😊', '👍', '❤️', '🔥', '🙏', '👋', '✅', '🎉', '😎', '🤝', '📦', '🚗', '💸', '⚡', '👌', '😅'];
 
 // Голосовая запись
@@ -3559,6 +3658,40 @@ onBeforeUnmount(() => {
   display: inline-block;
   object-fit: contain;
 }
+
+.tg-status-blocked { color: #ef4444; font-weight: 600; }
+.tg-unblock-bar {
+  width: 100%;
+  height: 54px;
+  border-radius: 16px;
+  border: 0;
+  background: var(--tg-surface);
+  color: var(--tg-accent);
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.28);
+  transition: background-color 130ms ease;
+}
+.tg-unblock-bar:hover { background: var(--tg-surface-hover); }
+.tg-picker__premium-btn {
+  border: 0; background: transparent; padding: 4px; border-radius: 8px; cursor: pointer;
+  display: grid; place-items: center;
+}
+.tg-picker__premium-btn:hover { background: var(--tg-surface-hover); }
+.tg-picker__premium-img { width: 28px; height: 28px; object-fit: contain; display: block; }
+
+/* Комфортный масштаб под 80% zoom браузера (~+12-15%) */
+.tg-dialog-title { font-size: 16.5px !important; }
+.tg-dialog-preview { font-size: 15px !important; }
+.tg-dialog-time { font-size: 13px !important; }
+.tg-tab { font-size: 14.5px !important; }
+.tg-chat-header__info strong { font-size: 16.5px !important; }
+.tg-chat-status { font-size: 14px !important; }
+.tg-bubble { font-size: 16.5px !important; line-height: 1.42 !important; }
+.tg-input { font-size: 16.5px !important; }
+:deep(.tg-custom-emoji) { width: 23px !important; height: 23px !important; }
 
 .tg-pinned-bar {
   display: flex;
