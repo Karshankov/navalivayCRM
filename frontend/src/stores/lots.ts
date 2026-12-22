@@ -122,7 +122,7 @@ export const useLotsStore = defineStore('lots', () => {
   const currentStepAllowedProductIds = computed(() => {
     const set = new Set<string>()
     for (const opt of currentStepOptionsMap.value.values()) {
-      set.add(opt.productId)
+      set.add(String(opt.productId))
     }
     return set
   })

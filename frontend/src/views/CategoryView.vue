@@ -87,7 +87,7 @@
 
           <!-- Никобустер (из «Вдруг пригодится» / cross-sell категории) -->
           <div
-            v-if="nicoboosterProduct && !wholesaleStore.isWholesale && !isFlavorSearchActive"
+            v-if="nicoboosterProduct && !wholesaleStore.isWholesale && !isFlavorSearchActive && !lotsStore.isAssembling"
             class="category-content page-enter"
             style="margin-bottom: 10px"
           >
@@ -738,7 +738,7 @@ const globalProductsByCategory = computed<Map<string, CategoryBucket>>(() => {
   const lotAllowedIds = lotsStore.isAssembling ? lotsStore.currentStepAllowedProductIds : null;
   const map = new Map<string, CategoryBucket>();
   for (const product of productsPool) {
-    if (lotAllowedIds && !lotAllowedIds.has(product.id)) continue;
+    if (lotAllowedIds && !lotAllowedIds.has(String(product.id))) continue;
     const catId = product.categoryId;
     if (!catId) continue;
     let bucket = map.get(catId);
@@ -1200,9 +1200,13 @@ const visibleProducts = computed(() => {
     );
   }
   if (!filterDiscountActive.value) {
-    return filterTopActive.value
+    const lotAllowedIds = lotsStore.isAssembling ? lotsStore.currentStepAllowedProductIds : null;
+    const baseList = filterTopActive.value
       ? catalogStore.filteredProducts.filter((product) => product.groupId && topRankMap.value[String(product.groupId)])
       : catalogStore.filteredProducts;
+    return lotAllowedIds
+      ? baseList.filter((product) => lotAllowedIds.has(String(product.id)))
+      : baseList;
   }
 
   const group = catalogStore.activeGroup;
