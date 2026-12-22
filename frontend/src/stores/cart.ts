@@ -3,6 +3,7 @@ import { ref, computed } from 'vue'
 import type { Product } from './catalog'
 import { useCatalogStore } from './catalog'
 import { useWholesaleStore } from './wholesale'
+import { useLotsStore } from './lots'
 import type { CustomerOrderItem } from '@/utils/customerOrders'
 import { hasTelegramMiniAppUserContext } from '@/utils/telegramMiniAppContext'
 
@@ -129,6 +130,10 @@ export const useCartStore = defineStore('cart', () => {
   })
 
   function getItemQuantity(productId: string, variantId: string | null = null): number {
+    const lotsStore = useLotsStore()
+    if (lotsStore.isAssembling) {
+      return lotsStore.getStepOptionQty(productId, variantId)
+    }
     return quantityByKey.value.get(`${productId}::${variantId ?? ''}`) ?? 0
   }
 
@@ -364,6 +369,11 @@ export const useCartStore = defineStore('cart', () => {
   }
 
   function addItem(product: Product, quantity = 1, variantId?: string | null) {
+    const lotsStore = useLotsStore()
+    if (lotsStore.isAssembling) {
+      lotsStore.selectOptionInCurrentStep(product.id, variantId ?? null, Math.max(1, quantity))
+      return
+    }
     // Для товаров с вариантами учитываем variantId при поиске
     const existing = items.value.find(item => 
       item.productId === product.id && 
@@ -414,6 +424,12 @@ export const useCartStore = defineStore('cart', () => {
   }
 
   function updateQuantity(productId: string, quantity: number, variantId?: string | null) {
+    const lotsStore = useLotsStore()
+    if (lotsStore.isAssembling) {
+      const current = lotsStore.getStepOptionQty(productId, variantId ?? null)
+      lotsStore.selectOptionInCurrentStep(productId, variantId ?? null, quantity - current)
+      return
+    }
     const item = items.value.find(item => 
       item.productId === productId && 
       (!variantId || item.variantId === variantId)
@@ -425,6 +441,11 @@ export const useCartStore = defineStore('cart', () => {
   }
 
   function removeItem(productId: string, variantId?: string | null) {
+    const lotsStore = useLotsStore()
+    if (lotsStore.isAssembling) {
+      lotsStore.selectOptionInCurrentStep(productId, variantId ?? null, -999)
+      return
+    }
     items.value = items.value.filter(item => 
       !(item.productId === productId && (!variantId || item.variantId === variantId))
     )

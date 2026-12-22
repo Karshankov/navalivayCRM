@@ -31,7 +31,7 @@
         :lots="lotsStore.lots"
         class="rise"
         style="--i: 0"
-        @select="lotsStore.openLotBuilder($event)"
+        @select="lotsStore.startLotAssembly($event, router)"
       />
 
       <!-- Плитки «Избранное» / «Часто покупают» над категориями -->

@@ -822,7 +822,7 @@ const editingHydrating = ref(Boolean(cartStore.editingOrderId));
 const editingHydrationError = ref("");
 
 async function handleEditCartLot(lot: CartLot) {
-  await lotsStore.openLotBuilderById(lot.lotId, lot);
+  await lotsStore.startLotAssemblyById(lot.lotId, router, lot);
 }
 const settingsStore = useSettingsStore();
 const catalogStore = useCatalogStore();

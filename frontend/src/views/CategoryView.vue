@@ -29,6 +29,7 @@
             <div><b>Редактирование заказа</b><small>Изменения пока не сохранены</small></div>
             <button type="button" @click="exitOrderEdit">К заказу</button>
           </div>
+          <LotAssemblyTopBar v-if="lotsStore.isAssembling" />
           <div
             v-if="showSearch"
             ref="searchBar"
@@ -307,7 +308,7 @@
       </div>
     <!-- /qnav-screen -->
 
-    <div class="qnav-dock">
+    <div v-if="!lotsStore.isAssembling" class="qnav-dock">
       <CategoryQuickNav
         :category-slug="props.slug"
         :strength-tier="filterStrengthTier"
@@ -375,6 +376,8 @@ import { hasDiscountForProduct } from "@/components/product/groupPrice";
 import { useProductCardLayout } from "@/composables/useProductCardLayout";
 import { useCategoryFilters, hasCachedTopSales, type StrengthTier } from "@/composables/useCategoryFilters";
 import CategoryQuickNav from "@/components/CategoryQuickNav.vue";
+import LotAssemblyTopBar from "@/components/lots/LotAssemblyTopBar.vue";
+import { useLotsStore } from "@/stores/lots";
 
 const props = defineProps<{
   slug: string;
@@ -382,6 +385,7 @@ const props = defineProps<{
 
 const catalogStore = useCatalogStore();
 const cartStore = useCartStore();
+const lotsStore = useLotsStore();
 const { addItemWithFlight, notifyArrivalFrom, eventSource } = useCartFlight();
 const wholesaleStore = useWholesaleStore();
 const router = useRouter();
@@ -706,8 +710,10 @@ const globalProductsByCategory = computed<Map<string, CategoryBucket>>(() => {
   const productsPool = catalogStore.allProducts.length
     ? catalogStore.allProducts
     : catalogStore.products;
+  const lotAllowedIds = lotsStore.isAssembling ? lotsStore.currentStepAllowedProductIds : null;
   const map = new Map<string, CategoryBucket>();
   for (const product of productsPool) {
+    if (lotAllowedIds && !lotAllowedIds.has(product.id)) continue;
     const catId = product.categoryId;
     if (!catId) continue;
     let bucket = map.get(catId);

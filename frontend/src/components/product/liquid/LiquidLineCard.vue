@@ -304,6 +304,7 @@ import {
 } from "@/utils/groupReviewDisplay";
 import { ChevronDownIcon } from "@heroicons/vue/24/outline";
 import { useCartStore } from "@/stores/cart";
+import { useLotsStore } from "@/stores/lots";
 import { useFavoritesStore } from "@/stores/favorites";
 import { useCartFlight } from "@/composables/useCartFlight";
 import { catalogExpandTransition } from "@/composables/useCatalogExpandTransition";
@@ -389,6 +390,7 @@ const emit = defineEmits<{
 const RU_PRICE_FORMATTER = new Intl.NumberFormat("ru-RU");
 
 const cartStore = useCartStore();
+const lotsStore = useLotsStore();
 const favoritesStore = useFavoritesStore();
 const { addItemWithFlight, notifyArrivalFrom, eventSource } = useCartFlight();
 
@@ -724,6 +726,9 @@ function getInStockVariants(product: Product): ProductVariant[] {
 }
 
 const variantQtyById = computed(() => {
+  if (lotsStore.isAssembling) {
+    return lotsStore.getStepVariantQtyMap();
+  }
   const map = new Map<string, number>();
   for (const item of cartStore.items) {
     if (item.variantId) {

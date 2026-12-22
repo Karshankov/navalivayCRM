@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
-import type { CartLot } from './cart'
+import { computed, ref } from 'vue'
+import type { Router } from 'vue-router'
+import { useCartStore, type CartLot, type CartLotSelection } from './cart'
+import { useCatalogStore } from './catalog'
 import { withTelegramAuthHeaders } from '@/utils/telegramAuth'
 
 export interface PublicLotOption {
@@ -67,13 +69,100 @@ export interface PublicLot {
   steps: PublicLotStep[]
 }
 
+function haptic(type: 'light' | 'selection' | 'success') {
+  try {
+    const hf = (window as any)?.Telegram?.WebApp?.HapticFeedback
+    if (!hf) return
+    if (type === 'light') hf.impactOccurred?.('light')
+    else if (type === 'selection') hf.selectionChanged?.()
+    else if (type === 'success') hf.notificationOccurred?.('success')
+  } catch {
+    // ignore
+  }
+}
+
 export const useLotsStore = defineStore('lots', () => {
   const lots = ref<PublicLot[]>([])
   const isLoading = ref(false)
   const lastFetchedAt = ref(0)
+
+  // Активная сборка лота прямо внутри «Наш ассортимент» (CategoryView)
   const activeLot = ref<PublicLot | null>(null)
   const editingCartInstance = ref<CartLot | null>(null)
+  const currentStepIndex = ref(0)
+  // stepId -> optionKey -> { option, quantity }
+  const selectionsByStep = ref<Record<string, Record<string, { option: PublicLotOption; quantity: number }>>>({})
+
+  // После завершения сборки: анимация «Лот собран!» + spotlight на «Наш ассортимент»
+  const showCompletionSuccess = ref(false)
+  const completionWasEdit = ref(false)
   const showAssortmentGuide = ref(false)
+
+  const isAssembling = computed(() => Boolean(activeLot.value))
+
+  const currentStep = computed<PublicLotStep | null>(() => {
+    if (!activeLot.value) return null
+    return activeLot.value.steps[currentStepIndex.value] || activeLot.value.steps[0] || null
+  })
+
+  const currentStepOptionsMap = computed(() => {
+    const map = new Map<string, PublicLotOption>()
+    const step = currentStep.value
+    if (!step) return map
+    for (const fam of step.families) {
+      for (const model of fam.models) {
+        for (const opt of model.options) {
+          map.set(opt.key, opt)
+        }
+      }
+    }
+    return map
+  })
+
+  const currentStepAllowedProductIds = computed(() => {
+    const set = new Set<string>()
+    for (const opt of currentStepOptionsMap.value.values()) {
+      set.add(opt.productId)
+    }
+    return set
+  })
+
+  const currentStepEntries = computed(() => {
+    const step = currentStep.value
+    if (!step) return []
+    return Object.values(selectionsByStep.value[step.id] || {})
+  })
+
+  const currentStepSelectedCount = computed(() =>
+    currentStepEntries.value.reduce((sum, e) => sum + e.quantity, 0),
+  )
+
+  const isCurrentStepComplete = computed(() => {
+    const step = currentStep.value
+    if (!step) return false
+    return currentStepSelectedCount.value === step.required_qty
+  })
+
+  const computedLotTotal = computed(() => {
+    if (!activeLot.value) return 0
+    if (activeLot.value.pricing_mode === 'fixed') {
+      return Number(activeLot.value.fixed_price || 0)
+    }
+    let sum = 0
+    for (const step of activeLot.value.steps) {
+      const entries = Object.values(selectionsByStep.value[step.id] || {})
+      if (step.step_pricing_mode === 'gift') continue
+      if (step.step_pricing_mode === 'fixed_price') {
+        if (entries.length > 0) sum += Number(step.step_price_value || 0)
+        continue
+      }
+      for (const e of entries) {
+        const unit = e.option.displayPrice !== null ? e.option.displayPrice : e.option.retailPrice
+        sum += unit * e.quantity
+      }
+    }
+    return Math.round((sum + Number.EPSILON) * 100) / 100
+  })
 
   async function fetchLots(force = false) {
     if (!force && lots.value.length > 0 && Date.now() - lastFetchedAt.value < 20_000) {
@@ -98,30 +187,258 @@ export const useLotsStore = defineStore('lots', () => {
     }
   }
 
-  function openLotBuilder(lot: PublicLot, editingInstance: CartLot | null = null) {
-    activeLot.value = lot
-    editingCartInstance.value = editingInstance
+  function findOptionInStep(step: PublicLotStep, productId: string, variantId: string | null): PublicLotOption | null {
+    const key = `${productId}::${variantId || ''}`
+    for (const fam of step.families) {
+      for (const model of fam.models) {
+        for (const opt of model.options) {
+          if (opt.key === key) return opt
+        }
+      }
+    }
+    return null
   }
 
-  async function openLotBuilderById(lotId: string, editingInstance: CartLot | null = null) {
+  /**
+   * Находит slug категории в каталоге, в которой лежат товары указанного шага.
+   */
+  async function resolveCategorySlugForStep(step: PublicLotStep): Promise<string> {
+    const catalogStore = useCatalogStore()
+    if (!catalogStore.categories.length) {
+      await catalogStore.fetchCategories().catch(() => {})
+    }
+    if (!catalogStore.allProducts.length) {
+      await catalogStore.fetchAllProducts().catch(() => {})
+    }
+    const allowedIds = new Set<string>()
+    for (const fam of step.families) {
+      for (const m of fam.models) {
+        for (const o of m.options) allowedIds.add(o.productId)
+      }
+    }
+    for (const p of catalogStore.allProducts) {
+      if (!allowedIds.has(p.id)) continue
+      const cat = catalogStore.categories.find((c) => c.id === p.categoryId)
+      if (cat?.slug) return cat.slug
+    }
+    return catalogStore.categories[0]?.slug || 'zhidkosti'
+  }
+
+  async function startLotAssembly(lot: PublicLot, router: Router, editingInstance: CartLot | null = null) {
+    activeLot.value = lot
+    editingCartInstance.value = editingInstance
+    currentStepIndex.value = 0
+    selectionsByStep.value = {}
+
+    if (editingInstance && editingInstance.lotId === lot.id) {
+      for (const sel of editingInstance.selections) {
+        const step = lot.steps.find((s) => s.id === sel.stepId)
+        if (!step) continue
+        const opt = findOptionInStep(step, sel.productId, sel.variantId || null)
+        if (!opt) continue
+        if (!selectionsByStep.value[step.id]) selectionsByStep.value[step.id] = {}
+        selectionsByStep.value[step.id][opt.key] = { option: opt, quantity: sel.quantity }
+      }
+    }
+
+    const firstStep = lot.steps[0]
+    if (firstStep) {
+      const slug = await resolveCategorySlugForStep(firstStep)
+      await router.push({ name: 'category', params: { slug } })
+    }
+  }
+
+  async function startLotAssemblyById(lotId: string, router: Router, editingInstance: CartLot | null = null) {
     if (!lots.value.length) {
       await fetchLots(true)
     }
     const found = lots.value.find((l) => l.id === lotId)
     if (found) {
-      openLotBuilder(found, editingInstance)
+      await startLotAssembly(found, router, editingInstance)
       return true
     }
     return false
   }
 
-  function closeLotBuilder() {
-    activeLot.value = null
-    editingCartInstance.value = null
+  function getStepOptionQty(productId: string, variantId: string | null = null): number {
+    const step = currentStep.value
+    if (!step) return 0
+    const key = `${productId}::${variantId || ''}`
+    return selectionsByStep.value[step.id]?.[key]?.quantity || 0
   }
 
-  function triggerAssortmentGuide() {
-    showAssortmentGuide.value = true
+  function getStepVariantQtyMap(): Map<string, number> {
+    const map = new Map<string, number>()
+    const step = currentStep.value
+    if (!step) return map
+    const entries = Object.values(selectionsByStep.value[step.id] || {})
+    for (const e of entries) {
+      if (e.option.variantId) {
+        map.set(e.option.variantId, (map.get(e.option.variantId) ?? 0) + e.quantity)
+      }
+    }
+    return map
+  }
+
+  function getRemainingStockForOption(stepId: string, opt: PublicLotOption): number {
+    const cartStore = useCartStore()
+    const excludeInstanceId = editingCartInstance.value?.instanceId || null
+    const usedInCart = cartStore.getTotalReservedQuantity(opt.productId, opt.variantId, excludeInstanceId)
+    let usedInOtherSteps = 0
+    for (const [sId, map] of Object.entries(selectionsByStep.value)) {
+      if (sId === stepId) continue
+      usedInOtherSteps += map[opt.key]?.quantity || 0
+    }
+    return Math.max(0, Number(opt.stock || 0) - usedInCart - usedInOtherSteps)
+  }
+
+  function selectOptionInCurrentStep(productId: string, variantId: string | null, delta: number) {
+    const step = currentStep.value
+    if (!step) return
+    const key = `${productId}::${variantId || ''}`
+    const opt = currentStepOptionsMap.value.get(key)
+    if (!opt) return
+
+    const currentQty = selectionsByStep.value[step.id]?.[key]?.quantity || 0
+
+    if (delta > 0) {
+      const remaining = getRemainingStockForOption(step.id, opt)
+      if (step.required_qty === 1) {
+        if (remaining < 1) return
+        haptic('light')
+        selectionsByStep.value = {
+          ...selectionsByStep.value,
+          [step.id]: { [key]: { option: opt, quantity: 1 } },
+        }
+        return
+      }
+      if (currentStepSelectedCount.value >= step.required_qty) return
+      if (currentQty >= remaining) return
+      haptic('light')
+      const nextStepMap = { ...(selectionsByStep.value[step.id] || {}) }
+      nextStepMap[key] = { option: opt, quantity: currentQty + 1 }
+      selectionsByStep.value = {
+        ...selectionsByStep.value,
+        [step.id]: nextStepMap,
+      }
+    } else if (delta < 0) {
+      if (currentQty <= 0) return
+      haptic('light')
+      const nextStepMap = { ...(selectionsByStep.value[step.id] || {}) }
+      const nextQty = currentQty + delta
+      if (nextQty <= 0) {
+        delete nextStepMap[key]
+      } else {
+        nextStepMap[key] = { option: opt, quantity: nextQty }
+      }
+      selectionsByStep.value = {
+        ...selectionsByStep.value,
+        [step.id]: nextStepMap,
+      }
+    }
+  }
+
+  async function goToStep(idx: number, router: Router) {
+    if (!activeLot.value) return
+    if (idx < 0 || idx >= activeLot.value.steps.length) return
+    haptic('selection')
+    currentStepIndex.value = idx
+    const step = activeLot.value.steps[idx]
+    if (step) {
+      const slug = await resolveCategorySlugForStep(step)
+      if (router.currentRoute.value.params.slug !== slug) {
+        await router.replace({ name: 'category', params: { slug } })
+      }
+    }
+  }
+
+  async function nextOrComplete(router: Router) {
+    if (!activeLot.value || !isCurrentStepComplete.value) return
+    if (currentStepIndex.value < activeLot.value.steps.length - 1) {
+      await goToStep(currentStepIndex.value + 1, router)
+      return
+    }
+    await completeAssembly(router)
+  }
+
+  async function completeAssembly(router: Router) {
+    if (!activeLot.value) return
+    const cartStore = useCartStore()
+    const lot = activeLot.value
+    const flatSelections: CartLotSelection[] = []
+
+    for (const step of lot.steps) {
+      const entries = Object.values(selectionsByStep.value[step.id] || {})
+      for (const e of entries) {
+        flatSelections.push({
+          stepId: step.id,
+          stepLabel: step.short_label,
+          productId: e.option.productId,
+          productTitle: e.option.productTitle,
+          groupName: e.option.groupName,
+          variantId: e.option.variantId,
+          variantName: e.option.variantId ? e.option.label : null,
+          image: e.option.image,
+          quantity: e.quantity,
+          unitPriceRub: e.option.displayPrice !== null ? e.option.displayPrice : e.option.retailPrice,
+          isGift: lot.pricing_mode === 'dynamic' && step.step_pricing_mode === 'gift',
+        })
+      }
+    }
+
+    const payload = {
+      lotId: lot.id,
+      title: lot.title.replace(/\n/g, ' '),
+      kicker: lot.kicker,
+      image: lot.image_url,
+      priceRub: computedLotTotal.value,
+      cashbackAccrual: lot.cashback_accrual_enabled,
+      cashbackRedemption: lot.cashback_redemption_enabled,
+      cashbackLevelProgress: lot.cashback_level_progress_enabled,
+      selections: flatSelections,
+    }
+
+    const wasEditing = Boolean(editingCartInstance.value)
+    if (wasEditing && editingCartInstance.value) {
+      cartStore.updateLot(editingCartInstance.value.instanceId, payload)
+    } else {
+      cartStore.addLot(payload)
+    }
+
+    activeLot.value = null
+    editingCartInstance.value = null
+    selectionsByStep.value = {}
+    currentStepIndex.value = 0
+
+    haptic('success')
+    completionWasEdit.value = wasEditing
+    showCompletionSuccess.value = true
+
+    if (wasEditing) {
+      await router.push({ name: 'checkout' })
+    } else {
+      await router.push({ name: 'home' })
+    }
+
+    window.setTimeout(() => {
+      showCompletionSuccess.value = false
+      if (!wasEditing) {
+        showAssortmentGuide.value = true
+      }
+    }, 1520)
+  }
+
+  async function cancelAssembly(router: Router) {
+    const wasEditing = Boolean(editingCartInstance.value)
+    activeLot.value = null
+    editingCartInstance.value = null
+    selectionsByStep.value = {}
+    currentStepIndex.value = 0
+    if (wasEditing) {
+      await router.push({ name: 'checkout' })
+    } else {
+      await router.push({ name: 'home' })
+    }
   }
 
   function dismissAssortmentGuide() {
@@ -134,12 +451,27 @@ export const useLotsStore = defineStore('lots', () => {
     lastFetchedAt,
     activeLot,
     editingCartInstance,
+    currentStepIndex,
+    isAssembling,
+    currentStep,
+    currentStepAllowedProductIds,
+    currentStepEntries,
+    currentStepSelectedCount,
+    isCurrentStepComplete,
+    computedLotTotal,
+    showCompletionSuccess,
+    completionWasEdit,
     showAssortmentGuide,
     fetchLots,
-    openLotBuilder,
-    openLotBuilderById,
-    closeLotBuilder,
-    triggerAssortmentGuide,
+    startLotAssembly,
+    startLotAssemblyById,
+    getStepOptionQty,
+    getStepVariantQtyMap,
+    selectOptionInCurrentStep,
+    goToStep,
+    nextOrComplete,
+    completeAssembly,
+    cancelAssembly,
     dismissAssortmentGuide,
   }
 })

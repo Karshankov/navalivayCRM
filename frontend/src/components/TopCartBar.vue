@@ -1,5 +1,5 @@
 <template>
-  <header class="nav-topbar" :class="{ 'nav-topbar--admin': isAdmin }">
+  <header v-if="!lotsStore.isAssembling" class="nav-topbar" :class="{ 'nav-topbar--admin': isAdmin }">
     <button
       ref="cartBarRef"
       type="button"
@@ -87,6 +87,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useCartFlight } from "@/composables/useCartFlight";
 import NumberFlow, { continuous } from "@number-flow/vue";
+import { useLotsStore } from "@/stores/lots";
 
 /**
  * Верхняя панель по демо-образцу: корзина слева, «Мой профиль» с
@@ -102,6 +103,7 @@ const props = defineProps<{
 void props;
 
 const route = useRoute();
+const lotsStore = useLotsStore();
 // В юнит-тестах App.vue vue-router замокан без useRouter — навигация
 // из панели тогда просто недоступна, панень не должна падать.
 const routerRef = (() => {
