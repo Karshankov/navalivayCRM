@@ -786,6 +786,7 @@ const groupCards = computed<GroupCardNode[]>(() => {
       isActive: catalogStore.activeGroup === group.slug,
       children: [],
       products: groupProducts,
+      productCount: groupProducts.length,
     });
   }
 
@@ -810,12 +811,13 @@ const groupCards = computed<GroupCardNode[]>(() => {
     const out: GroupCardNode[] = [];
     for (const node of list) {
       const prunedChildren = pruneGroupCards(node.children);
-      const childTotal = prunedChildren.reduce((s, c) => s + (c.totalProductCount ?? c.productCount ?? 0), 0);
-      const total = (node.productCount ?? 0) + childTotal;
+      const childTotal = prunedChildren.reduce((s, c) => s + (c.totalProductCount ?? c.products.length), 0);
+      const total = node.products.length + childTotal;
       if (total > 0) {
         out.push({
           ...node,
           children: prunedChildren,
+          productCount: node.products.length,
           totalProductCount: total,
         });
       }
