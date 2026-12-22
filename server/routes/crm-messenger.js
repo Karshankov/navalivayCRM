@@ -960,6 +960,30 @@ crmMessengerRouter.get('/api/admin/crm/messenger/customer-context/:accountId/:pe
       WHERE customer_id = ? AND status = 'delivered'
     `).get(customer.id);
 
+    let referrals = [];
+    try {
+      referrals = db.prepare(`
+        SELECT cr.invitee_customer_id AS id, cr.created_at,
+               c2.first_name, c2.last_name, c2.telegram_username,
+               (SELECT COUNT(*) FROM orders o WHERE o.customer_id = cr.invitee_customer_id AND o.status IN ('delivered', 'completed')) AS orders_count
+        FROM customer_referrals cr
+        LEFT JOIN customers c2 ON c2.id = cr.invitee_customer_id
+        WHERE cr.inviter_customer_id = ?
+        ORDER BY cr.created_at DESC
+        LIMIT 15
+      `).all(customer.id);
+    } catch { referrals = []; }
+
+    let inviteBan = null;
+    try {
+      inviteBan = db.prepare(`
+        SELECT id, reason, created_at
+        FROM invite_bans
+        WHERE customer_id = ? AND revoked_at IS NULL
+        ORDER BY created_at DESC LIMIT 1
+      `).get(customer.id) || null;
+    } catch { inviteBan = null; }
+
     res.json({
       ok: true,
       matched: true,
@@ -985,6 +1009,9 @@ crmMessengerRouter.get('/api/admin/crm/messenger/customer-context/:accountId/:pe
           }
         : null,
       active_block: activeBlock || null,
+      invite_ban: inviteBan,
+      referrals,
+      referrals_count: referrals.length,
       active_orders: activeOrders,
       recent_orders: recentOrders,
       tags,
@@ -1185,6 +1212,133 @@ crmMessengerRouter.post('/api/admin/crm/messenger/notes/:accountId/:peerId', aut
 crmMessengerRouter.delete('/api/admin/crm/messenger/notes/:id', authMiddleware, (req, res) => {
   db.prepare(`DELETE FROM tg_internal_notes WHERE id = ?`).run(req.params.id);
   res.json({ ok: true });
+});
+
+// ---------------------------------------------------------------------------
+// 10. Telegram Block/Unblock, удаление всего диалога и аналитика мессенджера
+// ---------------------------------------------------------------------------
+crmMessengerRouter.post('/api/admin/crm/messenger/dialogs/:accountId/:peerId/block', authMiddleware, async (req, res) => {
+  try {
+    const data = await callUserbot('/messenger/peer/block', {
+      method: 'POST',
+      body: { account_id: req.params.accountId, peer_id: req.params.peerId },
+    });
+    res.json(data);
+  } catch (err) {
+    res.status(err.status || 500).json({ ok: false, error: err.message });
+  }
+});
+
+crmMessengerRouter.post('/api/admin/crm/messenger/dialogs/:accountId/:peerId/unblock', authMiddleware, async (req, res) => {
+  try {
+    const data = await callUserbot('/messenger/peer/unblock', {
+      method: 'POST',
+      body: { account_id: req.params.accountId, peer_id: req.params.peerId },
+    });
+    res.json(data);
+  } catch (err) {
+    res.status(err.status || 500).json({ ok: false, error: err.message });
+  }
+});
+
+crmMessengerRouter.delete('/api/admin/crm/messenger/dialogs/:accountId/:peerId/history', authMiddleware, async (req, res) => {
+  try {
+    const revoke = req.query.revoke === '1' || req.body?.revoke === true;
+    const data = await callUserbot('/messenger/dialogs/delete-history', {
+      method: 'POST',
+      body: { account_id: req.params.accountId, peer_id: req.params.peerId, revoke },
+    });
+    res.json(data);
+  } catch (err) {
+    res.status(err.status || 500).json({ ok: false, error: err.message });
+  }
+});
+
+crmMessengerRouter.get('/api/admin/crm/messenger/analytics', authMiddleware, (req, res) => {
+  try {
+    const accountId = String(req.query.accountId || '').trim();
+    const whereAcc = accountId ? `AND account_id = ?` : '';
+    const params = accountId ? [accountId] : [];
+
+    const totals = db.prepare(`
+      SELECT
+        COUNT(*) AS total_messages,
+        SUM(CASE WHEN direction = 'in' THEN 1 ELSE 0 END) AS incoming_count,
+        SUM(CASE WHEN direction = 'out' THEN 1 ELSE 0 END) AS outgoing_count,
+        COUNT(DISTINCT peer_id) AS active_dialogs
+      FROM tg_messages
+      WHERE is_deleted = 0 ${whereAcc}
+    `).get(...params) || {};
+
+    const byEmployee = db.prepare(`
+      SELECT COALESCE(NULLIF(sent_by_employee_id, ''), 'telegram_app') AS employee_id,
+             COUNT(*) AS sent_count
+      FROM tg_messages
+      WHERE is_deleted = 0 AND direction = 'out' ${whereAcc}
+      GROUP BY employee_id
+      ORDER BY sent_count DESC
+      LIMIT 15
+    `).all(...params);
+
+    const hourlyRaw = db.prepare(`
+      SELECT CAST(strftime('%H', created_at) AS INTEGER) AS hour_utc, COUNT(*) AS cnt
+      FROM tg_messages
+      WHERE is_deleted = 0 ${whereAcc}
+      GROUP BY hour_utc
+    `).all(...params);
+    const hourly = Array.from({ length: 24 }, (_, h) => ({ hour: h, count: 0 }));
+    for (const r of hourlyRaw) {
+      // Перевод UTC -> Минск (+3)
+      const hMinsk = (Number(r.hour_utc || 0) + 3) % 24;
+      hourly[hMinsk].count += Number(r.cnt || 0);
+    }
+
+    // Среднее время первого ответа по диалогам (в минутах, учитываем ответы в течение 24ч)
+    const pairs = db.prepare(`
+      SELECT peer_id, direction, created_at
+      FROM tg_messages
+      WHERE is_deleted = 0 ${whereAcc}
+      ORDER BY peer_id ASC, created_at ASC
+      LIMIT 2000
+    `).all(...params);
+    const responseDiffsMin = [];
+    let lastInTsByPeer = null;
+    let prevPeer = null;
+    for (const row of pairs) {
+      const ts = new Date(String(row.created_at).includes('T') ? row.created_at : `${String(row.created_at).replace(' ', 'T')}Z`).getTime();
+      if (Number.isNaN(ts)) continue;
+      if (row.peer_id !== prevPeer) {
+        prevPeer = row.peer_id;
+        lastInTsByPeer = null;
+      }
+      if (row.direction === 'in') {
+        if (lastInTsByPeer === null) lastInTsByPeer = ts;
+      } else if (row.direction === 'out' && lastInTsByPeer !== null) {
+        const diffMin = (ts - lastInTsByPeer) / 60_000;
+        if (diffMin >= 0 && diffMin <= 1440) responseDiffsMin.push(diffMin);
+        lastInTsByPeer = null;
+      }
+    }
+    const avgFirstResponseMin = responseDiffsMin.length
+      ? Math.round((responseDiffsMin.reduce((a, b) => a + b, 0) / responseDiffsMin.length) * 10) / 10
+      : null;
+
+    res.json({
+      ok: true,
+      totals: {
+        total_messages: Number(totals.total_messages || 0),
+        incoming_count: Number(totals.incoming_count || 0),
+        outgoing_count: Number(totals.outgoing_count || 0),
+        active_dialogs: Number(totals.active_dialogs || 0),
+      },
+      avg_first_response_min: avgFirstResponseMin,
+      response_samples: responseDiffsMin.length,
+      by_employee: byEmployee,
+      hourly,
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
 });
 
 crmMessengerRouter.post('/api/admin/crm/messenger/messages/:accountId/:peerId/send-order-barcode', authMiddleware, async (req, res) => {

@@ -1018,6 +1018,55 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
     }
   });
 
+  app.post('/messenger/dialogs/delete-history', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { peer_id, revoke = false } = req.body || {};
+    try {
+      const peer = resolvePeer(acc, peer_id);
+      await acc.client.invoke(
+        new Api.messages.DeleteHistory({
+          justClear: false,
+          revoke: Boolean(revoke),
+          peer,
+          maxId: 0,
+        }),
+      );
+      db.prepare(`DELETE FROM tg_messages WHERE account_id = ? AND peer_id = ?`).run(acc.id, String(peer_id));
+      db.prepare(`DELETE FROM tg_dialogs WHERE account_id = ? AND peer_id = ?`).run(acc.id, String(peer_id));
+      pushEventToApi('dialogs:synced', { accountId: acc.id, peerId: String(peer_id) });
+      res.json({ ok: true, revoked: Boolean(revoke) });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.errorMessage || err?.message || err) });
+    }
+  });
+
+  app.post('/messenger/peer/block', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { peer_id } = req.body || {};
+    try {
+      const peer = resolvePeer(acc, peer_id);
+      await acc.client.invoke(new Api.contacts.Block({ id: peer }));
+      res.json({ ok: true, blocked: true });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.errorMessage || err?.message || err) });
+    }
+  });
+
+  app.post('/messenger/peer/unblock', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const { peer_id } = req.body || {};
+    try {
+      const peer = resolvePeer(acc, peer_id);
+      await acc.client.invoke(new Api.contacts.Unblock({ id: peer }));
+      res.json({ ok: true, blocked: false });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.errorMessage || err?.message || err) });
+    }
+  });
+
   app.post('/messenger/messages/delete', checkSecret, async (req, res) => {
     const acc = requireAcc(req, res);
     if (!acc) return;

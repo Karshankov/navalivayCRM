@@ -79,6 +79,40 @@
               <button
                 type="button"
                 class="tg-dropdown__item"
+                @click="analyticsModalOpen = true; menuOpen = false"
+              >
+                <span class="tg-dropdown__ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10" /><line x1="12" y1="20" x2="12" y2="4" /><line x1="6" y1="20" x2="6" y2="14" /></svg>
+                </span>
+                <span>Аналитика чатов</span>
+              </button>
+
+              <button
+                type="button"
+                class="tg-dropdown__item"
+                @click="toggleDnd"
+              >
+                <span class="tg-dropdown__ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg>
+                </span>
+                <span>Не беспокоить (1 час)</span>
+                <span class="tg-switch" :class="{ on: store.isDndActive }" />
+              </button>
+
+              <button
+                type="button"
+                class="tg-dropdown__item"
+                @click="enableBrowserNotifications"
+              >
+                <span class="tg-dropdown__ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg>
+                </span>
+                <span>Пуш-уведомления</span>
+              </button>
+
+              <button
+                type="button"
+                class="tg-dropdown__item"
                 @click="automationsModalOpen = true; menuOpen = false"
               >
                 <span class="tg-dropdown__ico">
@@ -986,7 +1020,40 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="21 8 21 21 3 21 3 8" /><rect x="1" y="3" width="22" height="5" /><line x1="10" y1="12" x2="14" y2="12" /></svg>
         <span>{{ dialogCtxMenu.dlg.is_archived ? 'Вернуть из архива' : 'В архив' }}</span>
       </button>
+      <div class="tg-ctx-sep" />
+      <button type="button" class="tg-ctx-item" @click="blockFromCtx">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg>
+        <span>Заблокировать в Telegram</span>
+      </button>
+      <button type="button" class="tg-ctx-item tg-ctx-item--danger" @click="openDeleteDialogModal(dialogCtxMenu.dlg)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /></svg>
+        <span>Удалить диалог</span>
+      </button>
     </div>
+
+    <!-- Модалка удаления всего диалога (как в Telegram: у себя / у обоих) -->
+    <div v-if="deletingDialog" class="tg-fwd-backdrop" @click.self="deletingDialog = null">
+      <div class="tg-fwd-modal" style="max-width: 380px; padding: 18px;">
+        <h4 style="margin: 0 0 8px; font-size: 16px;">Удалить чат «{{ deletingDialog.title }}»?</h4>
+        <p style="margin: 0 0 14px; font-size: 13px; color: var(--tg-ink-secondary);">
+          Выберите, удалить ли всю переписку только для вас или для обоих собеседников в Telegram.
+        </p>
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          <button type="button" class="tg-del-choice tg-del-choice--danger" @click="confirmDeleteDialog(true)">
+            Удалить у обоих в Telegram
+          </button>
+          <button type="button" class="tg-del-choice" @click="confirmDeleteDialog(false)">
+            Удалить только у меня
+          </button>
+          <button type="button" class="tg-del-choice tg-del-choice--ghost" @click="deletingDialog = null">
+            Отмена
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Модалка аналитики мессенджера -->
+    <AnalyticsModal :open="analyticsModalOpen" @close="analyticsModalOpen = false" />
 
     <!-- Нативный Telegram Toast-уведомитель -->
     <div v-if="toastText" class="tg-toast">{{ toastText }}</div>
@@ -1060,6 +1127,7 @@ import { useAdminStore } from '@/stores/admin';
 import { prepareOutgoingFormattedText, renderTelegramEntitiesHtml } from '@/utils/telegramFormat';
 import AccountAuthModal from './AccountAuthModal.vue';
 import AccountManagerModal from './AccountManagerModal.vue';
+import AnalyticsModal from './AnalyticsModal.vue';
 import AutomationsModal from './AutomationsModal.vue';
 import ClientContextPanel from './ClientContextPanel.vue';
 import QuickRepliesBar from './QuickRepliesBar.vue';
@@ -1075,7 +1143,9 @@ const adminStore = useAdminStore();
 const menuOpen = ref(false);
 const authModalOpen = ref(false);
 const accountManagerOpen = ref(false);
+const analyticsModalOpen = ref(false);
 const automationsModalOpen = ref(false);
+const deletingDialog = ref<MessengerDialog | null>(null);
 const forwardingMsg = ref<MessengerMessage | null>(null);
 const forwardSearch = ref('');
 const forwardingBusy = ref(false);
@@ -1147,6 +1217,54 @@ async function toggleArchiveFromCtx() {
   dialogCtxMenu.value = null;
   await store.toggleArchiveDialog(dlg.peer_id, !dlg.is_archived);
   showToast(dlg.is_archived ? 'Возвращено из архива' : 'Чат перенесён в архив');
+}
+
+function toggleDnd() {
+  if (store.isDndActive) {
+    store.clearDnd();
+    showToast('Режим «Не беспокоить» выключен');
+  } else {
+    store.setDndForMinutes(60);
+    showToast('Не беспокоить на 1 час');
+  }
+}
+
+async function enableBrowserNotifications() {
+  menuOpen.value = false;
+  const perm = await store.requestBrowserNotifications();
+  if (perm === 'granted') showToast('Пуш-уведомления браузера включены');
+  else if (perm === 'denied') showToast('Уведомления заблокированы в браузере');
+  else showToast('Браузер не поддерживает уведомления');
+}
+
+async function blockFromCtx() {
+  if (!dialogCtxMenu.value) return;
+  const dlg = dialogCtxMenu.value.dlg;
+  dialogCtxMenu.value = null;
+  if (!window.confirm(`Заблокировать «${dlg.title}» в Telegram?`)) return;
+  try {
+    await store.blockPeer(dlg.peer_id);
+    showToast('Пользователь заблокирован в Telegram');
+  } catch {
+    showToast('Не удалось заблокировать');
+  }
+}
+
+function openDeleteDialogModal(dlg: MessengerDialog) {
+  dialogCtxMenu.value = null;
+  deletingDialog.value = dlg;
+}
+
+async function confirmDeleteDialog(revoke: boolean) {
+  if (!deletingDialog.value) return;
+  const peerId = deletingDialog.value.peer_id;
+  deletingDialog.value = null;
+  try {
+    await store.deleteDialogHistory(peerId, revoke);
+    showToast(revoke ? 'Диалог удалён у обоих' : 'Диалог удалён у вас');
+  } catch {
+    showToast('Ошибка при удалении диалога');
+  }
 }
 
 function onComposerKeydown(ev: KeyboardEvent) {
@@ -3038,6 +3156,14 @@ onBeforeUnmount(() => {
   display: inline-block;
   object-fit: contain;
 }
+
+.tg-del-choice {
+  width: 100%; padding: 9px 12px; border-radius: 10px;
+  border: 1px solid var(--tg-border-strong); background: var(--tg-surface-muted);
+  color: var(--tg-ink); font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.tg-del-choice--danger { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.4); color: #ef4444; }
+.tg-del-choice--ghost { background: transparent; border-color: transparent; color: var(--tg-ink-secondary); }
 
 /* Этап 5: альбомы, drag-drop оверлей, глобальный поиск, статус отправки */
 .tg-global-results {

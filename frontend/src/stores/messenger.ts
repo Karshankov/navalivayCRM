@@ -127,6 +127,16 @@ export interface MessengerCustomerContext {
     frozen: boolean;
   } | null;
   active_block?: { id: string; reason?: string; block_until?: string | null } | null;
+  invite_ban?: { id: string; reason?: string | null; created_at?: string | null } | null;
+  referrals?: Array<{
+    id: string;
+    first_name: string | null;
+    last_name: string | null;
+    telegram_username: string | null;
+    created_at: string;
+    orders_count: number;
+  }>;
+  referrals_count?: number;
   active_orders?: Array<{
     id: string;
     order_number: number;
@@ -151,6 +161,7 @@ export interface MessengerCustomerContext {
 const THEME_STORAGE_KEY = 'navalivay_messenger_theme';
 const SOUND_STORAGE_KEY = 'navalivay_messenger_sound';
 const QUICK_SEND_MODE_KEY = 'navalivay_messenger_quick_send_mode';
+const DND_STORAGE_KEY = 'navalivay_messenger_dnd_until';
 
 let cachedAudioCtx: AudioContext | null = null;
 let originalDocTitle = typeof document !== 'undefined' ? document.title : 'NAVALIVAY CRM';
@@ -241,6 +252,45 @@ export const useMessengerStore = defineStore('messenger', () => {
   const quickSendInstant = ref<boolean>(
     typeof localStorage !== 'undefined' && localStorage.getItem(QUICK_SEND_MODE_KEY) === 'instant',
   );
+  const dndUntil = ref<number>(
+    typeof localStorage !== 'undefined' ? Number(localStorage.getItem(DND_STORAGE_KEY) || 0) : 0,
+  );
+  const isDndActive = computed(() => dndUntil.value > Date.now());
+
+  function setDndForMinutes(minutes: number) {
+    const until = Date.now() + Math.max(1, minutes) * 60_000;
+    dndUntil.value = until;
+    if (typeof localStorage !== 'undefined') localStorage.setItem(DND_STORAGE_KEY, String(until));
+  }
+
+  function clearDnd() {
+    dndUntil.value = 0;
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(DND_STORAGE_KEY);
+  }
+
+  async function requestBrowserNotifications() {
+    if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+    if (Notification.permission === 'granted') return 'granted';
+    return Notification.requestPermission();
+  }
+
+  function maybeShowBrowserNotification(title: string, body: string, peerId: string) {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (Notification.permission !== 'granted') return;
+    if (document.visibilityState === 'visible') return;
+    if (isDndActive.value) return;
+    try {
+      const n = new Notification(title || 'Новое сообщение в Telegram', {
+        body: (body || 'Новое вложение').slice(0, 120),
+        tag: `tg-crm-${peerId}`,
+      });
+      n.onclick = () => {
+        window.focus();
+        void selectChat(peerId);
+        n.close();
+      };
+    } catch { /* ignore */ }
+  }
 
   // Уникальный ключ сотрудника в текущей вкладке для Presence
   const myStaffKey = ref(`staff_${Math.random().toString(36).slice(2, 8)}`);
@@ -789,6 +839,32 @@ export const useMessengerStore = defineStore('messenger', () => {
     await Promise.all([fetchDialogs(), fetchCustomerContext(activeAccountId.value, peerId)]);
   }
 
+  async function blockPeer(peerId: string) {
+    if (!activeAccountId.value) return;
+    await apiFetch(`/dialogs/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(peerId)}/block`, {
+      method: 'POST',
+    });
+  }
+
+  async function unblockPeer(peerId: string) {
+    if (!activeAccountId.value) return;
+    await apiFetch(`/dialogs/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(peerId)}/unblock`, {
+      method: 'POST',
+    });
+  }
+
+  async function deleteDialogHistory(peerId: string, revoke: boolean) {
+    if (!activeAccountId.value) return;
+    const accId = activeAccountId.value;
+    await apiFetch(
+      `/dialogs/${encodeURIComponent(accId)}/${encodeURIComponent(peerId)}/history?revoke=${revoke ? '1' : '0'}`,
+      { method: 'DELETE' },
+    );
+    dialogs.value = dialogs.value.filter((d) => !(d.account_id === accId && d.peer_id === peerId));
+    delete messagesByChat.value[chatKey(accId, peerId)];
+    if (activePeerId.value === peerId) activePeerId.value = '';
+  }
+
   let lastTypingSentAt = 0;
   function notifyTyping(action: 'typing' | 'record_voice' | 'cancel' = 'typing') {
     if (!activeAccountId.value || !activePeerId.value) return;
@@ -855,8 +931,12 @@ export const useMessengerStore = defineStore('messenger', () => {
             && peerId === activePeerId.value
             && typeof document !== 'undefined'
             && document.visibilityState === 'visible';
-          if (message.direction === 'in' && soundEnabled.value && !isCurrentOpen) {
+          if (message.direction === 'in' && soundEnabled.value && !isCurrentOpen && !isDndActive.value) {
             playChatMessageSound();
+          }
+          if (message.direction === 'in' && !isCurrentOpen) {
+            const dlgForNotif = dialogs.value.find((d) => d.account_id === accountId && d.peer_id === peerId);
+            maybeShowBrowserNotification(dlgForNotif?.title || 'Telegram', message.text || '', peerId);
           }
           // Обновляем список диалогов и счётчик
           const dlg = dialogs.value.find((d) => d.account_id === accountId && d.peer_id === peerId);
@@ -1071,6 +1151,14 @@ export const useMessengerStore = defineStore('messenger', () => {
     theme,
     soundEnabled,
     quickSendInstant,
+    dndUntil,
+    isDndActive,
+    setDndForMinutes,
+    clearDnd,
+    requestBrowserNotifications,
+    blockPeer,
+    unblockPeer,
+    deleteDialogHistory,
     apiFetch,
     init,
     connectSse,
