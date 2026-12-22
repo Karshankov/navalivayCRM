@@ -1018,6 +1018,75 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
     }
   });
 
+  app.post('/messenger/dialogs/resolve', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    const rawQuery = String(req.body?.query || '').trim();
+    if (!rawQuery) return res.status(400).json({ ok: false, error: 'query_required' });
+    try {
+      let user = null;
+      const cleanedPhone = rawQuery.replace(/[\s()-]/g, '');
+      if (/^\+?\d{7,15}$/.test(cleanedPhone)) {
+        const imported = await acc.client.invoke(
+          new Api.contacts.ImportContacts({
+            contacts: [
+              new Api.InputPhoneContact({
+                clientId: BigInt(Date.now()),
+                phone: cleanedPhone,
+                firstName: cleanedPhone,
+                lastName: '',
+              }),
+            ],
+          }),
+        );
+        user = (imported?.users || [])[0] || null;
+      } else {
+        const username = rawQuery.replace(/^@/, '').replace(/^https?:\/\/t\.me\//i, '').trim();
+        if (!username) return res.status(400).json({ ok: false, error: 'invalid_username' });
+        const resolved = await acc.client.invoke(new Api.contacts.ResolveUsername({ username }));
+        user = (resolved?.users || [])[0] || null;
+      }
+      if (!user?.id) {
+        return res.status(404).json({ ok: false, error: 'user_not_found' });
+      }
+      const peerId = String(user.id);
+      const customer = stmtFindCustomerByTg.get(peerId);
+      const title = [user.firstName, user.lastName].filter(Boolean).join(' ')
+        || (user.username ? `@${user.username}` : `ID ${peerId}`);
+      const { onlineStatus, lastSeenAt } = formatUserStatus(user.status);
+      stmtUpsertDialog.run(
+        acc.id,
+        peerId,
+        user.accessHash ? String(user.accessHash) : null,
+        customer?.id || null,
+        title,
+        user.username || null,
+        user.phone || null,
+        0,
+        0,
+        0,
+        null,
+        null,
+        null,
+        0,
+        new Date().toISOString().replace('T', ' ').slice(0, 19),
+        0,
+        0,
+        onlineStatus,
+        lastSeenAt,
+      );
+      pushEventToApi('dialogs:synced', { accountId: acc.id, peerId });
+      res.json({
+        ok: true,
+        peer_id: peerId,
+        title,
+        username: user.username || null,
+      });
+    } catch (err) {
+      res.status(err.status || 400).json({ ok: false, error: redactSecrets(err?.errorMessage || err?.message || err) });
+    }
+  });
+
   app.post('/messenger/dialogs/delete-history', checkSecret, async (req, res) => {
     const acc = requireAcc(req, res);
     if (!acc) return;

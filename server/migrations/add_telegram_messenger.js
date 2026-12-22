@@ -268,4 +268,10 @@ export function migrateTelegramMessenger() {
     CREATE INDEX IF NOT EXISTS idx_tg_internal_notes_chat
       ON tg_internal_notes(account_id, peer_id, created_at DESC);
   `);
+
+  // Колонка is_muted для отключения звука/уведомлений по конкретному чату
+  const dialogCols = db.prepare(`PRAGMA table_info(tg_dialogs)`).all();
+  if (!dialogCols.some((c) => c.name === 'is_muted')) {
+    db.exec(`ALTER TABLE tg_dialogs ADD COLUMN is_muted INTEGER NOT NULL DEFAULT 0`);
+  }
 }

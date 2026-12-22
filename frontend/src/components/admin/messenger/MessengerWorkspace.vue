@@ -265,6 +265,34 @@
 
         <!-- Список диалогов -->
         <div class="tg-dialog-list">
+          <!-- Кнопка возврата из архива -->
+          <button
+            v-if="store.filter === 'archived'"
+            type="button"
+            class="tg-archive-row tg-archive-row--back"
+            @click="selectSmartFilter('all')"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6" /></svg>
+            <strong>Назад к чатам</strong>
+          </button>
+
+          <!-- Свернутая строка «Архив» как в Telegram Web -->
+          <button
+            v-else-if="store.filter === 'all' && !store.searchQuery && store.archivedCount > 0"
+            type="button"
+            class="tg-archive-row"
+            @click="selectSmartFilter('archived')"
+          >
+            <span class="tg-archive-ico">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="21 8 21 21 3 21 3 8" /><rect x="1" y="3" width="22" height="5" /><line x1="10" y1="12" x2="14" y2="12" /></svg>
+            </span>
+            <span class="tg-archive-body">
+              <strong>Архивированные чаты</strong>
+              <small>Нажмите, чтобы открыть архив</small>
+            </span>
+            <span class="tg-archive-badge">{{ store.archivedCount }}</span>
+          </button>
+
           <div v-if="!store.accounts.length" class="tg-empty-left">
             <p>Нет подключённых аккаунтов Telegram</p>
             <button type="button" class="tg-btn-primary" @click="authModalOpen = true">
@@ -301,7 +329,15 @@
 
             <div class="tg-dialog-content">
               <div class="tg-dialog-row1">
-                <strong class="tg-dialog-title">{{ dlg.title }}</strong>
+                <strong class="tg-dialog-title">
+                  {{ dlg.title }}
+                  <svg v-if="dlg.is_muted" class="tg-muted-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" title="Звук отключён">
+                    <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                    <path d="M18.63 13A17.89 17.89 0 0 1 18 8" />
+                    <path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14" />
+                    <line x1="1" y1="1" x2="23" y2="23" />
+                  </svg>
+                </strong>
                 <div class="tg-dialog-right1">
                   <span v-if="dlg.last_message_out" class="tg-check-inline">
                     {{ (dlg.last_message_id || 0) <= dlg.last_read_outbox_max_id ? '✓✓' : '✓' }}
@@ -346,6 +382,19 @@
             </div>
           </div>
         </div>
+
+        <!-- Плавающая кнопка «Новый чат» в углу левой колонки (как в Telegram Web) -->
+        <button
+          type="button"
+          class="tg-new-chat-fab"
+          title="Новый чат по @username или телефону"
+          @click="newChatModalOpen = true; newChatQuery = ''; newChatError = ''"
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 20h9" />
+            <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+          </svg>
+        </button>
       </aside>
 
       <!-- ЦЕНТРАЛЬНАЯ КОЛОНКА: переписка поверх фирменных обоев Telegram -->
@@ -1016,6 +1065,10 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5" /><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></svg>
         <span>{{ dialogCtxMenu.dlg.is_pinned ? 'Открепить чат' : 'Закрепить чат' }}</span>
       </button>
+      <button type="button" class="tg-ctx-item" @click="toggleMuteFromCtx">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg>
+        <span>{{ dialogCtxMenu.dlg.is_muted ? 'Включить уведомления' : 'Отключить уведомления' }}</span>
+      </button>
       <button type="button" class="tg-ctx-item" @click="toggleArchiveFromCtx">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="21 8 21 21 3 21 3 8" /><rect x="1" y="3" width="22" height="5" /><line x1="10" y1="12" x2="14" y2="12" /></svg>
         <span>{{ dialogCtxMenu.dlg.is_archived ? 'Вернуть из архива' : 'В архив' }}</span>
@@ -1049,6 +1102,37 @@
             Отмена
           </button>
         </div>
+      </div>
+    </div>
+
+    <!-- Модалка нового чата по @username или номеру телефона -->
+    <div v-if="newChatModalOpen" class="tg-fwd-backdrop" @click.self="newChatModalOpen = false">
+      <div class="tg-fwd-modal" style="max-width: 390px; padding: 18px;">
+        <div class="tg-fwd-head" style="padding: 0 0 12px; border: 0;">
+          <strong>Новый чат в Telegram</strong>
+          <button type="button" @click="newChatModalOpen = false">✕</button>
+        </div>
+        <p style="margin: 0 0 10px; font-size: 12.5px; color: var(--tg-ink-secondary);">
+          Введите @username или номер телефона (+375…), чтобы начать переписку, даже если чата ещё нет в списке.
+        </p>
+        <input
+          v-model="newChatQuery"
+          type="text"
+          class="tg-fwd-search"
+          style="margin: 0 0 10px;"
+          placeholder="@username или +375291234567"
+          @keyup.enter="submitNewChat"
+        />
+        <p v-if="newChatError" style="margin: 0 0 8px; font-size: 12px; color: #ef4444;">{{ newChatError }}</p>
+        <button
+          type="button"
+          class="tg-btn-primary"
+          style="width: 100%;"
+          :disabled="newChatBusy || !newChatQuery.trim()"
+          @click="submitNewChat"
+        >
+          {{ newChatBusy ? 'Ищем…' : 'Открыть чат' }}
+        </button>
       </div>
     </div>
 
@@ -1146,6 +1230,10 @@ const accountManagerOpen = ref(false);
 const analyticsModalOpen = ref(false);
 const automationsModalOpen = ref(false);
 const deletingDialog = ref<MessengerDialog | null>(null);
+const newChatModalOpen = ref(false);
+const newChatQuery = ref('');
+const newChatBusy = ref(false);
+const newChatError = ref('');
 const forwardingMsg = ref<MessengerMessage | null>(null);
 const forwardSearch = ref('');
 const forwardingBusy = ref(false);
@@ -1209,6 +1297,33 @@ async function togglePinFromCtx() {
   dialogCtxMenu.value = null;
   await store.togglePinDialog(dlg.peer_id, !dlg.is_pinned);
   showToast(dlg.is_pinned ? 'Чат откреплён' : 'Чат закреплён');
+}
+
+async function toggleMuteFromCtx() {
+  if (!dialogCtxMenu.value) return;
+  const dlg = dialogCtxMenu.value.dlg;
+  dialogCtxMenu.value = null;
+  await store.toggleMuteDialog(dlg.peer_id, !dlg.is_muted);
+  showToast(dlg.is_muted ? 'Уведомления включены' : 'Уведомления отключены');
+}
+
+async function submitNewChat() {
+  const q = newChatQuery.value.trim();
+  if (!q || newChatBusy.value) return;
+  newChatBusy.value = true;
+  newChatError.value = '';
+  try {
+    await store.startChatByQuery(q);
+    newChatModalOpen.value = false;
+    mobileView.value = 'chat';
+    showToast('Чат открыт');
+  } catch (err: any) {
+    newChatError.value = err?.message === 'user_not_found'
+      ? 'Пользователь не найден в Telegram'
+      : (err?.message || 'Не удалось найти пользователя');
+  } finally {
+    newChatBusy.value = false;
+  }
 }
 
 async function toggleArchiveFromCtx() {
@@ -2002,12 +2117,61 @@ onBeforeUnmount(() => {
 
 /* ЛЕВАЯ КОЛОНКА */
 .tg-left {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
   border-right: 1px solid var(--tg-border);
   background: var(--tg-surface);
 }
+.tg-archive-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 10px;
+  margin-bottom: 4px;
+  border-radius: 12px;
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink);
+  text-align: left;
+  cursor: pointer;
+}
+.tg-archive-row:hover { background: var(--tg-surface-hover); }
+.tg-archive-row--back { color: var(--tg-accent); font-size: 14px; }
+.tg-archive-ico {
+  width: 54px; height: 54px; border-radius: 50%;
+  background: var(--tg-surface-elevated); color: var(--tg-ink-secondary);
+  display: grid; place-items: center; flex-shrink: 0;
+}
+.tg-archive-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.tg-archive-body strong { font-size: 14.5px; font-weight: 600; }
+.tg-archive-body small { font-size: 12.5px; color: var(--tg-ink-secondary); }
+.tg-archive-badge {
+  min-width: 22px; height: 22px; padding: 0 7px; border-radius: 999px;
+  background: var(--tg-ink-muted); color: #fff; font-size: 12px; font-weight: 700;
+  display: inline-grid; place-items: center;
+}
+.tg-muted-ico { margin-left: 5px; opacity: 0.6; vertical-align: -1px; }
+.tg-new-chat-fab {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--tg-accent);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  transition: transform 120ms ease, background-color 140ms ease;
+  z-index: 12;
+}
+.tg-new-chat-fab:hover { background: var(--tg-accent-hover); transform: scale(1.05); }
 .tg-left-head {
   display: flex;
   align-items: center;

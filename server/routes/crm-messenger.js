@@ -289,6 +289,7 @@ crmMessengerRouter.get('/api/admin/crm/messenger/dialogs', authMiddleware, (req,
           unread_count: Number(r.unread_count || 0),
           is_pinned: Number(r.is_pinned) === 1,
           is_archived: Number(r.is_archived) === 1,
+          is_muted: Number(r.is_muted) === 1,
           folder_ids: folders,
           last_message_id: r.last_message_id,
           last_message_text: r.last_message_text || '',
@@ -337,7 +338,8 @@ crmMessengerRouter.get('/api/admin/crm/messenger/dialogs', authMiddleware, (req,
       .filter((r) => Number(r.is_archived) === 0)
       .reduce((acc, r) => acc + Number(r.unread_count || 0), 0);
 
-    res.json({ ok: true, dialogs, folders, total_unread: totalUnread });
+    const archivedCount = rows.filter((r) => Number(r.is_archived) === 1).length;
+    res.json({ ok: true, dialogs, folders, total_unread: totalUnread, archived_count: archivedCount });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
@@ -1217,6 +1219,29 @@ crmMessengerRouter.delete('/api/admin/crm/messenger/notes/:id', authMiddleware, 
 // ---------------------------------------------------------------------------
 // 10. Telegram Block/Unblock, удаление всего диалога и аналитика мессенджера
 // ---------------------------------------------------------------------------
+crmMessengerRouter.post('/api/admin/crm/messenger/dialogs/:accountId/:peerId/mute', authMiddleware, (req, res) => {
+  try {
+    const muted = req.body?.muted ? 1 : 0;
+    db.prepare(`UPDATE tg_dialogs SET is_muted = ?, updated_at = DATETIME('now') WHERE account_id = ? AND peer_id = ?`)
+      .run(muted, req.params.accountId, req.params.peerId);
+    res.json({ ok: true, is_muted: muted === 1 });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+crmMessengerRouter.post('/api/admin/crm/messenger/dialogs/resolve', authMiddleware, async (req, res) => {
+  try {
+    const data = await callUserbot('/messenger/dialogs/resolve', {
+      method: 'POST',
+      body: { account_id: req.body?.account_id, query: req.body?.query },
+    });
+    res.json(data);
+  } catch (err) {
+    res.status(err.status || 400).json({ ok: false, error: err.message });
+  }
+});
+
 crmMessengerRouter.post('/api/admin/crm/messenger/dialogs/:accountId/:peerId/block', authMiddleware, async (req, res) => {
   try {
     const data = await callUserbot('/messenger/peer/block', {

@@ -43,6 +43,7 @@ export interface MessengerDialog {
   unread_count: number;
   is_pinned: boolean;
   is_archived: boolean;
+  is_muted?: boolean;
   folder_ids: number[];
   last_message_id: number | null;
   last_message_text: string;
@@ -221,6 +222,7 @@ export const useMessengerStore = defineStore('messenger', () => {
   const accounts = ref<MessengerAccount[]>([]);
   const activeAccountId = ref<string>('');
   const dialogs = ref<MessengerDialog[]>([]);
+  const archivedCount = ref(0);
   const folders = ref<MessengerFolder[]>([]);
   const tags = ref<ChatTag[]>([]);
   const activePeerId = ref<string>('');
@@ -437,10 +439,12 @@ export const useMessengerStore = defineStore('messenger', () => {
         dialogs: MessengerDialog[];
         folders: MessengerFolder[];
         total_unread: number;
+        archived_count?: number;
       }>(`/dialogs?${qs.toString()}`);
 
       dialogs.value = data.dialogs || [];
       folders.value = data.folders || [];
+      if (data.archived_count != null) archivedCount.value = Number(data.archived_count || 0);
       const acc = accounts.value.find((a) => a.id === activeAccountId.value);
       if (acc) acc.unread_total = Number(data.total_unread || 0);
     } finally {
@@ -780,6 +784,30 @@ export const useMessengerStore = defineStore('messenger', () => {
     await fetchDialogs();
   }
 
+  async function toggleMuteDialog(peerId: string, muted: boolean) {
+    if (!activeAccountId.value) return;
+    await apiFetch(`/dialogs/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(peerId)}/mute`, {
+      method: 'POST',
+      body: JSON.stringify({ muted }),
+    });
+    const dlg = dialogs.value.find((d) => d.account_id === activeAccountId.value && d.peer_id === peerId);
+    if (dlg) dlg.is_muted = muted;
+  }
+
+  async function startChatByQuery(query: string) {
+    if (!activeAccountId.value || !query.trim()) return null;
+    const data = await apiFetch<{ ok: boolean; peer_id: string; title: string; username: string | null }>(
+      '/dialogs/resolve',
+      {
+        method: 'POST',
+        body: JSON.stringify({ account_id: activeAccountId.value, query: query.trim() }),
+      },
+    );
+    await fetchDialogs();
+    if (data.peer_id) await selectChat(data.peer_id);
+    return data;
+  }
+
   async function updateDialogTags(peerId: string, tagIds: string[]) {
     if (!activeAccountId.value) return;
     const data = await apiFetch<{ ok: boolean; tags: ChatTag[] }>(
@@ -931,11 +959,12 @@ export const useMessengerStore = defineStore('messenger', () => {
             && peerId === activePeerId.value
             && typeof document !== 'undefined'
             && document.visibilityState === 'visible';
-          if (message.direction === 'in' && soundEnabled.value && !isCurrentOpen && !isDndActive.value) {
+          const dlgForNotif = dialogs.value.find((d) => d.account_id === accountId && d.peer_id === peerId);
+          const isMutedChat = Boolean(dlgForNotif?.is_muted);
+          if (message.direction === 'in' && soundEnabled.value && !isCurrentOpen && !isDndActive.value && !isMutedChat) {
             playChatMessageSound();
           }
-          if (message.direction === 'in' && !isCurrentOpen) {
-            const dlgForNotif = dialogs.value.find((d) => d.account_id === accountId && d.peer_id === peerId);
+          if (message.direction === 'in' && !isCurrentOpen && !isMutedChat) {
             maybeShowBrowserNotification(dlgForNotif?.title || 'Telegram', message.text || '', peerId);
           }
           // Обновляем список диалогов и счётчик
@@ -1124,6 +1153,7 @@ export const useMessengerStore = defineStore('messenger', () => {
     activeAccountId,
     activeAccount,
     dialogs,
+    archivedCount,
     folders,
     tags,
     activePeerId,
@@ -1188,6 +1218,8 @@ export const useMessengerStore = defineStore('messenger', () => {
     forwardMessages,
     togglePinDialog,
     toggleArchiveDialog,
+    toggleMuteDialog,
+    startChatByQuery,
     updateDialogTags,
     createTag,
     saveCrmTemplate,
