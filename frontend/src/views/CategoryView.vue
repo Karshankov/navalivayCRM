@@ -1,7 +1,10 @@
 <template>
   <div class="min-h-[calc(100dvh-var(--app-safe-top,0px))] customer-page-surface">
-    <!-- Хедер категории удалён: название показывают кнопки быстрой
-         навигации снизу, выход — «На главную» в верхней панели. -->
+    <!-- Шапка сборки лота держится поверх смены категорий (:key=screenKey),
+         чтобы шкала шагов и заголовки плавно анимировались при переходе. -->
+    <div v-if="lotsStore.isAssembling" class="lot-assembly-header-shell">
+      <LotAssemblyHeader />
+    </div>
 
     <!-- Мгновенная смена категории с эталонным каскадом .page-enter / .rise -->
     <div
@@ -10,10 +13,11 @@
       class="qnav-screen"
       :class="{
         'qnav-screen--with-notice': showCompatibilityNotice,
+        'qnav-screen--lot-assembling': lotsStore.isAssembling,
         'is-category-entering': isCategoryEntering,
       }"
     >
-        <div v-if="showCompatibilityNotice" class="compatibility-notice-sticky page-enter">
+        <div v-if="showCompatibilityNotice && !lotsStore.isAssembling" class="compatibility-notice-sticky page-enter">
           <div class="compatibility-notice-inner">
             <CompatibilityNotice />
           </div>
@@ -23,44 +27,11 @@
           <!-- Воздух над поиском: категория и так названа активной
                кнопкой в навигации снизу, дублировать её заголовком
                незачем. Отступ просто отделяет шапку от края экрана. -->
-          <div v-if="!showCompatibilityNotice" class="category-top-space" aria-hidden="true" />
+          <div v-if="!showCompatibilityNotice && !lotsStore.isAssembling" class="category-top-space" aria-hidden="true" />
 
           <div v-if="cartStore.editingOrderId && !lotsStore.isAssembling" class="edit-order-banner">
             <div><b>Редактирование заказа</b><small>Изменения пока не сохранены</small></div>
             <button type="button" @click="exitOrderEdit">К заказу</button>
-          </div>
-          <div
-            v-if="lotsStore.isAssembling && lotsStore.activeLot && lotsStore.currentStep"
-            class="edit-order-banner"
-          >
-            <div>
-              <b>
-                {{ lotsStore.activeLot.title.replace(/\n/g, ' ') }} · Шаг {{ lotsStore.currentStepIndex + 1 }}/{{ lotsStore.activeLot.steps.length }}
-              </b>
-              <small>
-                {{ lotsStore.currentStep.title }}
-                <template v-if="lotsStore.currentStep.required_qty > 1">
-                  ({{ lotsStore.currentStepSelectedCount }}/{{ lotsStore.currentStep.required_qty }})
-                </template>
-                <template v-else-if="lotsStore.currentStep.badge_label || lotsStore.currentStep.step_pricing_mode === 'gift'">
-                  · {{ lotsStore.currentStep.badge_label || 'В подарок' }}
-                </template>
-              </small>
-            </div>
-            <div style="display:flex;gap:6px;flex:none;">
-              <button
-                v-if="lotsStore.currentStepIndex > 0"
-                type="button"
-                @click="lotsStore.goToStep(lotsStore.currentStepIndex - 1, router)"
-              >Назад</button>
-              <button
-                v-if="lotsStore.editingCartInstance && lotsStore.isCurrentStepComplete"
-                type="button"
-                style="background:#0867d6;color:#fff;"
-                @click="lotsStore.nextOrComplete(router)"
-              >{{ lotsStore.currentStepIndex < lotsStore.activeLot.steps.length - 1 ? 'Далее' : 'Готово' }}</button>
-              <button type="button" @click="lotsStore.cancelAssembly(router)">Отмена</button>
-            </div>
           </div>
           <div
             v-if="showSearch && !lotsStore.isAssembling"
@@ -340,6 +311,8 @@
       </div>
     <!-- /qnav-screen -->
 
+    <LotNextDock v-if="lotsStore.isAssembling" />
+
     <div v-if="!lotsStore.isAssembling" class="qnav-dock">
       <CategoryQuickNav
         :category-slug="props.slug"
@@ -408,6 +381,8 @@ import { hasDiscountForProduct } from "@/components/product/groupPrice";
 import { useProductCardLayout } from "@/composables/useProductCardLayout";
 import { useCategoryFilters, hasCachedTopSales, type StrengthTier } from "@/composables/useCategoryFilters";
 import CategoryQuickNav from "@/components/CategoryQuickNav.vue";
+import LotAssemblyHeader from "@/components/lots/LotAssemblyHeader.vue";
+import LotNextDock from "@/components/lots/LotNextDock.vue";
 import { useLotsStore } from "@/stores/lots";
 
 const props = defineProps<{
@@ -1695,6 +1670,16 @@ watch(
    Категория названа активной кнопкой в навигации снизу, поэтому
    отдельный заголовок только дублировал её и съедал 77px высоты.
    Оставляем отступ: поиск отделён от края, товары выше на экране. */
+.lot-assembly-header-shell {
+  max-width: 480px;
+  margin: 0 auto;
+  padding-top: 6px;
+}
+
+.qnav-screen--lot-assembling .main-content-wrapper {
+  padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+}
+
 .category-top-space {
   height: 22px;
 }

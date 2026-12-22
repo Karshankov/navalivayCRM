@@ -92,13 +92,16 @@ export const useLotsStore = defineStore('lots', () => {
   const currentStepIndex = ref(0)
   // stepId -> optionKey -> { option, quantity }
   const selectionsByStep = ref<Record<string, Record<string, { option: PublicLotOption; quantity: number }>>>({})
-  let activeRouter: Router | null = null
-  let autoAdvanceTimer: ReturnType<typeof setTimeout> | null = null
 
-  // Триггер анимации на родной кнопке корзины в TopCartBar после сборки лота
+  // Триггер анимации завершения сборки лота и подсветки кнопки «Оформить заказ»
   const lotAddedTick = ref(0)
   const showCompletionSuccess = ref(false)
   const showCartSpotlight = ref(false)
+  const completionOrigin = ref<{ width: number; fromY: number } | null>(null)
+
+  function setCompletionOrigin(origin: { width: number; fromY: number } | null) {
+    completionOrigin.value = origin
+  }
 
   const isAssembling = computed(() => Boolean(activeLot.value))
 
@@ -227,15 +230,13 @@ export const useLotsStore = defineStore('lots', () => {
   }
 
   async function startLotAssembly(lot: PublicLot, router: Router, editingInstance: CartLot | null = null) {
-    if (autoAdvanceTimer) {
-      clearTimeout(autoAdvanceTimer)
-      autoAdvanceTimer = null
-    }
-    activeRouter = router
     activeLot.value = lot
     editingCartInstance.value = editingInstance
     currentStepIndex.value = 0
     selectionsByStep.value = {}
+    completionOrigin.value = null
+    showCompletionSuccess.value = false
+    showCartSpotlight.value = false
 
     if (editingInstance && editingInstance.lotId === lot.id) {
       for (const sel of editingInstance.selections) {
@@ -303,16 +304,6 @@ export const useLotsStore = defineStore('lots', () => {
     return Math.max(0, Number(opt.stock || 0) + orderReserved - usedInCart - usedInOtherSteps)
   }
 
-  function scheduleAutoAdvanceIfComplete() {
-    if (!activeLot.value || !isCurrentStepComplete.value || !activeRouter) return
-    const routerRef = activeRouter
-    if (autoAdvanceTimer) clearTimeout(autoAdvanceTimer)
-    autoAdvanceTimer = setTimeout(() => {
-      autoAdvanceTimer = null
-      void nextOrComplete(routerRef)
-    }, 160)
-  }
-
   function selectOptionInCurrentStep(productId: string, variantId: string | null, delta: number) {
     const step = currentStep.value
     if (!step) return
@@ -331,7 +322,6 @@ export const useLotsStore = defineStore('lots', () => {
           ...selectionsByStep.value,
           [step.id]: { [key]: { option: opt, quantity: 1 } },
         }
-        scheduleAutoAdvanceIfComplete()
         return
       }
       if (currentStepSelectedCount.value >= step.required_qty) return
@@ -343,7 +333,6 @@ export const useLotsStore = defineStore('lots', () => {
         ...selectionsByStep.value,
         [step.id]: nextStepMap,
       }
-      scheduleAutoAdvanceIfComplete()
     } else if (delta < 0) {
       if (currentQty <= 0) return
       haptic('light')
@@ -437,30 +426,29 @@ export const useLotsStore = defineStore('lots', () => {
     lotAddedTick.value += 1
 
     if (wasEditing) {
+      completionOrigin.value = null
       await router.push({ name: 'checkout' })
     } else {
       showCompletionSuccess.value = true
       window.setTimeout(() => {
         showCompletionSuccess.value = false
         showCartSpotlight.value = true
-      }, 1480)
+      }, 2150)
     }
   }
 
   function dismissCartSpotlight() {
     showCartSpotlight.value = false
+    completionOrigin.value = null
   }
 
   async function cancelAssembly(router: Router) {
-    if (autoAdvanceTimer) {
-      clearTimeout(autoAdvanceTimer)
-      autoAdvanceTimer = null
-    }
     const wasEditing = Boolean(editingCartInstance.value)
     activeLot.value = null
     editingCartInstance.value = null
     selectionsByStep.value = {}
     currentStepIndex.value = 0
+    completionOrigin.value = null
     if (wasEditing) {
       await router.push({ name: 'checkout' })
     }
@@ -483,6 +471,8 @@ export const useLotsStore = defineStore('lots', () => {
     lotAddedTick,
     showCompletionSuccess,
     showCartSpotlight,
+    completionOrigin,
+    setCompletionOrigin,
     dismissCartSpotlight,
     fetchLots,
     startLotAssembly,
