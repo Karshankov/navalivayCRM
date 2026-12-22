@@ -111,10 +111,11 @@ function formatPrice(val: number): string {
 <style scoped>
 .lots-promo-section {
   position: relative;
-  padding: 6px 0 8px;
+  margin: 0 -16px 8px;
+  padding: 2px 0 8px;
   overflow: hidden;
   --lot-card-width: min(86vw, 368px);
-  --lot-edge: 14px;
+  --lot-edge: 16px;
   --lot-pad: 15px;
 }
 

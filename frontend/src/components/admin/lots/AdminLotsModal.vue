@@ -151,9 +151,9 @@ async function loadLots() {
 async function loadProductsForPicker() {
   if (products.value.length > 0) return
   try {
-    const res = await fetch('/api/admin/products?limit=2000&page=1', { credentials: 'include' })
+    const res = await fetch('/api/admin/lots/picker-catalog', { credentials: 'include' })
     const data = await res.json()
-    products.value = Array.isArray(data?.products) ? data.products : (Array.isArray(data) ? data : [])
+    products.value = Array.isArray(data?.products) ? data.products : []
   } catch (err) {
     console.error('[admin/lots] products load failed:', err)
   }

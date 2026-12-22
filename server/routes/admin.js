@@ -4521,6 +4521,26 @@ adminRouter.get('/api/admin/lots', authMiddleware, (req, res) => {
   }
 });
 
+adminRouter.get('/api/admin/lots/picker-catalog', authMiddleware, (req, res) => {
+  try {
+    const products = db.prepare(`
+      SELECT p.id, p.title, p.priceRub, p.categoryId, p.groupId, p.has_variants,
+             CASE
+               WHEN COALESCE(p.has_variants, 0) = 1 THEN COALESCE((
+                 SELECT SUM(COALESCE(pv.stock, 0)) FROM product_variants pv WHERE pv.product_id = p.id
+               ), 0)
+               ELSE COALESCE(p.stock, 0)
+             END AS stock
+      FROM products p
+      ORDER BY p.title ASC
+    `).all();
+    res.json({ products });
+  } catch (error) {
+    console.error('[admin/lots] picker-catalog error:', error);
+    res.status(500).json({ error: error.message || 'failed_to_load_picker_catalog' });
+  }
+});
+
 adminRouter.get('/api/admin/lots/:id', authMiddleware, (req, res) => {
   try {
     const lot = getAdminLotById(req.params.id);

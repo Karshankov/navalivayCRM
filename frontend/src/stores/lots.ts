@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import type { CartLot } from './cart'
+import { withTelegramAuthHeaders } from '@/utils/telegramAuth'
 
 export interface PublicLotOption {
   key: string
@@ -80,7 +81,10 @@ export const useLotsStore = defineStore('lots', () => {
     }
     isLoading.value = true
     try {
-      const response = await fetch('/api/lots', { credentials: 'include' })
+      const response = await fetch('/api/lots', {
+        credentials: 'include',
+        headers: withTelegramAuthHeaders(),
+      })
       if (!response.ok) return lots.value
       const data = await response.json()
       lots.value = Array.isArray(data?.lots) ? data.lots : []
