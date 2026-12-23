@@ -2864,6 +2864,10 @@ const cashbackPreviewContext = ref<{
   is_wholesale: boolean;
   wholesale_rate: number;
   order_tiers: Array<{ min_byn: number; rate: number }>;
+  excluded_accrual_non_redeemable_byn?: number;
+  excluded_accrual_redeemable_byn?: number;
+  total_items_byn?: number;
+  all_items_non_accruable?: boolean;
 } | null>(null);
 
 const orderPriceCashbackPreview = computed(() => {
@@ -2877,7 +2881,26 @@ const orderPriceCashbackPreview = computed(() => {
   if (ctx.frozen || !ctx.eligible) {
     return { amountByn: 0, rate: 0, frozen: Boolean(ctx.frozen) };
   }
-  const finalMinor = Math.max(0, Math.round(orderPriceFinal.value * 100));
+  if (ctx.all_items_non_accruable) {
+    return { amountByn: 0, rate: 0, frozen: false };
+  }
+  const finalByn = Math.max(0, Number(orderPriceFinal.value || 0));
+  const totalItemsByn = Math.max(0, Number(ctx.total_items_byn || orderPriceSubtotal.value || 0));
+  const redeemedByn = discountOrder.value ? getOrderCashbackRedeemed(discountOrder.value) : 0;
+  const amountBeforeRedeem = finalByn + redeemedByn;
+  const orderDiscountRatio =
+    totalItemsByn > 0 && amountBeforeRedeem < totalItemsByn
+      ? amountBeforeRedeem / totalItemsByn
+      : 1;
+  const finalRatio =
+    totalItemsByn > 0 && finalByn < totalItemsByn
+      ? finalByn / totalItemsByn
+      : 1;
+  const excludedShare =
+    Math.max(0, Number(ctx.excluded_accrual_non_redeemable_byn || 0)) * orderDiscountRatio +
+    Math.max(0, Number(ctx.excluded_accrual_redeemable_byn || 0)) * finalRatio;
+  const eligibleByn = Math.max(0, Math.round((finalByn - excludedShare + Number.EPSILON) * 100) / 100);
+  const finalMinor = Math.max(0, Math.round(eligibleByn * 100));
   if (finalMinor <= 0) {
     return { amountByn: 0, rate: 0, frozen: false };
   }
