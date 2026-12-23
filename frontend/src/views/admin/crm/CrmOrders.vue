@@ -834,9 +834,14 @@
                         <span
                           v-if="lot.discountAmount > 0"
                           class="inline-flex items-center rounded-md bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800"
-                          :title="`Обычная цена ${formatCurrency(lot.regularPrice)}`"
                         >
                           Скидка −{{ formatCurrency(lot.discountAmount) }}
+                        </span>
+                        <span
+                          v-if="lot.discountAmount > 0"
+                          class="text-[11px] font-medium text-gray-400 line-through"
+                        >
+                          {{ formatCurrency(lot.regularPrice) }}
                         </span>
                         <span class="font-bold text-gray-900">{{ formatCurrency(lot.lotPrice) }}</span>
                       </div>

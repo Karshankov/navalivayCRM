@@ -50,6 +50,9 @@
                   <span v-if="lot.discountAmount > 0" class="issue-lot-discount">
                     Скидка −{{ formatCurrency(lot.discountAmount) }}
                   </span>
+                  <span v-if="lot.discountAmount > 0" class="issue-lot-regular">
+                    {{ formatCurrency(lot.regularPrice) }}
+                  </span>
                   <strong class="issue-lot-price">{{ formatCurrency(lot.lotPrice) }}</strong>
                 </div>
                 <ul class="issue-lot-items">
@@ -231,6 +234,9 @@
             <strong class="issue-lot-title">{{ lot.title }}</strong>
             <span v-if="lot.discountAmount > 0" class="issue-lot-discount">
               Скидка −{{ formatCurrency(lot.discountAmount) }}
+            </span>
+            <span v-if="lot.discountAmount > 0" class="issue-lot-regular">
+              {{ formatCurrency(lot.regularPrice) }}
             </span>
             <strong class="issue-lot-price">{{ formatCurrency(lot.lotPrice) }}</strong>
           </div>
@@ -694,6 +700,7 @@ async function submitPayment(): Promise<boolean> {
 .issue-lot-badge { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 6px; background: #e11d48; color: #fff; font-size: 10px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
 .issue-lot-title { font-size: 13px; font-weight: 800; color: #111827; margin-right: auto; }
 .issue-lot-discount { padding: 2px 7px; border-radius: 6px; background: #d1fae5; color: #065f46; font-size: 11px; font-weight: 700; }
+.issue-lot-regular { font-size: 12px; font-weight: 600; color: #9ca3af; text-decoration: line-through; font-variant-numeric: tabular-nums; }
 .issue-lot-price { font-size: 13px; font-weight: 800; color: #081b4b; font-variant-numeric: tabular-nums; }
 .issue-lot-items { margin: 0; padding: 6px 0 0; list-style: none; border-top: 1px solid #fecdd3; display: grid; gap: 4px; }
 .issue-lot-items li { display: flex; align-items: baseline; gap: 6px; font-size: 12.5px; color: #1f2937; }
