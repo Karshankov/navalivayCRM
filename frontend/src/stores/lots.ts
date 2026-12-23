@@ -88,6 +88,7 @@ function haptic(type: 'light' | 'selection' | 'success') {
 export const useLotsStore = defineStore('lots', () => {
   const lots = ref<PublicLot[]>([])
   const isLoading = ref(false)
+  const isLoaded = ref(false)
   const lastFetchedAt = ref(0)
 
   // Активная сборка лота прямо внутри «Наш ассортимент» (CategoryView)
@@ -189,8 +190,16 @@ export const useLotsStore = defineStore('lots', () => {
     return Math.round((sum + Number.EPSILON) * 100) / 100
   })
 
-  async function fetchLots(force = false) {
-    if (!force && lots.value.length > 0 && Date.now() - lastFetchedAt.value < 20_000) {
+  function hydrateFromBootstrap(rawLots: unknown): boolean {
+    if (!Array.isArray(rawLots)) return false
+    lots.value = rawLots as PublicLot[]
+    isLoaded.value = true
+    lastFetchedAt.value = Date.now()
+    return true
+  }
+
+  async function fetchLots(force = false, options?: { signal?: AbortSignal }) {
+    if (!force && isLoaded.value && Date.now() - lastFetchedAt.value < 20_000) {
       return lots.value
     }
     isLoading.value = true
@@ -198,10 +207,12 @@ export const useLotsStore = defineStore('lots', () => {
       const response = await fetch('/api/lots', {
         credentials: 'include',
         headers: withTelegramAuthHeaders(),
+        signal: options?.signal,
       })
       if (!response.ok) return lots.value
       const data = await response.json()
       lots.value = Array.isArray(data?.lots) ? data.lots : []
+      isLoaded.value = true
       lastFetchedAt.value = Date.now()
       return lots.value
     } catch (error) {
@@ -477,7 +488,9 @@ export const useLotsStore = defineStore('lots', () => {
   return {
     lots,
     isLoading,
+    isLoaded,
     lastFetchedAt,
+    hydrateFromBootstrap,
     activeLot,
     editingCartInstance,
     currentStepIndex,

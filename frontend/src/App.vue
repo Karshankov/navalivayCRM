@@ -21,6 +21,7 @@ import { useCartStore } from "@/stores/cart";
 import { useWholesaleStore } from "@/stores/wholesale";
 import { useFavoritesStore } from "@/stores/favorites";
 import { useReviewsStore } from "@/stores/reviews";
+import { useLotsStore } from "@/stores/lots";
 import { getTelegramInitData, withTelegramAuthHeaders } from "@/utils/telegramAuth";
 import { shareReferralInvite } from "@/utils/referralShare";
 import { isDevTelegramMockActive } from "@/utils/devTelegramMock";
@@ -64,6 +65,7 @@ const cartStore = useCartStore();
 const wholesaleStore = useWholesaleStore();
 const favoritesStore = useFavoritesStore();
 const reviewsStore = useReviewsStore();
+const lotsStore = useLotsStore();
 type Screen = "pending" | "returning" | "referral" | "no-username" | "offline" | "blocked" | "link-exhausted" | "link-invalid";
 const screen = ref<Screen>("pending");
 const authError = ref("");
@@ -191,6 +193,10 @@ interface BootstrapPayload {
   catalogRevision?: string | null;
   activeOrder?: any;
   favorites?: Array<{ productId: string; variantId?: string | null }>;
+  reviewsFeed?: any;
+  reviewPrompt?: any;
+  lots?: any[];
+  onboarding?: any;
 }
 
 async function prepare(run: number, signal: AbortSignal, bootstrap?: BootstrapPayload | null) {
@@ -262,15 +268,26 @@ async function prepare(run: number, signal: AbortSignal, bootstrap?: BootstrapPa
     tasks.push(reviewsStore.fetchPrompt({ signal }).catch(() => false));
   }
 
+  const lotsHydrated =
+    !wholesaleStore.isWholesale && Array.isArray(bootstrap?.lots)
+      ? lotsStore.hydrateFromBootstrap(bootstrap.lots)
+      : false;
+  if (!lotsHydrated && !wholesaleStore.isWholesale) {
+    tasks.push(lotsStore.fetchLots(true, { signal }).catch(() => []));
+  }
+
   await Promise.race([Promise.all(tasks), abort]);
   if (signal.aborted || run !== generation) throw new Error("cancelled");
-  // Во время интро греем только картинки главной, обложку товара для оценки и обложки первой категории в 2 потока.
+  // Во время интро греем только картинки главной, лотов, обложку товара для оценки и обложки первой категории в 2 потока.
   // Второстепенные данные, остальные чанки и обложки догружаются после входа.
   const reviewPromptCoverUrls =
     reviewsStore.prompt?.show && reviewsStore.prompt?.group_id
       ? [`/api/category-groups/${encodeURIComponent(reviewsStore.prompt.group_id)}/cover`]
       : [];
-  void preloadCriticalStorefrontImages(catalogStore.categories, reviewPromptCoverUrls);
+  const lotImageUrls = lotsStore.lots
+    .map((lot) => lot.image_url)
+    .filter((url): url is string => typeof url === "string" && url.length > 0);
+  void preloadCriticalStorefrontImages(catalogStore.categories, [...lotImageUrls, ...reviewPromptCoverUrls]);
   releaseStartupAccess();
   await Promise.race([router.isReady(), abort]);
   if (signal.aborted || run !== generation) throw new Error("cancelled");

@@ -562,7 +562,7 @@ onMounted(async () => {
   // Персональный минимум мог смениться админом среди сессии.
   if (wholesaleStore.isWholesale) {
     void wholesaleStore.refreshEffectiveMinimum();
-  } else {
+  } else if (!lotsStore.isLoaded) {
     void lotsStore.fetchLots();
   }
 

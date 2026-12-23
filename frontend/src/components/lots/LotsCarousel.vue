@@ -91,7 +91,7 @@
               :src="lot.image_url"
               :alt="lot.title"
               :style="artImageStyle(lot)"
-              loading="lazy"
+              loading="eager"
               decoding="async"
             />
             <div v-else class="lot-art-fallback">

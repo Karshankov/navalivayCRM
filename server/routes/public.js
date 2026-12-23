@@ -3050,6 +3050,16 @@ publicRouter.get(
         console.warn("[public] Bootstrap reviewPrompt failed:", error);
       }
 
+      let lots = [];
+      try {
+        const wholesaleCode = String(req.headers["x-wholesale-code"] || req.query?.wholesale_code || "").trim();
+        if (!wholesaleCode) {
+          lots = getPublicLots();
+        }
+      } catch (error) {
+        console.warn("[public] Bootstrap lots failed:", error);
+      }
+
       return res.json({
         access,
         username,
@@ -3060,6 +3070,7 @@ publicRouter.get(
         favorites: favoriteRows,
         reviewsFeed,
         reviewPrompt,
+        lots,
         onboarding: {
           gestures_seen: hasSeenOnboardingFlag(telegramId, "gestures_v2"),
         },
