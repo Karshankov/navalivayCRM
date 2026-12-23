@@ -104,7 +104,7 @@ import { resolveCoverImage, getCachedCoverUrl, getCachedProductThumbUrl } from "
 import { getRateForOrder, getCustomerCashbackSummary, validateRedemption, revertAccrualForOrder, revertRedemptionForOrder, redeemForOrder } from "../utils/cashback-service.js";
 import { roundMoney } from "../utils/money.js";
 import { ensureCustomerClientNumber } from "../utils/client-number.js";
-import { getPublicLots, buildValidatedLotOrderItems } from "../utils/lots-service.js";
+import { getPublicLotCards, getPublicLotById, getPublicLots, buildValidatedLotOrderItems } from "../utils/lots-service.js";
 
 // Ошибки списания кэшбэка — общие для создания и редактирования заказа.
 const CASHBACK_ERROR_CODES = new Set([
@@ -3054,7 +3054,7 @@ publicRouter.get(
       try {
         const wholesaleCode = String(req.headers["x-wholesale-code"] || req.query?.wholesale_code || "").trim();
         if (!wholesaleCode) {
-          lots = getPublicLots();
+          lots = getPublicLotCards();
         }
       } catch (error) {
         console.warn("[public] Bootstrap lots failed:", error);
@@ -6038,11 +6038,33 @@ publicRouter.get(
       if (wholesaleCode) {
         return res.json({ lots: [] });
       }
-      const lots = getPublicLots();
+      const summary = String(req.query?.summary || "").trim() === "1";
+      const lots = summary ? getPublicLotCards() : getPublicLots();
       return res.json({ lots });
     } catch (error) {
       console.error("[public/lots] load error:", error);
       return res.status(500).json({ error: "lots_load_failed", lots: [] });
+    }
+  },
+);
+
+publicRouter.get(
+  "/api/lots/:id",
+  publicMiniAppReadLimiter,
+  (req, res) => {
+    try {
+      const wholesaleCode = String(req.headers["x-wholesale-code"] || req.query?.wholesale_code || "").trim();
+      if (wholesaleCode) {
+        return res.status(404).json({ error: "lot_not_found" });
+      }
+      const lot = getPublicLotById(String(req.params.id || "").trim());
+      if (!lot) {
+        return res.status(404).json({ error: "lot_not_found" });
+      }
+      return res.json({ lot });
+    } catch (error) {
+      console.error("[public/lots/:id] load error:", error);
+      return res.status(500).json({ error: "lot_load_failed" });
     }
   },
 );

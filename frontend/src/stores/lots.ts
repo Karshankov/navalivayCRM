@@ -70,6 +70,7 @@ export interface PublicLot {
   cashback_level_progress_enabled: boolean
   is_active: boolean
   display_order: number
+  detailsLoaded?: boolean
   steps: PublicLotStep[]
 }
 
@@ -190,28 +191,47 @@ export const useLotsStore = defineStore('lots', () => {
     return Math.round((sum + Number.EPSILON) * 100) / 100
   })
 
+  function hasLoadedStepFamilies(lot: PublicLot | null | undefined): boolean {
+    if (!lot || !Array.isArray(lot.steps) || lot.steps.length === 0) return false
+    if (lot.detailsLoaded) return true
+    return lot.steps.every((s) => Array.isArray(s.families) && s.families.length > 0)
+  }
+
+  function mergeLotList(incoming: PublicLot[]) {
+    const prevById = new Map(lots.value.map((l) => [l.id, l]))
+    lots.value = incoming.map((item) => {
+      if (hasLoadedStepFamilies(item)) return { ...item, detailsLoaded: true }
+      const prev = prevById.get(item.id)
+      if (prev && hasLoadedStepFamilies(prev)) {
+        return { ...item, detailsLoaded: true, steps: prev.steps }
+      }
+      return item
+    })
+  }
+
   function hydrateFromBootstrap(rawLots: unknown): boolean {
     if (!Array.isArray(rawLots)) return false
-    lots.value = rawLots as PublicLot[]
+    mergeLotList(rawLots as PublicLot[])
     isLoaded.value = true
     lastFetchedAt.value = Date.now()
     return true
   }
 
-  async function fetchLots(force = false, options?: { signal?: AbortSignal }) {
+  async function fetchLots(force = false, options?: { signal?: AbortSignal; summary?: boolean }) {
     if (!force && isLoaded.value && Date.now() - lastFetchedAt.value < 20_000) {
       return lots.value
     }
+    const useSummary = options?.summary !== false
     isLoading.value = true
     try {
-      const response = await fetch('/api/lots', {
+      const response = await fetch(useSummary ? '/api/lots?summary=1' : '/api/lots', {
         credentials: 'include',
         headers: withTelegramAuthHeaders(),
         signal: options?.signal,
       })
       if (!response.ok) return lots.value
       const data = await response.json()
-      lots.value = Array.isArray(data?.lots) ? data.lots : []
+      mergeLotList(Array.isArray(data?.lots) ? data.lots : [])
       isLoaded.value = true
       lastFetchedAt.value = Date.now()
       return lots.value
@@ -220,6 +240,30 @@ export const useLotsStore = defineStore('lots', () => {
       return lots.value
     } finally {
       isLoading.value = false
+    }
+  }
+
+  async function fetchLotDetails(lotId: string): Promise<PublicLot | null> {
+    try {
+      const response = await fetch(`/api/lots/${encodeURIComponent(lotId)}`, {
+        credentials: 'include',
+        headers: withTelegramAuthHeaders(),
+      })
+      if (!response.ok) return null
+      const data = await response.json()
+      const detailed = data?.lot as PublicLot | undefined
+      if (!detailed) return null
+      const normalized: PublicLot = { ...detailed, detailsLoaded: true }
+      const idx = lots.value.findIndex((l) => l.id === normalized.id)
+      if (idx >= 0) {
+        lots.value.splice(idx, 1, normalized)
+      } else {
+        lots.value.push(normalized)
+      }
+      return normalized
+    } catch (error) {
+      console.error('[lots] failed to fetch lot details:', error)
+      return null
     }
   }
 
@@ -261,7 +305,12 @@ export const useLotsStore = defineStore('lots', () => {
   }
 
   async function startLotAssembly(lot: PublicLot, router: Router, editingInstance: CartLot | null = null) {
-    activeLot.value = lot
+    let resolvedLot: PublicLot | null = lot
+    if (!hasLoadedStepFamilies(resolvedLot)) {
+      resolvedLot = await fetchLotDetails(lot.id)
+      if (!resolvedLot) return
+    }
+    activeLot.value = resolvedLot
     editingCartInstance.value = editingInstance
     currentStepIndex.value = 0
     selectionsByStep.value = {}
@@ -269,9 +318,9 @@ export const useLotsStore = defineStore('lots', () => {
     showCompletionSuccess.value = false
     showCartSpotlight.value = false
 
-    if (editingInstance && editingInstance.lotId === lot.id) {
+    if (editingInstance && editingInstance.lotId === resolvedLot.id) {
       for (const sel of editingInstance.selections) {
-        const step = lot.steps.find((s) => s.id === sel.stepId)
+        const step = resolvedLot.steps.find((s) => s.id === sel.stepId)
         if (!step) continue
         const opt = findOptionInStep(step, sel.productId, sel.variantId || null)
         if (!opt) continue
@@ -280,7 +329,7 @@ export const useLotsStore = defineStore('lots', () => {
       }
     }
 
-    const firstStep = lot.steps[0]
+    const firstStep = resolvedLot.steps[0]
     if (firstStep) {
       const slug = await resolveCategorySlugForStep(firstStep)
       await router.push({ name: 'category', params: { slug } })
@@ -288,10 +337,8 @@ export const useLotsStore = defineStore('lots', () => {
   }
 
   async function startLotAssemblyById(lotId: string, router: Router, editingInstance: CartLot | null = null) {
-    if (!lots.value.length) {
-      await fetchLots(true)
-    }
-    const found = lots.value.find((l) => l.id === lotId)
+    const cached = lots.value.find((l) => l.id === lotId && hasLoadedStepFamilies(l))
+    const found = cached || (await fetchLotDetails(lotId))
     if (found) {
       await startLotAssembly(found, router, editingInstance)
       return true

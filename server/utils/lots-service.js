@@ -1,7 +1,19 @@
 import crypto from "crypto";
 import { db } from "../db.js";
 import { resolveCatalogUnitPrice } from "./order-line-pricing.js";
-import { applyDiscountToPrice, resolveDiscountPrice } from "./catalog-discounts.js";
+import {
+  applyDiscountToPrice,
+  loadActiveDiscounts,
+  pickDiscountFromMaps,
+  resolveDiscountPrice,
+} from "./catalog-discounts.js";
+
+const PUBLIC_LOT_CARDS_CACHE_TTL_MS = 10_000;
+let publicLotCardsCache = { expiresAt: 0, data: null };
+
+export function invalidatePublicLotsCache() {
+  publicLotCardsCache = { expiresAt: 0, data: null };
+}
 
 export const VALID_LOT_THEMES = new Set(["red", "blue", "graphite"]);
 export const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -310,18 +322,20 @@ function loadInStockVariantsMap(productIds) {
 
 /**
  * Computes effective retail unit price of a product/variant (with active catalog discount if any).
+ * Accepts optional preloaded activeDiscounts map to avoid N+1 SQL queries.
  */
-function computeEffectiveRetailPrice(product, variant = null) {
+function computeEffectiveRetailPrice(product, variant = null, activeDiscounts = null) {
   const basePrice = resolveCatalogUnitPrice(variant?.price_rub, product.priceRub);
   if (basePrice <= 0) return 0;
-  return applyDiscountToPrice(
-    basePrice,
-    resolveDiscountPrice({
-      productId: product.id,
-      variantId: variant?.id || null,
-      groupId: product.groupId || null,
-    }),
-  );
+  const target = {
+    productId: product.id,
+    variantId: variant?.id || null,
+    groupId: product.groupId || null,
+  };
+  const discountPrice = activeDiscounts
+    ? pickDiscountFromMaps(activeDiscounts, target)
+    : resolveDiscountPrice(target);
+  return applyDiscountToPrice(basePrice, discountPrice);
 }
 
 /**
@@ -351,7 +365,7 @@ function computeStepOptionDisplayPrice(step, pricingMode, effectiveRetailPrice) 
 /**
  * Resolves a single step into accordion families with strictly in-stock options (stock > 0).
  */
-export function resolveStepForStorefront(step, pricingMode) {
+export function resolveStepForStorefront(step, pricingMode, activeDiscounts = null) {
   const productRows = resolveTargetProductRows(step.targets || []);
   if (productRows.length === 0) {
     return {
@@ -361,6 +375,7 @@ export function resolveStepForStorefront(step, pricingMode) {
     };
   }
 
+  const discounts = activeDiscounts || loadActiveDiscounts();
   const productIds = productRows.map((p) => p.id);
   const variantsMap = loadInStockVariantsMap(productIds);
 
@@ -411,7 +426,7 @@ export function resolveStepForStorefront(step, pricingMode) {
       for (const variant of variants) {
         const stock = Number(variant.stock || 0);
         if (stock <= 0) continue;
-        const retailPrice = computeEffectiveRetailPrice(product, variant);
+        const retailPrice = computeEffectiveRetailPrice(product, variant, discounts);
         if (retailPrice <= 0) continue;
         const displayPrice = computeStepOptionDisplayPrice(step, pricingMode, retailPrice);
 
@@ -440,7 +455,7 @@ export function resolveStepForStorefront(step, pricingMode) {
     } else {
       const stock = Number(product.stock || 0);
       if (stock <= 0) continue;
-      const retailPrice = computeEffectiveRetailPrice(product, null);
+      const retailPrice = computeEffectiveRetailPrice(product, null, discounts);
       if (retailPrice <= 0) continue;
       const displayPrice = computeStepOptionDisplayPrice(step, pricingMode, retailPrice);
 
@@ -596,6 +611,161 @@ function hydrateLotRows(lotRows) {
 }
 
 /**
+ * Fast SQL-only stock availability check for a single step (avoids building full families trees).
+ */
+function countStepAvailableStock(targets) {
+  const categoryIds = [];
+  const groupIds = [];
+  const productIds = [];
+
+  for (const t of targets || []) {
+    if (t.target_type === "category") categoryIds.push(t.target_id);
+    else if (t.target_type === "group") groupIds.push(t.target_id);
+    else if (t.target_type === "product") productIds.push(t.target_id);
+  }
+
+  const expandedGroupIds = Array.from(expandGroupHierarchy(groupIds));
+  const conditions = [];
+  const params = [];
+
+  if (categoryIds.length > 0) {
+    conditions.push(`p.categoryId IN (${categoryIds.map(() => "?").join(",")})`);
+    params.push(...categoryIds);
+  }
+  if (expandedGroupIds.length > 0) {
+    conditions.push(`p.groupId IN (${expandedGroupIds.map(() => "?").join(",")})`);
+    params.push(...expandedGroupIds);
+  }
+  if (productIds.length > 0) {
+    conditions.push(`p.id IN (${productIds.map(() => "?").join(",")})`);
+    params.push(...productIds);
+  }
+
+  if (conditions.length === 0) return 0;
+
+  const whereClause = `(${conditions.join(" OR ")})`;
+  const nonVariantRow = db
+    .prepare(
+      `SELECT COALESCE(SUM(p.stock), 0) AS total
+       FROM products p
+       WHERE ${whereClause}
+         AND COALESCE(p.has_variants, 0) = 0
+         AND COALESCE(p.stock, 0) > 0
+         AND COALESCE(p.priceRub, 0) > 0`,
+    )
+    .get(...params);
+
+  const variantRow = db
+    .prepare(
+      `SELECT COALESCE(SUM(v.stock), 0) AS total
+       FROM products p
+       JOIN product_variants v ON v.product_id = p.id
+       WHERE ${whereClause}
+         AND COALESCE(p.has_variants, 0) = 1
+         AND COALESCE(v.stock, 0) > 0
+         AND COALESCE(v.price_rub, p.priceRub, 0) > 0`,
+    )
+    .get(...params);
+
+  return Number(nonVariantRow?.total || 0) + Number(variantRow?.total || 0);
+}
+
+/**
+ * Lightweight public lot cards for /api/bootstrap and Home screen (~1-3 KB, <10 ms).
+ * Omits heavy per-step product trees; full steps are loaded on demand via getPublicLotById().
+ */
+export function getPublicLotCards({ bypassCache = false } = {}) {
+  const now = Date.now();
+  if (!bypassCache && publicLotCardsCache.data && now < publicLotCardsCache.expiresAt) {
+    return publicLotCardsCache.data;
+  }
+
+  const lotRows = db
+    .prepare("SELECT * FROM lots WHERE is_active = 1 ORDER BY display_order ASC, created_at ASC")
+    .all();
+
+  const hydrated = hydrateLotRows(lotRows);
+  const availableCards = [];
+
+  for (const lot of hydrated) {
+    if (!lot.steps.length) continue;
+    let isLotAvailable = true;
+    const summarySteps = [];
+
+    for (const step of lot.steps) {
+      const availableStock = countStepAvailableStock(step.targets);
+      if (availableStock < step.required_qty) {
+        isLotAvailable = false;
+        break;
+      }
+      summarySteps.push({
+        id: step.id,
+        step_order: step.step_order,
+        short_label: step.short_label,
+        title: step.title,
+        subtitle: step.subtitle,
+        required_qty: step.required_qty,
+        step_pricing_mode: step.step_pricing_mode,
+        step_price_value: step.step_price_value,
+        badge_label: step.badge_label,
+        families: [],
+      });
+    }
+
+    if (isLotAvailable) {
+      availableCards.push({
+        ...lot,
+        detailsLoaded: false,
+        steps: summarySteps,
+      });
+    }
+  }
+
+  publicLotCardsCache = {
+    expiresAt: now + PUBLIC_LOT_CARDS_CACHE_TTL_MS,
+    data: availableCards,
+  };
+  return availableCards;
+}
+
+/**
+ * Resolves a single active public lot with its full in-stock families/options.
+ */
+export function getPublicLotById(lotId) {
+  const row = db.prepare("SELECT * FROM lots WHERE id = ? AND is_active = 1").get(lotId);
+  if (!row) return null;
+  const lot = hydrateLotRows([row])[0];
+  if (!lot || !lot.steps.length) return null;
+
+  const activeDiscounts = loadActiveDiscounts();
+  const resolvedSteps = [];
+  for (const step of lot.steps) {
+    const resolved = resolveStepForStorefront(step, lot.pricing_mode, activeDiscounts);
+    if (resolved.totalAvailableStock < step.required_qty || resolved.families.length === 0) {
+      return null;
+    }
+    resolvedSteps.push({
+      id: step.id,
+      step_order: step.step_order,
+      short_label: step.short_label,
+      title: step.title,
+      subtitle: step.subtitle,
+      required_qty: step.required_qty,
+      step_pricing_mode: step.step_pricing_mode,
+      step_price_value: step.step_price_value,
+      badge_label: step.badge_label,
+      families: resolved.families,
+    });
+  }
+
+  return {
+    ...lot,
+    detailsLoaded: true,
+    steps: resolvedSteps,
+  };
+}
+
+/**
  * Public storefront lots: active only, with resolved in-stock families.
  * Automatically hides any lot where any step has fewer available units than required_qty.
  */
@@ -605,6 +775,7 @@ export function getPublicLots() {
     .all();
 
   const hydrated = hydrateLotRows(lotRows);
+  const activeDiscounts = loadActiveDiscounts();
   const availableLots = [];
 
   for (const lot of hydrated) {
@@ -613,7 +784,7 @@ export function getPublicLots() {
     const resolvedSteps = [];
 
     for (const step of lot.steps) {
-      const resolved = resolveStepForStorefront(step, lot.pricing_mode);
+      const resolved = resolveStepForStorefront(step, lot.pricing_mode, activeDiscounts);
       if (resolved.totalAvailableStock < step.required_qty || resolved.families.length === 0) {
         isLotAvailable = false;
         break;
@@ -635,6 +806,7 @@ export function getPublicLots() {
     if (isLotAvailable) {
       availableLots.push({
         ...lot,
+        detailsLoaded: true,
         steps: resolvedSteps,
       });
     }
@@ -656,8 +828,8 @@ export function listAdminLots() {
     const unavailableSteps = [];
     let isAvailableOnStorefront = lot.is_active && lot.steps.length > 0;
     for (const step of lot.steps) {
-      const resolved = resolveStepForStorefront(step, lot.pricing_mode);
-      if (resolved.totalAvailableStock < step.required_qty || resolved.families.length === 0) {
+      const availableStock = countStepAvailableStock(step.targets);
+      if (availableStock < step.required_qty) {
         isAvailableOnStorefront = false;
         unavailableSteps.push(step.short_label);
       }
@@ -746,6 +918,7 @@ export function createLot(rawPayload) {
   });
 
   tx();
+  invalidatePublicLotsCache();
   return getAdminLotById(lotId);
 }
 
@@ -837,6 +1010,7 @@ export function updateLot(id, rawPayload) {
   });
 
   tx();
+  invalidatePublicLotsCache();
   return getAdminLotById(id);
 }
 
@@ -849,6 +1023,7 @@ export function reorderLots(orderedIds) {
     });
   });
   tx();
+  invalidatePublicLotsCache();
 }
 
 export function toggleLotActive(id, isActive) {
@@ -863,11 +1038,13 @@ export function toggleLotActive(id, isActive) {
     parseBoolInt(isActive, 0),
     id,
   );
+  invalidatePublicLotsCache();
   return getAdminLotById(id);
 }
 
 export function deleteLot(id) {
   const res = db.prepare("DELETE FROM lots WHERE id = ?").run(id);
+  invalidatePublicLotsCache();
   return res.changes > 0;
 }
 
@@ -930,6 +1107,7 @@ export function buildValidatedLotOrderItems({
   }
 
   const cumulativeDemand = new Map(regularDemandByKey);
+  const activeDiscounts = loadActiveDiscounts();
   const finalizedItems = [];
   let grandTotalAmount = 0;
   let grandTotalCost = 0;
@@ -1028,7 +1206,7 @@ export function buildValidatedLotOrderItems({
         cumulativeDemand.set(stockKey, prevDemand + qty);
 
         const basePricePerUnit = resolveCatalogUnitPrice(variantData?.price_rub, product.priceRub);
-        const retailUnitPrice = computeEffectiveRetailPrice(product, variantData);
+        const retailUnitPrice = computeEffectiveRetailPrice(product, variantData, activeDiscounts);
         const costPerUnit = Number(product.cost_price || 0);
         const groupName = product.groupId
           ? db.prepare("SELECT name FROM category_groups WHERE id = ?").get(product.groupId)?.name || null
