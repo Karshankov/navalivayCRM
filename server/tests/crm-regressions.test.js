@@ -484,8 +484,8 @@ async function testPackedStatusTransitionsWithItemsPayload() {
 
   assert.equal(movedBackToNew.response.status, 200);
   assert.equal(movedBackToNew.data.status, "new");
-  assert.equal(movedBackToNew.data.stock_deducted, 0);
-  assert.equal(getProductStock(productId), 2);
+  assert.equal(movedBackToNew.data.stock_deducted, 1);
+  assert.equal(getProductStock(productId), 1);
   const returnedToNewCell = db.prepare(
     `SELECT id, cell_number FROM order_pickup_cell_assignments
       WHERE order_id = ? AND released_at IS NULL`,

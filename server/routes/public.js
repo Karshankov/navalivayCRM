@@ -104,7 +104,7 @@ import { resolveCoverImage, getCachedCoverUrl, getCachedProductThumbUrl } from "
 import { getRateForOrder, getCustomerCashbackSummary, validateRedemption, revertAccrualForOrder, revertRedemptionForOrder, redeemForOrder } from "../utils/cashback-service.js";
 import { roundMoney } from "../utils/money.js";
 import { ensureCustomerClientNumber } from "../utils/client-number.js";
-import { getPublicLotCards, getPublicLotById, getPublicLots, buildValidatedLotOrderItems } from "../utils/lots-service.js";
+import { getPublicLotCards, getPublicLotById, getPublicLots, buildValidatedLotOrderItems, invalidatePublicLotsCache } from "../utils/lots-service.js";
 import { getEmergencyLockdownConfig, isEmergencyLockdownActive } from "../utils/emergency-lockdown.js";
 
 // Ошибки списания кэшбэка — общие для создания и редактирования заказа.
@@ -729,6 +729,31 @@ function restoreStockForOrderItems(orderItems) {
       db.prepare(
         "UPDATE products SET stock = stock + ? WHERE id = ?",
       ).run(item.quantity, item.product_id);
+    }
+  }
+}
+
+function deductStockForOrderItems(orderItems) {
+  for (const item of orderItems) {
+    const qty = Number(item.quantity || 0);
+    if (!Number.isInteger(qty) || qty <= 0) continue;
+    let res;
+    if (item.variant_id) {
+      res = db.prepare(
+        "UPDATE product_variants SET stock = stock - ? WHERE id = ? AND stock >= ?",
+      ).run(qty, item.variant_id, qty);
+    } else if (item.product_id) {
+      res = db.prepare(
+        "UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?",
+      ).run(qty, item.product_id, qty);
+    } else {
+      continue;
+    }
+    if (!res || res.changes !== 1) {
+      const err = new Error(`Недостаточно товара на складе: ${describeOrderItem(item)}`);
+      err.status = 400;
+      err.code = "insufficient_stock";
+      throw err;
     }
   }
 }
@@ -4041,6 +4066,7 @@ publicRouter.post(
           if (order.stock_deducted) {
             restoreStockForOrderItems(orderItems);
             updateFields.push("stock_deducted = 0");
+            invalidatePublicLotsCache();
           }
           updateFields.push("needs_manager_action = 1");
           updateFields.push("manager_action_type = 'cancelled_by_customer'");
@@ -4564,6 +4590,9 @@ publicRouter.put(
           );
         }
 
+        deductStockForOrderItems(repricedItems);
+        invalidatePublicLotsCache();
+
         db.prepare(
           `
           UPDATE orders
@@ -4593,7 +4622,7 @@ publicRouter.put(
               card_amount_minor = ?,
               cash_due_minor = ?,
               cashback_redeemed_minor = ?,
-              stock_deducted = 0,
+              stock_deducted = 1,
               cancelled_at = NULL,
               updated_at = DATETIME('now')
           WHERE id = ?
@@ -5101,9 +5130,9 @@ publicRouter.post(
             id, order_number, customer_id, status, delivery_type, delivery_address,
             total_amount, discount_amount, discount_percent, bad_weather_discount_amount, final_amount, profit, notes, phone, telegram_username,
             is_wholesale, wholesale_tier_id, wholesale_tier_label, wholesale_min_amount, wholesale_min_quantity,
-            accepted_agreements, payment_type, card_amount_minor, cash_due_minor, cashback_redeemed_minor
+            accepted_agreements, payment_type, card_amount_minor, cash_due_minor, cashback_redeemed_minor, stock_deducted
           ) VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1
           )
         `,
         ).run(
@@ -5198,6 +5227,10 @@ publicRouter.post(
             item.lot_cashback_level_progress !== undefined ? item.lot_cashback_level_progress : 1,
           );
         }
+
+        // Резервируем и списываем остаток сразу в момент создания заказа
+        deductStockForOrderItems(orderBuild.items);
+        invalidatePublicLotsCache();
 
         if (createdCashbackRedeem > 0 && resolvedCustomerId) {
           redeemForOrder({
