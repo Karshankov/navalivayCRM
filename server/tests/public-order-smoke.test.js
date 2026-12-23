@@ -64,7 +64,7 @@ globalThis.fetch = async (input, options) => {
   return nativeFetch(input, options);
 };
 
-function seedProduct({ productId = "product-1", stock = 10 } = {}) {
+function seedProduct({ productId = "product-1", stock = 100 } = {}) {
   db.prepare(
     `
     INSERT OR IGNORE INTO categories (id, slug, name, [order], hide_empty, display_mode)
@@ -169,8 +169,8 @@ async function testCreateAndDuplicateGuard() {
   assert.equal(order.status, "new");
   assert.equal(pickupCell.cell_number, 1);
   assert.equal(first.data.pickup_cell_number, 1);
-  assert.equal(order.stock_deducted, 0);
-  assert.equal(getProductStock(), 10);
+  assert.equal(order.stock_deducted, 1);
+  assert.equal(getProductStock(), 99);
 
   db.prepare("UPDATE orders SET order_number = 99991 WHERE id = ?").run(first.data.order_id);
   const active = await requestJson("/api/orders/my-active", {
@@ -249,11 +249,12 @@ async function testModifyInProgressOrderRestoresStock() {
     telegram_username: "customer_modify_progress",
   };
 
+  const stockBeforeOrder = getProductStock();
   const created = await createOrder(identity);
   const orderId = created.data.order_id;
+  assert.equal(getProductStock(), stockBeforeOrder - 1);
 
   markOrderInProgress(orderId);
-  db.prepare("UPDATE products SET stock = stock - 1 WHERE id = 'product-1'").run();
 
   const updated = await requestJson(`/api/orders/${orderId}/modify-by-customer`, {
     method: "PUT",
@@ -282,12 +283,12 @@ async function testModifyInProgressOrderRestoresStock() {
   assert.equal(order.status, "new");
   assert.equal(order.needs_manager_action, 1);
   assert.equal(order.manager_action_type, "modified");
-  assert.equal(order.stock_deducted, 0);
+  assert.equal(order.stock_deducted, 1);
   assert.equal(
     items.reduce((sum, item) => sum + Number(item.quantity || 0), 0),
     2,
   );
-  assert.equal(getProductStock(), 10);
+  assert.equal(getProductStock(), stockBeforeOrder - 2);
 
   const modifiedAgain = await requestJson(
     `/api/orders/${orderId}/modify-by-customer`,
@@ -369,9 +370,9 @@ async function testCancelInProgressOrder() {
 
   const created = await createOrder(identity);
   const orderId = created.data.order_id;
+  const stockBeforeOrder = getProductStock() + 1;
 
   markOrderInProgress(orderId);
-  db.prepare("UPDATE products SET stock = stock - 1 WHERE id = 'product-1'").run();
 
   const cancelled = await requestJson(`/api/orders/${orderId}/cancel-by-customer`, {
     method: "POST",
@@ -393,7 +394,7 @@ async function testCancelInProgressOrder() {
     1,
   );
   assert.equal(order.stock_deducted, 0);
-  assert.equal(getProductStock(), 10);
+  assert.equal(getProductStock(), stockBeforeOrder);
 }
 
 async function testClientPriceIsIgnored() {

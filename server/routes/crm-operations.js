@@ -1272,8 +1272,8 @@ crmOperationsRouter.post(
           `
         INSERT INTO orders (
           id, order_number, customer_id, employee_id, status, delivery_type, delivery_address,
-          total_amount, discount_amount, discount_percent, bad_weather_discount_amount, final_amount, profit, notes
-        ) VALUES (?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          total_amount, discount_amount, discount_percent, bad_weather_discount_amount, final_amount, profit, notes, stock_deducted
+        ) VALUES (?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
       `,
         ).run(
           orderId,
@@ -1324,9 +1324,8 @@ crmOperationsRouter.post(
             item.total_cost,
           );
 
-          // ВАЖНО: НЕ списываем сток при создании заказа!
-          // Сток списывается только при переходе в статус "Собран" (in_progress)
-          // Это защита от абуза - конкуренты могут создавать фейковые заказы
+          // Резервируем и списываем сток сразу при создании заказа
+          adjustOrderItemStock(item, -Number(item.quantity));
         }
 
         // Обновляем статистику клиента
@@ -1501,7 +1500,7 @@ crmOperationsRouter.patch(
 
       let statusChangeNote = null;
       const hasItemsPayload = Array.isArray(items);
-      const workingStatuses = ["in_progress", "completed", "delivered"];
+      const workingStatuses = ["new", "in_progress", "completed", "delivered"];
 
       // Захват «реального» статуса до транзакции для anti-double-notify (см.
       // ниже). Заполняется первой инструкцией внутри tx(), чтобы значение

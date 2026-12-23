@@ -508,6 +508,9 @@ try {
     },
   });
   assert.equal(variantOrder.response.status, 200);
+  // Эмулируем старый заказ без списанного стока, чтобы проверить защиту при сборке
+  db.prepare("UPDATE orders SET stock_deducted = 0 WHERE id = ?")
+    .run(variantOrder.data.id);
   db.prepare("DELETE FROM product_variants WHERE id = ?")
     .run("staff_variant_order");
   const parentBeforeBrokenAssembly = db.prepare(`
@@ -561,7 +564,8 @@ try {
     .get(orderId);
   assert.equal(assembledRow.assembled_by_employee_id, "employee_a");
   assert.ok(assembledRow.assembled_at);
-  assert.equal(productStock().stock, beforeAssembly.stock - 2);
+  // Остаток уже был зарезервирован при создании заказа — повторного списания при сборке нет
+  assert.equal(productStock().stock, beforeAssembly.stock);
 
   const bypassIssue = await requestJson(`/api/admin/crm/orders/${orderId}`, {
     method: "PATCH",
