@@ -23,10 +23,6 @@
             <path d="M21 15l-5-5L5 21" />
           </svg>
         </div>
-        <p v-if="showPrice" class="single-product-image-price">
-          <span class="single-product-image-price-amount">{{ formattedPrice }}</span>
-          <span class="single-product-image-price-currency">BYN</span>
-        </p>
       </div>
 
       <!-- Информация о товаре -->
@@ -34,6 +30,10 @@
         <h3 class="single-product-title">
           {{ product.title || "Без названия" }}
         </h3>
+        <p v-if="showPrice" class="single-product-image-price">
+          <span class="single-product-image-price-amount">{{ formattedPrice }}</span>
+          <span class="single-product-image-price-currency">BYN</span>
+        </p>
         <p v-if="product.description" class="single-product-description">
           {{ product.description }}
         </p>
@@ -222,13 +222,13 @@ const isAtStockLimit = computed(() => {
   margin: 0;
   display: inline-flex;
   align-items: baseline;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 4px;
   font-family: "Montserrat", sans-serif;
   font-style: normal;
   font-weight: 700;
-  font-size: 16px;
-  line-height: 20px;
+  font-size: 15px;
+  line-height: 19px;
   white-space: nowrap;
 }
 
@@ -287,9 +287,9 @@ const isAtStockLimit = computed(() => {
 .single-qty-btn {
   width: 40px;
   height: 40px;
-  border-radius: var(--customer-radius-pill, 999px);
+  border-radius: 10px;
   border: none;
-  background: #f5f7fa;
+  background: #f1f3f7;
   display: flex;
   align-items: center;
   justify-content: center;
