@@ -469,7 +469,12 @@ export const useLotsStore = defineStore('lots', () => {
     return Math.max(0, Number(opt.stock || 0) + orderReserved - usedInCart - usedInOtherSteps)
   }
 
-  function selectOptionInCurrentStep(productId: string, variantId: string | null, delta: number) {
+  function selectOptionInCurrentStep(
+    productId: string,
+    variantId: string | null,
+    delta: number,
+    options?: { toggle?: boolean },
+  ) {
     const step = currentStep.value
     if (!step) return
     const key = `${productId}::${variantId || ''}`
@@ -481,7 +486,7 @@ export const useLotsStore = defineStore('lots', () => {
     if (delta > 0) {
       const remaining = getRemainingStockForOption(step.id, opt)
       if (step.required_qty === 1) {
-        if (currentQty >= 1) {
+        if (currentQty >= 1 && options?.toggle) {
           haptic('light')
           selectionsByStep.value = {
             ...selectionsByStep.value,

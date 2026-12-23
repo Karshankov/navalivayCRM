@@ -328,7 +328,7 @@ function handleIncrement(product?: Product | null, event?: MouseEvent) {
   if (!product) return;
   if (lotsStore.isSingleChoiceStep) {
     if (getQuantity(product.id) > 0) {
-      lotsStore.selectOptionInCurrentStep(product.id, null, 1);
+      lotsStore.selectOptionInCurrentStep(product.id, null, 1, { toggle: true });
       return;
     }
     if (!canAdd(product)) {
@@ -444,7 +444,7 @@ function handleVariantIncrement(
   if (!product || !variant?.id) return;
   if (lotsStore.isSingleChoiceStep) {
     if (getVariantQuantity(variant.id) > 0) {
-      lotsStore.selectOptionInCurrentStep(product.id, variant.id, 1);
+      lotsStore.selectOptionInCurrentStep(product.id, variant.id, 1, { toggle: true });
       return;
     }
     if (!canAddVariant(variant)) {

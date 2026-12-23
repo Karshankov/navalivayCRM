@@ -14,7 +14,8 @@
       :class="{
         'qnav-screen--with-notice': showCompatibilityNotice,
         'qnav-screen--lot-assembling': lotsStore.isAssembling,
-        'qnav-screen--lot-single': lotsStore.isSingleChoiceStep,
+        'qnav-screen--lot-red': lotsStore.isAssembling && props.slug !== 'zhidkosti',
+        'qnav-screen--lot-single': lotsStore.isSingleChoiceStep && props.slug !== 'zhidkosti',
         'is-category-entering': isCategoryEntering,
       }"
     >
@@ -1553,44 +1554,44 @@ watch(
 </script>
 
 <style scoped>
-/* В режиме сборки лота выбранная позиция ярко подсвечивается фирменным красным,
-   чтобы сразу было видно, какое устройство / вкус выбрано. */
-.qnav-screen--lot-assembling :deep(.liquid-variant-actions.has-quantity),
-.qnav-screen--lot-assembling :deep(.liquid-flavor-actions.has-quantity),
-.qnav-screen--lot-assembling :deep(.group-qty-actions.has-quantity) {
+/* В режиме сборки лота (кроме жидкостей — в них всё как в обычном каталоге)
+   выбранная позиция подсвечивается фирменным красным. */
+.qnav-screen--lot-red :deep(.liquid-variant-actions.has-quantity),
+.qnav-screen--lot-red :deep(.liquid-flavor-actions.has-quantity),
+.qnav-screen--lot-red :deep(.group-qty-actions.has-quantity) {
   background: linear-gradient(135deg, #fb3848, #ed1729 60%, #d81022);
   box-shadow: 0 4px 12px rgba(237, 23, 41, 0.28);
 }
 
-.qnav-screen--lot-assembling :deep(.liquid-variant-actions.has-quantity .liquid-qty-btn),
-.qnav-screen--lot-assembling :deep(.liquid-flavor-actions.has-quantity .liquid-qty-btn),
-.qnav-screen--lot-assembling :deep(.group-qty-actions.has-quantity .group-qty-btn) {
+.qnav-screen--lot-red :deep(.liquid-variant-actions.has-quantity .liquid-qty-btn),
+.qnav-screen--lot-red :deep(.liquid-flavor-actions.has-quantity .liquid-qty-btn),
+.qnav-screen--lot-red :deep(.group-qty-actions.has-quantity .group-qty-btn) {
   color: #ffffff;
 }
 
-.qnav-screen--lot-assembling :deep(.liquid-variant-actions.has-quantity .liquid-qty-btn:disabled),
-.qnav-screen--lot-assembling :deep(.liquid-flavor-actions.has-quantity .liquid-qty-btn:disabled),
-.qnav-screen--lot-assembling :deep(.group-qty-actions.has-quantity .group-qty-btn:disabled) {
+.qnav-screen--lot-red :deep(.liquid-variant-actions.has-quantity .liquid-qty-btn:disabled),
+.qnav-screen--lot-red :deep(.liquid-flavor-actions.has-quantity .liquid-qty-btn:disabled),
+.qnav-screen--lot-red :deep(.group-qty-actions.has-quantity .group-qty-btn:disabled) {
   opacity: 0.45;
   color: #ffffff;
 }
 
-.qnav-screen--lot-assembling :deep(.liquid-variant-actions.has-quantity .liquid-qty-field),
-.qnav-screen--lot-assembling :deep(.liquid-flavor-actions.has-quantity .liquid-qty-field),
-.qnav-screen--lot-assembling :deep(.group-qty-actions.has-quantity .group-qty-field) {
+.qnav-screen--lot-red :deep(.liquid-variant-actions.has-quantity .liquid-qty-field),
+.qnav-screen--lot-red :deep(.liquid-flavor-actions.has-quantity .liquid-qty-field),
+.qnav-screen--lot-red :deep(.group-qty-actions.has-quantity .group-qty-field) {
   color: #ffffff;
   font-weight: 700;
   background: transparent;
 }
 
-.qnav-screen--lot-assembling :deep(.single-product-actions:has(.single-qty-field)) {
+.qnav-screen--lot-red :deep(.single-product-actions:has(.single-qty-field)) {
   border-radius: 10px;
   background: linear-gradient(135deg, #fb3848, #ed1729 60%, #d81022);
   box-shadow: 0 4px 12px rgba(237, 23, 41, 0.28);
 }
 
-.qnav-screen--lot-assembling :deep(.single-product-actions:has(.single-qty-field) .single-qty-btn),
-.qnav-screen--lot-assembling :deep(.single-product-actions:has(.single-qty-field) .single-qty-field) {
+.qnav-screen--lot-red :deep(.single-product-actions:has(.single-qty-field) .single-qty-btn),
+.qnav-screen--lot-red :deep(.single-product-actions:has(.single-qty-field) .single-qty-field) {
   color: #ffffff;
   background: transparent;
 }
