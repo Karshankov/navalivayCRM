@@ -127,9 +127,6 @@ export function verifyRequestAdminOrPosToken(req, { allowPos = false } = {}) {
  */
 export function posAuthMiddleware(req, res, next) {
   try {
-    if (isEmergencyLockdownActive()) {
-      return res.status(503).json({ error: 'emergency_lockdown' });
-    }
     const decoded = verifyRequestAdminOrPosToken(req, { allowPos: true });
     if (!decoded) {
       return res.status(401).json({ error: 'unauthorized' });

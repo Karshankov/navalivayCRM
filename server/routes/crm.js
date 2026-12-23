@@ -32,7 +32,7 @@ import {
 import express from 'express';
 import { db } from '../db.js';
 import { findCrmInviter } from '../utils/crm-inviter-lookup.js';
-import { authMiddleware } from '../auth.js';
+import { authMiddleware, posAuthMiddleware } from '../auth.js';
 import { getActiveWholesaleTiers } from '../wholesale-service.js';
 import {
   isDashboardLockActive,
@@ -2705,7 +2705,7 @@ crmRouter.get('/api/admin/crm/bot/log', authMiddleware, (req, res) => {
 function parseTruthyParam(value) {
   return ['1', 'true', 'yes', 'on'].includes(String(value ?? '').toLowerCase());
 }
-crmRouter.get('/api/admin/crm/customers/search', authMiddleware, (req, res) => {
+crmRouter.get('/api/admin/crm/customers/search', posAuthMiddleware, (req, res) => {
   try {
     const q = typeof req.query.q === 'string' ? req.query.q : '';
     const limitRaw = Number(req.query.limit);
@@ -2760,7 +2760,7 @@ crmRouter.get('/api/admin/crm/customers/inviter', authMiddleware, (req, res) => 
 // Тело: { name: "Иван Петров", phone: "+375 33 123-45-67" }
 // Возвращает: { customer, merged: boolean } — merged=true если найден
 // существующий клиент с таким же телефоном (например, Telegram-клиент).
-crmRouter.post('/api/admin/crm/pos-customers', authMiddleware, (req, res) => {
+crmRouter.post('/api/admin/crm/pos-customers', posAuthMiddleware, (req, res) => {
   try {
     const result = createOrMergePosCustomer({
       name: req.body?.name,
@@ -2780,7 +2780,7 @@ crmRouter.post('/api/admin/crm/pos-customers', authMiddleware, (req, res) => {
 // Soft-delete клиента из блокнота кассы (помечает deleted_at = NOW).
 // История чеков (pos_sales) и заказов (orders) не трогается. Возвращает
 // 404 если клиента нет или он уже soft-deleted.
-crmRouter.delete('/api/admin/crm/pos-customers/:id', authMiddleware, (req, res) => {
+crmRouter.delete('/api/admin/crm/pos-customers/:id', posAuthMiddleware, (req, res) => {
   try {
     const removed = softDeleteCustomer(req.params.id);
     if (!removed) return res.status(404).json({ error: 'customer_not_found' });
@@ -2792,7 +2792,7 @@ crmRouter.delete('/api/admin/crm/pos-customers/:id', authMiddleware, (req, res) 
 });
 
 // История покупок клиента (онлайн-заказы + POS-чеки в одном списке).
-crmRouter.get('/api/admin/crm/customers/:id/purchases', authMiddleware, (req, res) => {
+crmRouter.get('/api/admin/crm/customers/:id/purchases', posAuthMiddleware, (req, res) => {
   try {
     const exists = db.prepare('SELECT id FROM customers WHERE id = ?').get(req.params.id);
     if (!exists) return res.status(404).json({ error: 'not_found' });

@@ -2312,11 +2312,12 @@ function handleLock() {
 
 // Мгновенная блокировка CRM без перезагрузки страницы, когда из Telegram-бота
 // пришла команда аварийного рубильника (сигнал приходит по SSE).
+// Сессию кассы при этом не сбрасываем, чтобы экран «Продажа через кассу»
+// (товары, блокнот клиентов, чеки) продолжал работать, а вход в CRM оставался закрыт.
 watch(() => crmStore.emergencyLockdownTick, (tick) => {
   if (!tick) return
   handleLock()
   crmStore.stopRealtime()
-  adminStore.logout()
 })
 
 function handleUnlock() {

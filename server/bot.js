@@ -400,7 +400,7 @@ if (!BOT_TOKEN) {
         const { sent, failed } = await sendBroadcast(res.recipientIds, res.messageText);
         const report =
           `🔒 Аварийная блокировка ВКЛЮЧЕНА.\n` +
-          `CRM, касса и Mini App заблокированы.\n` +
+          `CRM и Mini App заблокированы (продажи через кассу продолжают работать).\n` +
           `Уведомления клиентам с собранным заказом: отправлено ${sent} из ${res.recipientIds.length}` +
           (failed ? ` (ошибок: ${failed})` : '');
         await ctx.reply(report);

@@ -5,7 +5,6 @@ import multer from 'multer';
 import { fileURLToPath } from 'url';
 import { db } from '../db.js';
 import { posAuthMiddleware, issuePosToken, verifyPassword } from '../auth.js';
-import { isEmergencyLockdownActive } from '../utils/emergency-lockdown.js';
 import { roundMoney } from '../utils/money.js';
 import { computeCheckTotals, resolvePosPrice } from '../utils/pos-pricing.js';
 import {
@@ -680,9 +679,6 @@ posRouter.post('/api/admin/pos/sales', posAuthMiddleware, (req, res) => {
  */
 posRouter.post('/api/admin/pos/session', async (req, res) => {
   try {
-    if (isEmergencyLockdownActive()) {
-      return res.status(503).json({ error: 'emergency_lockdown' });
-    }
     const key = typeof req.body?.key === 'string' ? req.body.key : '';
     if (!key) {
       return res.status(401).json({ error: 'unauthorized' });

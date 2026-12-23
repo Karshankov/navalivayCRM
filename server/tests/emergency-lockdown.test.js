@@ -95,6 +95,7 @@ test('emergency lockdown: config validation, actor auth, commands, and assembled
   assert.equal(authStatus, 503);
   assert.equal(authBody?.error, 'emergency_lockdown');
 
+  // Verify posAuthMiddleware stays operational during lockdown (returns 401 without token, NOT 503)
   let posStatus = null;
   posAuthMiddleware(
     { method: 'GET', path: '/api/admin/pos/catalog', headers: {}, cookies: {} },
@@ -105,10 +106,10 @@ test('emergency lockdown: config validation, actor auth, commands, and assembled
       },
     },
     () => {
-      assert.fail('posAuthMiddleware must not call next() during lockdown');
+      assert.fail('posAuthMiddleware requires a valid POS token');
     },
   );
-  assert.equal(posStatus, 503);
+  assert.equal(posStatus, 401);
 
   // Deactivate lockdown -> notifies the saved recipient list and clears active flag
   const startRes = deactivateEmergencyLockdown({ id: 111222333, username: 'boss_user' });
