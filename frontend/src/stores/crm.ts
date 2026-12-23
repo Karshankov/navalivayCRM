@@ -604,6 +604,10 @@ export interface OrderItem {
   discount_amount: number;
   total_price: number;
   total_cost: number;
+  lot_id?: string | null;
+  lot_instance_id?: string | null;
+  lot_title?: string | null;
+  lot_step_id?: string | null;
 }
 
 export interface Procurement {

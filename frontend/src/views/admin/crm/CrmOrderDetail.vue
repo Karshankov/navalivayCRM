@@ -397,6 +397,46 @@
             </ul>
           </div>
 
+          <div
+            v-if="orderLotGroups.length"
+            class="mb-4 space-y-2.5"
+            data-test="order-detail-lots-summary"
+          >
+            <div
+              v-for="lot in orderLotGroups"
+              :key="lot.instanceId"
+              class="rounded-xl border border-rose-200 bg-rose-50/75 px-4 py-3"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="inline-flex items-center rounded-md bg-rose-600 px-2 py-0.5 text-[11px] font-extrabold uppercase tracking-wide text-white">
+                    Лот
+                  </span>
+                  <strong class="text-sm font-bold text-gray-900">{{ lot.title }}</strong>
+                </div>
+                <div class="flex items-center gap-2 text-xs">
+                  <span
+                    v-if="lot.discountAmount > 0"
+                    class="rounded-md bg-emerald-100 px-2 py-0.5 font-bold text-emerald-800"
+                  >
+                    Скидка −{{ formatCurrency(lot.discountAmount) }} (обычно {{ formatCurrency(lot.regularPrice) }})
+                  </span>
+                  <strong class="text-sm font-extrabold text-gray-900">{{ formatCurrency(lot.lotPrice) }}</strong>
+                </div>
+              </div>
+              <ul class="mt-2 space-y-1 border-t border-rose-200/80 pt-2 text-xs text-gray-700">
+                <li v-for="(lotItem, idx) in lot.items" :key="lotItem.id || idx" class="flex items-baseline justify-between gap-2">
+                  <span>
+                    <span class="text-rose-500">•</span>
+                    <span v-if="lotItem.group_name" class="ml-1 font-semibold text-blue-700">{{ lotItem.group_name }}</span>{{ lotItem.group_name ? ' - ' : ' ' }}{{ lotItem.base_product_title || lotItem.product_title }}{{ lotItem.variant_name ? ' - ' + lotItem.variant_name : '' }}
+                    <span v-if="Number(lotItem.total_price || 0) === 0" class="ml-1.5 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-rose-700">подарок</span>
+                  </span>
+                  <span class="font-semibold text-gray-900">× {{ lotItem.quantity }}</span>
+                </li>
+              </ul>
+            </div>
+          </div>
+
           <div id="order-detail-product-list" class="order-detail-product-list">
             <div
               v-if="!form.items.length"
@@ -632,6 +672,7 @@ import AdminModal from '@/components/AdminModal.vue'
 import StaffShiftBar from '@/components/admin/staff/StaffShiftBar.vue'
 import { formatBynCurrency as formatCurrency } from '@/utils/currency'
 import { calculateExpectedProfit } from '@/utils/orderProfit'
+import { groupCrmOrderItems } from '@/utils/crmLotGroups'
 
 const props = defineProps<{ id: string }>()
 
@@ -670,6 +711,8 @@ const {
   currentOrder,
   staffTrackingEnabled,
 } = storeToRefs(crmStore)
+
+const orderLotGroups = computed(() => groupCrmOrderItems(currentOrder.value?.items).lots)
 
 const customerDisplayName = computed(() => {
   const order = currentOrder.value

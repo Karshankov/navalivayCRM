@@ -38,8 +38,33 @@
               <span>Оплата картой</span>
             </div>
             <div v-if="orderItems.length" class="issue-payment-items" data-test="issue-payment-items">
-              <ol class="issue-payment-items-list">
-                <li v-for="(item, index) in visibleOrderItems" :key="item.id || index">
+              <div
+                v-for="lot in groupedOrderItems.lots"
+                :key="lot.instanceId"
+                class="issue-lot-box"
+                data-test="issue-payment-lot"
+              >
+                <div class="issue-lot-head">
+                  <span class="issue-lot-badge">Лот</span>
+                  <strong class="issue-lot-title">{{ lot.title }}</strong>
+                  <span v-if="lot.discountAmount > 0" class="issue-lot-discount">
+                    Скидка −{{ formatCurrency(lot.discountAmount) }}
+                  </span>
+                  <strong class="issue-lot-price">{{ formatCurrency(lot.lotPrice) }}</strong>
+                </div>
+                <ul class="issue-lot-items">
+                  <li v-for="(item, lIdx) in lot.items" :key="item.id || lIdx">
+                    <span class="issue-lot-bullet">•</span>
+                    <span class="issue-payment-items-name">
+                      <strong v-if="item.group_name">{{ item.group_name }}</strong>{{ item.group_name ? " — " : "" }}{{ item.base_product_title || item.product_title }}{{ item.variant_name ? " · " + item.variant_name : "" }}
+                      <em v-if="Number(item.total_price || 0) === 0" class="issue-lot-gift">подарок</em>
+                    </span>
+                    <span class="issue-payment-items-qty">×{{ item.quantity }}</span>
+                  </li>
+                </ul>
+              </div>
+              <ol v-if="groupedOrderItems.regularItems.length" class="issue-payment-items-list">
+                <li v-for="(item, index) in visibleRegularItems" :key="item.id || index">
                   <span class="issue-payment-items-index">{{ index + 1 }}.</span>
                   <span class="issue-payment-items-name">
                     <strong v-if="item.group_name">{{ item.group_name }}</strong>{{ item.group_name ? " — " : "" }}{{ item.base_product_title || item.product_title }}{{ item.variant_name ? " · " + item.variant_name : "" }}
@@ -48,13 +73,13 @@
                 </li>
               </ol>
               <button
-                v-if="orderItems.length > ITEMS_PREVIEW_LIMIT"
+                v-if="groupedOrderItems.regularItems.length > ITEMS_PREVIEW_LIMIT"
                 type="button"
                 class="issue-payment-items-toggle"
                 data-test="issue-payment-items-toggle"
                 @click="itemsExpanded = !itemsExpanded"
               >
-                {{ itemsExpanded ? "Свернуть" : `Показать все (${orderItems.length})` }}
+                {{ itemsExpanded ? "Свернуть" : `Показать все (${groupedOrderItems.regularItems.length})` }}
               </button>
             </div>
 
@@ -195,8 +220,33 @@
         <span>Оплата картой</span>
       </div>
       <div v-if="orderItems.length" class="issue-payment-items" data-test="issue-payment-items">
-        <ol class="issue-payment-items-list">
-          <li v-for="(item, index) in visibleOrderItems" :key="item.id || index">
+        <div
+          v-for="lot in groupedOrderItems.lots"
+          :key="lot.instanceId"
+          class="issue-lot-box"
+          data-test="issue-payment-lot"
+        >
+          <div class="issue-lot-head">
+            <span class="issue-lot-badge">Лот</span>
+            <strong class="issue-lot-title">{{ lot.title }}</strong>
+            <span v-if="lot.discountAmount > 0" class="issue-lot-discount">
+              Скидка −{{ formatCurrency(lot.discountAmount) }}
+            </span>
+            <strong class="issue-lot-price">{{ formatCurrency(lot.lotPrice) }}</strong>
+          </div>
+          <ul class="issue-lot-items">
+            <li v-for="(item, lIdx) in lot.items" :key="item.id || lIdx">
+              <span class="issue-lot-bullet">•</span>
+              <span class="issue-payment-items-name">
+                <strong v-if="item.group_name">{{ item.group_name }}</strong>{{ item.group_name ? " — " : "" }}{{ item.base_product_title || item.product_title }}{{ item.variant_name ? " · " + item.variant_name : "" }}
+                <em v-if="Number(item.total_price || 0) === 0" class="issue-lot-gift">подарок</em>
+              </span>
+              <span class="issue-payment-items-qty">×{{ item.quantity }}</span>
+            </li>
+          </ul>
+        </div>
+        <ol v-if="groupedOrderItems.regularItems.length" class="issue-payment-items-list">
+          <li v-for="(item, index) in visibleRegularItems" :key="item.id || index">
             <span class="issue-payment-items-index">{{ index + 1 }}.</span>
             <span class="issue-payment-items-name">
               <strong v-if="item.group_name">{{ item.group_name }}</strong>{{ item.group_name ? " — " : "" }}{{ item.base_product_title || item.product_title }}{{ item.variant_name ? " · " + item.variant_name : "" }}
@@ -205,13 +255,13 @@
           </li>
         </ol>
         <button
-          v-if="orderItems.length > ITEMS_PREVIEW_LIMIT"
+          v-if="groupedOrderItems.regularItems.length > ITEMS_PREVIEW_LIMIT"
           type="button"
           class="issue-payment-items-toggle"
           data-test="issue-payment-items-toggle"
           @click="itemsExpanded = !itemsExpanded"
         >
-          {{ itemsExpanded ? "Свернуть" : `Показать все (${orderItems.length})` }}
+          {{ itemsExpanded ? "Свернуть" : `Показать все (${groupedOrderItems.regularItems.length})` }}
         </button>
       </div>
 
@@ -353,6 +403,7 @@ import { BanknotesIcon, CreditCardIcon, XMarkIcon } from "@heroicons/vue/24/outl
 import AdminModal from "@/components/AdminModal.vue";
 import { useCrmStore, type Order } from "@/stores/crm";
 import { buildAutoNotifyToast } from "@/utils/auto-notify-message";
+import { groupCrmOrderItems } from "@/utils/crmLotGroups";
 
 const ITEMS_PREVIEW_LIMIT = 3;
 
@@ -414,6 +465,12 @@ const modalDescription = computed(() => {
 });
 
 const orderItems = computed(() => props.order?.items ?? []);
+const groupedOrderItems = computed(() => groupCrmOrderItems(orderItems.value));
+const visibleRegularItems = computed(() =>
+  itemsExpanded.value
+    ? groupedOrderItems.value.regularItems
+    : groupedOrderItems.value.regularItems.slice(0, ITEMS_PREVIEW_LIMIT),
+);
 const visibleOrderItems = computed(() =>
   itemsExpanded.value ? orderItems.value : orderItems.value.slice(0, ITEMS_PREVIEW_LIMIT),
 );
@@ -631,6 +688,17 @@ async function submitPayment(): Promise<boolean> {
 .issue-payment-items-name strong { font-weight: 700; color: #081b4b; }
 .issue-payment-items-qty { flex-shrink: 0; font-weight: 700; color: #081b4b; font-variant-numeric: tabular-nums; }
 .issue-payment-items-toggle { display: inline-block; margin-top: 7px; padding: 0; border: 0; background: none; color: #0958ff; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.issue-lot-box { padding: 10px 12px; border: 1px solid #fecdd3; border-radius: 12px; background: #fff1f2; margin-bottom: 8px; }
+.issue-lot-box:last-child { margin-bottom: 0; }
+.issue-lot-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+.issue-lot-badge { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 6px; background: #e11d48; color: #fff; font-size: 10px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+.issue-lot-title { font-size: 13px; font-weight: 800; color: #111827; margin-right: auto; }
+.issue-lot-discount { padding: 2px 7px; border-radius: 6px; background: #d1fae5; color: #065f46; font-size: 11px; font-weight: 700; }
+.issue-lot-price { font-size: 13px; font-weight: 800; color: #081b4b; font-variant-numeric: tabular-nums; }
+.issue-lot-items { margin: 0; padding: 6px 0 0; list-style: none; border-top: 1px solid #fecdd3; display: grid; gap: 4px; }
+.issue-lot-items li { display: flex; align-items: baseline; gap: 6px; font-size: 12.5px; color: #1f2937; }
+.issue-lot-bullet { color: #e11d48; font-weight: 800; }
+.issue-lot-gift { margin-left: 5px; padding: 1px 5px; border-radius: 4px; background: #ffe4e6; color: #be123c; font-style: normal; font-size: 10px; font-weight: 700; text-transform: uppercase; }
 .issue-payment-method { min-width: 0; margin: 0 0 22px; padding: 0; border: 0; }
 .issue-payment-method legend { margin-bottom: 10px; color: #081b4b; font-size: 12px; font-weight: 800; letter-spacing: .02em; }
 .issue-payment-method-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
