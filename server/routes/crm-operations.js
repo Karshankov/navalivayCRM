@@ -453,6 +453,22 @@ function buildAdminOrderItemsWithLoyalty({
       catalog_discount_per_unit: roundMoney(basePricePerUnit - catalogPricePerUnit),
       cost_per_unit: costPerUnit,
       manual_discount_amount: manualDiscountAmount,
+      lot_id: item.lot_id || null,
+      lot_instance_id: item.lot_instance_id || null,
+      lot_title: item.lot_title || null,
+      lot_step_id: item.lot_step_id || null,
+      lot_cashback_accrual:
+        item.lot_cashback_accrual === undefined || item.lot_cashback_accrual === null
+          ? 1
+          : Number(item.lot_cashback_accrual) ? 1 : 0,
+      lot_cashback_redemption:
+        item.lot_cashback_redemption === undefined || item.lot_cashback_redemption === null
+          ? 1
+          : Number(item.lot_cashback_redemption) ? 1 : 0,
+      lot_cashback_level_progress:
+        item.lot_cashback_level_progress === undefined || item.lot_cashback_level_progress === null
+          ? 1
+          : Number(item.lot_cashback_level_progress) ? 1 : 0,
     };
   });
 
@@ -475,6 +491,13 @@ function buildAdminOrderItemsWithLoyalty({
       discount_amount: Number(item.manual_discount_amount || 0),
       total_price: Number(item.price_per_unit || 0) * Number(item.quantity || 0) - Number(item.manual_discount_amount || 0),
       total_cost: Number(item.cost_per_unit || 0) * Number(item.quantity || 0),
+      lot_id: item.lot_id || null,
+      lot_instance_id: item.lot_instance_id || null,
+      lot_title: item.lot_title || null,
+      lot_step_id: item.lot_step_id || null,
+      lot_cashback_accrual: item.lot_cashback_accrual,
+      lot_cashback_redemption: item.lot_cashback_redemption,
+      lot_cashback_level_progress: item.lot_cashback_level_progress,
     })),
     totalAmount,
     totalCost,
@@ -1803,7 +1826,9 @@ crmOperationsRouter.patch(
           // Если позиции не изменились, не нужно возвращать и списывать сток заново
           const oldItems = db
             .prepare(`
-              SELECT product_id, variant_id, quantity, base_price_per_unit, catalog_discount_per_unit
+              SELECT id, product_id, variant_id, quantity, base_price_per_unit, catalog_discount_per_unit,
+                     lot_id, lot_instance_id, lot_title, lot_step_id,
+                     lot_cashback_accrual, lot_cashback_redemption, lot_cashback_level_progress
               FROM order_items WHERE order_id = ? ORDER BY product_id, variant_id
             `)
             .all(id);
@@ -1893,8 +1918,10 @@ crmOperationsRouter.patch(
           INSERT INTO order_items (
             id, order_id, product_id, variant_id, product_title, group_name, base_product_id, base_product_title, variant_name, quantity,
             price_per_unit, base_price_per_unit, catalog_discount_per_unit,
-            cost_per_unit, manual_discount_amount, discount_amount, total_price, total_cost
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            cost_per_unit, manual_discount_amount, discount_amount, total_price, total_cost,
+            lot_id, lot_instance_id, lot_title, lot_step_id,
+            lot_cashback_accrual, lot_cashback_redemption, lot_cashback_level_progress
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
 
           for (const item of rebuiltItems) {
@@ -1995,6 +2022,13 @@ crmOperationsRouter.patch(
               itemDiscount,
               totalPrice,
               totalItemCost,
+              item.lot_id || null,
+              item.lot_instance_id || null,
+              item.lot_title || null,
+              item.lot_step_id || null,
+              item.lot_cashback_accrual ?? 1,
+              item.lot_cashback_redemption ?? 1,
+              item.lot_cashback_level_progress ?? 1,
             );
 
             // Списываем сток ТОЛЬКО если заказ уже был собран (stock_deducted = 1) И позиции изменились

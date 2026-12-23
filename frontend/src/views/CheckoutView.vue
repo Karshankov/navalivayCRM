@@ -1496,9 +1496,40 @@ const unchangedOrder = computed(() => {
   const order = editingOrderDetails.value;
   if (!isEditingOrder.value || !order) return false;
   const quantities: Record<string, number> = {};
-  for (const item of cartStore.items) quantities[JSON.stringify([item.productId, item.variantId || null])] = item.quantity;
+  for (const item of cartStore.items) {
+    const key = JSON.stringify([item.productId, item.variantId || null]);
+    quantities[key] = (quantities[key] || 0) + item.quantity;
+  }
+  for (const lot of cartStore.lots) {
+    for (const sel of lot.selections) {
+      const key = JSON.stringify([sel.productId, sel.variantId || null]);
+      quantities[key] = (quantities[key] || 0) + sel.quantity;
+    }
+  }
   const keys = new Set([...Object.keys(quantities), ...Object.keys(cartStore.editingOriginalItems)]);
-  const sameItems = [...keys].every(key => (quantities[key] || 0) === (cartStore.editingOriginalItems[key] || 0));
+  const sameQuantities = [...keys].every(key => (quantities[key] || 0) === (cartStore.editingOriginalItems[key] || 0));
+
+  // Проверяем совпадение структуры лотов (lotId + состав позиций),
+  // чтобы замена лота на обычные товары с теми же товарами считалась изменением.
+  const originalLotsMap = new Map<string, string[]>();
+  for (const item of order.items || []) {
+    if (!item.lot_instance_id || !item.lot_id) continue;
+    const list = originalLotsMap.get(String(item.lot_instance_id)) || [];
+    list.push(JSON.stringify([String(item.lot_id), String(item.lot_step_id || ""), String(item.product_id), item.variant_id || null, Number(item.quantity || 0)]));
+    originalLotsMap.set(String(item.lot_instance_id), list);
+  }
+  const originalLotSignatures = [...originalLotsMap.values()].map(arr => arr.sort().join("|")).sort();
+  const currentLotSignatures = cartStore.lots.map((lot) =>
+    lot.selections
+      .map(sel => JSON.stringify([String(lot.lotId), String(sel.stepId || ""), String(sel.productId), sel.variantId || null, Number(sel.quantity || 0)]))
+      .sort()
+      .join("|"),
+  ).sort();
+  const sameLots =
+    originalLotSignatures.length === currentLotSignatures.length &&
+    originalLotSignatures.every((sig, idx) => sig === currentLotSignatures[idx]);
+
+  const sameItems = sameQuantities && sameLots;
   const sameOptions = form.deliveryType === order.delivery_type &&
     (form.deliveryType === "delivery" || effectivePaymentMethod.value === (order.payment_type === "card" ? "card" : "cash"));
   return sameItems && sameOptions;
@@ -1759,16 +1790,21 @@ onPageActivated(() => {
   void loadCardPaymentStatus({ silent: true });
 });
 
+let hydrateSequence = 0;
+
 async function hydrateEditingOrder() {
   if (!isEditingOrder.value) {
     editingOrderDetails.value = null;
+    editingHydrating.value = false;
     return;
   }
 
+  const seq = ++hydrateSequence;
   editingHydrating.value = true;
   editingHydrationError.value = "";
   try {
     const activeOrder = await fetchMyActiveOrder(getTelegramIdentity());
+    if (seq !== hydrateSequence) return;
     if (!activeOrder || activeOrder.id !== cartStore.editingOrderId) {
       editingOrderDetails.value = null;
       editingHydrationError.value = "Заказ недоступен. Вернитесь в раздел «Мой заказ».";
@@ -1807,10 +1843,13 @@ async function hydrateEditingOrder() {
 
     selectedPaymentMethod.value = cartStore.editingOptions?.paymentMethod || (activeOrder.payment_type === "card" ? "card" : "cash");
   } catch (error) {
+    if (seq !== hydrateSequence) return;
     console.warn("[Checkout] Failed to hydrate editing order", error);
     editingHydrationError.value = "Не удалось загрузить заказ. Попробуйте ещё раз.";
   } finally {
-    editingHydrating.value = false;
+    if (seq === hydrateSequence) {
+      editingHydrating.value = false;
+    }
   }
 }
 

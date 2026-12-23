@@ -651,6 +651,8 @@ onMounted(() => {
 });
 
 onPageActivated(() => {
+  isEditingOrder.value = false;
+  isCancellingOrder.value = false;
   cancelled.value = false;
   cancelledOrderId.value = null;
   feedbackDone.value = false;

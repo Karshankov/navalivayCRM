@@ -887,7 +887,11 @@ function loadCustomerOrderItems(orderId) {
       lot_title: item.lot_title || null,
       lot_step_id: item.lot_step_id || null,
       lot_step_label: item.lot_step_short_label || item.lot_step_title || null,
-      lot_image: item.lot_image_url || null,
+      lot_image: item.lot_image_url
+        ? (String(item.lot_image_url).startsWith("data:") && item.lot_id
+          ? `/api/lots/${encodeURIComponent(item.lot_id)}/image`
+          : item.lot_image_url)
+        : null,
       lot_kicker: item.lot_kicker || null,
       lot_is_gift: item.lot_pricing_mode === "dynamic" && item.lot_step_pricing_mode === "gift",
       lot_cashback_accrual: item.lot_cashback_accrual ?? null,
@@ -4052,6 +4056,15 @@ publicRouter.post(
         ];
         const updateValues = [order.status];
 
+        if (order.stock_deducted) {
+          const orderItems = db
+            .prepare("SELECT * FROM order_items WHERE order_id = ?")
+            .all(id);
+          restoreStockForOrderItems(orderItems);
+          updateFields.push("stock_deducted = 0");
+          invalidatePublicLotsCache();
+        }
+
         const requiresManagerCleanup =
           order.status === "in_progress" ||
           (Number(order.needs_manager_action || 0) === 1 &&
@@ -4059,15 +4072,6 @@ publicRouter.post(
             order.previous_status === "in_progress");
 
         if (requiresManagerCleanup) {
-          const orderItems = db
-            .prepare("SELECT * FROM order_items WHERE order_id = ?")
-            .all(id);
-
-          if (order.stock_deducted) {
-            restoreStockForOrderItems(orderItems);
-            updateFields.push("stock_deducted = 0");
-            invalidatePublicLotsCache();
-          }
           updateFields.push("needs_manager_action = 1");
           updateFields.push("manager_action_type = 'cancelled_by_customer'");
           updateFields.push("manager_action_note = 'Клиент отменил заказ, который уже начали собирать'");
