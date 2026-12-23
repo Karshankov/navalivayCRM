@@ -1164,6 +1164,8 @@
         :closable="true"
         @close="closeClientPanel"
         @open-profile="openFullCustomerHub"
+        @create-order="openNativeCreateOrder"
+        @open-cashback="openNativeCashbackModal"
       />
     </div>
 
@@ -1363,7 +1365,25 @@
       v-if="hubCustomerId"
       :is-open="Boolean(hubCustomerId)"
       :prefill="{ customerId: hubCustomerId }"
-      @close="hubCustomerId = null"
+      @close="hubCustomerId = null; refreshActiveClientContext()"
+      @action="handleHubAction"
+    />
+
+    <!-- Нативное создание заказа прямо из чата (с предзаполненным @username клиента) -->
+    <OrderCreateModal
+      :is-open="orderCreateOpen"
+      :initial-username="orderCreateUsername"
+      @close="orderCreateOpen = false"
+      @created="handleNativeOrderCreated"
+    />
+
+    <!-- Нативное управление кэшбэком клиента прямо из чата -->
+    <CustomerCashbackModal
+      :is-open="Boolean(cashbackModalTarget)"
+      :customer-id="cashbackModalTarget?.customerId || null"
+      :username="cashbackModalTarget?.username || null"
+      @close="cashbackModalTarget = null"
+      @changed="refreshActiveClientContext"
     />
   </div>
 </template>
@@ -1389,6 +1409,9 @@ import ClientContextPanel from './ClientContextPanel.vue';
 import QuickRepliesBar from './QuickRepliesBar.vue';
 import VoiceMessagePlayer from './VoiceMessagePlayer.vue';
 import CustomerHubModal from '@/components/admin/crm/CustomerHubModal.vue';
+import OrderCreateModal from '@/components/crm/OrderCreateModal.vue';
+import CustomerCashbackModal from '@/components/admin/CustomerCashbackModal.vue';
+import type { Order } from '@/stores/crm';
 import './messenger-theme.css';
 
 defineProps<{ compact?: boolean }>();
@@ -2363,8 +2386,46 @@ function closeClientPanel() {
   else showRightPanel.value = false;
 }
 
+const orderCreateOpen = ref(false);
+const orderCreateUsername = ref<string | null>(null);
+const cashbackModalTarget = ref<{ customerId: string; username: string | null } | null>(null);
+
+function refreshActiveClientContext() {
+  if (store.activeAccountId && store.activePeerId) {
+    void store.fetchClientContext(store.activeAccountId, store.activePeerId);
+  }
+}
+
 function openFullCustomerHub(customerId: string) {
   hubCustomerId.value = customerId;
+}
+
+function openNativeCreateOrder(payload: { username: string | null }) {
+  orderCreateUsername.value = payload.username || null;
+  orderCreateOpen.value = true;
+}
+
+function openNativeCashbackModal(payload: { customerId: string; username: string | null }) {
+  cashbackModalTarget.value = {
+    customerId: payload.customerId,
+    username: payload.username || null,
+  };
+}
+
+function handleNativeOrderCreated(order: Order) {
+  orderCreateOpen.value = false;
+  showToast(`Заказ #${order.order_number} создан`);
+  refreshActiveClientContext();
+}
+
+function handleHubAction(action: string, context: { customerId?: string | null; username?: string | null }) {
+  if (action === 'cashback' && context?.customerId) {
+    hubCustomerId.value = null;
+    openNativeCashbackModal({
+      customerId: context.customerId,
+      username: context.username || null,
+    });
+  }
 }
 
 watch(() => store.activeMessages.length, (next, prev) => {

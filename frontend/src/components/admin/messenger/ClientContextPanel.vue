@@ -150,8 +150,8 @@
           v-if="ctx.cashback"
           type="button"
           class="tg-client-stat tg-client-stat--btn"
-          title="Нажмите, чтобы изменить кэшбэк"
-          @click="cashbackFormOpen = !cashbackFormOpen"
+          title="Нажмите, чтобы открыть кэшбэк и уровень клиента"
+          @click="$emit('openCashback', { customerId: ctx.customer.id, username: ctx.customer.telegram_username || null })"
         >
           <span class="tg-client-stat__label">Уровень</span>
           <strong class="tg-client-stat__value tg-client-stat__value--gold">
@@ -172,7 +172,7 @@
           type="button"
           class="tg-client-stat tg-client-stat--btn"
           title="Нажмите, чтобы начислить или списать кэшбэк"
-          @click="cashbackFormOpen = !cashbackFormOpen"
+          @click="$emit('openCashback', { customerId: ctx.customer.id, username: ctx.customer.telegram_username || null })"
         >
           <span class="tg-client-stat__label">Кэшбэк</span>
           <strong class="tg-client-stat__value tg-client-stat__value--green">
@@ -347,26 +347,46 @@
         </div>
       </div>
 
-      <!-- Действия с профилем -->
+      <!-- Действия с профилем (все модалки открываются нативно внутри чата) -->
       <div class="tg-client-links">
-        <button type="button" class="tg-client-link" @click="openOrdersList">
+        <button
+          type="button"
+          class="tg-client-link"
+          @click="$emit('createOrder', { username: ctx.customer.telegram_username || ctx.peer?.username || null })"
+        >
           <span class="tg-client-link__left">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
-            Создать заказ в CRM
+            Создать заказ
+          </span>
+          <span class="tg-client-link__chev">›</span>
+        </button>
+        <button
+          type="button"
+          class="tg-client-link"
+          @click="$emit('openCashback', { customerId: ctx.customer.id, username: ctx.customer.telegram_username || null })"
+        >
+          <span class="tg-client-link__left">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v10M9 10h6M9 14h6" /></svg>
+            Начислить / изменить кэшбэк
           </span>
           <span class="tg-client-link__chev">›</span>
         </button>
         <button type="button" class="tg-client-link" @click="$emit('openProfile', ctx.customer.id)">
           <span class="tg-client-link__left">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>
-            Профиль, кэшбэк и скидки
+            Профиль и настройки клиента
           </span>
           <span class="tg-client-link__chev">›</span>
         </button>
-        <button type="button" class="tg-client-link" @click="openOrdersList">
+        <button
+          v-if="ctx.recent_orders?.length"
+          type="button"
+          class="tg-client-link"
+          @click="historyExpanded = !historyExpanded"
+        >
           <span class="tg-client-link__left">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" /><line x1="3" y1="6" x2="21" y2="6" /><path d="M16 10a4 4 0 0 1-8 0" /></svg>
-            Все заказы клиента
+            {{ historyExpanded ? 'Свернуть историю заказов' : 'История заказов клиента' }}
           </span>
           <span class="tg-client-link__chev">›</span>
         </button>
@@ -441,6 +461,19 @@
         {{ creatingCustomer ? 'Создаём…' : '+ Создать клиента в CRM' }}
       </button>
 
+      <button
+        type="button"
+        class="tg-client-link"
+        style="margin-top: 8px"
+        @click="$emit('createOrder', { username: ctx.peer?.username || null })"
+      >
+        <span class="tg-client-link__left">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+          Создать заказ
+        </span>
+        <span class="tg-client-link__chev">›</span>
+      </button>
+
       <div class="tg-client-link-search">
         <input
           v-model="linkSearch"
@@ -473,7 +506,12 @@ import { useCrmStore } from '@/stores/crm';
 import { useAdminStore } from '@/stores/admin';
 
 defineProps<{ closable?: boolean }>();
-defineEmits<{ close: []; openProfile: [customerId: string] }>();
+defineEmits<{
+  close: [];
+  openProfile: [customerId: string];
+  createOrder: [payload: { username: string | null }];
+  openCashback: [payload: { customerId: string; username: string | null }];
+}>();
 
 const store = useMessengerStore();
 const crmStore = useCrmStore();
