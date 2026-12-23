@@ -98,6 +98,12 @@ export const useCartStore = defineStore('cart', () => {
     ) / 100,
   )
 
+  const nonAccruableLotsAmount = computed(() =>
+    Math.round(
+      (lots.value.reduce((sum, lot) => (lot.cashbackAccrual ? sum : sum + Number(lot.priceRub || 0)), 0) + Number.EPSILON) * 100,
+    ) / 100,
+  )
+
   const cashbackEligibleRedemptionTotal = computed(() =>
     Math.max(0, Math.round((totalAmount.value - nonRedeemableLotsAmount.value + Number.EPSILON) * 100) / 100),
   )
@@ -640,6 +646,7 @@ export const useCartStore = defineStore('cart', () => {
     hasContent,
     lotsTotalAmount,
     nonRedeemableLotsAmount,
+    nonAccruableLotsAmount,
     cashbackEligibleRedemptionTotal,
     editingOrderId,
     editingOrderRevision,

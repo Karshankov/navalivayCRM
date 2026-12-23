@@ -85,6 +85,7 @@
       :cashback="hasCashback ? cashbackSummary : null"
       :cashback-redeemable-byn="cashbackRedeemableByn"
       :cashback-applied-byn="cashbackAppliedAmount"
+      :cashback-unavailable-reason="cashbackUnavailableReason"
       :bad-weather-discount-byn="badWeatherDiscountByn"
       :payable-total="displayedFinalTotal"
       :items="cartStore.items"
@@ -394,7 +395,7 @@
               <span v-else-if="cashbackRedeemableByn" class="payment-note__sub">
                 можно списать {{ formatCashback(cashbackRedeemableByn) }} BYN
               </span>
-              <span v-else class="payment-note__sub">списание пока недоступно</span>
+              <span v-else class="payment-note__sub">{{ cashbackUnavailableReason }}</span>
             </span>
             <label class="payment-switch">
               <input
@@ -1058,6 +1059,21 @@ const redemptionError = computed(() =>
     : "",
 );
 
+/** Понятная причина, почему списание кэшбэка недоступно в корзине. */
+const cashbackUnavailableReason = computed(() => {
+  if (cashbackFrozen.value) return "Кэшбэк заморожен";
+  const hasNonRedeemableLots = Number(cartStore.nonRedeemableLotsAmount || 0) > 0;
+  if (hasNonRedeemableLots && cashbackRedeemEligibleBase.value <= 0) {
+    return cartStore.lots.length === 1
+      ? "На этот лот кэшбэк не списывается"
+      : "На лоты в корзине кэшбэк не списывается";
+  }
+  if (hasNonRedeemableLots && cashbackRedeemEligibleBase.value > 0) {
+    return "На лот списание отключено — недостаточно суммы остальных товаров";
+  }
+  return "Списание пока недоступно";
+});
+
 /** Итог к оплате: сумма заказа минус списанный кэшбэк. */
 const displayedFinalTotal = computed(() =>
   Math.max(cashbackBaseAmount.value - cashbackAppliedAmount.value, 0),
@@ -1065,14 +1081,16 @@ const displayedFinalTotal = computed(() =>
 
 /**
  * Начисление за этот заказ: ставка клиента от СУММЫ К ОПЛАТЕ (после
- * списания кэшбэка). Так же считает и сервер при выдаче — от final_amount.
- * Поэтому заказ, полностью оплаченный кэшбэком, кэшбэка не начисляет:
- * процент от нуля всегда 0.
+ * списания кэшбэка) за вычетом лотов, для которых начисление отключено.
  */
+const cashbackAccrualEligibleTotal = computed(() =>
+  Math.max(0, displayedFinalTotal.value - Number(cartStore.nonAccruableLotsAmount || 0)),
+);
+
 const cashbackForOrder = computed(() => {
   const rate = Number(cashbackSummary.value?.rate || 0);
-  if (!rate || cashbackFrozen.value) return 0;
-  return Math.floor(displayedFinalTotal.value * 100 * rate / 100) / 100;
+  if (!rate || cashbackFrozen.value || cashbackAccrualEligibleTotal.value <= 0) return 0;
+  return Math.floor(cashbackAccrualEligibleTotal.value * 100 * rate / 100) / 100;
 });
 const cashbackNumberFormat = {
   minimumFractionDigits: 2,

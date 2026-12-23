@@ -1552,6 +1552,48 @@ watch(
 </script>
 
 <style scoped>
+/* В режиме сборки лота выбранная позиция ярко подсвечивается фирменным красным,
+   чтобы сразу было видно, какое устройство / вкус выбрано. */
+.qnav-screen--lot-assembling :deep(.liquid-variant-actions.has-quantity),
+.qnav-screen--lot-assembling :deep(.liquid-flavor-actions.has-quantity),
+.qnav-screen--lot-assembling :deep(.group-qty-actions.has-quantity) {
+  background: linear-gradient(135deg, #fb3848, #ed1729 60%, #d81022);
+  box-shadow: 0 4px 12px rgba(237, 23, 41, 0.28);
+}
+
+.qnav-screen--lot-assembling :deep(.liquid-variant-actions.has-quantity .liquid-qty-btn),
+.qnav-screen--lot-assembling :deep(.liquid-flavor-actions.has-quantity .liquid-qty-btn),
+.qnav-screen--lot-assembling :deep(.group-qty-actions.has-quantity .group-qty-btn) {
+  color: #ffffff;
+}
+
+.qnav-screen--lot-assembling :deep(.liquid-variant-actions.has-quantity .liquid-qty-btn:disabled),
+.qnav-screen--lot-assembling :deep(.liquid-flavor-actions.has-quantity .liquid-qty-btn:disabled),
+.qnav-screen--lot-assembling :deep(.group-qty-actions.has-quantity .group-qty-btn:disabled) {
+  opacity: 0.45;
+  color: #ffffff;
+}
+
+.qnav-screen--lot-assembling :deep(.liquid-variant-actions.has-quantity .liquid-qty-field),
+.qnav-screen--lot-assembling :deep(.liquid-flavor-actions.has-quantity .liquid-qty-field),
+.qnav-screen--lot-assembling :deep(.group-qty-actions.has-quantity .group-qty-field) {
+  color: #ffffff;
+  font-weight: 700;
+  background: transparent;
+}
+
+.qnav-screen--lot-assembling :deep(.single-product-actions:has(.single-qty-field)) {
+  border-radius: 10px;
+  background: linear-gradient(135deg, #fb3848, #ed1729 60%, #d81022);
+  box-shadow: 0 4px 12px rgba(237, 23, 41, 0.28);
+}
+
+.qnav-screen--lot-assembling :deep(.single-product-actions:has(.single-qty-field) .single-qty-btn),
+.qnav-screen--lot-assembling :deep(.single-product-actions:has(.single-qty-field) .single-qty-field) {
+  color: #ffffff;
+  background: transparent;
+}
+
 .edit-order-banner { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:12px; border-radius:15px; background:#fff; border:1px solid #e6e6ea; margin:0 12px 12px; box-shadow:0 3px 12px #24242905; font-family:"Rezonance Checkout Montserrat",Montserrat,sans-serif; }
 .edit-order-banner b,.edit-order-banner small { display:block; } .edit-order-banner b { font-size:12px; font-weight:700; color:#303234; } .edit-order-banner small { font-size:10px; line-height:1.4; margin-top:3px; color:#777982; font-weight:550; } .edit-order-banner button { font:650 11px "Rezonance Checkout Montserrat",Montserrat,sans-serif; background:#f1f1f4; color:#565862; padding:8px 10px; border:0; border-radius:10px; white-space:nowrap; cursor:pointer; }
 

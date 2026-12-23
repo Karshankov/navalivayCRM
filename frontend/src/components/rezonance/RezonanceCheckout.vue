@@ -138,7 +138,7 @@
           <b>Списать кэшбэк</b>
           <small v-if="cashbackFrozen">Кэшбэк заморожен</small>
           <small v-else-if="cashbackRedeemableByn">Сейчас на балансе <b>{{ amount(cashbackBalanceByn) }} BYN</b></small>
-          <small v-else>Списание пока недоступно</small>
+          <small v-else>{{ cashbackUnavailableReason || 'Списание пока недоступно' }}</small>
         </span>
         <span class="rz-redeem-switch" aria-hidden="true"><i /></span>
       </button>
@@ -152,7 +152,8 @@
         </div>
         <div class="rz-discount-reveal" :class="{ 'rz-discount-reveal--open': cashbackAppliedByn > 0 }"><div class="rz-discount-line"><span>Списание кэшбэка</span><b>−{{ amount(cashbackAppliedByn) }} BYN</b></div></div>
         <div class="rz-total"><span>{{ delivery ? 'Итого без доставки' : 'Итого к оплате' }}</span><strong>{{ amount(payableTotal) }} BYN</strong></div>
-        <div v-if="cashbackRate" class="rz-reward"><span>Кэшбэк за этот заказ <small>{{ cashbackRate }}%</small></span><strong>+{{ rewardAmount(cashbackForOrder) }} BYN</strong></div>
+        <div v-if="cashbackRate && cashbackForOrder > 0" class="rz-reward"><span>Кэшбэк за этот заказ <small>{{ cashbackRate }}%</small></span><strong>+{{ rewardAmount(cashbackForOrder) }} BYN</strong></div>
+        <div v-else-if="cashbackRate && nonAccruableLotsAmount > 0" class="rz-reward rz-reward--muted"><span>За этот лот кэшбэк не начисляется</span></div>
       </div>
       <slot name="agreement" />
       <p v-if="error" class="rz-error" role="alert">{{ error }}</p>
@@ -350,6 +351,7 @@ const props = defineProps<{
   } | null;
   cashbackRedeemableByn: number;
   cashbackAppliedByn: number;
+  cashbackUnavailableReason?: string;
   badWeatherDiscountByn?: number;
   payableTotal: number;
   items: CartItem[];
@@ -450,14 +452,21 @@ const cashbackBalanceByn = computed(() =>
   props.cashback ? props.cashback.balanceMinor / 100 : props.cashbackRedeemableByn,
 );
 
+const nonAccruableLotsAmount = computed(() =>
+  Math.round(
+    ((props.lots || []).reduce((sum, lot) => (lot.cashbackAccrual ? sum : sum + Number(lot.priceRub || 0)), 0) + Number.EPSILON) * 100,
+  ) / 100,
+);
+
 /**
- * Начисление за заказ: ставка от суммы К ОПЛАТЕ (после списания кэшбэка) —
- * так же считает сервер при выдаче. Заказ, оплаченный кэшбэком целиком,
- * кэшбэка не начисляет (процент от нуля = 0).
+ * Начисление за заказ: ставка от суммы К ОПЛАТЕ (после списания кэшбэка),
+ * за вычетом лотов, у которых отключено начисление кэшбэка.
  */
 const cashbackForOrder = computed(() => {
   if (!cashbackRate.value) return 0;
-  return Math.floor(props.payableTotal * 100 * cashbackRate.value / 100) / 100;
+  const eligible = Math.max(0, props.payableTotal - nonAccruableLotsAmount.value);
+  if (eligible <= 0) return 0;
+  return Math.floor(eligible * 100 * cashbackRate.value / 100) / 100;
 });
 const rewardAmount = (value: number) => value.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const hasAnyContent = computed(() => props.items.length > 0 || (props.lots?.length ?? 0) > 0);
