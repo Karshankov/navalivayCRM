@@ -4556,6 +4556,7 @@ adminRouter.get('/api/admin/lots/picker-catalog', authMiddleware, (req, res) => 
   try {
     const products = db.prepare(`
       SELECT p.id, p.title, p.priceRub, p.categoryId, p.groupId, p.has_variants,
+             EXISTS (SELECT 1 FROM category_cross_sells cs WHERE cs.productId = p.id) AS is_cross_sell,
              CASE
                WHEN COALESCE(p.has_variants, 0) = 1 THEN COALESCE((
                  SELECT SUM(COALESCE(pv.stock, 0)) FROM product_variants pv WHERE pv.product_id = p.id
