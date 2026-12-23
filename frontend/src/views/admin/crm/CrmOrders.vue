@@ -761,18 +761,6 @@
                       <span v-if="order.customer_card_payment_enabled" class="order-card-card-access" data-test="order-card-card-access" role="img" aria-label="Клиенту разрешена оплата картой" title="Клиенту разрешена оплата картой">
                         <span class="order-card-card-access-icon" aria-hidden="true"></span>
                       </span>
-                      <button
-                        v-if="order.telegram_username || order.customer_id"
-                        type="button"
-                        class="inline-flex h-6 w-6 items-center justify-center rounded-full bg-indigo-50 text-xs text-indigo-600 transition hover:bg-indigo-100"
-                        title="Открыть чат с клиентом в Telegram CRM"
-                        @click.stop="messengerStore.openChatInDrawer({
-                          customerId: order.customer_id || undefined,
-                          username: order.telegram_username || undefined,
-                        })"
-                      >
-                        💬
-                      </button>
                     </div>
                   </div>
                   <div v-if="order.is_blocked" class="order-card-client-flags">
@@ -2083,15 +2071,6 @@ async function handleCustomerHubAction(action: CustomerHubAction, context: Custo
     return;
   }
   if (action === 'chat') {
-    if (messengerStore.accounts.length > 0 && (context.telegramId || context.username || context.customerId)) {
-      showCustomerHubModal.value = false;
-      void messengerStore.openChatInDrawer({
-        customerId: context.customerId || undefined,
-        telegramId: context.telegramId || undefined,
-        username: context.username || undefined,
-      });
-      return;
-    }
     if (context.username) {
       window.open(`https://t.me/${context.username}`, '_blank');
     } else if (context.telegramId) {

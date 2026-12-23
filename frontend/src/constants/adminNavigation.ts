@@ -53,13 +53,14 @@ export const crmLinks: SidebarLink[] = [
     icon: ClipboardDocumentCheckIcon,
     to: '/admin/crm/orders'
   },
-  {
-    id: 'crm-messages',
-    name: 'Сообщения',
-    description: 'Telegram-чаты и быстрые ответы',
-    icon: ChatBubbleLeftRightIcon,
-    to: '/admin/crm/messages'
-  },
+  // Временно скрыто до доработки блока TG API чатов:
+  // {
+  //   id: 'crm-messages',
+  //   name: 'Сообщения',
+  //   description: 'Telegram-чаты и быстрые ответы',
+  //   icon: ChatBubbleLeftRightIcon,
+  //   to: '/admin/crm/messages'
+  // },
   {
     id: 'crm-employees',
     name: 'Сотрудники и зарплаты',

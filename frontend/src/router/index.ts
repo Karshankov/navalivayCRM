@@ -211,7 +211,7 @@ const router = createRouter({
         {
           path: "crm/messages",
           name: "CrmMessages",
-          component: () => import("@/views/admin/crm/CrmMessages.vue"),
+          redirect: "/admin/crm/orders",
           beforeEnter: requireAdminAuth,
         },
       ],
