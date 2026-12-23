@@ -152,6 +152,25 @@
           {{ emptySearchMessage }}
         </p>
 
+        <!-- Прямые товары без линейки (например из «Вдруг пригодится») во время сборки лота -->
+        <div
+          v-if="!showLiquidShowcase && lotsStore.isAssembling && lotUngroupedProducts.length"
+          class="liquid-showcase-container"
+        >
+          <SingleProductCard
+            v-for="(product, idx) in lotUngroupedProducts"
+            :key="product.id"
+            :class="{ rise: idx < 10 }"
+            :style="idx < 10 ? { '--i': idx } : undefined"
+            :product="product"
+            :quantity="getUngroupedQuantity(product.id)"
+            :reserved-stock="editingReservedByProductId.get(product.id) ?? 0"
+            @add="handleUngroupedAdd(product, $event)"
+            @increment="handleUngroupedIncrement(product, $event)"
+            @decrement="decrementUngroupedQuantity(product)"
+          />
+        </div>
+
         <p
           v-else-if="!isFlavorSearchActive && !groupCards.length && !showLiquidShowcase"
           class="text-gray-600 bg-gray-100 border border-dashed border-gray-300 rounded-xl px-5 py-4 text-sm font-medium"
@@ -721,7 +740,13 @@ const globalProductsByCategory = computed<Map<string, CategoryBucket>>(() => {
   const lotAllowedIds = lotsStore.isAssembling ? lotsStore.currentStepAllowedProductIds : null;
   const map = new Map<string, CategoryBucket>();
   for (const product of productsPool) {
-    if (lotAllowedIds && !lotAllowedIds.has(String(product.id))) continue;
+    if (lotAllowedIds) {
+      if (!lotAllowedIds.has(String(product.id))) continue;
+    } else if (product.isCrossSell) {
+      // Товары из «Вдруг пригодится» (cross-sell) не показываются в обычном каталоге —
+      // только в сборке лота, где они выбраны (и в своей спец-плитке кросс-селла).
+      continue;
+    }
     const catId = product.categoryId;
     if (!catId) continue;
     let bucket = map.get(catId);
@@ -751,6 +776,9 @@ const categoryProductsIndex = computed<CategoryBucket>(() => {
 });
 
 const categoryProductsAll = computed<Product[]>(() => categoryProductsIndex.value.all);
+const lotUngroupedProducts = computed<Product[]>(() =>
+  lotsStore.isAssembling ? categoryProductsIndex.value.ungrouped : [],
+);
 
 const groupCards = computed<GroupCardNode[]>(() => {
   if (showLiquidShowcase.value || !selectedCategory.value) return [];
@@ -1191,7 +1219,7 @@ const visibleProducts = computed(() => {
       : catalogStore.filteredProducts;
     return lotAllowedIds
       ? baseList.filter((product) => lotAllowedIds.has(String(product.id)))
-      : baseList;
+      : baseList.filter((product) => !product.isCrossSell);
   }
 
   const group = catalogStore.activeGroup;
@@ -1355,11 +1383,17 @@ const nicoboosterProduct = computed<Product | null>(() => {
 
 // Ungrouped товары без линейки - cart functions
 function getUngroupedQuantity(productId: string): number {
+  if (lotsStore.isAssembling) {
+    return lotsStore.getStepOptionQty(productId, null);
+  }
   const item = cartStore.items.find((item) => item.productId === productId);
   return item ? item.quantity : 0;
 }
 
 function canAddUngrouped(product: Product) {
+  if (lotsStore.isSingleChoiceStep && getUngroupedQuantity(product.id) > 0) {
+    return true;
+  }
   if (product.isAvailable === false && !(cartStore.editingReservedStock[JSON.stringify([product.id, null])] > 0)) {
     return false;
   }
@@ -1375,6 +1409,18 @@ function canAddUngrouped(product: Product) {
 }
 
 function handleUngroupedAdd(product: Product, event?: MouseEvent) {
+  if (lotsStore.isSingleChoiceStep) {
+    if (getUngroupedQuantity(product.id) > 0) {
+      lotsStore.selectOptionInCurrentStep(product.id, null, 1, { toggle: true });
+      return;
+    }
+    if (!canAddUngrouped(product)) {
+      showToast("Товара нет в наличии", "error");
+      return;
+    }
+    lotsStore.selectOptionInCurrentStep(product.id, null, 1);
+    return;
+  }
   if (!canAddUngrouped(product)) {
     if (
       product.isAvailable === false ||
@@ -1390,6 +1436,18 @@ function handleUngroupedAdd(product: Product, event?: MouseEvent) {
 }
 
 function handleUngroupedIncrement(product: Product, event?: MouseEvent) {
+  if (lotsStore.isSingleChoiceStep) {
+    if (getUngroupedQuantity(product.id) > 0) {
+      lotsStore.selectOptionInCurrentStep(product.id, null, 1, { toggle: true });
+      return;
+    }
+    if (!canAddUngrouped(product)) {
+      showToast("Товара нет в наличии", "error");
+      return;
+    }
+    lotsStore.selectOptionInCurrentStep(product.id, null, 1);
+    return;
+  }
   if (!canAddUngrouped(product)) {
     if (
       product.isAvailable === false ||

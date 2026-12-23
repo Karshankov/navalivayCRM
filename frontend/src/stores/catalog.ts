@@ -128,6 +128,8 @@ export interface Product {
   wholesaleMinQuantity?: number | null
   /** Товар не приближает корзину к оптовому минимуму (прямые товары — всегда). */
   excludedFromWholesaleMin?: boolean
+  /** Товар привязан к кросс-селлу («Вдруг пригодится») — скрыт из обычного каталога, доступен в лотах. */
+  isCrossSell?: boolean
   /** Пометка значимости линейки товара. */
   mark?: ProductMark | null
 }

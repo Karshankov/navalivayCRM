@@ -352,10 +352,10 @@
                     :key="`${step._pickerTab}:${opt.id}`"
                     type="button"
                     class="lw-picker-row"
-                    :class="{ 'lw-picker-row--selected': hasTarget(step, step._pickerTab, opt.id) }"
-                    @click="toggleTarget(step, step._pickerTab, opt.id)"
+                    :class="{ 'lw-picker-row--selected': hasTarget(step, pickerTargetType(step._pickerTab), opt.id) }"
+                    @click="toggleTarget(step, pickerTargetType(step._pickerTab), opt.id)"
                   >
-                    <span class="lw-picker-check">{{ hasTarget(step, step._pickerTab, opt.id) ? '✓' : '+' }}</span>
+                    <span class="lw-picker-check">{{ hasTarget(step, pickerTargetType(step._pickerTab), opt.id) ? '✓' : '+' }}</span>
                     <span class="lw-picker-name">{{ opt.name }}</span>
                     <small v-if="opt.meta" class="lw-picker-meta">{{ opt.meta }}</small>
                   </button>
@@ -642,7 +642,7 @@ export interface WizardTarget {
 interface WizardStep {
   id?: string
   _uid: string
-  _pickerTab: 'category' | 'group' | 'product'
+  _pickerTab: 'category' | 'group' | 'product' | 'cross_sell'
   _search: string
   _onlyInStock: boolean
   short_label: string
@@ -659,7 +659,7 @@ const props = defineProps<{
   initialLot?: any | null
   categories: Array<{ id: string; name: string }>
   groups: Array<{ id: string; name: string; categoryId?: string; parentId?: string | null; parent_group_id?: string | null }>
-  products: Array<{ id: string; title: string; priceRub?: number; stock?: number; categoryId?: string; groupId?: string }>
+  products: Array<{ id: string; title: string; priceRub?: number; stock?: number; categoryId?: string; groupId?: string; is_cross_sell?: number | boolean }>
   isSaving?: boolean
 }>()
 
@@ -687,7 +687,12 @@ const pickerTabs = [
   { value: 'category' as const, label: 'Категории' },
   { value: 'group' as const, label: 'Линейки' },
   { value: 'product' as const, label: 'Товары' },
+  { value: 'cross_sell' as const, label: 'Вдруг пригодится' },
 ]
+
+function pickerTargetType(tab: WizardStep['_pickerTab']): 'category' | 'group' | 'product' {
+  return tab === 'cross_sell' ? 'product' : tab
+}
 
 let uidCounter = 1
 function makeStep(seed?: any): WizardStep {
@@ -1169,6 +1174,24 @@ function filteredPickerOptions(step: WizardStep): Array<{ id: string; name: stri
       .filter((g) => (!q || g.searchHaystack.includes(q)) && (!onlyInStock || g.stockSum > 0))
       .slice(0, 80)
   }
+  if (step._pickerTab === 'cross_sell') {
+    return props.products
+      .filter((p) => {
+        if (!Number(p.is_cross_sell || 0)) return false
+        if (onlyInStock && Number(p.stock || 0) <= 0) return false
+        if (!q) return true
+        return p.title.toLowerCase().includes(q)
+      })
+      .slice(0, 80)
+      .map((p) => {
+        const catName = p.categoryId ? categoryNameById.value.get(p.categoryId) || '' : ''
+        return {
+          id: p.id,
+          name: p.title,
+          meta: `${catName ? `${catName} · ` : ''}${p.priceRub ?? 0} BYN · ост. ${p.stock ?? 0}`,
+        }
+      })
+  }
   return props.products
     .filter((p) => {
       if (onlyInStock && Number(p.stock || 0) <= 0) return false
@@ -1179,10 +1202,11 @@ function filteredPickerOptions(step: WizardStep): Array<{ id: string; name: stri
     .slice(0, 80)
     .map((p) => {
       const groupName = p.groupId ? groupById.value.get(p.groupId)?.name || '' : ''
+      const tag = Number(p.is_cross_sell || 0) ? 'Вдруг пригодится' : groupName
       return {
         id: p.id,
         name: p.title,
-        meta: `${groupName ? `${groupName} · ` : ''}${p.priceRub ?? 0} BYN · ост. ${p.stock ?? 0}`,
+        meta: `${tag ? `${tag} · ` : ''}${p.priceRub ?? 0} BYN · ост. ${p.stock ?? 0}`,
       }
     })
 }

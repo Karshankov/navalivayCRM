@@ -1977,6 +1977,7 @@ publicRouter.get("/api/products", (req, res) => {
       p.use_category_image AS useCategoryImage,
       p.has_variants AS hasVariants,
       p.excluded_from_wholesale_min AS excludedFromWholesaleMin,
+      EXISTS (SELECT 1 FROM category_cross_sells cs WHERE cs.productId = p.id) AS isCrossSell,
       g.slug as groupSlug,
       g.name as groupName
     FROM products p
@@ -2121,6 +2122,7 @@ publicRouter.get("/api/products", (req, res) => {
         excludedFromWholesaleMin: p.groupId
           ? Number(p.excludedFromWholesaleMin || 0) === 1
           : true,
+        isCrossSell: Number(p.isCrossSell || 0) === 1,
       };
 
       if (p.hasVariants) {
