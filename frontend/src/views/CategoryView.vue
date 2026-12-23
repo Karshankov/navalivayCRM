@@ -14,6 +14,7 @@
       :class="{
         'qnav-screen--with-notice': showCompatibilityNotice,
         'qnav-screen--lot-assembling': lotsStore.isAssembling,
+        'qnav-screen--lot-single': lotsStore.isSingleChoiceStep,
         'is-category-entering': isCategoryEntering,
       }"
     >
@@ -1592,6 +1593,23 @@ watch(
 .qnav-screen--lot-assembling :deep(.single-product-actions:has(.single-qty-field) .single-qty-field) {
   color: #ffffff;
   background: transparent;
+}
+
+/* Шаг с выбором 1 шт.: скрываем «−» и «1», оставляем только кнопку «+»,
+   которая у выбранной позиции становится красной с белым плюсом. */
+.qnav-screen--lot-single :deep(.liquid-qty-reveal),
+.qnav-screen--lot-single :deep(.group-qty-reveal),
+.qnav-screen--lot-single :deep(.single-qty-btn-minus),
+.qnav-screen--lot-single :deep(.single-qty-field) {
+  display: none !important;
+}
+
+.qnav-screen--lot-single :deep(.has-quantity .liquid-qty-btn-plus),
+.qnav-screen--lot-single :deep(.has-quantity .group-qty-btn-plus),
+.qnav-screen--lot-single :deep(.single-product-actions:has(.single-qty-field) .single-qty-btn-plus) {
+  color: #ffffff !important;
+  opacity: 1 !important;
+  background: transparent !important;
 }
 
 .edit-order-banner { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:12px; border-radius:15px; background:#fff; border:1px solid #e6e6ea; margin:0 12px 12px; box-shadow:0 3px 12px #24242905; font-family:"Rezonance Checkout Montserrat",Montserrat,sans-serif; }

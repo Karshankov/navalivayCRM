@@ -629,6 +629,9 @@ function canAdd(product: Product) {
 }
 
 function isAtStockLimit(product: Product) {
+  if (lotsStore.isSingleChoiceStep && getQuantity(product.id) > 0) {
+    return false;
+  }
   if (product.isAvailable === false) {
     return true;
   }
@@ -643,6 +646,18 @@ function isAtStockLimit(product: Product) {
 }
 
 function handleIncrement(product: Product, event?: MouseEvent) {
+  if (lotsStore.isSingleChoiceStep) {
+    if (getQuantity(product.id) > 0) {
+      lotsStore.selectOptionInCurrentStep(product.id, null, 1);
+      return;
+    }
+    if (!canAdd(product)) {
+      emit("showToast", "Товара нет в наличии", "error");
+      return;
+    }
+    lotsStore.selectOptionInCurrentStep(product.id, null, 1);
+    return;
+  }
   if (!canAdd(product)) {
     if (
       product.isAvailable === false ||
@@ -767,6 +782,9 @@ function isVariantAtStockLimit(variant: {
   isAvailable?: boolean;
 }) {
   if (!variant.id) return true;
+  if (lotsStore.isSingleChoiceStep && getVariantQuantity(variant.id) > 0) {
+    return false;
+  }
   if (variant.isAvailable === false) {
     return true;
   }
@@ -800,6 +818,18 @@ function handleVariantIncrement(
   event?: MouseEvent,
 ) {
   if (!variant.id) return;
+  if (lotsStore.isSingleChoiceStep) {
+    if (getVariantQuantity(variant.id) > 0) {
+      lotsStore.selectOptionInCurrentStep(product.id, variant.id, 1);
+      return;
+    }
+    if (!canAddVariant(variant)) {
+      emit("showToast", "Товара нет в наличии", "error");
+      return;
+    }
+    lotsStore.selectOptionInCurrentStep(product.id, variant.id, 1);
+    return;
+  }
   if (!canAddVariant(variant)) {
     if (
       variant.isAvailable === false ||

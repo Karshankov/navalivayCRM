@@ -114,6 +114,9 @@ export const useLotsStore = defineStore('lots', () => {
   }
 
   const isAssembling = computed(() => Boolean(activeLot.value))
+  const isSingleChoiceStep = computed(
+    () => isAssembling.value && Number(currentStep.value?.required_qty || 0) === 1,
+  )
 
   const currentStep = computed<PublicLotStep | null>(() => {
     if (!activeLot.value) return null
@@ -478,6 +481,14 @@ export const useLotsStore = defineStore('lots', () => {
     if (delta > 0) {
       const remaining = getRemainingStockForOption(step.id, opt)
       if (step.required_qty === 1) {
+        if (currentQty >= 1) {
+          haptic('light')
+          selectionsByStep.value = {
+            ...selectionsByStep.value,
+            [step.id]: {},
+          }
+          return
+        }
         if (remaining < 1) return
         haptic('light')
         selectionsByStep.value = {
@@ -630,6 +641,7 @@ export const useLotsStore = defineStore('lots', () => {
     editingCartInstance,
     currentStepIndex,
     isAssembling,
+    isSingleChoiceStep,
     currentStep,
     currentStepAllowedProductIds,
     currentStepEntries,

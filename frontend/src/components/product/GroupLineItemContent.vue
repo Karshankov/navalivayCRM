@@ -313,6 +313,7 @@ function getQuantity(productId: string): number {
 
 function canAdd(product?: Product | null): boolean {
   if (!product) return false;
+  if (lotsStore.isSingleChoiceStep && getQuantity(product.id) > 0) return true;
   const reserved = cartStore.editingReservedStock[JSON.stringify([product.id, null])] || 0;
   if (product.isAvailable === false && reserved <= 0) return false;
   if (typeof product.stock === "number") {
@@ -325,6 +326,18 @@ function canAdd(product?: Product | null): boolean {
 
 function handleIncrement(product?: Product | null, event?: MouseEvent) {
   if (!product) return;
+  if (lotsStore.isSingleChoiceStep) {
+    if (getQuantity(product.id) > 0) {
+      lotsStore.selectOptionInCurrentStep(product.id, null, 1);
+      return;
+    }
+    if (!canAdd(product)) {
+      emit("showToast", "Товара нет в наличии", "error");
+      return;
+    }
+    lotsStore.selectOptionInCurrentStep(product.id, null, 1);
+    return;
+  }
   if (!canAdd(product)) {
     if (
       product.isAvailable === false ||
@@ -396,6 +409,7 @@ function canAddVariant(variant?: {
   isAvailable?: boolean;
 } | null) {
   if (!variant || !variant.id) return false;
+  if (lotsStore.isSingleChoiceStep && getVariantQuantity(variant.id) > 0) return true;
   const reserved = reservedVariantStock(variant.id);
   if (variant.isAvailable === false && reserved <= 0) return false;
   if (typeof variant.stock === "number") {
@@ -428,6 +442,18 @@ function handleVariantIncrement(
   event?: MouseEvent,
 ) {
   if (!product || !variant?.id) return;
+  if (lotsStore.isSingleChoiceStep) {
+    if (getVariantQuantity(variant.id) > 0) {
+      lotsStore.selectOptionInCurrentStep(product.id, variant.id, 1);
+      return;
+    }
+    if (!canAddVariant(variant)) {
+      emit("showToast", "Товара нет в наличии", "error");
+      return;
+    }
+    lotsStore.selectOptionInCurrentStep(product.id, variant.id, 1);
+    return;
+  }
   if (!canAddVariant(variant)) {
     if (
       variant.isAvailable === false ||
