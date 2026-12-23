@@ -368,9 +368,9 @@
           </div>
         </section>
 
-        <!-- ШАГ 3: Цена и кэшбэк -->
-        <section v-else-if="currentStep === 2" class="lw-section">
-          <h3 class="lw-heading">Шаг 3. Ценообразование и правила кэшбэка</h3>
+        <!-- ШАГ 3: Цена, кэшбэк и запуск -->
+        <section v-else class="lw-section">
+          <h3 class="lw-heading">Шаг 3. Цена, кэшбэк и запуск</h3>
 
           <div class="lw-mode-grid lw-mode-grid--3">
             <button
@@ -408,7 +408,17 @@
               <input v-model.number="draft.fixed_price" type="number" min="0" step="0.01" placeholder="25" class="lw-input" />
             </label>
             <label class="lw-field">
-              <span>Старая цена для зачёркивания (опционально)</span>
+              <span class="lw-field-head-row">
+                <span>Старая цена для зачёркивания (опц.)</span>
+                <button
+                  v-if="livePriceStats.hasRealPrices && livePriceStats.retailMax > 0"
+                  type="button"
+                  class="lw-autofill-btn"
+                  @click="draft.old_price = livePriceStats.retailMax"
+                >
+                  Подставить {{ formatByn(livePriceStats.retailMax) }} BYN
+                </button>
+              </span>
               <input v-model.number="draft.old_price" type="number" min="0" step="0.01" placeholder="32" class="lw-input" />
             </label>
           </div>
@@ -420,9 +430,9 @@
               <small>Вычитается из суммарной цены всех выбранных товаров в лоте</small>
             </label>
             <div class="lw-discount-example">
-              <span>Пример расчёта</span>
-              <strong>Без лота: 32 BYN → В лоте: {{ Math.max(0, 32 - Number(draft.discount_rub || 0)).toFixed(2).replace(/\.00$/, '') }} BYN</strong>
-              <small>На карточке в Mini App отобразится скидка −{{ Number(draft.discount_rub || 0) }} BYN</small>
+              <span>На карточке в Mini App</span>
+              <strong>Отобразится скидка −{{ formatByn(Number(draft.discount_rub || 0)) }} BYN</strong>
+              <small>Применяется автоматически к сумме любых выбранных позиций</small>
             </div>
           </div>
 
@@ -457,6 +467,41 @@
             </div>
           </div>
 
+          <!-- Живой расчёт реальных цен и выгоды клиента по товарам из каталога -->
+          <div class="lw-calc-card" :class="{ 'lw-calc-card--warn': livePriceStats.isOverpriced }">
+            <div class="lw-calc-head">
+              <strong>Живой расчёт по выбранным товарам</strong>
+              <span v-if="!livePriceStats.hasRealPrices" class="lw-calc-muted">
+                Выберите товары на Шаге 2, чтобы увидеть реальную выгоду
+              </span>
+              <span v-else-if="livePriceStats.isOverpriced" class="lw-calc-badge lw-calc-badge--warn">
+                Цена лота выше розницы!
+              </span>
+              <span v-else-if="livePriceStats.savingMax > 0" class="lw-calc-badge lw-calc-badge--ok">
+                Выгода для клиента
+              </span>
+            </div>
+
+            <div v-if="livePriceStats.hasRealPrices" class="lw-calc-grid">
+              <div class="lw-calc-cell">
+                <span>Без лота (каталог)</span>
+                <strong>{{ formatRange(livePriceStats.retailMin, livePriceStats.retailMax) }} BYN</strong>
+              </div>
+              <div class="lw-calc-cell">
+                <span>Цена в лоте</span>
+                <strong>{{ formatRange(livePriceStats.lotMin, livePriceStats.lotMax) }} BYN</strong>
+              </div>
+              <div class="lw-calc-cell">
+                <span>Экономия клиента</span>
+                <strong
+                  :class="livePriceStats.savingMin < 0 ? 'lw-calc-num--warn' : 'lw-calc-num--ok'"
+                >
+                  {{ formatSavingRange(livePriceStats.savingMin, livePriceStats.savingMax) }}
+                </strong>
+              </div>
+            </div>
+          </div>
+
           <div class="lw-cashback-box">
             <h4>Настройки кэшбэка для этого лота</h4>
             <label class="lw-check-row">
@@ -481,54 +526,16 @@
               </span>
             </label>
           </div>
-        </section>
 
-        <!-- ШАГ 4: Проверка и публикация -->
-        <section v-else class="lw-section">
-          <h3 class="lw-heading">Шаг 4. Проверка и сохранение</h3>
-
-          <div class="lw-summary-card">
-            <div class="lw-summary-row">
-              <span>Название</span>
-              <strong>{{ draft.title.replace(/\n/g, ' ') }}</strong>
-            </div>
-            <div class="lw-summary-row">
-              <span>Ценообразование</span>
-              <strong>
-                {{
-                  draft.pricing_mode === 'fixed'
-                    ? `Фиксированная цена: ${draft.fixed_price ?? 0} BYN`
-                    : draft.pricing_mode === 'discount_rub'
-                      ? `Скидка −${draft.discount_rub ?? 0} BYN от суммы лота`
-                      : 'Динамическая (по шагам)'
-                }}
-              </strong>
-            </div>
-            <div class="lw-summary-row">
-              <span>Шаги сборки ({{ draft.steps.length }})</span>
-              <strong>{{ draft.steps.map((s) => `${s.short_label} (${s.required_qty} шт.)`).join(' → ') }}</strong>
-            </div>
-            <div class="lw-summary-row">
-              <span>Начисление кэшбэка</span>
-              <strong>{{ draft.cashback_accrual_enabled ? 'Да' : 'Нет' }}</strong>
-            </div>
-            <div class="lw-summary-row">
-              <span>Списание кэшбэка</span>
-              <strong>{{ draft.cashback_redemption_enabled ? 'Разрешено' : 'Запрещено' }}</strong>
-            </div>
-            <div class="lw-summary-row">
-              <span>Учёт в прогрессе уровня</span>
-              <strong>{{ draft.cashback_level_progress_enabled ? 'Да' : 'Нет' }}</strong>
-            </div>
+          <div class="lw-publish-box">
+            <label class="lw-check-row">
+              <input v-model="draft.is_active" type="checkbox" />
+              <span>
+                <strong>Опубликовать лот на витрине сразу</strong>
+                <small>Показывается розничным клиентам, пока во всех шагах есть товары в наличии</small>
+              </span>
+            </label>
           </div>
-
-          <label class="lw-check-row lw-mt">
-            <input v-model="draft.is_active" type="checkbox" />
-            <span>
-              <strong>Опубликовать лот на витрине сразу</strong>
-              <small>Показывается розничным клиентам, пока во всех шагах есть товары в наличии</small>
-            </span>
-          </label>
         </section>
 
         <p v-if="validationError" class="lw-error" role="alert">{{ validationError }}</p>
@@ -663,8 +670,7 @@ const emit = defineEmits<{
 const wizardSteps = [
   { id: 'basics', label: 'Название и вид' },
   { id: 'steps', label: 'Шаги и товары' },
-  { id: 'pricing', label: 'Цена и кэшбэк' },
-  { id: 'review', label: 'Публикация' },
+  { id: 'pricing', label: 'Цена и запуск' },
 ]
 
 const themeOptions = [
@@ -854,6 +860,113 @@ const clampedPreviewStepIndex = computed(() =>
 )
 const validationError = ref('')
 const isUploadingImage = ref(false)
+
+function roundByn(v: number): number {
+  return Math.round((Number(v || 0) + Number.EPSILON) * 100) / 100
+}
+
+function formatByn(v: number): string {
+  const n = roundByn(v)
+  return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/\.00$/, '')
+}
+
+function formatRange(minVal: number, maxVal: number): string {
+  const a = formatByn(minVal)
+  const b = formatByn(maxVal)
+  return a === b ? a : `${a}–${b}`
+}
+
+function formatSavingRange(minSave: number, maxSave: number): string {
+  const lo = Math.min(minSave, maxSave)
+  const hi = Math.max(minSave, maxSave)
+  if (hi <= 0 && lo <= 0) {
+    if (lo === 0 && hi === 0) return '0 BYN'
+    return `+${formatRange(Math.abs(hi), Math.abs(lo))} BYN`
+  }
+  const a = formatByn(Math.max(0, lo))
+  const b = formatByn(Math.max(0, hi))
+  return a === b ? `−${a} BYN` : `−${a}…${b} BYN`
+}
+
+const livePriceStats = computed(() => {
+  let retailMin = 0
+  let retailMax = 0
+  let dynamicMin = 0
+  let dynamicMax = 0
+  let hasRealPrices = false
+
+  for (const step of draft.steps) {
+    const catIds = new Set(step.targets.filter((t) => t.target_type === 'category').map((t) => t.target_id))
+    const grpIds = new Set(step.targets.filter((t) => t.target_type === 'group').map((t) => t.target_id))
+    const prodIds = new Set(step.targets.filter((t) => t.target_type === 'product').map((t) => t.target_id))
+    const qty = Math.max(1, Number(step.required_qty || 1))
+
+    const matched = props.products.filter((p) => {
+      const price = Number(p.priceRub || 0)
+      if (price <= 0) return false
+      return (
+        prodIds.has(p.id) ||
+        (p.groupId && grpIds.has(p.groupId)) ||
+        (p.categoryId && catIds.has(p.categoryId))
+      )
+    })
+    const inStock = matched.filter((p) => Number(p.stock || 0) > 0)
+    const pool = inStock.length > 0 ? inStock : matched
+    if (pool.length === 0) continue
+
+    hasRealPrices = true
+    const prices = pool.map((p) => Number(p.priceRub || 0))
+    const stepRetailMin = roundByn(Math.min(...prices) * qty)
+    const stepRetailMax = roundByn(Math.max(...prices) * qty)
+    retailMin = roundByn(retailMin + stepRetailMin)
+    retailMax = roundByn(retailMax + stepRetailMax)
+
+    if (step.step_pricing_mode === 'gift') {
+      // 0 BYN
+    } else if (step.step_pricing_mode === 'fixed_price') {
+      const v = Math.max(0, Number(step.step_price_value || 0))
+      dynamicMin = roundByn(dynamicMin + v)
+      dynamicMax = roundByn(dynamicMax + v)
+    } else if (step.step_pricing_mode === 'discount_rub') {
+      const d = Math.max(0, Number(step.step_price_value || 0))
+      dynamicMin = roundByn(dynamicMin + Math.max(0, stepRetailMin - d))
+      dynamicMax = roundByn(dynamicMax + Math.max(0, stepRetailMax - d))
+    } else {
+      dynamicMin = roundByn(dynamicMin + stepRetailMin)
+      dynamicMax = roundByn(dynamicMax + stepRetailMax)
+    }
+  }
+
+  let lotMin = retailMin
+  let lotMax = retailMax
+  if (draft.pricing_mode === 'fixed') {
+    const f = Math.max(0, Number(draft.fixed_price || 0))
+    lotMin = roundByn(f)
+    lotMax = roundByn(f)
+  } else if (draft.pricing_mode === 'discount_rub') {
+    const d = Math.max(0, Number(draft.discount_rub || 0))
+    lotMin = roundByn(Math.max(0, retailMin - d))
+    lotMax = roundByn(Math.max(0, retailMax - d))
+  } else {
+    lotMin = dynamicMin
+    lotMax = dynamicMax
+  }
+
+  const savingMin = roundByn(retailMin - lotMin)
+  const savingMax = roundByn(retailMax - lotMax)
+  const isOverpriced = hasRealPrices && (lotMin > retailMin || lotMax > retailMax)
+
+  return {
+    hasRealPrices,
+    retailMin,
+    retailMax,
+    lotMin,
+    lotMax,
+    savingMin,
+    savingMax,
+    isOverpriced,
+  }
+})
 
 const previewLot = computed<PublicLot>(() => ({
   id: props.initialLot?.id || 'preview',
@@ -1097,7 +1210,7 @@ function handleSubmit() {
 
 .lw-stepper {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -2229,5 +2342,130 @@ function handleSubmit() {
 
 .lw-hdr-title--past {
   transform: translate3d(-18px, 0, 0);
+}
+
+/* Live price calculator & publish box on Step 3 */
+.lw-field-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lw-autofill-btn {
+  border: 0;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-radius: 7px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.lw-autofill-btn:hover {
+  background: #dbeafe;
+}
+
+.lw-calc-card {
+  padding: 13px 14px;
+  border-radius: 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lw-calc-card--warn {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.lw-calc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lw-calc-head strong {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #1f2937;
+}
+
+.lw-calc-muted {
+  font-size: 11.5px;
+  color: #64748b;
+}
+
+.lw-calc-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+
+.lw-calc-badge--ok {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.lw-calc-badge--warn {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.lw-calc-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .lw-calc-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.lw-calc-cell {
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.lw-calc-cell span {
+  font-size: 11px;
+  color: #6b7280;
+  font-weight: 600;
+}
+
+.lw-calc-cell strong {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: #111827;
+  font-variant-numeric: tabular-nums;
+}
+
+.lw-calc-num--ok {
+  color: #15803d !important;
+}
+
+.lw-calc-num--warn {
+  color: #dc2626 !important;
+}
+
+.lw-publish-box {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
 }
 </style>
