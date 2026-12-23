@@ -152,6 +152,7 @@
 import { computed, nextTick, ref } from "vue";
 import { useCartStore } from "@/stores/cart";
 import { useCatalogStore } from "@/stores/catalog";
+import { useLotsStore } from "@/stores/lots";
 import { useCartFlight } from "@/composables/useCartFlight";
 import type { Product, ProductVariant } from "@/stores/catalog";
 import ColorPreviewModal from "@/components/product/ColorPreviewModal.vue";
@@ -363,7 +364,11 @@ function decrementQuantity(product: Product, event: MouseEvent) {
 }
 
 // Функции для работы с вариантами
+const lotsStore = useLotsStore();
 const variantQtyById = computed(() => {
+  if (lotsStore.isAssembling) {
+    return lotsStore.getStepVariantQtyMap();
+  }
   const map = new Map<string, number>();
   for (const item of cartStore.items) {
     if (item.variantId) {
