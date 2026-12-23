@@ -195,22 +195,22 @@ const isAtStockLimit = computed(() => {
 }
 
 .single-product-image {
-  width: 88px;
-  height: 104px;
-  background: #ffffff;
-  border: 1px solid #e6e9ed;
-  border-radius: 16px;
+  width: 116px;
+  height: 128px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
+  overflow: visible;
   box-sizing: border-box;
-  padding: 6px;
+  padding: 0;
 }
 
 .single-product-image img {
-  max-width: 100%;
-  max-height: 100%;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
 }
 
@@ -355,9 +355,9 @@ const isAtStockLimit = computed(() => {
   }
 
   .single-product-image {
-    width: 88px;
-    height: 104px;
-    padding: 6px;
+    width: 116px;
+    height: 128px;
+    padding: 0;
   }
 
   .single-product-image img {
@@ -398,10 +398,10 @@ const isAtStockLimit = computed(() => {
   }
 
   .single-product-image {
-    width: 88px;
-    height: 104px;
-    border-radius: 16px;
-    padding: 6px;
+    width: 116px;
+    height: 128px;
+    border-radius: 0;
+    padding: 0;
   }
 
   .single-product-image img {
@@ -460,10 +460,10 @@ const isAtStockLimit = computed(() => {
   }
 
   .single-product-image {
-    width: 88px;
-    height: 104px;
-    border-radius: 16px;
-    padding: 6px;
+    width: 116px;
+    height: 128px;
+    border-radius: 0;
+    padding: 0;
   }
 
   .single-product-image img {
@@ -522,10 +522,10 @@ const isAtStockLimit = computed(() => {
   }
 
   .single-product-image {
-    width: 80px;
-    height: 96px;
-    border-radius: 14px;
-    padding: 4px;
+    width: 104px;
+    height: 116px;
+    border-radius: 0;
+    padding: 0;
   }
 
   .single-product-image img {
