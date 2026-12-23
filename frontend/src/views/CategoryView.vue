@@ -1566,7 +1566,15 @@ watch(
 .qnav-screen--lot-red :deep(.liquid-variant-actions.has-quantity .liquid-qty-btn),
 .qnav-screen--lot-red :deep(.liquid-flavor-actions.has-quantity .liquid-qty-btn),
 .qnav-screen--lot-red :deep(.group-qty-actions.has-quantity .group-qty-btn) {
-  color: #ffffff;
+  color: #ffffff !important;
+}
+
+.qnav-screen--lot-red :deep(.liquid-variant-actions.has-quantity .liquid-qty-icon),
+.qnav-screen--lot-red :deep(.liquid-flavor-actions.has-quantity .liquid-qty-icon),
+.qnav-screen--lot-red :deep(.group-qty-actions.has-quantity .group-qty-icon),
+.qnav-screen--lot-red :deep(.single-product-actions:has(.single-qty-field) .single-qty-icon) {
+  color: #ffffff !important;
+  stroke: #ffffff !important;
 }
 
 .qnav-screen--lot-red :deep(.liquid-variant-actions.has-quantity .liquid-qty-btn:disabled),
