@@ -30,12 +30,12 @@
         <h3 class="single-product-title">
           {{ product.title || "Без названия" }}
         </h3>
+        <p v-if="product.description" class="single-product-description">
+          {{ product.description }}
+        </p>
         <p v-if="showPrice" class="single-product-image-price">
           <span class="single-product-image-price-amount">{{ formattedPrice }}</span>
           <span class="single-product-image-price-currency">BYN</span>
-        </p>
-        <p v-if="product.description" class="single-product-description">
-          {{ product.description }}
         </p>
       </div>
     </div>
