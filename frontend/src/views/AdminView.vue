@@ -2312,9 +2312,8 @@ function handleUnlock() {
     loadInitialAdminData()
     updateManagerForm()
   }
-  // Первый вход в систему: открываем раздел «Заказы», а не «Обзор» —
-  // менеджер чаще всего сразу идёт к доске заказов.
-  if (!route.path.startsWith('/admin/crm')) {
+  // После ввода пароля на экране блокировки всегда попадаем на основную страницу «Заказы».
+  if (route.path.replace(/\/$/, '') !== '/admin/crm/orders') {
     router.push('/admin/crm/orders').catch(() => {})
   }
 }
@@ -3752,6 +3751,9 @@ onMounted(async () => {
   if (adminViewDisposed) return
   if (adminStore.isAuthenticated) {
     crmStore.startRealtime()
+    if (!isLocked.value && route.path.replace(/\/$/, '') === '/admin' && !route.query.tab) {
+      router.replace('/admin/crm/orders').catch(() => {})
+    }
     // Загружаем данные для текущей вкладки
     await ensureTabData(activeTab.value)
     updateManagerForm()

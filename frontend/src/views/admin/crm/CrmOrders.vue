@@ -104,23 +104,6 @@
             <span>Клиент</span>
           </button>
 
-          <!-- Быстрая шторка Telegram-чатов поверх Заказов -->
-          <button
-            type="button"
-            @click="messengerStore.openChatInDrawer()"
-            class="crm-reference-button crm-reference-button--gray"
-            data-test="orders-messenger-drawer"
-            title="Открыть Telegram-чаты поверх доски заказов"
-          >
-            <span>💬 Чаты</span>
-            <span
-              v-if="messengerStore.totalUnreadCount > 0"
-              class="ml-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1.5 text-[10px] font-bold text-white"
-            >
-              {{ messengerStore.totalUnreadCount > 99 ? '99+' : messengerStore.totalUnreadCount }}
-            </span>
-          </button>
-
           <div class="crm-orders-disclosure" ref="moreDropdownRef" @keydown.esc.stop="moreDropdownOpen = false; moreDropdownRef?.querySelector('button')?.focus()">
             <button type="button" class="crm-reference-button crm-reference-button--gray" data-test="orders-actions-toggle" aria-controls="crm-orders-actions" :aria-expanded="moreDropdownOpen" @click.stop="moreDropdownOpen = !moreDropdownOpen">
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" d="M4 7h16M4 12h16M4 17h16" /></svg>

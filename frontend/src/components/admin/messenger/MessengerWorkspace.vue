@@ -2791,7 +2791,7 @@ onBeforeUnmount(() => {
 .tg-dialog-list {
   flex: 1;
   overflow-y: auto;
-  padding: 6px 8px;
+  padding: 6px 8px 84px;
 }
 .tg-empty-left {
   padding: 32px 16px;

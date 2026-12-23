@@ -1,6 +1,10 @@
 <template>
-  <div class="admin-reference-navigation flex min-h-screen bg-gray-50 md:h-full md:min-h-0 md:overflow-hidden" :class="{ 'crm-orders-layout': isOrdersReference }">
+  <div
+    class="admin-reference-navigation flex min-h-screen bg-gray-50 md:h-full md:min-h-0 md:overflow-hidden"
+    :class="{ 'crm-orders-layout': isOrdersReference }"
+  >
     <AdminSidebar
+      v-if="!isFocusMode"
       v-model="innerValue"
       :tabs="tabs"
       :title="title"
@@ -11,11 +15,16 @@
     />
 
     <div class="flex-1 flex flex-col min-w-0 md:h-full md:min-h-0 md:overflow-hidden">
-
       <!-- Main content -->
       <main
         class="admin-layout-main flex-1 min-h-0 min-w-0 flex flex-col"
-        :class="isMessengerPage ? 'p-0 overflow-hidden' : 'p-4 sm:p-6 lg:p-8 pb-16 md:pb-0 md:overflow-y-auto'"
+        :class="
+          isMessengerPage
+            ? 'p-0 overflow-hidden'
+            : isOrdersReference
+              ? 'p-4 sm:p-6 lg:p-8 pb-24 md:pb-24 md:overflow-y-auto'
+              : 'p-4 sm:p-6 lg:p-8 pb-16 md:pb-0 md:overflow-y-auto'
+        "
         :style="isMessengerPage ? undefined : 'scrollbar-gutter: stable'"
       >
         <slot />
@@ -24,7 +33,57 @@
   </div>
 
   <Teleport to="body">
+    <!-- Плавающая панель фокуса слева внизу на страницах «Заказы» и «Чаты» -->
+    <div v-if="isFocusMode" class="admin-focus-dock" role="navigation" aria-label="Быстрая навигация">
+      <button
+        type="button"
+        class="admin-focus-dock__menu"
+        data-test="focus-dock-menu"
+        aria-label="Открыть меню навигации"
+        title="Меню разделов"
+        @click="openMenu"
+      >
+        <Bars3Icon class="w-6 h-6" />
+      </button>
+
+      <RouterLink
+        v-if="isOrdersReference"
+        to="/admin/crm/messages"
+        class="admin-focus-dock__switch"
+        data-test="focus-dock-chats"
+        aria-label="Перейти в чаты"
+      >
+        <ChatBubbleOvalLeftEllipsisIcon class="w-5 h-5 text-slate-800 shrink-0" />
+        <span>Чаты</span>
+        <span
+          v-if="messengerUnreadCount > 0"
+          class="admin-focus-dock__badge admin-focus-dock__badge--blue"
+        >
+          {{ messengerUnreadCount > 99 ? '99+' : messengerUnreadCount }}
+        </span>
+      </RouterLink>
+
+      <RouterLink
+        v-else-if="isMessengerPage"
+        to="/admin/crm/orders"
+        class="admin-focus-dock__switch"
+        data-test="focus-dock-orders"
+        aria-label="Перейти к заказам"
+      >
+        <ClipboardDocumentCheckIcon class="w-5 h-5 text-slate-800 shrink-0" />
+        <span>Заказы</span>
+        <span
+          v-if="newOrdersCount > 0"
+          class="admin-focus-dock__badge admin-focus-dock__badge--red"
+        >
+          {{ newOrdersCount > 99 ? '99+' : newOrdersCount }}
+        </span>
+      </RouterLink>
+    </div>
+
+    <!-- Мобильная кнопка меню для остальных разделов (где нет focus dock) -->
     <button
+      v-if="!isFocusMode"
       class="md:hidden fixed bottom-5 right-4 z-[70] flex h-14 w-14 items-center justify-center rounded-full bg-brand-dark text-white shadow-[0_18px_35px_rgba(15,23,42,0.28)] transition active:scale-95"
       @click="openMenu"
       aria-label="Открыть меню"
@@ -32,14 +91,23 @@
       <Bars3Icon class="w-7 h-7" />
     </button>
 
-    <div v-if="menuOpen" class="crm-reference-mobile-menu md:hidden fixed inset-0 z-[80] flex flex-col justify-end">
-      <div class="absolute inset-0 bg-slate-900/45 backdrop-blur-sm" @click="closeMenu"></div>
+    <!-- Выдвижное меню навигации (на десктопе — шторка слева, на мобильных — снизу) -->
+    <div
+      v-if="menuOpen"
+      class="crm-reference-mobile-menu fixed inset-0 z-[80] flex flex-col justify-end md:flex-row md:justify-start"
+      @keydown.esc="closeMenu"
+    >
+      <div class="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" @click="closeMenu"></div>
 
-      <div class="relative w-full px-3 pb-0">
-        <div class="mx-auto w-full max-w-lg rounded-t-3xl border border-gray-100 bg-white shadow-2xl">
-          <div class="flex items-center justify-between px-5 py-4 border-b border-gray-100">
-            <span class="text-base font-semibold text-gray-900">Навигация <BetaBadge /></span>
+      <div class="relative w-full px-3 pb-0 md:px-0 md:w-80 md:h-full">
+        <div class="mx-auto flex w-full max-w-lg flex-col rounded-t-3xl border border-gray-100 bg-white shadow-2xl md:mx-0 md:h-full md:max-w-none md:rounded-none md:border-r md:border-y-0 md:border-l-0">
+          <div class="flex items-center justify-between px-5 py-4 border-b border-gray-100 shrink-0">
+            <span class="text-base font-semibold text-gray-900 inline-flex items-center gap-2">
+              <span>Навигация</span>
+              <BetaBadge />
+            </span>
             <button
+              type="button"
               class="inline-flex h-10 w-10 items-center justify-center rounded-full text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700"
               @click="closeMenu"
               aria-label="Закрыть меню"
@@ -48,17 +116,18 @@
             </button>
           </div>
 
-          <div class="max-h-[70vh] overflow-y-auto px-1 pb-4">
+          <div class="max-h-[70vh] flex-1 overflow-y-auto px-1 pb-4 md:max-h-none">
             <section class="px-3 py-4">
               <p class="px-2 text-[11px] font-semibold uppercase tracking-[0.3em] text-gray-400">Основное</p>
               <div class="mt-3 space-y-2">
                 <button
                   v-for="tab in tabs"
                   :key="tab.id"
+                  type="button"
                   @click="selectMainTab(tab.id)"
                   :class="[
-                    'sidebar-button w-full touch-manipulation text-left text-base font-semibold transition-all duration-200',
-                    mainActive && innerValue === tab.id
+                    'sidebar-button sidebar-button--compact w-full touch-manipulation text-left text-sm font-semibold transition-all duration-200',
+                    mainActive && innerValue === tab.id && !isOnCrmPage
                       ? 'sidebar-button--main-active'
                       : 'sidebar-button--default'
                   ]"
@@ -91,7 +160,8 @@
                   v-slot="{ navigate, isActive }"
                 >
                   <button
-                    class="sidebar-button w-full touch-manipulation text-left text-base font-semibold transition-all duration-200"
+                    type="button"
+                    class="sidebar-button sidebar-button--compact w-full touch-manipulation text-left text-sm font-semibold transition-all duration-200"
                     :class="isActive
                       ? 'sidebar-button--crm-active'
                       : 'sidebar-button--default'"
@@ -138,10 +208,11 @@
             </section>
           </div>
 
-          <div class="border-t border-gray-100 px-5 py-4">
+          <div class="border-t border-gray-100 px-5 py-4 shrink-0">
             <button
+              type="button"
               @click="() => { $emit('lock'); closeMenu() }"
-              class="sidebar-button sidebar-button--default w-full flex items-center justify-start gap-4 text-left text-base font-semibold transition-all duration-200"
+              class="sidebar-button sidebar-button--default sidebar-button--compact w-full flex items-center justify-start gap-4 text-left text-sm font-semibold transition-all duration-200"
               title="Заблокировать панель"
             >
               <span class="sidebar-button__icon">
@@ -160,8 +231,14 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
-import { Bars3Icon, XMarkIcon, LockClosedIcon } from '@heroicons/vue/24/outline'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import {
+  Bars3Icon,
+  XMarkIcon,
+  LockClosedIcon,
+  ChatBubbleOvalLeftEllipsisIcon,
+  ClipboardDocumentCheckIcon,
+} from '@heroicons/vue/24/outline'
 import { storeToRefs } from 'pinia'
 import AdminSidebar from './AdminSidebar.vue'
 import MessengerDrawer from '@/components/admin/messenger/MessengerDrawer.vue'
@@ -205,8 +282,11 @@ const crmLinks = computed(() => props.crmLinks || [])
 
 const menuOpen = ref(false)
 const route = useRoute()
+const router = useRouter()
+const isOnCrmPage = computed(() => route.path.includes('/crm'))
 const isOrdersReference = computed(() => route.path.replace(/\/$/, '') === '/admin/crm/orders')
 const isMessengerPage = computed(() => route.path.replace(/\/$/, '') === '/admin/crm/messages')
+const isFocusMode = computed(() => isOrdersReference.value || isMessengerPage.value)
 const previousBodyOverflow = ref<string | null>(null)
 
 const restoreBodyOverflow = () => {
@@ -228,7 +308,14 @@ const closeMenu = () => {
 }
 
 const selectMainTab = (tabId: string) => {
-  innerValue.value = tabId
+  if (isOnCrmPage.value) {
+    const query = tabId === 'dashboard' ? {} : { tab: tabId }
+    router.push({ path: '/admin', query }).then(() => {
+      innerValue.value = tabId
+    }).catch(() => {})
+  } else {
+    innerValue.value = tabId
+  }
   closeMenu()
 }
 
@@ -237,22 +324,146 @@ const navigateToCrm = (navigate: (e?: MouseEvent) => unknown) => {
   closeMenu()
 }
 
+function handleKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && menuOpen.value) {
+    closeMenu()
+  }
+}
+
 watch(menuOpen, (open) => {
   if (typeof document === 'undefined') return
   if (open) {
     previousBodyOverflow.value = document.body.style.overflow || null
     document.body.style.overflow = 'hidden'
+    window.addEventListener('keydown', handleKeydown)
   } else {
     restoreBodyOverflow()
+    window.removeEventListener('keydown', handleKeydown)
   }
 })
 
 watch(() => route.fullPath, () => {
-  if (menuOpen.value) closeMenu()
+  closeMenu()
 })
 
 onBeforeUnmount(() => {
   restoreBodyOverflow()
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', handleKeydown)
+  }
 })
-
 </script>
+
+<style scoped>
+.admin-focus-dock {
+  position: fixed;
+  left: 20px;
+  bottom: max(20px, env(safe-area-inset-bottom, 20px));
+  z-index: 70;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.admin-focus-dock__menu {
+  width: 50px;
+  height: 50px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #257dff 0%, #1463f3 100%);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 10px 26px rgba(20, 99, 243, 0.34);
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+  touch-action: manipulation;
+}
+
+.admin-focus-dock__menu:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 14px 30px rgba(20, 99, 243, 0.42);
+}
+
+.admin-focus-dock__menu:active {
+  transform: scale(0.95);
+}
+
+.admin-focus-dock__switch {
+  position: relative;
+  height: 50px;
+  padding: 0 20px 0 16px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  color: #111827;
+  font-size: 14.5px;
+  font-weight: 700;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.11);
+  transition: transform 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+  touch-action: manipulation;
+}
+
+.admin-focus-dock__switch:hover {
+  transform: translateY(-1px);
+  background: #f8fafc;
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.15);
+}
+
+.admin-focus-dock__switch:active {
+  transform: scale(0.96);
+}
+
+.admin-focus-dock__badge {
+  position: absolute;
+  top: -5px;
+  right: -4px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-focus-dock__badge--blue {
+  background: #1463f3;
+  box-shadow: 0 4px 10px rgba(20, 99, 243, 0.35);
+}
+
+.admin-focus-dock__badge--red {
+  background: #ef4444;
+  box-shadow: 0 4px 10px rgba(239, 68, 68, 0.35);
+}
+
+@media (max-width: 640px) {
+  .admin-focus-dock {
+    left: 14px;
+    bottom: max(14px, env(safe-area-inset-bottom, 14px));
+    gap: 10px;
+  }
+
+  .admin-focus-dock__menu {
+    width: 46px;
+    height: 46px;
+  }
+
+  .admin-focus-dock__switch {
+    height: 46px;
+    padding: 0 16px 0 14px;
+    font-size: 13.5px;
+  }
+}
+</style>
