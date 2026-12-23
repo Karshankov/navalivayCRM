@@ -28,6 +28,15 @@
             </button>
           </div>
           <form class="issue-payment" data-test="issue-payment-form" novalidate @submit.prevent>
+            <div
+              v-if="isCardPaymentBadgeVisible"
+              class="issue-card-banner"
+              data-test="issue-card-payment-badge"
+              role="status"
+            >
+              <CreditCardIcon class="h-5 w-5 shrink-0" aria-hidden="true" />
+              <span>Оплата картой</span>
+            </div>
             <div v-if="orderItems.length" class="issue-payment-items" data-test="issue-payment-items">
               <ol class="issue-payment-items-list">
                 <li v-for="(item, index) in visibleOrderItems" :key="item.id || index">
@@ -177,6 +186,15 @@
     @cancel="handleClose"
   >
     <form class="issue-payment" data-test="issue-payment-form" novalidate @submit.prevent>
+      <div
+        v-if="isCardPaymentBadgeVisible"
+        class="issue-card-banner"
+        data-test="issue-card-payment-badge"
+        role="status"
+      >
+        <CreditCardIcon class="h-5 w-5 shrink-0" aria-hidden="true" />
+        <span>Оплата картой</span>
+      </div>
       <div v-if="orderItems.length" class="issue-payment-items" data-test="issue-payment-items">
         <ol class="issue-payment-items-list">
           <li v-for="(item, index) in visibleOrderItems" :key="item.id || index">
@@ -401,6 +419,15 @@ const orderItems = computed(() => props.order?.items ?? []);
 const visibleOrderItems = computed(() =>
   itemsExpanded.value ? orderItems.value : orderItems.value.slice(0, ITEMS_PREVIEW_LIMIT),
 );
+
+const isCardPaymentBadgeVisible = computed(() => {
+  if (!props.order) return false;
+  return (
+    paymentMethod.value === "card" ||
+    props.order.payment_type === "card" ||
+    Boolean(props.order.card_amount_minor)
+  );
+});
 
 function formatCurrency(value?: number | null) {
   return new Intl.NumberFormat("ru-RU", {
@@ -644,6 +671,23 @@ async function submitPayment(): Promise<boolean> {
 .issue-payment :is(input, button):focus-visible { outline: 2px solid #0958ff; outline-offset: 3px; }
 .issue-payment button:not(:disabled):hover { filter: brightness(1.05); }
 .issue-payment :disabled { opacity: .6; cursor: not-allowed; }
+.issue-card-banner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  margin: 0 0 16px;
+  padding: 11px 16px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #ef4444, #dc2626);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  box-shadow: 0 8px 20px rgba(220, 38, 38, 0.28);
+}
 @media (max-width: 640px) {
   .issue-payment-method-button { font-size: 13px; }
   .issue-payment-cash input { font-size: 16px; }
