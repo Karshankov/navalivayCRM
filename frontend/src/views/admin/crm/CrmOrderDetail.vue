@@ -447,7 +447,7 @@
 
             <article
               v-for="item in visibleItems"
-              :key="item.productId"
+              :key="item.rowKey"
               class="order-detail-product"
               :class="{ 'order-detail-product-invalid': item.quantity <= 0 || item.manualDiscount > item.price * item.quantity }"
             >
@@ -484,7 +484,7 @@
               <div class="order-detail-product-sum" :title="`Максимальная ручная скидка: ${formatCurrency(Math.max(item.price * Math.max(item.quantity, 0), 0))}`">
                 <span>Сумма</span><strong>{{ formatCurrency(itemSubtotal(item)) }}</strong>
               </div>
-              <button type="button" class="order-detail-trash" :aria-label="`Удалить позицию: ${item.title}`" :disabled="isSaving" @click="removeItem(item.productId)">
+              <button type="button" class="order-detail-trash" :aria-label="`Удалить позицию: ${item.title}`" :disabled="isSaving" @click="removeItem(item.rowKey)">
                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6" /></svg><span class="sr-only">Удалить</span>
               </button>
             </article>
@@ -677,9 +677,11 @@ import { groupCrmOrderItems } from '@/utils/crmLotGroups'
 const props = defineProps<{ id: string }>()
 
 type FormItem = {
-  // Внутренний ключ строки (для v-for, удаления и т.п.)
-  // Для обычных товаров: ID товара
-  // Для вариантов: `${baseProductId}:${variantId}`
+  // Уникальный ключ строки в списке (чтобы позиции лота и обычные товары с тем же product_id не конфликтовали)
+  rowKey: string
+  // ID исходной строки в БД (для точного сопоставления при проверке изменений)
+  originalItemId?: string | null
+  // Ключ товара/варианта: `${baseProductId}:${variantId}` или baseProductId
   productId: string
   // Базовый ID товара из таблицы products (всегда существует)
   baseProductId: string
@@ -692,6 +694,10 @@ type FormItem = {
   lotId?: string | null
   lotInstanceId?: string | null
   lotTitle?: string | null
+  lotStepId?: string | null
+  lotCashbackAccrual?: number | null
+  lotCashbackRedemption?: number | null
+  lotCashbackLevelProgress?: number | null
   variantName?: string | null
   description?: string | null
   imageUrl?: string | null
@@ -928,11 +934,17 @@ const finalAmount = computed(() => {
 const expectedProfit = computed(() => calculateExpectedProfit(finalAmount.value, itemsCost.value))
 
 function originalItemFor(formItem: FormItem) {
-  return (originalOrder.value?.items || []).find((item) => {
+  const originalItems = originalOrder.value?.items || []
+  if (formItem.originalItemId) {
+    const byId = originalItems.find((item) => item.id && item.id === formItem.originalItemId)
+    if (byId) return byId
+  }
+  return originalItems.find((item) => {
     const itemKey = item.variant_id
       ? `${item.product_id}:${item.variant_id}`
       : item.product_id
-    return itemKey === formItem.productId
+    const sameLotInstance = ((item as any).lot_instance_id || null) === (formItem.lotInstanceId || null)
+    return itemKey === formItem.productId && sameLotInstance
   })
 }
 
@@ -1048,7 +1060,7 @@ watch(productSearch, (value) => {
 watch(currentOrder, (order) => {
   // Пока в форме есть несохранённые правки, не перетираем их обновлением
   // заказа: иначе набранный комментарий пропадал на очередном обновлении.
-  if (order && !hasChanges.value) {
+  if (order && (!originalOrder.value || !hasChanges.value)) {
     initializeForm(order)
   }
 })
@@ -1113,33 +1125,43 @@ function initializeForm(order: Order) {
   form.noCashbackAccrual = Number(order.no_cashback_accrual || 0) === 1
   form.items = (order.items || [])
     .filter((item) => !!item.product_id)
-    .map((item) => ({
-      // Для существующих заказов используем variant_id как часть ключа,
-      // чтобы разные варианты одного товара были отдельными строками
-      productId: item.variant_id
+    .map((item, idx) => {
+      const productKey = item.variant_id
         ? `${item.product_id}:${item.variant_id}`
-        : (item.product_id as string),
-      baseProductId: item.product_id as string,
-      variantId: (item.variant_id as string | null) || null,
-      title: item.product_title,
-      groupName: item.group_name || null,
-      baseProductTitle: item.base_product_title || null,
-      lotId: (item as any).lot_id || null,
-      lotInstanceId: (item as any).lot_instance_id || null,
-      lotTitle: (item as any).lot_title || null,
-      variantName: item.variant_name || null,
-      description: item.product_description || null,
-      imageUrl: item.product_image_url || null,
-      quantity: Number(item.quantity || 0),
-      price: Number(item.price_per_unit || 0),
-      manualDiscount: Number(item.manual_discount_amount || 0),
-      cost: Number(item.cost_per_unit || 0),
-      stock: null,
-      basePrice: item.base_price_per_unit != null ? Number(item.base_price_per_unit) : null,
-      catalogDiscount: item.catalog_discount_per_unit != null
-        ? Number(item.catalog_discount_per_unit)
-        : null
-    }))
+        : (item.product_id as string)
+      const lotInst = (item as any).lot_instance_id || null
+      return {
+        rowKey: item.id || `${productKey}:${lotInst || 'regular'}:${idx}`,
+        originalItemId: item.id || null,
+        // Для существующих заказов используем variant_id как часть ключа,
+        // чтобы разные варианты одного товара были отдельными строками
+        productId: productKey,
+        baseProductId: item.product_id as string,
+        variantId: (item.variant_id as string | null) || null,
+        title: item.product_title,
+        groupName: item.group_name || null,
+        baseProductTitle: item.base_product_title || null,
+        lotId: (item as any).lot_id || null,
+        lotInstanceId: lotInst,
+        lotTitle: (item as any).lot_title || null,
+        lotStepId: (item as any).lot_step_id || null,
+        lotCashbackAccrual: (item as any).lot_cashback_accrual ?? null,
+        lotCashbackRedemption: (item as any).lot_cashback_redemption ?? null,
+        lotCashbackLevelProgress: (item as any).lot_cashback_level_progress ?? null,
+        variantName: item.variant_name || null,
+        description: item.product_description || null,
+        imageUrl: item.product_image_url || null,
+        quantity: Number(item.quantity || 0),
+        price: Number(item.price_per_unit || 0),
+        manualDiscount: Number(item.manual_discount_amount || 0),
+        cost: Number(item.cost_per_unit || 0),
+        stock: null,
+        basePrice: item.base_price_per_unit != null ? Number(item.base_price_per_unit) : null,
+        catalogDiscount: item.catalog_discount_per_unit != null
+          ? Number(item.catalog_discount_per_unit)
+          : null
+      }
+    })
   productSearch.value = ''
   clearProductSearchState()
   saveError.value = ''
@@ -1171,19 +1193,25 @@ function addProduct(product: CrmProductSummary) {
   // Для вариантов базовый товар и вариант должны отличаться
   const baseProductId = product.productId || product.id
   const variantId = product.isVariant ? product.id : null
-  const rowKey = variantId ? `${baseProductId}:${variantId}` : baseProductId
+  const productKey = variantId ? `${baseProductId}:${variantId}` : baseProductId
+  const safePrice = Number.isFinite(Number(product.priceRub)) ? Math.max(0, Number(product.priceRub)) : 0
+  const safeCost = Number.isFinite(Number(product.costPrice)) ? Math.max(0, Number(product.costPrice)) : 0
 
-  const existing = form.items.find((item) => item.productId === rowKey)
+  // Обычный товар не склеиваем с позицией из лота — ищем только среди обычных позиций
+  const existing = form.items.find((item) => !item.lotInstanceId && item.productId === productKey)
   if (existing) {
     existing.quantity = Math.max(existing.quantity + 1, 1)
-    existing.price = Number.isFinite(existing.price) ? existing.price : product.priceRub
-    existing.cost = Number.isFinite(existing.cost) ? existing.cost : product.costPrice
+    existing.price = Number.isFinite(existing.price) ? existing.price : safePrice
+    existing.cost = Number.isFinite(existing.cost) ? existing.cost : safeCost
     existing.stock = product.stock
     normalizeItem(existing)
+    if (form.items.length > 3) itemsExpanded.value = true
     return
   }
   form.items.push({
-    productId: rowKey,
+    rowKey: `new:${productKey}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`,
+    originalItemId: null,
+    productId: productKey,
     baseProductId,
     variantId,
     title: product.title,
@@ -1193,18 +1221,19 @@ function addProduct(product: CrmProductSummary) {
     description: product.description || null,
     imageUrl: product.image || product.imageUrl || null,
     quantity: 1,
-    price: product.priceRub,
+    price: safePrice,
     manualDiscount: 0,
-    cost: product.costPrice,
+    cost: safeCost,
     stock: product.stock
   })
+  if (form.items.length > 3) itemsExpanded.value = true
   productSearch.value = ''
   clearProductSearchState()
 }
 
-function removeItem(productId: string) {
+function removeItem(rowKey: string) {
   if (isSaving.value) return
-  form.items = form.items.filter((item) => item.productId !== productId)
+  form.items = form.items.filter((item) => item.rowKey !== rowKey)
 }
 
 function adjustQuantity(item: FormItem, delta: number) {
@@ -1223,6 +1252,9 @@ function normalizeItem(item: FormItem) {
 
 function isItemValid(item: FormItem) {
   return (
+    Number.isFinite(item.quantity) &&
+    Number.isFinite(item.price) &&
+    Number.isFinite(item.manualDiscount) &&
     item.quantity > 0 &&
     item.price >= 0 &&
     item.manualDiscount >= 0 &&
@@ -1273,6 +1305,21 @@ async function saveChanges() {
     if (item.variantId) {
       result.variant_id = item.variantId
       result.variant_name = item.variantName || null
+    }
+    if (item.lotInstanceId && item.lotId) {
+      result.lot_id = item.lotId
+      result.lot_instance_id = item.lotInstanceId
+      result.lot_title = item.lotTitle || null
+      result.lot_step_id = item.lotStepId || null
+      if (item.lotCashbackAccrual !== undefined && item.lotCashbackAccrual !== null) {
+        result.lot_cashback_accrual = item.lotCashbackAccrual
+      }
+      if (item.lotCashbackRedemption !== undefined && item.lotCashbackRedemption !== null) {
+        result.lot_cashback_redemption = item.lotCashbackRedemption
+      }
+      if (item.lotCashbackLevelProgress !== undefined && item.lotCashbackLevelProgress !== null) {
+        result.lot_cashback_level_progress = item.lotCashbackLevelProgress
+      }
     }
     return result
   })
