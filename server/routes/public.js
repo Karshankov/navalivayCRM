@@ -105,6 +105,7 @@ import { getRateForOrder, getCustomerCashbackSummary, validateRedemption, revert
 import { roundMoney } from "../utils/money.js";
 import { ensureCustomerClientNumber } from "../utils/client-number.js";
 import { getPublicLotCards, getPublicLotById, getPublicLots, buildValidatedLotOrderItems } from "../utils/lots-service.js";
+import { getEmergencyLockdownConfig, isEmergencyLockdownActive } from "../utils/emergency-lockdown.js";
 
 // Ошибки списания кэшбэка — общие для создания и редактирования заказа.
 const CASHBACK_ERROR_CODES = new Set([
@@ -2845,6 +2846,13 @@ publicRouter.get(
   async (req, res) => {
     res.set("Cache-Control", "no-store, max-age=0");
     res.set("Pragma", "no-cache");
+    if (isEmergencyLockdownActive()) {
+      const cfg = getEmergencyLockdownConfig();
+      return res.status(503).json({
+        error: "emergency_lockdown",
+        message: cfg.miniapp_notice || "Ведутся технические работы. Магазин временно недоступен.",
+      });
+    }
     try {
       const telegramId = String(req.telegramAuth?.telegramId || "").trim();
       const recheckUsername = String(req.query?.recheck || "") === "1";

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { resolveCookieNames } from './utils/env-config.js';
+import { isEmergencyLockdownActive } from './utils/emergency-lockdown.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -126,6 +127,9 @@ export function verifyRequestAdminOrPosToken(req, { allowPos = false } = {}) {
  */
 export function posAuthMiddleware(req, res, next) {
   try {
+    if (isEmergencyLockdownActive()) {
+      return res.status(503).json({ error: 'emergency_lockdown' });
+    }
     const decoded = verifyRequestAdminOrPosToken(req, { allowPos: true });
     if (!decoded) {
       return res.status(401).json({ error: 'unauthorized' });
@@ -139,6 +143,9 @@ export function posAuthMiddleware(req, res, next) {
 
 export function authMiddleware(req, res, next) {
   try {
+    if (isEmergencyLockdownActive()) {
+      return res.status(503).json({ error: 'emergency_lockdown' });
+    }
     console.log('[auth] Checking authorization for:', req.method, req.path);
     const decoded = verifyRequestAdminOrPosToken(req, { allowPos: false });
     if (!decoded) {

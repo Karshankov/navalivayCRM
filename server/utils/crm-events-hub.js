@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { buildCrmOrderPollSummary } from './crm-order-polling.js';
+import { isEmergencyLockdownActive } from './emergency-lockdown.js';
 
 /**
  * SSE-хаб для CRM: живой канбан вместо 15-секундного polling.
@@ -16,7 +17,7 @@ import { buildCrmOrderPollSummary } from './crm-order-polling.js';
  * Тик и heartbeat работают только пока есть хотя бы один подписчик.
  */
 
-const TICK_INTERVAL_MS = 2500;
+const TICK_INTERVAL_MS = 1500;
 const HEARTBEAT_INTERVAL_MS = 25000;
 
 /** Активные SSE-подписки (response объекты Express). */
@@ -68,7 +69,21 @@ function broadcastSummary(summary) {
   }
 }
 
+function broadcastLockdown() {
+  for (const res of clients) {
+    try {
+      writeSseEvent(res, 'lockdown', { active: true });
+    } catch {
+      /* close-обработчик уберёт */
+    }
+  }
+}
+
 function tick(db) {
+  if (isEmergencyLockdownActive({ bypassCache: true })) {
+    broadcastLockdown();
+    return false;
+  }
   let summary;
   try {
     summary = buildCrmOrderPollSummary({ db });
@@ -133,6 +148,15 @@ export function addCrmEventsClient(db, res) {
 
   clients.add(res);
   ensureTimers(db);
+
+  if (isEmergencyLockdownActive({ bypassCache: true })) {
+    try {
+      writeSseEvent(res, 'lockdown', { active: true });
+    } catch {
+      /* noop */
+    }
+    return;
+  }
 
   // Первое сообщение: клиент стартует с актуальным состоянием, а не с пустым.
   try {

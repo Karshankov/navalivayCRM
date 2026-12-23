@@ -13,6 +13,11 @@ import {
   saveDiscount,
 } from '../utils/catalog-discounts.js';
 import { authMiddleware, issueToken, verifyPassword, changePassword, getAdminUsername } from '../auth.js';
+import {
+  getEmergencyLockdownConfig,
+  isEmergencyLockdownActive,
+  saveEmergencyLockdownConfig,
+} from '../utils/emergency-lockdown.js';
 import { DEFAULT_PROFIT_PASSWORD } from '../migrations/add_profit_password_setting.js';
 import rateLimit from 'express-rate-limit';
 import {
@@ -394,6 +399,9 @@ function adminCookieOptions() {
 // Login
 adminRouter.post('/api/admin/login', async (req, res) => {
   try {
+    if (isEmergencyLockdownActive()) {
+      return res.status(503).json({ error: 'emergency_lockdown' });
+    }
     console.log('[login] Login attempt');
     const { username, password } = req.body || {};
     if (!username || !password) {
@@ -430,6 +438,29 @@ adminRouter.post('/api/admin/auth/verify', authMiddleware, (req, res) => {
       role: 'admin'
     }
   });
+});
+
+// Аварийная блокировка (вкладка «Блокировка» в настройках)
+adminRouter.get('/api/admin/emergency-lockdown', authMiddleware, (_req, res) => {
+  try {
+    return res.json(getEmergencyLockdownConfig());
+  } catch (error) {
+    console.error('[admin/emergency-lockdown] get error:', error);
+    return res.status(500).json({ error: 'lockdown_config_load_failed' });
+  }
+});
+
+adminRouter.put('/api/admin/emergency-lockdown', authMiddleware, (req, res) => {
+  try {
+    const saved = saveEmergencyLockdownConfig(req.body || {});
+    return res.json(saved);
+  } catch (error) {
+    const status = Number(error?.status || 500);
+    return res.status(status).json({
+      error: status === 400 ? 'invalid_lockdown_config' : 'lockdown_config_save_failed',
+      message: error?.message || 'Не удалось сохранить настройки блокировки',
+    });
+  }
 });
 
 // Change password

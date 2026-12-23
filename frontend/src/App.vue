@@ -157,12 +157,14 @@ let controller: AbortController | null = null;
 
 class AuthFailure extends Error {}
 class BetaDeniedFailure extends Error { constructor(message?: string) { super(message || "Доступ к BETA-окружению ограничен списком тестировщиков."); } }
+class EmergencyLockdownFailure extends Error { constructor(message?: string) { super(message || "Ведутся технические работы. Магазин временно недоступен."); } }
 class BlockFailure extends Error { constructor(public block: { reason?: string | null; block_until?: string | null }) { super("blocked"); } }
 async function request(path: string, init: RequestInit = {}, signal = controller?.signal) {
   const response = await fetch(path, { ...init, credentials: "include", cache: "no-store", signal, headers: withTelegramAuthHeaders(init.headers) });
   if (response.status === 401) throw new AuthFailure();
   const data = await response.json().catch(() => null);
   if (!data || typeof data !== "object") throw new Error("Invalid response");
+  if (response.status === 503 && data.error === "emergency_lockdown") throw new EmergencyLockdownFailure(data.message);
   if (response.status === 403 && data.error === "beta_access_denied") throw new BetaDeniedFailure(data.message);
   if (response.status === 403 && data.error === "customer_blocked") throw new BlockFailure(data.block || {});
   return { response, data };
@@ -175,6 +177,8 @@ function fail(error: unknown) {
   } else if (error instanceof CustomerProfileHttpError && error.status === 403 && (error.body as any)?.error === "customer_blocked") {
     applyBlockFromResponse((error.body as any)?.block || {});
     screen.value = "blocked";
+  } else if (error instanceof EmergencyLockdownFailure || (errObj?.status === 503 && errObj?.data?.error === "emergency_lockdown")) {
+    authError.value = errObj?.data?.message || errObj?.message || "Ведутся технические работы. Магазин временно недоступен.";
   } else if (error instanceof BetaDeniedFailure || (errObj?.status === 403 && errObj?.data?.error === "beta_access_denied")) {
     authError.value = errObj?.data?.message || errObj?.message || "Доступ к BETA-окружению ограничен списком тестировщиков.";
   } else if (

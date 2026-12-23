@@ -870,7 +870,12 @@
                   <AdminReminders />
                 </div>
 
-                <!-- 8. Хлам -->
+                <!-- 8. Аварийная блокировка -->
+                <div v-else-if="settingsSubTab === 'lockdown'" class="rz-settings-embedded">
+                  <AdminLockdownSettings />
+                </div>
+
+                <!-- 9. Хлам -->
                 <div v-else-if="settingsSubTab === 'junk'" class="rz-settings-cards">
                   <section class="rz-settings-panel rz-settings-panel--wide">
                     <div class="rz-settings-panel-head">
@@ -1391,7 +1396,7 @@
 import { ref, onMounted, onUnmounted, computed, watch, reactive, nextTick, defineAsyncComponent } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { storeToRefs } from 'pinia'
-import { ChevronUpIcon, ChevronDownIcon, PencilSquareIcon, TrashIcon, PlusIcon, ArrowTrendingUpIcon, CurrencyDollarIcon, ChartBarIcon, BoltIcon, TruckIcon, ClipboardDocumentCheckIcon, SparklesIcon, LockOpenIcon, Cog6ToothIcon, PhotoIcon, ShieldCheckIcon, KeyIcon, BanknotesIcon, BellIcon, UsersIcon, ChatBubbleLeftRightIcon, EyeIcon, EyeSlashIcon, AdjustmentsHorizontalIcon, CloudIcon } from '@heroicons/vue/24/outline'
+import { ChevronUpIcon, ChevronDownIcon, PencilSquareIcon, TrashIcon, PlusIcon, ArrowTrendingUpIcon, CurrencyDollarIcon, ChartBarIcon, BoltIcon, TruckIcon, ClipboardDocumentCheckIcon, SparklesIcon, LockOpenIcon, LockClosedIcon, Cog6ToothIcon, PhotoIcon, ShieldCheckIcon, KeyIcon, BanknotesIcon, BellIcon, UsersIcon, ChatBubbleLeftRightIcon, EyeIcon, EyeSlashIcon, AdjustmentsHorizontalIcon, CloudIcon } from '@heroicons/vue/24/outline'
 import './admin-settings-tabs.css'
 import { useAdminStore, type Category, type CategoryGroup, type Product } from '@/stores/admin'
 import { useCrmStore, type Order } from '@/stores/crm'
@@ -1422,6 +1427,7 @@ import AdminBetaSection from '@/components/admin/AdminBetaSection.vue'
 import AutoRepliesPanel from '@/components/admin/bot/AutoRepliesPanel.vue'
 import AdminSignificanceMarksSection from '@/components/admin/AdminSignificanceMarksSection.vue'
 import AdminReferralSettingsSection from '@/components/admin/AdminReferralSettingsSection.vue'
+import AdminLockdownSettings from '@/components/admin/AdminLockdownSettings.vue'
 const CrmDelivery = defineAsyncComponent(() => import('@/views/admin/crm/CrmDelivery.vue'))
 const CrmCashback = defineAsyncComponent(() => import('@/views/admin/crm/CrmCashback.vue'))
 const CrmBadWeather = defineAsyncComponent(() => import('@/views/admin/crm/CrmBadWeather.vue'))
@@ -1932,10 +1938,11 @@ const getInitialTab = (): AdminTabId => {
 }
 
 const activeTab = ref<AdminTabId>(getInitialTab())
-type SettingsSubTabId = 'general' | 'security' | 'delivery' | 'cashback' | 'bad_weather' | 'referral' | 'notifications' | 'reminders' | 'junk'
+type SettingsSubTabId = 'general' | 'security' | 'lockdown' | 'delivery' | 'cashback' | 'bad_weather' | 'referral' | 'notifications' | 'reminders' | 'junk'
 const settingsTabs: Array<{ id: SettingsSubTabId; label: string; icon: any; title: string; description: string }> = [
   { id: 'general', label: 'Общие', icon: AdjustmentsHorizontalIcon, title: 'Общие настройки', description: 'Менеджер, соглашение перед заказом, пометки и сборка' },
   { id: 'security', label: 'Пароли и ключи', icon: ShieldCheckIcon, title: 'Пароли и ключи', description: 'Пароль администратора и лицензионный ключ' },
+  { id: 'lockdown', label: 'Блокировка', icon: LockClosedIcon, title: 'Аварийная блокировка', description: 'Команды рубильника в боте и уведомления клиентам' },
   { id: 'delivery', label: 'Доставка', icon: TruckIcon, title: 'Настройки доставки', description: 'Сообщения и реквизиты для Яндекс Доставки' },
   { id: 'cashback', label: 'Кешбек', icon: BanknotesIcon, title: 'Настройки кешбека', description: 'Уровни начисления, лимиты и миграция' },
   ...(BAD_WEATHER_FEATURE_ENABLED
@@ -2302,6 +2309,15 @@ function handleLock() {
   // Также сбрасываем доступ к финансовым данным при блокировке
   crmStore.lockProfitAccess()
 }
+
+// Мгновенная блокировка CRM без перезагрузки страницы, когда из Telegram-бота
+// пришла команда аварийного рубильника (сигнал приходит по SSE).
+watch(() => crmStore.emergencyLockdownTick, (tick) => {
+  if (!tick) return
+  handleLock()
+  crmStore.stopRealtime()
+  adminStore.logout()
+})
 
 function handleUnlock() {
   isLocked.value = false
