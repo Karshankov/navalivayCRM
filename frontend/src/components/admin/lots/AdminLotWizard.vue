@@ -877,6 +877,7 @@ function handleSubmit() {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-height: 100%;
 }
 
 .lw-stepper {
@@ -1474,8 +1475,13 @@ function handleSubmit() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-top: 12px;
+  margin-top: auto;
+  padding: 12px 0 4px;
   border-top: 1px solid #e5e7eb;
+  position: sticky;
+  bottom: 0;
+  background: #ffffff;
+  z-index: 5;
 }
 
 .lw-footer-right {

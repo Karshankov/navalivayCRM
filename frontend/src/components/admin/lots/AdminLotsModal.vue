@@ -2,12 +2,12 @@
   <AdminModal
     :isOpen="isOpen"
     :title="wizardOpen ? (editingLot ? 'Редактирование лота' : 'Новый лот') : 'Конструктор лотов'"
-    size="xl"
+    size="screen"
     :showActions="false"
     @close="handleClose"
     @cancel="handleClose"
   >
-    <div v-if="wizardOpen">
+    <div v-if="wizardOpen" class="h-full">
       <AdminLotWizard
         :initial-lot="editingLot"
         :categories="categories"
