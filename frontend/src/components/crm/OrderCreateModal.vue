@@ -376,6 +376,7 @@ import { calculateExpectedProfit } from '@/utils/orderProfit'
 
 interface Props {
   isOpen: boolean
+  initialUsername?: string | null
 }
 
 interface Emits {
@@ -540,8 +541,13 @@ onBeforeUnmount(() => {
   invalidateProductSearch()
 })
 
+function formatInitialUsername(raw?: string | null): string {
+  const cleaned = String(raw || '').trim().replace(/^@+/, '')
+  return cleaned ? `@${cleaned}` : ''
+}
+
 function resetForm() {
-  form.customerUsername = ''
+  form.customerUsername = formatInitialUsername(props.initialUsername)
   form.deliveryType = 'pickup'
   form.deliveryAddress = ''
   form.discountAmount = 0
@@ -668,6 +674,12 @@ function handleClose() {
 watch(
   () => props.isOpen,
   (open) => {
+    if (open) {
+      if (!form.customerUsername.trim() && props.initialUsername) {
+        form.customerUsername = formatInitialUsername(props.initialUsername)
+      }
+      return
+    }
     if (!open) {
       if (preserveNextClose.value) {
         preserveNextClose.value = false
@@ -675,7 +687,8 @@ watch(
       }
       resetForm()
     }
-  }
+  },
+  { immediate: true },
 )
 
 function pluralize(count: number, one: string, few: string, many: string): string {

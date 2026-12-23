@@ -24,6 +24,13 @@ import { roundMoney } from './utils/money.js';
 import { ensureCustomerClientNumber } from './utils/client-number.js';
 import { assertEnvironmentIsolation, isBetaEnv, resolveBaseUrl } from './utils/env-config.js';
 import { assertOutgoingRecipientAllowed, isBetaTesterAllowed } from './utils/beta-guard.js';
+import {
+  activateEmergencyLockdown,
+  deactivateEmergencyLockdown,
+  getEmergencyLockdownConfig,
+  isAuthorizedLockdownActor,
+  matchLockdownCommand,
+} from './utils/emergency-lockdown.js';
 
 assertEnvironmentIsolation({ requireBotToken: true });
 
@@ -345,6 +352,101 @@ if (!BOT_TOKEN) {
 
   // Бета-команда регистрируется до остальных обработчиков.
   registerBetaCommand(bot);
+
+  // Аварийный рубильник блокировки CRM и Mini App (только для разрешённых ID/@username).
+  bot.use(async (ctx, next) => {
+    if (ctx.chat?.type !== 'private' || typeof ctx.message?.text !== 'string') {
+      return next();
+    }
+    const config = getEmergencyLockdownConfig();
+    const action = matchLockdownCommand(ctx.message.text, config);
+    if (!action) {
+      return next();
+    }
+    if (!isAuthorizedLockdownActor(ctx.from, config)) {
+      // Посторонним не отвечаем вообще — команда полностью невидима.
+      return;
+    }
+
+    const sendBroadcast = async (recipientIds, messageText) => {
+      let sent = 0;
+      let failed = 0;
+      if (!messageText || !recipientIds.length) {
+        return { sent, failed };
+      }
+      for (const tgId of recipientIds) {
+        try {
+          if (isBetaEnv() && !isBetaTesterAllowed(tgId, { db })) {
+            console.log(`[emergency-lockdown] Skipped non-beta recipient ${tgId}`);
+            continue;
+          }
+          // Все клиентские уведомления в CRM уходят через userbot (аккаунт менеджера),
+          // с резервной отправкой через бота, если userbot недоступен.
+          const ubRes = await sendViaUserbot({
+            chatId: tgId,
+            text: messageText,
+            auto: true,
+          });
+          if (ubRes?.ok || ubRes?.outcome === 'ambiguous') {
+            sent += 1;
+            console.log(`[emergency-lockdown] Notified ${tgId} via userbot`);
+          } else if (ubRes?.blocked) {
+            console.log(`[emergency-lockdown] Blocked by beta-guard for ${tgId}`);
+          } else {
+            await bot.telegram.sendMessage(tgId, messageText);
+            sent += 1;
+            console.log(`[emergency-lockdown] Notified ${tgId} via bot fallback (userbot: ${ubRes?.error || ubRes?.outcome})`);
+          }
+        } catch (err) {
+          failed += 1;
+          console.error(`[emergency-lockdown] Failed to notify ${tgId}:`, err?.message || err);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      }
+      return { sent, failed };
+    };
+
+    try {
+      if (action === 'stop') {
+        const res = activateEmergencyLockdown(ctx.from);
+        if (res.alreadyActive) {
+          await ctx.reply('🔒 Аварийная блокировка уже активна.');
+          return;
+        }
+        const { sent, failed } = await sendBroadcast(res.recipientIds, res.messageText);
+        const report =
+          `🔒 Аварийная блокировка ВКЛЮЧЕНА.\n` +
+          `CRM и Mini App заблокированы (продажи через кассу продолжают работать).\n` +
+          `Уведомления клиентам с собранным заказом: отправлено ${sent} из ${res.recipientIds.length}` +
+          (failed ? ` (ошибок: ${failed})` : '');
+        await ctx.reply(report);
+        return;
+      }
+
+      if (action === 'start') {
+        const res = deactivateEmergencyLockdown(ctx.from);
+        if (!res.wasActive) {
+          await ctx.reply('✅ Система уже работает в обычном режиме.');
+          return;
+        }
+        const { sent, failed } = await sendBroadcast(res.recipientIds, res.messageText);
+        const report =
+          `✅ Аварийная блокировка ВЫКЛЮЧЕНА.\n` +
+          `CRM и Mini App снова доступны.\n` +
+          `Уведомления клиентам: отправлено ${sent} из ${res.recipientIds.length}` +
+          (failed ? ` (ошибок: ${failed})` : '');
+        await ctx.reply(report);
+        return;
+      }
+    } catch (err) {
+      console.error('[emergency-lockdown] Bot handler error:', err);
+      try {
+        await ctx.reply(`Ошибка обработки команды блокировки: ${err?.message || 'unknown'}`);
+      } catch {
+        // ignore
+      }
+    }
+  });
 
   bot.start(async (ctx) => {
     try {

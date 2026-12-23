@@ -13,6 +13,11 @@ import {
   saveDiscount,
 } from '../utils/catalog-discounts.js';
 import { authMiddleware, issueToken, verifyPassword, changePassword, getAdminUsername } from '../auth.js';
+import {
+  getEmergencyLockdownConfig,
+  isEmergencyLockdownActive,
+  saveEmergencyLockdownConfig,
+} from '../utils/emergency-lockdown.js';
 import { DEFAULT_PROFIT_PASSWORD } from '../migrations/add_profit_password_setting.js';
 import rateLimit from 'express-rate-limit';
 import {
@@ -96,6 +101,15 @@ import {
   listRecentBlockedBetaSends,
   removeBetaTester,
 } from '../utils/beta-guard.js';
+import {
+  listAdminLots,
+  getAdminLotById,
+  createLot,
+  updateLot,
+  reorderLots,
+  toggleLotActive,
+  deleteLot,
+} from '../utils/lots-service.js';
 
 const baseUploads = resolveUploadsDir();
 
@@ -385,6 +399,9 @@ function adminCookieOptions() {
 // Login
 adminRouter.post('/api/admin/login', async (req, res) => {
   try {
+    if (isEmergencyLockdownActive()) {
+      return res.status(503).json({ error: 'emergency_lockdown' });
+    }
     console.log('[login] Login attempt');
     const { username, password } = req.body || {};
     if (!username || !password) {
@@ -421,6 +438,29 @@ adminRouter.post('/api/admin/auth/verify', authMiddleware, (req, res) => {
       role: 'admin'
     }
   });
+});
+
+// Аварийная блокировка (вкладка «Блокировка» в настройках)
+adminRouter.get('/api/admin/emergency-lockdown', authMiddleware, (_req, res) => {
+  try {
+    return res.json(getEmergencyLockdownConfig());
+  } catch (error) {
+    console.error('[admin/emergency-lockdown] get error:', error);
+    return res.status(500).json({ error: 'lockdown_config_load_failed' });
+  }
+});
+
+adminRouter.put('/api/admin/emergency-lockdown', authMiddleware, (req, res) => {
+  try {
+    const saved = saveEmergencyLockdownConfig(req.body || {});
+    return res.json(saved);
+  } catch (error) {
+    const status = Number(error?.status || 500);
+    return res.status(status).json({
+      error: status === 400 ? 'invalid_lockdown_config' : 'lockdown_config_save_failed',
+      message: error?.message || 'Не удалось сохранить настройки блокировки',
+    });
+  }
 });
 
 // Change password
@@ -4479,5 +4519,142 @@ adminRouter.delete('/api/admin/beta/testers/:telegramId', authMiddleware, (req, 
     res.status(Number(error.status || 400)).json({
       error: error.message || 'failed',
     });
+  }
+});
+
+// ======================== LOTS (КОНСТРУКТОР ЛОТОВ) ========================
+
+function promoteTempLotImage(imageUrl, lotId) {
+  if (!imageUrl || typeof imageUrl !== 'string' || !imageUrl.startsWith('/uploads/temp/')) {
+    return imageUrl || null;
+  }
+  try {
+    const filename = path.basename(imageUrl);
+    const oldPath = path.join(baseUploads, 'temp', filename);
+    if (!fs.existsSync(oldPath)) return imageUrl;
+    const targetDir = path.join(baseUploads, 'lots', lotId);
+    fs.mkdirSync(targetDir, { recursive: true });
+    const newPath = path.join(targetDir, filename);
+    fs.renameSync(oldPath, newPath);
+    return `/uploads/lots/${lotId}/${filename}`;
+  } catch (err) {
+    console.error('[lots] failed to promote temp image:', err);
+    return imageUrl;
+  }
+}
+
+adminRouter.get('/api/admin/lots', authMiddleware, (req, res) => {
+  try {
+    res.json({ lots: listAdminLots() });
+  } catch (error) {
+    console.error('[admin/lots] list error:', error);
+    res.status(500).json({ error: error.message || 'failed_to_load_lots' });
+  }
+});
+
+adminRouter.get('/api/admin/lots/picker-catalog', authMiddleware, (req, res) => {
+  try {
+    const products = db.prepare(`
+      SELECT p.id, p.title, p.priceRub, p.categoryId, p.groupId, p.has_variants,
+             CASE
+               WHEN COALESCE(p.has_variants, 0) = 1 THEN COALESCE((
+                 SELECT SUM(COALESCE(pv.stock, 0)) FROM product_variants pv WHERE pv.product_id = p.id
+               ), 0)
+               ELSE COALESCE(p.stock, 0)
+             END AS stock
+      FROM products p
+      ORDER BY p.title ASC
+    `).all();
+    res.json({ products });
+  } catch (error) {
+    console.error('[admin/lots] picker-catalog error:', error);
+    res.status(500).json({ error: error.message || 'failed_to_load_picker_catalog' });
+  }
+});
+
+adminRouter.get('/api/admin/lots/:id', authMiddleware, (req, res) => {
+  try {
+    const lot = getAdminLotById(req.params.id);
+    if (!lot) return res.status(404).json({ error: 'lot_not_found' });
+    res.json({ lot });
+  } catch (error) {
+    console.error('[admin/lots] get error:', error);
+    res.status(500).json({ error: error.message || 'failed_to_load_lot' });
+  }
+});
+
+adminRouter.post('/api/admin/lots', authMiddleware, (req, res) => {
+  try {
+    const created = createLot(req.body || {});
+    if (created?.image_url && created.image_url.startsWith('/uploads/temp/')) {
+      const promoted = promoteTempLotImage(created.image_url, created.id);
+      if (promoted !== created.image_url) {
+        db.prepare('UPDATE lots SET image_url = ? WHERE id = ?').run(promoted, created.id);
+        created.image_url = promoted;
+      }
+    }
+    res.status(201).json({ lot: created });
+  } catch (error) {
+    console.error('[admin/lots] create error:', error);
+    res.status(Number(error.status || 400)).json({
+      error: error.code || 'lot_create_failed',
+      message: error.message || 'Не удалось создать лот',
+    });
+  }
+});
+
+adminRouter.put('/api/admin/lots/:id', authMiddleware, (req, res) => {
+  try {
+    const body = { ...(req.body || {}) };
+    if (body.image_url && typeof body.image_url === 'string' && body.image_url.startsWith('/uploads/temp/')) {
+      body.image_url = promoteTempLotImage(body.image_url, req.params.id);
+    }
+    const updated = updateLot(req.params.id, body);
+    res.json({ lot: updated });
+  } catch (error) {
+    console.error('[admin/lots] update error:', error);
+    res.status(Number(error.status || 400)).json({
+      error: error.code || 'lot_update_failed',
+      message: error.message || 'Не удалось обновить лот',
+    });
+  }
+});
+
+adminRouter.patch('/api/admin/lots/reorder', authMiddleware, (req, res) => {
+  try {
+    const { ordered_ids } = req.body || {};
+    if (!Array.isArray(ordered_ids)) {
+      return res.status(400).json({ error: 'ordered_ids_required' });
+    }
+    reorderLots(ordered_ids);
+    res.json({ ok: true, lots: listAdminLots() });
+  } catch (error) {
+    console.error('[admin/lots] reorder error:', error);
+    res.status(500).json({ error: error.message || 'lot_reorder_failed' });
+  }
+});
+
+adminRouter.patch('/api/admin/lots/:id/toggle', authMiddleware, (req, res) => {
+  try {
+    const { is_active } = req.body || {};
+    const updated = toggleLotActive(req.params.id, is_active);
+    res.json({ lot: updated });
+  } catch (error) {
+    console.error('[admin/lots] toggle error:', error);
+    res.status(Number(error.status || 400)).json({
+      error: error.code || 'lot_toggle_failed',
+      message: error.message || 'Не удалось изменить статус лота',
+    });
+  }
+});
+
+adminRouter.delete('/api/admin/lots/:id', authMiddleware, (req, res) => {
+  try {
+    const deleted = deleteLot(req.params.id);
+    if (!deleted) return res.status(404).json({ error: 'lot_not_found' });
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('[admin/lots] delete error:', error);
+    res.status(500).json({ error: error.message || 'lot_delete_failed' });
   }
 });

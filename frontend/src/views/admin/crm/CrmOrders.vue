@@ -803,88 +803,132 @@
                   </p>
                 </div>
 
-                <ol
-                  v-if="order.items?.length"
-                  class="order-card-products text-xs text-gray-600"
-                >
-                  <li v-for="(item, index) in previewItems(order)" :key="item.id" class="flex min-w-0 gap-2">
-                    <span class="flex-shrink-0 font-medium text-gray-400">{{ index + 1 }}.</span>
-                    <div class="flex-1">
-                      <div>
-                        <span
-                          v-if="item.group_name"
-                          class="font-semibold text-blue-600"
-                        >{{ item.group_name }}</span
-                        >{{ item.group_name ? " - " : "" }}<span :class="!item.group_name ? 'font-semibold text-blue-600' : ''">{{ item.base_product_title || item.product_title }}</span>{{ item.variant_name ? " - " + item.variant_name : "" }}
-                        <span
-                          v-if="catalogDiscountPerUnit(item) > 0"
-                          class="ml-1 inline-flex items-center rounded px-1 py-px align-middle text-[10px] font-bold uppercase tracking-wide text-white"
-                          style="background: linear-gradient(106.76deg, #f50302 -2.64%, #a90f0e 85.78%)"
-                          :title="discountHint(item)"
-                          data-test="order-item-discount"
-                        >Скидка</span>
-                        <span class="font-medium text-gray-800">× {{ item.quantity }}</span>
+                <div v-if="order.items?.length" class="space-y-2">
+                  <!-- Сгруппированные лоты с названием, скидкой и комплектностью -->
+                  <div
+                    v-for="lot in orderLotGroups(order)"
+                    :key="lot.instanceId"
+                    class="rounded-xl border border-rose-200/90 bg-rose-50/70 px-2.5 py-2 text-xs"
+                    data-test="order-card-lot"
+                  >
+                    <div class="flex flex-wrap items-center justify-between gap-1.5">
+                      <div class="flex min-w-0 items-center gap-1.5">
+                        <span class="inline-flex flex-shrink-0 items-center rounded-md bg-rose-600 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-white">
+                          Лот
+                        </span>
+                        <span class="truncate font-bold text-gray-900">{{ lot.title }}</span>
                       </div>
-                      <div v-if="item.product_description" class="text-[11px] text-gray-400 leading-tight">
-                        {{ item.product_description }}
+                      <div class="flex flex-shrink-0 items-center gap-1.5">
+                        <span
+                          v-if="lot.discountAmount > 0"
+                          class="inline-flex items-center rounded-md bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800"
+                        >
+                          Скидка −{{ formatCurrency(lot.discountAmount) }}
+                        </span>
+                        <span
+                          v-if="lot.discountAmount > 0"
+                          class="text-[11px] font-medium text-gray-400 line-through"
+                        >
+                          {{ formatCurrency(lot.regularPrice) }}
+                        </span>
+                        <span class="font-bold text-gray-900">{{ formatCurrency(lot.lotPrice) }}</span>
                       </div>
                     </div>
-                  </li>
-                  <li
-                    v-if="
-                      hiddenItemsCount(order) > 0 && !isOrderExpanded(order.id)
-                    "
+                    <ul class="mt-1.5 space-y-0.5 border-t border-rose-200/70 pt-1.5 text-[11px] text-gray-700">
+                      <li v-for="(item, lIdx) in lot.items" :key="item.id || lIdx" class="flex min-w-0 items-baseline justify-between gap-2">
+                        <span class="min-w-0">
+                          <span class="text-rose-400">•</span>
+                          <span v-if="item.group_name" class="ml-1 font-semibold text-blue-700">{{ item.group_name }}</span>{{ item.group_name ? " - " : " " }}<span>{{ item.base_product_title || item.product_title }}</span>{{ item.variant_name ? " - " + item.variant_name : "" }}
+                          <span v-if="Number(item.total_price || 0) === 0" class="ml-1 rounded bg-rose-100 px-1 py-px text-[9px] font-bold uppercase text-rose-700">подарок</span>
+                        </span>
+                        <span class="flex-shrink-0 font-semibold text-gray-800">× {{ item.quantity }}</span>
+                      </li>
+                    </ul>
+                  </div>
+
+                  <ol
+                    v-if="orderRegularItems(order).length"
+                    class="order-card-products text-xs text-gray-600"
                   >
-                    <button
-                      type="button"
-                      class="inline-flex items-center gap-1 text-[11px] text-blue-600 hover:text-blue-800 hover:underline transition-colors"
-                      @click.stop="toggleOrderExpanded(order.id)"
+                    <li v-for="(item, index) in previewRegularItems(order)" :key="item.id" class="flex min-w-0 gap-2">
+                      <span class="flex-shrink-0 font-medium text-gray-400">{{ index + 1 }}.</span>
+                      <div class="flex-1">
+                        <div>
+                          <span
+                            v-if="item.group_name"
+                            class="font-semibold text-blue-600"
+                          >{{ item.group_name }}</span
+                          >{{ item.group_name ? " - " : "" }}<span :class="!item.group_name ? 'font-semibold text-blue-600' : ''">{{ item.base_product_title || item.product_title }}</span>{{ item.variant_name ? " - " + item.variant_name : "" }}
+                          <span
+                            v-if="catalogDiscountPerUnit(item) > 0"
+                            class="ml-1 inline-flex items-center rounded px-1 py-px align-middle text-[10px] font-bold uppercase tracking-wide text-white"
+                            style="background: linear-gradient(106.76deg, #f50302 -2.64%, #a90f0e 85.78%)"
+                            :title="discountHint(item)"
+                            data-test="order-item-discount"
+                          >Скидка</span>
+                          <span class="font-medium text-gray-800">× {{ item.quantity }}</span>
+                        </div>
+                        <div v-if="item.product_description" class="text-[11px] text-gray-400 leading-tight">
+                          {{ item.product_description }}
+                        </div>
+                      </div>
+                    </li>
+                    <li
+                      v-if="
+                        hiddenRegularItemsCount(order) > 0 && !isOrderExpanded(order.id)
+                      "
                     >
-                      <svg
-                        class="h-3 w-3"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
+                      <button
+                        type="button"
+                        class="inline-flex items-center gap-1 text-[11px] text-blue-600 hover:text-blue-800 hover:underline transition-colors"
+                        @click.stop="toggleOrderExpanded(order.id)"
                       >
-                        <path
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          stroke-width="2"
-                          d="M19 9l-7 7-7-7"
-                        />
-                      </svg>
-                      и ещё {{ hiddenItemsCount(order) }}
-                      {{ pluralizePositions(hiddenItemsCount(order)) }}
-                    </button>
-                  </li>
-                  <li
-                    v-if="
-                      isOrderExpanded(order.id) &&
-                      order.items.length > previewLimit
-                    "
-                  >
-                    <button
-                      type="button"
-                      class="inline-flex items-center gap-1 text-[11px] text-gray-500 hover:text-gray-700 hover:underline transition-colors"
-                      @click.stop="toggleOrderExpanded(order.id)"
+                        <svg
+                          class="h-3 w-3"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                        >
+                          <path
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            stroke-width="2"
+                            d="M19 9l-7 7-7-7"
+                          />
+                        </svg>
+                        и ещё {{ hiddenRegularItemsCount(order) }}
+                        {{ pluralizePositions(hiddenRegularItemsCount(order)) }}
+                      </button>
+                    </li>
+                    <li
+                      v-if="
+                        isOrderExpanded(order.id) &&
+                        orderRegularItems(order).length > previewLimit
+                      "
                     >
-                      <svg
-                        class="h-3 w-3 rotate-180"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
+                      <button
+                        type="button"
+                        class="inline-flex items-center gap-1 text-[11px] text-gray-500 hover:text-gray-700 hover:underline transition-colors"
+                        @click.stop="toggleOrderExpanded(order.id)"
                       >
-                        <path
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          stroke-width="2"
-                          d="M19 9l-7 7-7-7"
-                        />
-                      </svg>
-                      свернуть
-                    </button>
-                  </li>
-                </ol>
+                        <svg
+                          class="h-3 w-3 rotate-180"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                        >
+                          <path
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            stroke-width="2"
+                            d="M19 9l-7 7-7-7"
+                          />
+                        </svg>
+                        свернуть
+                      </button>
+                    </li>
+                  </ol>
+                </div>
 
                 <div class="order-card-bottom space-y-3">
                   <!-- Примечание об изменениях (для action_required) -->
@@ -1727,6 +1771,7 @@ import { useRouter } from "vue-router";
 import { storeToRefs } from "pinia";
 import type { Order, OrderItem } from "@/stores/crm";
 import { useCrmStore } from "@/stores/crm";
+import { useMessengerStore } from "@/stores/messenger";
 import CrmButton from "@/components/admin/crm/CrmButton.vue";
 import OrderCreateModal from "@/components/crm/OrderCreateModal.vue";
 import ManagerActionSummary from "@/components/crm/ManagerActionSummary.vue";
@@ -1750,6 +1795,7 @@ import StaffShiftBar from "@/components/admin/staff/StaffShiftBar.vue";
 import CrmWeatherWidget from "@/components/admin/crm/CrmWeatherWidget.vue";
 import CrmBadWeatherToggle from "@/components/admin/crm/CrmBadWeatherToggle.vue";
 import CardPaymentsModal from "@/components/admin/crm/CardPaymentsModal.vue";
+import { groupCrmOrderItems } from "@/utils/crmLotGroups";
 import BarcodeCameraScannerModal from "@/components/admin/crm/BarcodeCameraScannerModal.vue";
 import { getBusinessDateParts } from "@/utils/businessTime";
 import { BAD_WEATHER_FEATURE_ENABLED } from "../../../../../shared/feature-flags.js";
@@ -1762,6 +1808,7 @@ function deferClick(fn: () => void | Promise<void>) {
 }
 
 const crmStore = useCrmStore();
+const messengerStore = useMessengerStore();
 const {
   orders,
   loadingOrders,
@@ -2024,8 +2071,6 @@ async function handleCustomerHubAction(action: CustomerHubAction, context: Custo
     return;
   }
   if (action === 'chat') {
-    // Прямой переход в диалог Telegram с клиентом: username → t.me,
-    // без username — tg:// по telegram_id. Хаб остаётся открытым.
     if (context.username) {
       window.open(`https://t.me/${context.username}`, '_blank');
     } else if (context.telegramId) {
@@ -3158,6 +3203,26 @@ function discountHint(item: OrderItem): string {
     return `Продано со скидкой: было ${base} BYN, скидка ${perUnit} BYN за штуку`;
   }
   return `Продано со скидкой ${perUnit} BYN за штуку`;
+}
+
+function orderLotGroups(order: Order) {
+  return groupCrmOrderItems(order.items).lots;
+}
+
+function orderRegularItems(order: Order) {
+  return groupCrmOrderItems(order.items).regularItems;
+}
+
+function previewRegularItems(order: Order) {
+  const regular = orderRegularItems(order);
+  if (expandedOrders.value.has(order.id)) {
+    return regular;
+  }
+  return regular.slice(0, previewLimit);
+}
+
+function hiddenRegularItemsCount(order: Order) {
+  return Math.max(0, orderRegularItems(order).length - previewLimit);
 }
 
 function previewItems(order: Order) {

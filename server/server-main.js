@@ -13,6 +13,7 @@ import { adminRouter } from './routes/admin.js';
 import { uploadRouter } from './upload.js';
 import { crmRouter } from './routes/crm.js';
 import { crmOperationsRouter } from './routes/crm-operations.js';
+import { crmMessengerRouter } from './routes/crm-messenger.js';
 import { crmFinanceRouter } from './routes/crm-finance.js';
 import { financialDayCloseRouter } from './routes/financial-day-close.js';
 import { staffRouter } from './routes/staff.js';
@@ -318,6 +319,7 @@ app.use(uploadRouter);
 // CRM API
 app.use(crmRouter);
 app.use(crmOperationsRouter);
+app.use(crmMessengerRouter);
 app.use(crmFinanceRouter);
 app.use(financialDayCloseRouter);
 app.use(staffRouter);

@@ -304,6 +304,7 @@ import {
 } from "@/utils/groupReviewDisplay";
 import { ChevronDownIcon } from "@heroicons/vue/24/outline";
 import { useCartStore } from "@/stores/cart";
+import { useLotsStore } from "@/stores/lots";
 import { useFavoritesStore } from "@/stores/favorites";
 import { useCartFlight } from "@/composables/useCartFlight";
 import { catalogExpandTransition } from "@/composables/useCatalogExpandTransition";
@@ -389,6 +390,7 @@ const emit = defineEmits<{
 const RU_PRICE_FORMATTER = new Intl.NumberFormat("ru-RU");
 
 const cartStore = useCartStore();
+const lotsStore = useLotsStore();
 const favoritesStore = useFavoritesStore();
 const { addItemWithFlight, notifyArrivalFrom, eventSource } = useCartFlight();
 
@@ -724,6 +726,9 @@ function getInStockVariants(product: Product): ProductVariant[] {
 }
 
 const variantQtyById = computed(() => {
+  if (lotsStore.isAssembling) {
+    return lotsStore.getStepVariantQtyMap();
+  }
   const map = new Map<string, number>();
   for (const item of cartStore.items) {
     if (item.variantId) {
@@ -762,6 +767,9 @@ function isVariantAtStockLimit(variant: {
   isAvailable?: boolean;
 }) {
   if (!variant.id) return true;
+  if (lotsStore.isSingleChoiceStep && getVariantQuantity(variant.id) > 0) {
+    return false;
+  }
   if (variant.isAvailable === false) {
     return true;
   }
@@ -795,6 +803,18 @@ function handleVariantIncrement(
   event?: MouseEvent,
 ) {
   if (!variant.id) return;
+  if (lotsStore.isSingleChoiceStep) {
+    if (getVariantQuantity(variant.id) > 0) {
+      lotsStore.selectOptionInCurrentStep(product.id, variant.id, 1, { toggle: true });
+      return;
+    }
+    if (!canAddVariant(variant)) {
+      emit("showToast", "Товара нет в наличии", "error");
+      return;
+    }
+    lotsStore.selectOptionInCurrentStep(product.id, variant.id, 1);
+    return;
+  }
   if (!canAddVariant(variant)) {
     if (
       variant.isAvailable === false ||

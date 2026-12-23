@@ -43,6 +43,13 @@ import { buildUserbotSendOptions } from './message-format.js';
 import { assertEnvironmentIsolation, isBetaEnv } from '../utils/env-config.js';
 import { assertOutgoingRecipientAllowed, isBetaTesterAllowed } from '../utils/beta-guard.js';
 import { processIncomingAutoReply } from './auto-reply.js';
+import { createAccountManager } from './account-manager.js';
+import { createAuthFlowManager } from './auth-flow.js';
+import {
+  attachMessengerListeners,
+  registerMessengerBridgeRoutes,
+  syncAccountDialogs,
+} from './messenger-bridge.js';
 
 assertEnvironmentIsolation();
 
@@ -711,6 +718,33 @@ function checkSecret(req, res, next) {
 // про race до фикса). Извлекли в отдельный файл, чтобы покрыть юнит-тестами
 // без поднятия реального MTProto/HTTP — импорт index.js стартует процесс.
 const rateLimitedDelay = createRateLimiter({ maxPerSecond: MAX_SENDS_PER_SECOND });
+
+// Мульти-аккаунтный движок встроенного Telegram-клиента CRM:
+// переиспользуем уже подключённый основной client без дублирования MTProto-сессии
+// и подгружаем остальные аккаунты из таблицы tg_accounts.
+const accountManager = createAccountManager({
+  onAccountConnected: async (entry) => {
+    attachMessengerListeners(entry);
+    try {
+      await syncAccountDialogs(entry, { limit: 100 });
+    } catch (err) {
+      console.warn(`[messenger] syncAccountDialogs(${entry.id}):`, redactSecrets(err?.message || err));
+    }
+  },
+});
+const defaultAccountEntry = accountManager.attachExternalClient({
+  id: 'acc_default',
+  client,
+  me,
+  label: 'Основной аккаунт',
+});
+void accountManager.startAll({
+  skipIds: defaultAccountEntry ? [defaultAccountEntry.id] : [],
+}).catch((err) => {
+  console.error('[messenger] accountManager.startAll error:', redactSecrets(err?.message || err));
+});
+const authFlow = createAuthFlowManager(accountManager);
+registerMessengerBridgeRoutes(app, { accountManager, authFlow, checkSecret });
 
 // Объявления sessionDead/SESSION_DEAD_PATTERNS/looksLikeSessionDead подняты
 // выше (после client.connect() + getMe()) — prefetchDialogs на них ссылается.
@@ -1990,7 +2024,10 @@ async function shutdown(signal) {
   //    он всё равно через kill_timeout отправит SIGKILL.
   try {
     await Promise.race([
-      client.disconnect(),
+      Promise.allSettled([
+        accountManager.shutdownAll(),
+        client.disconnect(),
+      ]),
       new Promise((resolve) => setTimeout(resolve, 5000)),
     ]);
   } catch (err) {

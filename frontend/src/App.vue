@@ -8,6 +8,7 @@ import RezonanceGesturesOnboarding from "@/components/rezonance/RezonanceGesture
 import PageStack from "@/components/navigation/PageStack.vue";
 
 const InviteFriendSheet = defineAsyncComponent(() => import("@/components/profile/InviteFriendSheet.vue"));
+import LotCartSpotlight from "@/components/lots/LotCartSpotlight.vue";
 const ToastNotification = defineAsyncComponent(() => import("@/components/ToastNotification.vue"));
 const SnowfallOverlay = defineAsyncComponent(() => import("@/components/SnowfallOverlay.vue"));
 import { useCustomerBlock } from "@/composables/useCustomerBlock";
@@ -20,6 +21,7 @@ import { useCartStore } from "@/stores/cart";
 import { useWholesaleStore } from "@/stores/wholesale";
 import { useFavoritesStore } from "@/stores/favorites";
 import { useReviewsStore } from "@/stores/reviews";
+import { useLotsStore } from "@/stores/lots";
 import { getTelegramInitData, withTelegramAuthHeaders } from "@/utils/telegramAuth";
 import { shareReferralInvite } from "@/utils/referralShare";
 import { isDevTelegramMockActive } from "@/utils/devTelegramMock";
@@ -63,6 +65,7 @@ const cartStore = useCartStore();
 const wholesaleStore = useWholesaleStore();
 const favoritesStore = useFavoritesStore();
 const reviewsStore = useReviewsStore();
+const lotsStore = useLotsStore();
 type Screen = "pending" | "returning" | "referral" | "no-username" | "offline" | "blocked" | "link-exhausted" | "link-invalid";
 const screen = ref<Screen>("pending");
 const authError = ref("");
@@ -154,12 +157,14 @@ let controller: AbortController | null = null;
 
 class AuthFailure extends Error {}
 class BetaDeniedFailure extends Error { constructor(message?: string) { super(message || "Доступ к BETA-окружению ограничен списком тестировщиков."); } }
+class EmergencyLockdownFailure extends Error { constructor(message?: string) { super(message || "Ведутся технические работы. Магазин временно недоступен."); } }
 class BlockFailure extends Error { constructor(public block: { reason?: string | null; block_until?: string | null }) { super("blocked"); } }
 async function request(path: string, init: RequestInit = {}, signal = controller?.signal) {
   const response = await fetch(path, { ...init, credentials: "include", cache: "no-store", signal, headers: withTelegramAuthHeaders(init.headers) });
   if (response.status === 401) throw new AuthFailure();
   const data = await response.json().catch(() => null);
   if (!data || typeof data !== "object") throw new Error("Invalid response");
+  if (response.status === 503 && data.error === "emergency_lockdown") throw new EmergencyLockdownFailure(data.message);
   if (response.status === 403 && data.error === "beta_access_denied") throw new BetaDeniedFailure(data.message);
   if (response.status === 403 && data.error === "customer_blocked") throw new BlockFailure(data.block || {});
   return { response, data };
@@ -172,6 +177,8 @@ function fail(error: unknown) {
   } else if (error instanceof CustomerProfileHttpError && error.status === 403 && (error.body as any)?.error === "customer_blocked") {
     applyBlockFromResponse((error.body as any)?.block || {});
     screen.value = "blocked";
+  } else if (error instanceof EmergencyLockdownFailure || (errObj?.status === 503 && errObj?.data?.error === "emergency_lockdown")) {
+    authError.value = errObj?.data?.message || errObj?.message || "Ведутся технические работы. Магазин временно недоступен.";
   } else if (error instanceof BetaDeniedFailure || (errObj?.status === 403 && errObj?.data?.error === "beta_access_denied")) {
     authError.value = errObj?.data?.message || errObj?.message || "Доступ к BETA-окружению ограничен списком тестировщиков.";
   } else if (
@@ -190,6 +197,10 @@ interface BootstrapPayload {
   catalogRevision?: string | null;
   activeOrder?: any;
   favorites?: Array<{ productId: string; variantId?: string | null }>;
+  reviewsFeed?: any;
+  reviewPrompt?: any;
+  lots?: any[];
+  onboarding?: any;
 }
 
 async function prepare(run: number, signal: AbortSignal, bootstrap?: BootstrapPayload | null) {
@@ -261,15 +272,26 @@ async function prepare(run: number, signal: AbortSignal, bootstrap?: BootstrapPa
     tasks.push(reviewsStore.fetchPrompt({ signal }).catch(() => false));
   }
 
+  const lotsHydrated =
+    !wholesaleStore.isWholesale && Array.isArray(bootstrap?.lots)
+      ? lotsStore.hydrateFromBootstrap(bootstrap.lots)
+      : false;
+  if (!lotsHydrated && !wholesaleStore.isWholesale) {
+    tasks.push(lotsStore.fetchLots(true, { signal }).catch(() => []));
+  }
+
   await Promise.race([Promise.all(tasks), abort]);
   if (signal.aborted || run !== generation) throw new Error("cancelled");
-  // Во время интро греем только картинки главной, обложку товара для оценки и обложки первой категории в 2 потока.
+  // Во время интро греем только картинки главной, лотов, обложку товара для оценки и обложки первой категории в 2 потока.
   // Второстепенные данные, остальные чанки и обложки догружаются после входа.
   const reviewPromptCoverUrls =
     reviewsStore.prompt?.show && reviewsStore.prompt?.group_id
       ? [`/api/category-groups/${encodeURIComponent(reviewsStore.prompt.group_id)}/cover`]
       : [];
-  void preloadCriticalStorefrontImages(catalogStore.categories, reviewPromptCoverUrls);
+  const lotImageUrls = lotsStore.lots
+    .map((lot) => lot.image_url)
+    .filter((url): url is string => typeof url === "string" && url.length > 0);
+  void preloadCriticalStorefrontImages(catalogStore.categories, [...lotImageUrls, ...reviewPromptCoverUrls]);
   releaseStartupAccess();
   await Promise.race([router.isReady(), abort]);
   if (signal.aborted || run !== generation) throw new Error("cancelled");
@@ -660,6 +682,7 @@ onBeforeUnmount(() => {
       :initial-cannot-invite-reason="inviteCannotReason"
       @close="inviteSheetOpen = false"
     />
+    <LotCartSpotlight v-if="!isAdminRoute" />
     <ToastNotification
       v-if="appToastMessage && !isAdminRoute"
       :key="appToastKey"

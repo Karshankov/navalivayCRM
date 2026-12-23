@@ -1,7 +1,10 @@
 <template>
   <div class="min-h-[calc(100dvh-var(--app-safe-top,0px))] customer-page-surface">
-    <!-- Хедер категории удалён: название показывают кнопки быстрой
-         навигации снизу, выход — «На главную» в верхней панели. -->
+    <!-- Шапка сборки лота держится поверх смены категорий (:key=screenKey),
+         чтобы шкала шагов и заголовки плавно анимировались при переходе. -->
+    <div v-if="lotsStore.isAssembling" class="lot-assembly-header-shell">
+      <LotAssemblyHeader />
+    </div>
 
     <!-- Мгновенная смена категории с эталонным каскадом .page-enter / .rise -->
     <div
@@ -10,10 +13,13 @@
       class="qnav-screen"
       :class="{
         'qnav-screen--with-notice': showCompatibilityNotice,
+        'qnav-screen--lot-assembling': lotsStore.isAssembling,
+        'qnav-screen--lot-red': lotsStore.isAssembling && props.slug !== 'zhidkosti',
+        'qnav-screen--lot-single': lotsStore.isSingleChoiceStep && props.slug !== 'zhidkosti',
         'is-category-entering': isCategoryEntering,
       }"
     >
-        <div v-if="showCompatibilityNotice" class="compatibility-notice-sticky page-enter">
+        <div v-if="showCompatibilityNotice && !lotsStore.isAssembling" class="compatibility-notice-sticky page-enter">
           <div class="compatibility-notice-inner">
             <CompatibilityNotice />
           </div>
@@ -23,14 +29,14 @@
           <!-- Воздух над поиском: категория и так названа активной
                кнопкой в навигации снизу, дублировать её заголовком
                незачем. Отступ просто отделяет шапку от края экрана. -->
-          <div v-if="!showCompatibilityNotice" class="category-top-space" aria-hidden="true" />
+          <div v-if="!showCompatibilityNotice && !lotsStore.isAssembling" class="category-top-space" aria-hidden="true" />
 
-          <div v-if="cartStore.editingOrderId" class="edit-order-banner">
+          <div v-if="cartStore.editingOrderId && !lotsStore.isAssembling" class="edit-order-banner">
             <div><b>Редактирование заказа</b><small>Изменения пока не сохранены</small></div>
             <button type="button" @click="exitOrderEdit">К заказу</button>
           </div>
           <div
-            v-if="showSearch"
+            v-if="showSearch && !lotsStore.isAssembling"
             ref="searchBar"
             class="category-content category-filters--last page-enter"
             :class="{
@@ -60,7 +66,7 @@
 
           <!-- Никобустер (из «Вдруг пригодится» / cross-sell категории) -->
           <div
-            v-if="nicoboosterProduct && !wholesaleStore.isWholesale && !isFlavorSearchActive"
+            v-if="nicoboosterProduct && !wholesaleStore.isWholesale && !isFlavorSearchActive && !lotsStore.isAssembling"
             class="category-content page-enter"
             style="margin-bottom: 10px"
           >
@@ -307,7 +313,9 @@
       </div>
     <!-- /qnav-screen -->
 
-    <div class="qnav-dock">
+    <LotNextDock v-if="lotsStore.isAssembling" />
+
+    <div v-if="!lotsStore.isAssembling" class="qnav-dock">
       <CategoryQuickNav
         :category-slug="props.slug"
         :strength-tier="filterStrengthTier"
@@ -345,7 +353,7 @@
 <script setup lang="ts">
 import { ref, computed, onBeforeUnmount, onMounted, watch, nextTick } from "vue";
 import { goBack as navigateBack, onPageActivated, scrollPageTo, usePageScroller } from "@/composables/usePage";
-import { preloadCategoryProductImages } from "@/utils/prefetchStorefront";
+import { preloadCategoryProductImages, warmGroupImages } from "@/utils/prefetchStorefront";
 import { useRouter, useRoute } from "vue-router";
 import { ChevronRightIcon, ExclamationTriangleIcon, PhotoIcon } from "@heroicons/vue/24/outline";
 
@@ -375,6 +383,9 @@ import { hasDiscountForProduct } from "@/components/product/groupPrice";
 import { useProductCardLayout } from "@/composables/useProductCardLayout";
 import { useCategoryFilters, hasCachedTopSales, type StrengthTier } from "@/composables/useCategoryFilters";
 import CategoryQuickNav from "@/components/CategoryQuickNav.vue";
+import LotAssemblyHeader from "@/components/lots/LotAssemblyHeader.vue";
+import LotNextDock from "@/components/lots/LotNextDock.vue";
+import { useLotsStore } from "@/stores/lots";
 
 const props = defineProps<{
   slug: string;
@@ -382,6 +393,7 @@ const props = defineProps<{
 
 const catalogStore = useCatalogStore();
 const cartStore = useCartStore();
+const lotsStore = useLotsStore();
 const { addItemWithFlight, notifyArrivalFrom, eventSource } = useCartFlight();
 const wholesaleStore = useWholesaleStore();
 const router = useRouter();
@@ -706,8 +718,10 @@ const globalProductsByCategory = computed<Map<string, CategoryBucket>>(() => {
   const productsPool = catalogStore.allProducts.length
     ? catalogStore.allProducts
     : catalogStore.products;
+  const lotAllowedIds = lotsStore.isAssembling ? lotsStore.currentStepAllowedProductIds : null;
   const map = new Map<string, CategoryBucket>();
   for (const product of productsPool) {
+    if (lotAllowedIds && !lotAllowedIds.has(String(product.id))) continue;
     const catId = product.categoryId;
     if (!catId) continue;
     let bucket = map.get(catId);
@@ -755,6 +769,7 @@ const groupCards = computed<GroupCardNode[]>(() => {
       isActive: catalogStore.activeGroup === group.slug,
       children: [],
       products: groupProducts,
+      productCount: groupProducts.length,
     });
   }
 
@@ -775,9 +790,25 @@ const groupCards = computed<GroupCardNode[]>(() => {
   // Новинка выходит из своей линейки наверх, дальше обычный порядок.
   const arranged = arrangeLineups(roots);
 
-  return arranged.filter(
-    (node) => (node.totalProductCount ?? node.productCount ?? 0) > 0,
-  );
+  const pruneGroupCards = (list: GroupCardNode[]): GroupCardNode[] => {
+    const out: GroupCardNode[] = [];
+    for (const node of list) {
+      const prunedChildren = pruneGroupCards(node.children);
+      const childTotal = prunedChildren.reduce((s, c) => s + (c.totalProductCount ?? c.products.length), 0);
+      const total = node.products.length + childTotal;
+      if (total > 0) {
+        out.push({
+          ...node,
+          children: prunedChildren,
+          productCount: node.products.length,
+          totalProductCount: total,
+        });
+      }
+    }
+    return out;
+  };
+
+  return pruneGroupCards(arranged);
 });
 
 const liquidStructure = computed(() => {
@@ -831,7 +862,19 @@ const liquidStructure = computed(() => {
   });
 
   const arranged = arrangeLineups(roots);
-  const liquidGroups = arranged.filter((g) => g.products.length > 0 || g.children.length > 0);
+
+  const pruneLiquidGroups = (list: LiquidGroup[]): LiquidGroup[] => {
+    const out: LiquidGroup[] = [];
+    for (const g of list) {
+      const prunedChildren = pruneLiquidGroups(g.children);
+      if (g.products.length > 0 || prunedChildren.length > 0) {
+        out.push({ ...g, children: prunedChildren });
+      }
+    }
+    return out;
+  };
+
+  const liquidGroups = pruneLiquidGroups(arranged);
 
   return { groups: liquidGroups, ungrouped };
 });
@@ -1024,6 +1067,14 @@ const liquidUngrouped = computed(() => liquidStructure.value.ungrouped);
 
 const liquidExpansionState = ref<Record<string, boolean>>({});
 
+watch(
+  () => [lotsStore.activeLot?.id, lotsStore.currentStepIndex],
+  () => {
+    liquidExpansionState.value = {};
+    groupExpansionState.value = {};
+  },
+);
+
 /* Линейки, которые открывали в этом посещении экрана: эффект «Новинка»
    у них больше не играет. Живёт вместе с раскрытием — отдельного
    хранилища не заводим. */
@@ -1134,9 +1185,13 @@ const visibleProducts = computed(() => {
     );
   }
   if (!filterDiscountActive.value) {
-    return filterTopActive.value
+    const lotAllowedIds = lotsStore.isAssembling ? lotsStore.currentStepAllowedProductIds : null;
+    const baseList = filterTopActive.value
       ? catalogStore.filteredProducts.filter((product) => product.groupId && topRankMap.value[String(product.groupId)])
       : catalogStore.filteredProducts;
+    return lotAllowedIds
+      ? baseList.filter((product) => lotAllowedIds.has(String(product.id)))
+      : baseList;
   }
 
   const group = catalogStore.activeGroup;
@@ -1392,6 +1447,18 @@ async function syncCategoryFilters() {
   await categoryFilters.loadTopSales(category.id, 5);
 }
 
+function preloadVisibleCategoryImages(slug: string) {
+  if (lotsStore.isAssembling) {
+    const allowed = lotsStore.currentStepAllowedProductIds;
+    if (allowed.size > 0) {
+      const lotProducts = catalogStore.products.filter((p) => allowed.has(String(p.id)));
+      warmGroupImages(lotProducts);
+    }
+    return;
+  }
+  preloadCategoryProductImages(catalogStore.products, slug);
+}
+
 onMounted(async () => {
   // Инициализируем каталог если ещё не загружен
   if (!catalogStore.categories.length) {
@@ -1402,7 +1469,7 @@ onMounted(async () => {
   void catalogStore.setActiveCategory(props.slug);
   void catalogStore.fetchCrossSell(props.slug);
   void syncCategoryFilters();
-  preloadCategoryProductImages(catalogStore.products, props.slug);
+  preloadVisibleCategoryImages(props.slug);
 });
 
 onPageActivated(() => {
@@ -1413,7 +1480,7 @@ onPageActivated(() => {
   if (props.slug) {
     void catalogStore.fetchCrossSell(props.slug);
   }
-  preloadCategoryProductImages(catalogStore.products, props.slug);
+  preloadVisibleCategoryImages(props.slug);
 });
 
 const editingReservedByProductId = computed(() => {
@@ -1473,10 +1540,10 @@ watch(
           if (!topCached && !isTestEnv) {
             void syncCategoryFilters();
           }
-          preloadCategoryProductImages(catalogStore.products, newSlug);
+          preloadVisibleCategoryImages(newSlug);
         }, 420);
       } else {
-        preloadCategoryProductImages(catalogStore.products, newSlug);
+        preloadVisibleCategoryImages(newSlug);
       }
       if (oldSlug && newSlug !== oldSlug) {
         triggerCategoryEnterCascade();
@@ -1487,6 +1554,73 @@ watch(
 </script>
 
 <style scoped>
+/* В режиме сборки лота (кроме жидкостей — в них всё как в обычном каталоге)
+   выбранная позиция подсвечивается фирменным красным. */
+.qnav-screen--lot-red :deep(.liquid-variant-actions.has-quantity),
+.qnav-screen--lot-red :deep(.liquid-flavor-actions.has-quantity),
+.qnav-screen--lot-red :deep(.group-qty-actions.has-quantity) {
+  background: linear-gradient(135deg, #fb3848, #ed1729 60%, #d81022);
+  box-shadow: 0 4px 12px rgba(237, 23, 41, 0.28);
+}
+
+.qnav-screen--lot-red :deep(.liquid-variant-actions.has-quantity .liquid-qty-btn),
+.qnav-screen--lot-red :deep(.liquid-flavor-actions.has-quantity .liquid-qty-btn),
+.qnav-screen--lot-red :deep(.group-qty-actions.has-quantity .group-qty-btn) {
+  color: #ffffff !important;
+}
+
+.qnav-screen--lot-red :deep(.liquid-variant-actions.has-quantity .liquid-qty-icon),
+.qnav-screen--lot-red :deep(.liquid-flavor-actions.has-quantity .liquid-qty-icon),
+.qnav-screen--lot-red :deep(.group-qty-actions.has-quantity .group-qty-icon),
+.qnav-screen--lot-red :deep(.single-product-actions:has(.single-qty-field) .single-qty-icon) {
+  color: #ffffff !important;
+  stroke: #ffffff !important;
+}
+
+.qnav-screen--lot-red :deep(.liquid-variant-actions.has-quantity .liquid-qty-btn:disabled),
+.qnav-screen--lot-red :deep(.liquid-flavor-actions.has-quantity .liquid-qty-btn:disabled),
+.qnav-screen--lot-red :deep(.group-qty-actions.has-quantity .group-qty-btn:disabled) {
+  opacity: 0.45;
+  color: #ffffff;
+}
+
+.qnav-screen--lot-red :deep(.liquid-variant-actions.has-quantity .liquid-qty-field),
+.qnav-screen--lot-red :deep(.liquid-flavor-actions.has-quantity .liquid-qty-field),
+.qnav-screen--lot-red :deep(.group-qty-actions.has-quantity .group-qty-field) {
+  color: #ffffff;
+  font-weight: 700;
+  background: transparent;
+}
+
+.qnav-screen--lot-red :deep(.single-product-actions:has(.single-qty-field)) {
+  border-radius: 10px;
+  background: linear-gradient(135deg, #fb3848, #ed1729 60%, #d81022);
+  box-shadow: 0 4px 12px rgba(237, 23, 41, 0.28);
+}
+
+.qnav-screen--lot-red :deep(.single-product-actions:has(.single-qty-field) .single-qty-btn),
+.qnav-screen--lot-red :deep(.single-product-actions:has(.single-qty-field) .single-qty-field) {
+  color: #ffffff;
+  background: transparent;
+}
+
+/* Шаг с выбором 1 шт.: скрываем «−» и «1», оставляем только кнопку «+»,
+   которая у выбранной позиции становится красной с белым плюсом. */
+.qnav-screen--lot-single :deep(.liquid-qty-reveal),
+.qnav-screen--lot-single :deep(.group-qty-reveal),
+.qnav-screen--lot-single :deep(.single-qty-btn-minus),
+.qnav-screen--lot-single :deep(.single-qty-field) {
+  display: none !important;
+}
+
+.qnav-screen--lot-single :deep(.has-quantity .liquid-qty-btn-plus),
+.qnav-screen--lot-single :deep(.has-quantity .group-qty-btn-plus),
+.qnav-screen--lot-single :deep(.single-product-actions:has(.single-qty-field) .single-qty-btn-plus) {
+  color: #ffffff !important;
+  opacity: 1 !important;
+  background: transparent !important;
+}
+
 .edit-order-banner { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:12px; border-radius:15px; background:#fff; border:1px solid #e6e6ea; margin:0 12px 12px; box-shadow:0 3px 12px #24242905; font-family:"Rezonance Checkout Montserrat",Montserrat,sans-serif; }
 .edit-order-banner b,.edit-order-banner small { display:block; } .edit-order-banner b { font-size:12px; font-weight:700; color:#303234; } .edit-order-banner small { font-size:10px; line-height:1.4; margin-top:3px; color:#777982; font-weight:550; } .edit-order-banner button { font:650 11px "Rezonance Checkout Montserrat",Montserrat,sans-serif; background:#f1f1f4; color:#565862; padding:8px 10px; border:0; border-radius:10px; white-space:nowrap; cursor:pointer; }
 
@@ -1617,6 +1751,16 @@ watch(
    Категория названа активной кнопкой в навигации снизу, поэтому
    отдельный заголовок только дублировал её и съедал 77px высоты.
    Оставляем отступ: поиск отделён от края, товары выше на экране. */
+.lot-assembly-header-shell {
+  max-width: 480px;
+  margin: 0 auto;
+  padding-top: 6px;
+}
+
+.qnav-screen--lot-assembling .main-content-wrapper {
+  padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+}
+
 .category-top-space {
   height: 22px;
 }

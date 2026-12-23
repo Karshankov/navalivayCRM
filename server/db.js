@@ -41,6 +41,7 @@ import { migratePosCustomerLink } from './migrations/add_pos_customer_link.js';
 import { migrateLowStockGroups } from './migrations/add_low_stock_groups.js';
 import { migrateAgreements } from './migrations/add_agreements.js';
 import { migrateBusinessBot } from './migrations/add_business_bot.js';
+import { migrateTelegramMessenger } from './migrations/add_telegram_messenger.js';
 import { migrateUserbotEntities } from './migrations/add_userbot_entities.js';
 import { migrateCustomerDeletedAt } from './migrations/add_customer_deleted_at.js';
 import { migratePosSales } from './migrations/add_pos_sales.js';
@@ -59,6 +60,7 @@ import { migrateCashbackTables } from './migrations/add_cashback_tables.js';
 import { migrateCardPaymentLimits } from './migrations/add_card_payment_limits.js';
 import { migrateCardPaymentTariffLimits } from './migrations/add_card_payment_tariff_limits.js';
 import { migrateBetaAccess } from './migrations/add_beta_access.js';
+import { migrateLots } from './migrations/add_lots.js';
 import { seedBetaTestersFromEnv } from './utils/beta-guard.js';
 import { migrateWholesalePricing } from './migrations/add_wholesale_pricing.js';
 import { migrateWholesaleQuantityTiers } from './migrations/add_wholesale_quantity_tiers.js';
@@ -244,6 +246,7 @@ export function initDb() {
   migrateLowStockGroups();
   migrateAgreements();
   migrateBusinessBot();
+  migrateTelegramMessenger();
   migrateUserbotEntities();
   migrateCustomerDeletedAt();
   migrateClientNumber();
@@ -308,6 +311,7 @@ export function initDb() {
   // Промокоды и рулетка удалены из проекта — сносим их таблицы и колонки.
   migrateRemovePromoAndWheel();
   migrateBetaAccess(db);
+  migrateLots();
   seedBetaTestersFromEnv(db);
 
   seedIfEmpty();

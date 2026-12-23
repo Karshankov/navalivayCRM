@@ -208,6 +208,12 @@ const router = createRouter({
           component: () => import("@/views/admin/crm/CrmCashback.vue"),
           beforeEnter: requireAdminAuth,
         },
+        {
+          path: "crm/messages",
+          name: "CrmMessages",
+          redirect: "/admin/crm/orders",
+          beforeEnter: requireAdminAuth,
+        },
       ],
     },
     {

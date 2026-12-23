@@ -604,6 +604,10 @@ export interface OrderItem {
   discount_amount: number;
   total_price: number;
   total_cost: number;
+  lot_id?: string | null;
+  lot_instance_id?: string | null;
+  lot_title?: string | null;
+  lot_step_id?: string | null;
 }
 
 export interface Procurement {
@@ -2459,6 +2463,7 @@ export const useCrmStore = defineStore("crm", () => {
   let realtimeActive = false;
   let realtimeGeneration = 0;
   let realtimeEventSource: EventSource | null = null;
+  const emergencyLockdownTick = ref(0);
   let realtimeReconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let realtimeHealthTimer: ReturnType<typeof setTimeout> | null = null;
   let realtimeReconnectAttempt = 0;
@@ -2547,6 +2552,11 @@ export const useCrmStore = defineStore("crm", () => {
         if (realtimeEventSource === source && realtimeConfirmed) {
           watchRealtimeHealth(REALTIME_HEARTBEAT_TIMEOUT_MS);
         }
+      });
+      source.addEventListener("lockdown", () => {
+        if (realtimeEventSource !== source) return;
+        emergencyLockdownTick.value += 1;
+        stopRealtime();
       });
       source.onerror = () => {
         if (realtimeEventSource === source) recoverRealtime();
@@ -6234,6 +6244,7 @@ export const useCrmStore = defineStore("crm", () => {
     startPolling,
     stopPolling,
     startRealtime,
+    emergencyLockdownTick,
     stopRealtime,
     subscribeOrderActivity,
     checkForNewOrders,

@@ -24,29 +24,29 @@
     <section v-else-if="stage === 'review'" class="rz-card rz-review">
       <header class="rz-review-copy">
         <h1>{{ editing ? 'Проверьте изменения' : 'Проверьте заказ' }}</h1>
-        <p v-if="!items.length">Корзина пуста</p>
+        <p v-if="!hasAnyContent">Корзина пуста</p>
         <p v-if="editing && error" class="rz-error" role="alert">{{ error }}</p>
         <button v-if="editing && error" type="button" class="rz-back" :disabled="busy" @click="$emit('retry')">Повторить</button>
       </header>
-      <button v-if="items.length" type="button" class="rz-gallery" aria-label="Посмотреть и изменить состав заказа" aria-haspopup="dialog" @click="openItems">
+      <button v-if="hasAnyContent" type="button" class="rz-gallery" aria-label="Посмотреть и изменить состав заказа" aria-haspopup="dialog" @click="openItems">
         <span class="rz-gallery-heading">
           <span>Состав заказа <small>· {{ quantityLabel }}</small></span>
           <strong>{{ amount(cartTotal) }} <small>BYN</small></strong>
         </span>
         <span class="rz-photos">
-          <span v-for="item in gallery" :key="itemKey(item)" class="rz-thumb">
-            <img v-if="item.image" :src="item.image" :alt="item.title" />
+          <span v-for="thumb in gallery" :key="thumb.key" class="rz-thumb">
+            <img v-if="thumb.image" :src="thumb.image" :alt="thumb.title" />
             <CubeIcon v-else aria-hidden="true" />
-            <small v-if="item.quantity > 1">×{{ item.quantity }}</small>
+            <small v-if="thumb.badge">{{ thumb.badge }}</small>
           </span>
-          <span v-if="items.length > 5" class="rz-thumb rz-overflow">+{{ items.length - 4 }}</span>
+          <span v-if="totalThumbCount > 5" class="rz-thumb rz-overflow">+{{ totalThumbCount - 4 }}</span>
           <span v-if="!hintSeen" class="rz-tap" aria-hidden="true"><i /><i /><i /></span>
         </span>
       </button>
       <div class="rz-actions">
-        <button v-if="items.length" type="button" class="rz-action" :disabled="busy || disabled" @click="next">Да, заказ верен <ChevronRightIcon /></button>
+        <button v-if="hasAnyContent" type="button" class="rz-action" :disabled="busy || disabled" @click="next">Да, заказ верен <ChevronRightIcon /></button>
         <button type="button" class="rz-action rz-action-dark" @click="$emit('back')">
-          {{ items.length ? (editing ? 'Продолжить редактирование' : 'Хочу изменить заказ') : 'В ассортимент' }} <ArrowLeftIcon v-if="items.length" />
+          {{ hasAnyContent ? (editing ? 'Продолжить редактирование' : 'Хочу изменить заказ') : 'В ассортимент' }} <ArrowLeftIcon v-if="hasAnyContent" />
         </button>
       </div>
     </section>
@@ -138,7 +138,7 @@
           <b>Списать кэшбэк</b>
           <small v-if="cashbackFrozen">Кэшбэк заморожен</small>
           <small v-else-if="cashbackRedeemableByn">Сейчас на балансе <b>{{ amount(cashbackBalanceByn) }} BYN</b></small>
-          <small v-else>Списание пока недоступно</small>
+          <small v-else>{{ cashbackUnavailableReason || 'Списание пока недоступно' }}</small>
         </span>
         <span class="rz-redeem-switch" aria-hidden="true"><i /></span>
       </button>
@@ -152,7 +152,8 @@
         </div>
         <div class="rz-discount-reveal" :class="{ 'rz-discount-reveal--open': cashbackAppliedByn > 0 }"><div class="rz-discount-line"><span>Списание кэшбэка</span><b>−{{ amount(cashbackAppliedByn) }} BYN</b></div></div>
         <div class="rz-total"><span>{{ delivery ? 'Итого без доставки' : 'Итого к оплате' }}</span><strong>{{ amount(payableTotal) }} BYN</strong></div>
-        <div v-if="cashbackRate" class="rz-reward"><span>Кэшбэк за этот заказ <small>{{ cashbackRate }}%</small></span><strong>+{{ rewardAmount(cashbackForOrder) }} BYN</strong></div>
+        <div v-if="cashbackRate && cashbackForOrder > 0" class="rz-reward"><span>Кэшбэк за этот заказ <small>{{ cashbackRate }}%</small></span><strong>+{{ rewardAmount(cashbackForOrder) }} BYN</strong></div>
+        <div v-else-if="cashbackRate && nonAccruableLotsAmount > 0" class="rz-reward rz-reward--muted"><span>За этот лот кэшбэк не начисляется</span></div>
       </div>
       <slot name="agreement" />
       <p v-if="error" class="rz-error" role="alert">{{ error }}</p>
@@ -167,8 +168,68 @@
       </button>
     </section>
 
-    <RezonanceCheckoutSheet :open="sheet === 'items'" title="Состав заказа" @close="sheet = null">
-      <div v-if="!items.length" class="rz-no-items">Корзина пуста</div>
+    <RezonanceCheckoutSheet :open="sheet === 'items'" title="Состав заказа" @close="closeItemsSheet">
+      <div v-if="!hasAnyContent" class="rz-no-items">Корзина пуста</div>
+      <article v-for="lot in lots || []" :key="lot.instanceId" class="rz-lot">
+        <div class="rz-lot-head">
+          <span class="rz-item-photo rz-lot-thumb">
+            <img v-if="lotThumb(lot)" :src="lotThumb(lot)!" :alt="lot.title" />
+            <CubeIcon v-else aria-hidden="true" />
+          </span>
+          <span class="rz-item-copy rz-lot-copy">
+            <small class="rz-lot-label">ЛОТ</small>
+            <b>{{ lot.title }}</b>
+            <div class="rz-lot-heading">
+              <strong class="rz-lot-price">{{ amount(lot.priceRub) }} BYN</strong>
+              <button
+                type="button"
+                class="rz-lot-disclosure"
+                :class="{ 'rz-lot-disclosure--open': isLotExpanded(lot.instanceId) }"
+                :aria-expanded="isLotExpanded(lot.instanceId)"
+                @click="toggleLotExpanded(lot.instanceId)"
+              >
+                <span>{{ isLotExpanded(lot.instanceId) ? 'Свернуть состав лота' : 'Посмотреть состав лота' }}</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </button>
+            </div>
+          </span>
+        </div>
+
+        <div class="rz-lot-details" :class="{ 'rz-lot-details--open': isLotExpanded(lot.instanceId) }">
+          <div class="rz-lot-details-inner">
+            <div class="rz-lot-composition">
+              <div v-for="(sel, sIdx) in lot.selections" :key="`${lot.instanceId}-${sIdx}`" class="rz-lot-part">
+                <div class="rz-lot-part-copy">
+                  <small v-if="sel.stepLabel">{{ sel.stepLabel }}</small>
+                  <b>
+                    {{ sel.productTitle }}<template v-if="sel.quantity > 1"> ×{{ sel.quantity }}</template>
+                  </b>
+                  <span v-if="sel.variantName" class="rz-lot-part-variant">{{ sel.variantName }}</span>
+                </div>
+                <span v-if="sel.isGift" class="rz-lot-part-gift">Подарок</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="rz-lot-actions">
+          <button type="button" class="rz-lot-action" @click="requestEditLot(lot)">
+            Изменить состав лота
+          </button>
+          <button
+            type="button"
+            class="rz-lot-action rz-lot-action--delete"
+            aria-label="Удалить лот"
+            @click="confirmDeleteLot = lot"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5" />
+            </svg>
+          </button>
+        </div>
+      </article>
       <article v-for="item in items" :key="itemKey(item)" class="rz-item">
         <span class="rz-item-photo"><img v-if="item.image" :src="item.image" alt="" /><CubeIcon v-else aria-hidden="true" /></span>
         <span class="rz-item-copy">
@@ -184,9 +245,22 @@
       </article>
       <template #footer>
         <div class="rz-sheet-total"><span>Итого</span><strong>{{ amount(cartTotal) }} BYN</strong></div>
-        <button type="button" class="rz-action" @click="sheet = null">Готово</button>
+        <button type="button" class="rz-action" @click="closeItemsSheet">Готово</button>
       </template>
     </RezonanceCheckoutSheet>
+
+    <Teleport to="body">
+      <div v-if="confirmDeleteLot" class="rz-lot-dialog-wrap" @click="confirmDeleteLot = null">
+        <section class="rz-lot-dialog" role="alertdialog" aria-modal="true" aria-label="Удалить лот" @click.stop>
+          <h3>Удалить лот?</h3>
+          <p>Все позиции этого лота будут удалены из заказа.</p>
+          <div class="rz-lot-dialog-actions">
+            <button type="button" class="rz-lot-dialog-btn" @click="confirmDeleteLot = null">Отмена</button>
+            <button type="button" class="rz-lot-dialog-btn rz-lot-dialog-btn--danger" @click="confirmRemoveLot">Удалить</button>
+          </div>
+        </section>
+      </div>
+    </Teleport>
 
     <RezonanceCheckoutSheet :open="sheet === 'card'" title="Оплата картой временно недоступна" @close="sheet = null">
       <p class="rz-sheet-copy">{{ cardUnavailableText || 'Сейчас при самовывозе принимаем только наличные. Извини за неудобства!' }}</p>
@@ -252,7 +326,7 @@ import {
   ArrowLeftIcon, ArrowRightIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, CubeIcon,
   InformationCircleIcon, MinusIcon, PlusIcon, PencilIcon, ShoppingCartIcon,
 } from "@heroicons/vue/24/outline";
-import type { CartItem } from "@/stores/cart";
+import type { CartItem, CartLot } from "@/stores/cart";
 import RezonanceCheckoutSheet from "./RezonanceCheckoutSheet.vue";
 import "./checkout.css";
 
@@ -277,9 +351,11 @@ const props = defineProps<{
   } | null;
   cashbackRedeemableByn: number;
   cashbackAppliedByn: number;
+  cashbackUnavailableReason?: string;
   badWeatherDiscountByn?: number;
   payableTotal: number;
   items: CartItem[];
+  lots?: CartLot[];
   cartTotal: number;
   itemTotal?: (item: CartItem) => number;
   payment: Payment;
@@ -308,11 +384,48 @@ const emit = defineEmits<{
   payment: [method: Payment];
   increment: [item: CartItem];
   decrement: [item: CartItem];
+  editLot: [lot: CartLot];
+  removeLot: [instanceId: string];
   redeem: [enabled: boolean];
   retry: [];
 }>();
 
 const sheet = ref<"items" | "conditions" | "card" | "details" | null>(null);
+const expandedLotIds = ref<Record<string, boolean>>({});
+const confirmDeleteLot = ref<CartLot | null>(null);
+
+function lotThumb(lot: CartLot): string | null {
+  return lot.image || lot.selections[0]?.image || null;
+}
+
+function isLotExpanded(instanceId: string): boolean {
+  return Boolean(expandedLotIds.value[instanceId]);
+}
+
+function toggleLotExpanded(instanceId: string) {
+  expandedLotIds.value = {
+    ...expandedLotIds.value,
+    [instanceId]: !expandedLotIds.value[instanceId],
+  };
+}
+
+function closeItemsSheet() {
+  confirmDeleteLot.value = null;
+  sheet.value = null;
+}
+
+function requestEditLot(lot: CartLot) {
+  confirmDeleteLot.value = null;
+  sheet.value = null;
+  emit("editLot", lot);
+}
+
+function confirmRemoveLot() {
+  if (!confirmDeleteLot.value) return;
+  const id = confirmDeleteLot.value.instanceId;
+  confirmDeleteLot.value = null;
+  emit("removeLot", id);
+}
 const hintSeen = ref(false);
 const coach = ref(false);
 const entryActive = ref(true);
@@ -339,23 +452,46 @@ const cashbackBalanceByn = computed(() =>
   props.cashback ? props.cashback.balanceMinor / 100 : props.cashbackRedeemableByn,
 );
 
+const nonAccruableLotsAmount = computed(() =>
+  Math.round(
+    ((props.lots || []).reduce((sum, lot) => (lot.cashbackAccrual ? sum : sum + Number(lot.priceRub || 0)), 0) + Number.EPSILON) * 100,
+  ) / 100,
+);
+
 /**
- * Начисление за заказ: ставка от суммы К ОПЛАТЕ (после списания кэшбэка) —
- * так же считает сервер при выдаче. Заказ, оплаченный кэшбэком целиком,
- * кэшбэка не начисляет (процент от нуля = 0).
+ * Начисление за заказ: ставка от суммы К ОПЛАТЕ (после списания кэшбэка),
+ * за вычетом лотов, у которых отключено начисление кэшбэка.
  */
 const cashbackForOrder = computed(() => {
   if (!cashbackRate.value) return 0;
-  return Math.floor(props.payableTotal * 100 * cashbackRate.value / 100) / 100;
+  const eligible = Math.max(0, props.payableTotal - nonAccruableLotsAmount.value);
+  if (eligible <= 0) return 0;
+  return Math.floor(eligible * 100 * cashbackRate.value / 100) / 100;
 });
 const rewardAmount = (value: number) => value.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const quantity = computed(() => props.items.reduce((sum, item) => sum + item.quantity, 0));
+const hasAnyContent = computed(() => props.items.length > 0 || (props.lots?.length ?? 0) > 0);
+const quantity = computed(() => props.items.reduce((sum, item) => sum + item.quantity, 0) + (props.lots?.length ?? 0));
 const quantityLabel = computed(() => {
   const n = quantity.value;
-  const word = n % 100 >= 11 && n % 100 <= 14 ? "товаров" : n % 10 === 1 ? "товар" : n % 10 >= 2 && n % 10 <= 4 ? "товара" : "товаров";
+  const word = n % 100 >= 11 && n % 100 <= 14 ? "позиций" : n % 10 === 1 ? "позиция" : n % 10 >= 2 && n % 10 <= 4 ? "позиции" : "позиций";
   return `${n} ${word}`;
 });
-const gallery = computed(() => props.items.slice(0, props.items.length > 5 ? 4 : 5));
+const allThumbs = computed(() => [
+  ...(props.lots || []).map((l) => ({
+    key: `lot:${l.instanceId}`,
+    image: l.image || l.selections[0]?.image || null,
+    title: l.title,
+    badge: "ЛОТ",
+  })),
+  ...props.items.map((item) => ({
+    key: itemKey(item),
+    image: item.image || null,
+    title: item.title,
+    badge: item.quantity > 1 ? `×${item.quantity}` : "",
+  })),
+]);
+const totalThumbCount = computed(() => allThumbs.value.length);
+const gallery = computed(() => allThumbs.value.slice(0, allThumbs.value.length > 5 ? 4 : 5));
 const currency = new Intl.NumberFormat("ru-BY", { maximumFractionDigits: 2 });
 const amount = (value: number) => currency.format(value);
 const itemKey = (item: CartItem) => JSON.stringify([item.productId, item.variantId ?? null]);
@@ -415,7 +551,7 @@ function openItems() {
 }
 
 function next() {
-  if (props.items.length) emit("next");
+  if (hasAnyContent.value) emit("next");
 }
 
 function selectDelivery() {
@@ -459,5 +595,304 @@ function showConditions() {
 .rz-delivery-address-input:focus {
   border-color: #bfc6d6;
   box-shadow: none;
+}
+
+.rz-lot {
+  border-bottom: 1px solid #ebebee;
+  padding: 1px 0 11px;
+}
+
+.rz-lot-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0 6px;
+}
+
+.rz-lot-thumb {
+  width: 45px;
+  height: 54px;
+  border-radius: 8px;
+  background: #f4f4f6;
+  padding: 3px;
+  margin-top: 3px;
+  flex: none;
+}
+
+.rz-lot-copy {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 3px;
+}
+
+.rz-lot-label {
+  color: #797a84;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0;
+}
+
+.rz-lot-copy b {
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.35;
+  color: #202124;
+  overflow-wrap: anywhere;
+}
+
+.rz-lot-heading {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.rz-lot-price {
+  flex: none;
+  font-size: 13px;
+  font-weight: 650;
+  color: #202124;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.rz-lot-disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #0867d6;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.rz-lot-disclosure:active {
+  opacity: 0.65;
+}
+
+.rz-lot-disclosure svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  transition: transform 0.32s cubic-bezier(0.22, 0.8, 0.24, 1);
+}
+
+.rz-lot-disclosure--open svg {
+  transform: rotate(180deg);
+}
+
+.rz-lot-details {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows 0.36s cubic-bezier(0.22, 0.8, 0.24, 1),
+    opacity 0.24s ease,
+    visibility 0s 0.36s;
+}
+
+.rz-lot-details--open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows 0.36s cubic-bezier(0.22, 0.8, 0.24, 1),
+    opacity 0.24s ease,
+    visibility 0s;
+}
+
+.rz-lot-details-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.rz-lot-composition {
+  margin: 0 0 10px 55px;
+  padding: 3px 0 2px 10px;
+  border-left: 2px solid #e8ebf0;
+  display: grid;
+  gap: 10px;
+}
+
+.rz-lot-part {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+  min-width: 0;
+}
+
+.rz-lot-part-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.rz-lot-part-copy small {
+  color: #797a84;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.rz-lot-part-copy b {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #202124;
+  overflow-wrap: anywhere;
+}
+
+.rz-lot-part-variant {
+  font-size: 11px;
+  color: #797a84;
+  line-height: 1.3;
+}
+
+.rz-lot-part-gift {
+  font-size: 10px;
+  font-weight: 600;
+  color: #0867d6;
+  white-space: nowrap;
+  flex: none;
+}
+
+.rz-lot-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 90px;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+}
+
+.rz-lot-action {
+  height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: #f4f4f6;
+  color: #202124;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  cursor: pointer;
+  transition: transform 0.14s cubic-bezier(0.22, 0.8, 0.24, 1), background 0.18s ease;
+}
+
+.rz-lot-action:active {
+  transform: scale(0.97);
+}
+
+.rz-lot-action--delete {
+  color: #e40c31;
+  background: #f4f4f6;
+  width: 90px;
+  padding: 0;
+}
+
+.rz-lot-action--delete svg {
+  width: 17px;
+  height: 17px;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.rz-lot-dialog-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 9800;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px 12px max(12px, env(safe-area-inset-bottom, 0px));
+  background: rgba(21, 21, 27, 0.35);
+  font-family: "Rezonance Checkout Montserrat", "Montserrat", Arial, sans-serif;
+}
+
+.rz-lot-dialog {
+  width: 100%;
+  max-width: 426px;
+  background: #ffffff;
+  border-radius: 21px;
+  padding: 17px;
+  display: grid;
+  gap: 12px;
+  box-shadow: 0 12px 32px rgba(20, 23, 32, 0.2);
+}
+
+.rz-lot-dialog h3 {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.3;
+  font-weight: 700;
+  color: #202124;
+}
+
+.rz-lot-dialog p {
+  margin: 0;
+  color: #747680;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.rz-lot-dialog-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.rz-lot-dialog-btn {
+  height: 44px;
+  border: 0;
+  border-radius: 12px;
+  background: #f4f4f6;
+  color: #202124;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.rz-lot-dialog-btn--danger {
+  background: linear-gradient(120deg, #f01322, #c50c20);
+  color: #ffffff;
+}
+
+@media (max-width: 350px) {
+  .rz-lot-composition {
+    margin-left: 48px;
+  }
+  .rz-lot-actions {
+    grid-template-columns: minmax(0, 1fr) 77px;
+  }
+  .rz-lot-action--delete {
+    width: 77px;
+  }
+  .rz-lot-action:not(.rz-lot-action--delete) {
+    padding: 0 7px;
+    font-size: 11px;
+  }
 }
 </style>

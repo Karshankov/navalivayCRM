@@ -15,7 +15,8 @@ import {
   SparklesIcon,
   StarIcon,
   IdentificationIcon,
-  BellIcon
+  BellIcon,
+  ChatBubbleLeftRightIcon
 } from '@heroicons/vue/24/outline'
 
 export const adminTabOptions = ['dashboard', 'products', 'categories', 'banners', 'reminders', 'settings'] as const
@@ -52,6 +53,14 @@ export const crmLinks: SidebarLink[] = [
     icon: ClipboardDocumentCheckIcon,
     to: '/admin/crm/orders'
   },
+  // Временно скрыто до доработки блока TG API чатов:
+  // {
+  //   id: 'crm-messages',
+  //   name: 'Сообщения',
+  //   description: 'Telegram-чаты и быстрые ответы',
+  //   icon: ChatBubbleLeftRightIcon,
+  //   to: '/admin/crm/messages'
+  // },
   {
     id: 'crm-employees',
     name: 'Сотрудники и зарплаты',

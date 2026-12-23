@@ -1,0 +1,4142 @@
+<template>
+  <div
+    class="tg-crm tg-crm-shell"
+    :data-theme="store.theme"
+    @click="closeAllPopovers"
+  >
+    <!-- 3-колоночное рабочее пространство 1-в-1 Telegram Web -->
+    <div
+      class="tg-crm-body"
+      :class="{
+        'tg-crm-body--no-right': !showRightPanel || compact,
+        'tg-crm-body--compact': compact,
+      }"
+    >
+      <!-- ЛЕВАЯ КОЛОНКА: список чатов как в Telegram Web -->
+      <aside class="tg-left" :class="{ 'tg-mobile-hidden': mobileView !== 'list' }">
+        <!-- Верхняя строка: меню (☰) + поиск + переключатель аккаунтов -->
+        <div class="tg-left-head">
+          <div class="tg-menu-wrap" @click.stop>
+            <button
+              type="button"
+              class="tg-circle-btn"
+              title="Меню и аккаунты"
+              @click="menuOpen = !menuOpen"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <line x1="3" y1="6" x2="21" y2="6" />
+                <line x1="3" y1="12" x2="21" y2="12" />
+                <line x1="3" y1="18" x2="21" y2="18" />
+              </svg>
+            </button>
+
+            <!-- Выпадающее меню Telegram Web -->
+            <div v-if="menuOpen" class="tg-dropdown">
+              <div class="tg-dropdown__section">Аккаунты Telegram</div>
+              <button
+                v-for="acc in store.accounts"
+                :key="acc.id"
+                type="button"
+                class="tg-dropdown__item"
+                :class="{ active: acc.id === store.activeAccountId }"
+                @click="switchAccount(acc.id); menuOpen = false"
+              >
+                <span class="tg-mini-avatar" :style="{ background: avatarBg(acc.id) }">
+                  {{ initials(acc.label || acc.username || 'T') }}
+                  <i class="tg-dot" :class="acc.connected ? 'tg-dot--ok' : 'tg-dot--err'" />
+                </span>
+                <span class="tg-dropdown__label">
+                  <strong>{{ acc.label || (acc.username ? `@${acc.username}` : 'Аккаунт') }}</strong>
+                  <small v-if="acc.username">@{{ acc.username }}</small>
+                </span>
+                <span v-if="acc.unread_total > 0" class="tg-badge">{{ acc.unread_total > 99 ? '99+' : acc.unread_total }}</span>
+              </button>
+
+              <button
+                type="button"
+                class="tg-dropdown__item"
+                @click="authModalOpen = true; menuOpen = false"
+              >
+                <span class="tg-dropdown__ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+                </span>
+                <span>Добавить аккаунт</span>
+              </button>
+
+              <button
+                type="button"
+                class="tg-dropdown__item"
+                @click="accountManagerOpen = true; menuOpen = false"
+              >
+                <span class="tg-dropdown__ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
+                </span>
+                <span>Управление аккаунтами</span>
+              </button>
+
+              <div class="tg-dropdown__sep" />
+
+              <button
+                type="button"
+                class="tg-dropdown__item"
+                @click="analyticsModalOpen = true; menuOpen = false"
+              >
+                <span class="tg-dropdown__ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10" /><line x1="12" y1="20" x2="12" y2="4" /><line x1="6" y1="20" x2="6" y2="14" /></svg>
+                </span>
+                <span>Аналитика чатов</span>
+              </button>
+
+              <button
+                type="button"
+                class="tg-dropdown__item"
+                @click="store.toggleReminder()"
+              >
+                <span class="tg-dropdown__ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15 14" /></svg>
+                </span>
+                <span>Напоминания 5 мин (10–21)</span>
+                <span class="tg-switch" :class="{ on: store.reminderEnabled }" />
+              </button>
+
+              <button
+                type="button"
+                class="tg-dropdown__item"
+                @click="toggleDnd"
+              >
+                <span class="tg-dropdown__ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg>
+                </span>
+                <span>Не беспокоить (1 час)</span>
+                <span class="tg-switch" :class="{ on: store.isDndActive }" />
+              </button>
+
+              <button
+                type="button"
+                class="tg-dropdown__item"
+                @click="enableBrowserNotifications"
+              >
+                <span class="tg-dropdown__ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg>
+                </span>
+                <span>Пуш-уведомления</span>
+              </button>
+
+              <button
+                type="button"
+                class="tg-dropdown__item"
+                @click="automationsModalOpen = true; menuOpen = false"
+              >
+                <span class="tg-dropdown__ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>
+                </span>
+                <span>Автоматизации</span>
+              </button>
+
+              <button
+                type="button"
+                class="tg-dropdown__item"
+                :disabled="syncingBlocks || !store.activeAccountId"
+                @click="runSyncBlocks(); menuOpen = false"
+              >
+                <span class="tg-dropdown__ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg>
+                </span>
+                <span>{{ syncingBlocks ? 'Синхронизация ЧС…' : 'Синхронизировать ЧС TG → CRM' }}</span>
+              </button>
+
+              <button
+                type="button"
+                class="tg-dropdown__item"
+                :disabled="store.syncingDialogs || !store.activeAccountId"
+                @click="store.syncDialogs(); menuOpen = false"
+              >
+                <span class="tg-dropdown__ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" /></svg>
+                </span>
+                <span>{{ store.syncingDialogs ? 'Синхронизация…' : 'Синхронизировать чаты' }}</span>
+              </button>
+
+              <button
+                type="button"
+                class="tg-dropdown__item"
+                @click="store.toggleSound()"
+              >
+                <span class="tg-dropdown__ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg>
+                </span>
+                <span>Звук сообщений</span>
+                <span class="tg-switch" :class="{ on: store.soundEnabled }" />
+              </button>
+
+              <button
+                type="button"
+                class="tg-dropdown__item"
+                @click="store.toggleTheme()"
+              >
+                <span class="tg-dropdown__ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>
+                </span>
+                <span>Ночной режим</span>
+                <span class="tg-switch" :class="{ on: store.theme === 'dark' }" />
+              </button>
+
+              <div class="tg-dropdown__foot">
+                <i class="tg-conn-dot" :class="{ ok: store.activeAccount?.connected && store.sseConnected }" />
+                {{ store.activeAccount?.connected ? 'Telegram подключён' : 'Нет подключения' }}
+              </div>
+            </div>
+          </div>
+
+          <!-- Поисковая капсула Telegram Web -->
+          <div class="tg-search-pill">
+            <svg class="tg-search-pill__ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <circle cx="11" cy="11" r="7" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <input
+              v-model="store.searchQuery"
+              type="search"
+              class="tg-search-input"
+              placeholder="Поиск"
+              @input="debouncedFetchDialogs"
+            />
+            <!-- Компактные аватары аккаунтов справа в строке поиска (как в Telegram Web) -->
+            <button
+              v-if="store.accounts.length"
+              type="button"
+              class="tg-acc-stack"
+              :title="store.activeAccount?.label || store.activeAccount?.username || 'Аккаунты'"
+              @click.stop="menuOpen = !menuOpen"
+            >
+              <span
+                v-for="acc in store.accounts.slice(0, 3)"
+                :key="acc.id"
+                class="tg-acc-stack__av"
+                :class="{ active: acc.id === store.activeAccountId }"
+                :style="{ background: avatarBg(acc.id) }"
+              >
+                {{ initials(acc.label || acc.username || 'T') }}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Вкладки папок и CRM-фильтров с подчёркиванием (как All / папки в Telegram Web) -->
+        <div class="tg-tabs">
+          <button
+            v-for="f in smartFilters"
+            :key="f.id"
+            type="button"
+            class="tg-tab"
+            :class="{ active: store.filter === f.id && store.activeFolderId === null && !store.activeTagId }"
+            @click="selectSmartFilter(f.id)"
+          >
+            <span>{{ f.label }}</span>
+            <span
+              v-if="f.id === 'all' && store.totalUnreadCount > 0"
+              class="tg-tab__badge"
+            >
+              {{ store.totalUnreadCount > 99 ? '99+' : store.totalUnreadCount }}
+            </span>
+          </button>
+
+          <button
+            v-for="folder in store.folders"
+            :key="`f-${folder.folder_id}`"
+            type="button"
+            class="tg-tab"
+            :class="{ active: store.activeFolderId === folder.folder_id }"
+            @click="selectFolder(folder.folder_id)"
+          >
+            <span>{{ folder.title }}</span>
+          </button>
+        </div>
+
+        <!-- Умный баннер напоминаний о непрочитанных (10:00–21:00) -->
+        <div v-if="store.waitingDialogs.length && store.reminderEnabled" class="tg-wait-banner">
+          <button
+            type="button"
+            class="tg-wait-banner__open"
+            @click="openDialog(store.waitingDialogs[0].dlg.peer_id)"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15 14" /></svg>
+            <span>Ждут ответа: <strong>{{ store.waitingDialogs.length }}</strong> · до {{ store.waitingDialogs[0].waitMin }} мин</span>
+          </button>
+          <button
+            type="button"
+            class="tg-wait-banner__snooze"
+            title="Отложить напоминания на 15 минут"
+            @click="store.snoozeReminders(15); showToast('Напоминания отложены на 15 мин')"
+          >
+            +15м
+          </button>
+        </div>
+
+        <!-- Компактная строка CRM-тегов (если есть) -->
+        <div v-if="store.tags.length" class="tg-tag-strip">
+          <button
+            v-for="tag in store.tags"
+            :key="tag.id"
+            type="button"
+            class="tg-tag-pill"
+            :class="{ active: store.activeTagId === tag.id }"
+            :style="store.activeTagId === tag.id ? { background: tag.color, color: '#fff', borderColor: tag.color } : {}"
+            @click="selectTag(tag.id)"
+          >
+            <i class="tg-tag-dot" :style="{ background: store.activeTagId === tag.id ? '#fff' : tag.color }" />
+            {{ tag.name }}
+          </button>
+        </div>
+
+        <!-- Поисковые результаты по всем сообщениям -->
+        <div v-if="store.searchQuery.trim().length >= 2 && globalResults.length" class="tg-global-results">
+          <div class="tg-global-results__head">Сообщения ({{ globalResults.length }})</div>
+          <button
+            v-for="res in globalResults"
+            :key="`g-${res.peer_id}-${res.telegram_msg_id}`"
+            type="button"
+            class="tg-global-results__item"
+            @click="jumpToGlobalResult(res)"
+          >
+            <div class="tg-global-results__top">
+              <strong>{{ res.dialog_title || `ID ${res.peer_id}` }}</strong>
+              <small>{{ formatShortTime(res.created_at) }}</small>
+            </div>
+            <span class="tg-global-results__text">{{ res.text }}</span>
+          </button>
+        </div>
+
+        <!-- Список диалогов -->
+        <div class="tg-dialog-list">
+          <!-- Кнопка возврата из архива -->
+          <button
+            v-if="store.filter === 'archived'"
+            type="button"
+            class="tg-archive-row tg-archive-row--back"
+            @click="selectSmartFilter('all')"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6" /></svg>
+            <strong>Назад к чатам</strong>
+          </button>
+
+          <!-- Свернутая строка «Архив» как в Telegram Web -->
+          <button
+            v-else-if="store.filter === 'all' && !store.searchQuery && store.archivedCount > 0"
+            type="button"
+            class="tg-archive-row"
+            @click="selectSmartFilter('archived')"
+          >
+            <span class="tg-archive-ico">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="21 8 21 21 3 21 3 8" /><rect x="1" y="3" width="22" height="5" /><line x1="10" y1="12" x2="14" y2="12" /></svg>
+            </span>
+            <span class="tg-archive-body">
+              <strong>Архивированные чаты</strong>
+              <small>Нажмите, чтобы открыть архив</small>
+            </span>
+            <span class="tg-archive-badge">{{ store.archivedCount }}</span>
+          </button>
+
+          <div v-if="!store.accounts.length" class="tg-empty-left">
+            <p>Нет подключённых аккаунтов Telegram</p>
+            <button type="button" class="tg-btn-primary" @click="authModalOpen = true">
+              Подключить по QR / SMS
+            </button>
+          </div>
+          <div v-else-if="store.loadingDialogs && !store.dialogs.length" class="tg-empty-left">
+            Загружаем чаты…
+          </div>
+          <div v-else-if="!store.dialogs.length" class="tg-empty-left">
+            Чаты не найдены
+          </div>
+
+          <div
+            v-for="dlg in store.dialogs"
+            :key="`${dlg.account_id}:${dlg.peer_id}`"
+            class="tg-dialog-item"
+            :class="{ active: dlg.peer_id === store.activePeerId && dlg.account_id === store.activeAccountId }"
+            @click="openDialog(dlg.peer_id)"
+            @contextmenu.prevent="openDialogContextMenu($event, dlg)"
+          >
+            <div class="tg-avatar" :style="{ background: avatarBg(dlg.peer_id) }">
+              <img
+                v-if="!failedAvatars[`${dlg.account_id}:${dlg.peer_id}`]"
+                :src="avatarUrl(dlg.account_id, dlg.peer_id)"
+                :alt="dlg.title"
+                class="tg-avatar__img"
+                loading="lazy"
+                @error="markAvatarFailed(dlg.account_id, dlg.peer_id)"
+              />
+              <span v-else>{{ initials(dlg.title) }}</span>
+              <i v-if="dlg.online_status === 'online'" class="tg-online-dot" />
+            </div>
+
+            <div class="tg-dialog-content">
+              <div class="tg-dialog-row1">
+                <strong class="tg-dialog-title">
+                  {{ dlg.title }}
+                  <svg v-if="dlg.is_muted" class="tg-muted-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" title="Звук отключён">
+                    <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                    <path d="M18.63 13A17.89 17.89 0 0 1 18 8" />
+                    <path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14" />
+                    <line x1="1" y1="1" x2="23" y2="23" />
+                  </svg>
+                </strong>
+                <div class="tg-dialog-right1">
+                  <span v-if="dlg.last_message_out" class="tg-check-inline">
+                    {{ (dlg.last_message_id || 0) <= dlg.last_read_outbox_max_id ? '✓✓' : '✓' }}
+                  </span>
+                  <span class="tg-dialog-time">{{ formatShortTime(dlg.last_message_at) }}</span>
+                </div>
+              </div>
+
+              <div class="tg-dialog-row2">
+                <span class="tg-dialog-preview">
+                  <template v-if="isPeerTyping(dlg.account_id, dlg.peer_id)">
+                    <em class="tg-typing-text">печатает…</em>
+                  </template>
+                  <template v-else>
+                    {{ previewText(dlg) }}
+                  </template>
+                </span>
+                <div class="tg-dialog-right2">
+                  <svg v-if="dlg.is_pinned && !dlg.unread_count" class="tg-pin-svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-label="Закреплён">
+                    <path d="M16 3a1 1 0 0 1 .7.3l4 4a1 1 0 0 1 0 1.4l-2.3 2.3.7 4.2a1 1 0 0 1-.28.87l-1.5 1.5a1 1 0 0 1-1.42 0L12 13.66l-5.3 5.3a1 1 0 0 1-1.4-1.42l5.3-5.3-3.9-3.9a1 1 0 0 1 0-1.42l1.5-1.5a1 1 0 0 1 .87-.28l4.2.7L15.3 3.3A1 1 0 0 1 16 3z" />
+                  </svg>
+                  <span v-if="dlg.unread_count > 0" class="tg-unread-pill">{{ dlg.unread_count > 99 ? '99+' : dlg.unread_count }}</span>
+                </div>
+              </div>
+
+              <div v-if="dlg.active_order_number || dlg.tags.length || dlg.viewers?.length || dialogWaitMin(dlg) >= 5" class="tg-dialog-meta">
+                <span
+                  v-if="dialogWaitMin(dlg) >= 5"
+                  class="tg-mini-pill"
+                  :class="dialogWaitMin(dlg) >= 20 ? 'tg-mini-pill--wait-red' : 'tg-mini-pill--wait-amber'"
+                  title="Время ожидания ответа"
+                >
+                  {{ dialogWaitMin(dlg) }} мин
+                </span>
+                <span v-if="dlg.active_order_number" class="tg-mini-pill tg-mini-pill--order">
+                  #{{ dlg.active_order_number }}
+                </span>
+                <span
+                  v-for="tag in dlg.tags.slice(0, 2)"
+                  :key="tag.id"
+                  class="tg-mini-pill"
+                  :style="{ background: `${tag.color}28`, color: tag.color }"
+                >
+                  {{ tag.name }}
+                </span>
+                <span v-if="dlg.viewers?.length" class="tg-mini-pill tg-mini-pill--viewer" title="Коллега сейчас в чате">
+                  {{ dlg.viewers[0].name }}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Плавающая кнопка «Новый чат» в углу левой колонки (как в Telegram Web) -->
+        <button
+          type="button"
+          class="tg-new-chat-fab"
+          title="Новый чат по @username или телефону"
+          @click="newChatModalOpen = true; newChatQuery = ''; newChatError = ''"
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 20h9" />
+            <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+          </svg>
+        </button>
+      </aside>
+
+      <!-- ЦЕНТРАЛЬНАЯ КОЛОНКА: переписка поверх фирменных обоев Telegram -->
+      <section
+        class="tg-center tg-wallpaper"
+        :class="{ 'tg-mobile-hidden': mobileView !== 'chat', 'tg-center--drop': isDraggingFile }"
+        @dragover.prevent="isDraggingFile = true"
+        @dragleave.self="isDraggingFile = false"
+        @drop.prevent="onDropFile"
+      >
+        <div v-if="isDraggingFile && store.activePeerId" class="tg-drop-overlay">
+          <div class="tg-drop-card">
+            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" /></svg>
+            <strong>Отпустите файл, чтобы отправить</strong>
+            <span>Фото, видео или документ (до 18 МБ)</span>
+          </div>
+        </div>
+        <div v-if="!store.activePeerId" class="tg-center-empty">
+          <div class="tg-empty-pill">Выберите чат, чтобы начать общение</div>
+        </div>
+
+        <template v-else>
+          <!-- Шапка чата (56px, как в Telegram Web) -->
+          <header class="tg-chat-header">
+            <div class="tg-chat-header__left">
+              <button type="button" class="tg-mobile-back tg-circle-btn" @click="mobileView = 'list'">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="15 18 9 12 15 6" />
+                </svg>
+              </button>
+              <div class="tg-avatar tg-avatar--sm" :style="{ background: avatarBg(store.activePeerId) }" @click="toggleClientPanel">
+                <img
+                  v-if="store.activeAccountId && !failedAvatars[`${store.activeAccountId}:${store.activePeerId}`]"
+                  :src="avatarUrl(store.activeAccountId, store.activePeerId)"
+                  :alt="store.activeDialog?.title || ''"
+                  class="tg-avatar__img"
+                  @error="markAvatarFailed(store.activeAccountId, store.activePeerId)"
+                />
+                <span v-else>{{ initials(store.activeDialog?.title || store.activePeerId) }}</span>
+                <i v-if="store.activeDialog?.online_status === 'online'" class="tg-online-dot" />
+              </div>
+              <div class="tg-chat-header__info" @click="toggleClientPanel">
+                <strong>{{ store.activeDialog?.title || `ID ${store.activePeerId}` }}</strong>
+                <span class="tg-chat-status">
+                  <template v-if="isActivePeerBlocked">
+                    <span class="tg-status-blocked">заблокирован</span>
+                  </template>
+                  <template v-else-if="store.activePeerTyping">
+                    <em class="tg-typing-text">{{ store.activePeerTyping.includes('Audio') ? 'записывает голосовое…' : 'печатает…' }}</em>
+                  </template>
+                  <template v-else-if="store.activeDialog?.online_status === 'online'">
+                    <span class="tg-status-online">в сети</span>
+                  </template>
+                  <template v-else-if="store.activeDialog?.online_status === 'recently'">
+                    был(а) недавно
+                  </template>
+                  <template v-else-if="store.activeDialog?.last_seen_at">
+                    был(а) {{ formatShortTime(store.activeDialog.last_seen_at) }}
+                  </template>
+                  <template v-else>
+                    {{ store.activeDialog?.username ? `@${store.activeDialog.username}` : `ID ${store.activePeerId}` }}
+                  </template>
+                </span>
+              </div>
+            </div>
+
+            <div class="tg-chat-header__right">
+              <span v-if="store.activePeerViewers.length" class="tg-presence-pill">
+                👀 {{ store.activePeerViewers.map((v) => v.name).join(', ') }}
+              </span>
+              <button
+                type="button"
+                class="tg-circle-btn"
+                :class="{ active: inChatSearchOpen }"
+                title="Поиск по чату"
+                @click="inChatSearchOpen = !inChatSearchOpen"
+              >
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                  <circle cx="11" cy="11" r="7" />
+                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                </svg>
+              </button>
+              <button
+                v-if="!compact"
+                type="button"
+                class="tg-circle-btn"
+                :class="{ active: showRightPanel }"
+                title="Карточка клиента"
+                @click="toggleClientPanel"
+              >
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="3" width="18" height="18" rx="3" />
+                  <line x1="15" y1="3" x2="15" y2="21" />
+                </svg>
+              </button>
+            </div>
+          </header>
+
+          <!-- Закреплённое сообщение в шапке чата (как в Telegram Web) -->
+          <div v-if="store.activeDialog?.pinned_msg_id" class="tg-pinned-bar">
+            <button
+              type="button"
+              class="tg-pinned-bar__main"
+              @click="scrollToMessage(store.activeDialog.pinned_msg_id!)"
+            >
+              <span class="tg-pinned-bar__line" />
+              <span class="tg-pinned-bar__body">
+                <strong>Закреплённое сообщение</strong>
+                <small>{{ store.activeDialog.pinned_msg_text || `Сообщение #${store.activeDialog.pinned_msg_id}` }}</small>
+              </span>
+            </button>
+            <button
+              type="button"
+              class="tg-pinned-bar__unpin"
+              title="Открепить сообщение"
+              @click="unpinActiveMessage"
+            >
+              ✕
+            </button>
+          </div>
+
+          <!-- Поиск внутри чата -->
+          <div v-if="inChatSearchOpen" class="tg-inchat-search">
+            <input
+              v-model="inChatQuery"
+              type="search"
+              placeholder="Найти сообщение в этом чате…"
+              @keyup.enter="runInChatSearch"
+            />
+            <input
+              v-model="inChatDate"
+              type="date"
+              class="tg-inchat-date"
+              title="Перейти к дате"
+              @change="jumpToDate"
+            />
+            <button type="button" class="tg-mini-btn" @click="runInChatSearch">Найти</button>
+            <button type="button" class="tg-mini-btn" @click="closeInChatSearch">✕</button>
+          </div>
+
+          <div v-if="inChatResults.length" class="tg-inchat-results">
+            <button
+              v-for="res in inChatResults"
+              :key="res.telegram_msg_id"
+              type="button"
+              @click="scrollToMessage(res.telegram_msg_id)"
+            >
+              <span>{{ res.text }}</span>
+              <small>{{ formatShortTime(res.created_at) }}</small>
+            </button>
+          </div>
+
+          <!-- Лента сообщений (центрированная колонка 728px как в Telegram Web) -->
+          <div ref="feedEl" class="tg-feed" @scroll="onFeedScroll">
+            <div class="tg-feed-inner">
+              <div v-if="canLoadOlder" class="tg-load-older">
+                <button type="button" :disabled="store.loadingMessages" @click="loadOlderMessages">
+                  {{ store.loadingMessages ? 'Загружаем…' : '↑ Загрузить ранние сообщения' }}
+                </button>
+              </div>
+
+              <template v-for="entry in feedItems" :key="entry.key">
+                <!-- Плашка даты (Сегодня / Вчера / 21 декабря) -->
+                <div v-if="entry.type === 'date'" class="tg-date-divider">
+                  <span>{{ entry.label }}</span>
+                </div>
+
+                <!-- Разделитель «Непрочитанные сообщения» -->
+                <div v-else-if="entry.type === 'unread'" class="tg-unread-divider">
+                  <span>Непрочитанные сообщения</span>
+                </div>
+
+                <!-- Альбом из нескольких фото подряд -->
+                <div
+                  v-else-if="entry.type === 'album'"
+                  class="tg-msg-row"
+                  :class="{ 'tg-msg-row--out': entry.direction === 'out' }"
+                >
+                  <div class="tg-bubble tg-bubble--album" :class="entry.direction === 'out' ? 'tg-bubble--out tg-bubble--tail' : 'tg-bubble--in tg-bubble--tail'">
+                    <div class="tg-album-grid" :class="{ 'tg-album-grid--2': entry.msgs.length === 2, 'tg-album-grid--many': entry.msgs.length >= 3 }">
+                      <img
+                        v-for="p in entry.msgs"
+                        :key="p.telegram_msg_id"
+                        :data-msg-id="p.telegram_msg_id"
+                        :src="mediaUrl(p)"
+                        alt="Фото"
+                        class="tg-album-img"
+                        loading="lazy"
+                        @click="lightboxSrc = mediaUrl(p)"
+                      />
+                    </div>
+                    <div v-if="entry.msgs[entry.msgs.length - 1]?.text" class="tg-msg-text-wrap tg-album-caption">
+                      <span class="tg-msg-text" v-html="formatMessageHtml(entry.msgs[entry.msgs.length - 1])" />
+                    </div>
+                    <div class="tg-msg-foot">
+                      <span>{{ formatClock(entry.msgs[entry.msgs.length - 1].created_at) }}</span>
+                      <span v-if="entry.direction === 'out'" class="tg-check">
+                        {{ entry.msgs[entry.msgs.length - 1].telegram_msg_id <= (store.activeDialog?.last_read_outbox_max_id || 0) ? '✓✓' : '✓' }}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Сообщение -->
+                <div
+                  v-else
+                  :data-msg-id="entry.msg.telegram_msg_id"
+                  class="tg-msg-row"
+                  :class="{
+                    'tg-msg-row--out': entry.msg.direction === 'out',
+                    'tg-msg-row--highlight': highlightedMsgId === entry.msg.telegram_msg_id,
+                    'tg-msg-row--grouped': entry.grouped,
+                    'tg-msg-row--selectable': selectMode,
+                    'tg-msg-row--selected': selectedMsgIds.includes(entry.msg.telegram_msg_id),
+                  }"
+                  @click="selectMode && toggleSelectMsg(entry.msg.telegram_msg_id)"
+                >
+                  <button
+                    v-if="selectMode"
+                    type="button"
+                    class="tg-select-check"
+                    :class="{ checked: selectedMsgIds.includes(entry.msg.telegram_msg_id) }"
+                    aria-label="Выбрать сообщение"
+                  >
+                    <svg v-if="selectedMsgIds.includes(entry.msg.telegram_msg_id)" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+                  </button>
+                  <div
+                    class="tg-bubble"
+                    :class="[
+                      entry.msg.direction === 'out' ? 'tg-bubble--out' : 'tg-bubble--in',
+                      entry.isLastInGroup ? 'tg-bubble--tail' : '',
+                      entry.msg.media_type === 'sticker' ? 'tg-bubble--sticker' : '',
+                    ]"
+                    @dblclick="startReply(entry.msg)"
+                    @contextmenu.prevent="openMsgContextMenu($event, entry.msg)"
+                  >
+                    <!-- Нативный SVG-хвостик Telegram Web -->
+                    <svg
+                      v-if="entry.isLastInGroup && entry.msg.media_type !== 'sticker'"
+                      class="tg-bubble-tail-svg"
+                      :class="entry.msg.direction === 'out' ? 'tg-bubble-tail-svg--out' : 'tg-bubble-tail-svg--in'"
+                      width="11"
+                      height="20"
+                      viewBox="0 0 11 20"
+                      aria-hidden="true"
+                    >
+                      <path
+                        v-if="entry.msg.direction === 'out'"
+                        d="M0 0v20h11C5.2 18.6 2 13.8 2 7V0H0z"
+                        fill="currentColor"
+                      />
+                      <path
+                        v-else
+                        d="M11 0v20H0c5.8-1.4 9-6.2 9-13V0h2z"
+                        fill="currentColor"
+                      />
+                    </svg>
+                    <!-- Цитата ответа (Reply) -->
+                    <button
+                      v-if="entry.msg.reply_to_msg_id"
+                      type="button"
+                      class="tg-reply-quote"
+                      @click="scrollToMessage(entry.msg.reply_to_msg_id)"
+                    >
+                      {{ replyPreview(entry.msg.reply_to_msg_id) }}
+                    </button>
+
+                    <!-- Медиа: Фото -->
+                    <img
+                      v-if="entry.msg.media_type === 'photo'"
+                      :src="mediaUrl(entry.msg)"
+                      alt="Фото"
+                      class="tg-msg-photo"
+                      loading="lazy"
+                      @click="lightboxSrc = mediaUrl(entry.msg)"
+                    />
+
+                    <!-- Медиа: Голосовое -->
+                    <VoiceMessagePlayer
+                      v-else-if="entry.msg.media_type === 'voice'"
+                      :src="mediaUrl(entry.msg)"
+                      :duration="entry.msg.media_meta?.duration"
+                      :waveform="entry.msg.media_meta?.waveform"
+                      :outgoing="entry.msg.direction === 'out'"
+                    />
+
+                    <!-- Медиа: Стикер -->
+                    <img
+                      v-else-if="entry.msg.media_type === 'sticker' && !entry.msg.media_meta?.isVideo"
+                      :src="mediaUrl(entry.msg)"
+                      :alt="entry.msg.media_meta?.alt || 'Стикер'"
+                      class="tg-msg-sticker"
+                      loading="lazy"
+                    />
+                    <video
+                      v-else-if="entry.msg.media_type === 'sticker' || entry.msg.media_type === 'gif' || entry.msg.media_type === 'video_note'"
+                      :src="mediaUrl(entry.msg)"
+                      class="tg-msg-gif"
+                      autoplay
+                      loop
+                      muted
+                      playsinline
+                    />
+
+                    <!-- Медиа: Видео -->
+                    <video
+                      v-else-if="entry.msg.media_type === 'video'"
+                      :src="mediaUrl(entry.msg)"
+                      class="tg-msg-video"
+                      controls
+                      preload="metadata"
+                      playsinline
+                    />
+
+                    <!-- Медиа: Документ -->
+                    <a
+                      v-else-if="entry.msg.media_type === 'document'"
+                      :href="mediaUrl(entry.msg)"
+                      target="_blank"
+                      rel="noopener"
+                      class="tg-msg-doc"
+                    >
+                      <span>📎</span>
+                      <span>{{ entry.msg.media_meta?.fileName || 'Файл' }}</span>
+                      <small v-if="entry.msg.media_meta?.size">{{ formatBytes(entry.msg.media_meta.size) }}</small>
+                    </a>
+
+                    <!-- Текст сообщения с форматированием Telegram и Premium Emoji -->
+                    <div v-if="entry.msg.text" class="tg-msg-text-wrap" @click="onMessageContentClick">
+                      <span class="tg-msg-text" v-html="formatMessageHtml(entry.msg)" />
+                      <span class="tg-msg-meta-inline">
+                        <span v-if="entry.msg.is_edited" class="tg-edited">изм.</span>
+                        <span>{{ formatClock(entry.msg.created_at) }}</span>
+                        <template v-if="entry.msg.direction === 'out'">
+                          <span v-if="entry.msg.send_state === 'sending'" class="tg-send-clock" title="Отправляется…">
+                            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15 14" /></svg>
+                          </span>
+                          <button
+                            v-else-if="entry.msg.send_state === 'error'"
+                            type="button"
+                            class="tg-send-err"
+                            title="Не отправлено. Нажмите, чтобы повторить"
+                            @click.stop="store.retryFailedMessage(entry.msg)"
+                          >
+                            !
+                          </button>
+                          <span v-else class="tg-check">
+                            {{ entry.msg.telegram_msg_id <= (store.activeDialog?.last_read_outbox_max_id || 0) ? '✓✓' : '✓' }}
+                          </span>
+                        </template>
+                      </span>
+                    </div>
+
+                    <!-- Время для медиа без текста -->
+                    <div v-else class="tg-msg-foot">
+                      <span v-if="entry.msg.is_edited" class="tg-edited">изм.</span>
+                      <span>{{ formatClock(entry.msg.created_at) }}</span>
+                      <span v-if="entry.msg.direction === 'out'" class="tg-check">
+                        {{ entry.msg.telegram_msg_id <= (store.activeDialog?.last_read_outbox_max_id || 0) ? '✓✓' : '✓' }}
+                      </span>
+                    </div>
+
+                    <!-- Реакции -->
+                    <div v-if="entry.msg.reactions?.length" class="tg-reactions">
+                      <button
+                        v-for="(r, idx) in entry.msg.reactions"
+                        :key="idx"
+                        type="button"
+                        class="tg-reaction-pill"
+                        :class="{ chosen: r.chosen }"
+                        @click="store.reactToMessage(entry.msg.telegram_msg_id, r.chosen ? '' : (r.emoticon || '👍'))"
+                      >
+                        {{ r.emoticon || '✨' }} <span>{{ r.count }}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </template>
+            </div>
+
+            <!-- Плавающая кнопка «Вниз ↓» как в Telegram Web -->
+            <button
+              v-if="showScrollDownBtn"
+              type="button"
+              class="tg-scroll-down-btn"
+              title="Вниз к новым сообщениям"
+              @click="scrollToBottom(true)"
+            >
+              ↓
+            </button>
+          </div>
+
+          <!-- Нижний плавающий блок ввода (капсула + круглая кнопка микрофона/отправки, как в Telegram Web) -->
+          <div class="tg-bottom-wrap">
+            <div class="tg-bottom-inner">
+              <!-- Автодополнение по /команде -->
+              <div v-if="slashSuggestions.length" class="tg-slash-menu">
+                <button
+                  v-for="s in slashSuggestions"
+                  :key="s.key"
+                  type="button"
+                  @click="applySlashSuggestion(s)"
+                >
+                  <strong>/{{ s.shortcut }}</strong>
+                  <span>{{ s.preview }}</span>
+                </button>
+              </div>
+
+              <!-- Пикер эмодзи / Premium Emoji / стикеров / GIF -->
+              <div v-if="pickerOpen" class="tg-picker">
+                <div class="tg-picker__tabs">
+                  <button type="button" :class="{ active: pickerTab === 'emoji' }" @click="pickerTab = 'emoji'">Эмодзи</button>
+                  <button type="button" :class="{ active: pickerTab === 'premium' }" @click="openPremiumEmojiTab">Premium</button>
+                  <button type="button" :class="{ active: pickerTab === 'stickers' }" @click="openStickersTab">Стикеры</button>
+                  <button type="button" :class="{ active: pickerTab === 'gifs' }" @click="openGifsTab">GIF</button>
+                </div>
+                <div v-if="pickerTab === 'emoji'" class="tg-picker__emojis">
+                  <button
+                    v-for="e in quickEmojis"
+                    :key="e"
+                    type="button"
+                    @click="draftText += e"
+                  >
+                    {{ e }}
+                  </button>
+                </div>
+                <div v-else-if="pickerTab === 'premium'" class="tg-picker__docs">
+                  <template v-for="set in customEmojiSets" :key="set.id">
+                    <div class="tg-picker__set-title">{{ set.title }}</div>
+                    <div class="tg-picker__set-grid">
+                      <button
+                        v-for="em in set.emojis"
+                        :key="em.id"
+                        type="button"
+                        class="tg-picker__premium-btn"
+                        :title="em.alt || 'Premium Emoji'"
+                        @click="draftText += (em.alt || '✨')"
+                      >
+                        <video
+                          v-if="em.mime_type === 'video/webm'"
+                          :src="customEmojiUrl(em.id)"
+                          class="tg-picker__premium-img"
+                          autoplay
+                          loop
+                          muted
+                          playsinline
+                        />
+                        <img
+                          v-else
+                          :src="customEmojiUrl(em.id)"
+                          :alt="em.alt || '✨'"
+                          class="tg-picker__premium-img"
+                          loading="lazy"
+                        />
+                      </button>
+                    </div>
+                  </template>
+                  <p v-if="!customEmojiSets.length" class="tg-picker__empty">Загрузка Premium Emoji или наборов нет…</p>
+                </div>
+                <div v-else-if="pickerTab === 'stickers'" class="tg-picker__docs">
+                  <template v-for="set in stickerSets" :key="set.id">
+                    <div class="tg-picker__set-title">{{ set.title }}</div>
+                    <div class="tg-picker__set-grid">
+                      <button
+                        v-for="st in set.stickers"
+                        :key="st.id"
+                        type="button"
+                        class="tg-picker__sticker-btn"
+                        :title="st.alt || 'Стикер'"
+                        @click="sendStickerOrGif(st)"
+                      >
+                        <img
+                          v-if="st.mime_type !== 'video/webm' && !failedThumbs[st.id]"
+                          :src="docThumbUrl(st)"
+                          :alt="st.alt || '🧩'"
+                          class="tg-picker__thumb"
+                          loading="lazy"
+                          @error="failedThumbs[st.id] = true"
+                        />
+                        <video
+                          v-else-if="st.mime_type === 'video/webm' && !failedThumbs[st.id]"
+                          :src="docThumbUrl(st)"
+                          class="tg-picker__thumb"
+                          autoplay
+                          loop
+                          muted
+                          playsinline
+                          @error="failedThumbs[st.id] = true"
+                        />
+                        <span v-else>{{ st.alt || '🧩' }}</span>
+                      </button>
+                    </div>
+                  </template>
+                  <p v-if="!stickerSets.length" class="tg-picker__empty">Стикеры не загружены</p>
+                </div>
+                <div v-else class="tg-picker__docs">
+                  <div class="tg-picker__gif-grid">
+                    <button
+                      v-for="(g, i) in savedGifs"
+                      :key="g.id"
+                      type="button"
+                      class="tg-picker__gif-btn"
+                      @click="sendStickerOrGif(g)"
+                    >
+                      <video
+                        v-if="!failedThumbs[g.id]"
+                        :src="docThumbUrl(g)"
+                        class="tg-picker__gif-vid"
+                        autoplay
+                        loop
+                        muted
+                        playsinline
+                        @error="failedThumbs[g.id] = true"
+                      />
+                      <span v-else>GIF #{{ i + 1 }}</span>
+                    </button>
+                  </div>
+                  <p v-if="!savedGifs.length" class="tg-picker__empty">Нет сохранённых GIF</p>
+                </div>
+              </div>
+
+              <!-- Нативная полоса «РАЗБЛОКИРОВАТЬ» 1-в-1 как в Telegram Web (писать нельзя) -->
+              <button
+                v-if="isActivePeerBlocked"
+                type="button"
+                class="tg-unblock-bar"
+                @click="unblockActivePeer"
+              >
+                РАЗБЛОКИРОВАТЬ
+              </button>
+
+              <!-- Панель действий мультивыбора (вместо поля ввода) -->
+              <div v-else-if="selectMode" class="tg-select-bar">
+                <button type="button" class="tg-select-bar__cancel" @click="exitSelectMode">Отмена</button>
+                <strong class="tg-select-bar__count">Выбрано: {{ selectedMsgIds.length }}</strong>
+                <div class="tg-select-bar__actions">
+                  <button
+                    type="button"
+                    class="tg-select-bar__btn"
+                    :disabled="!selectedMsgIds.length"
+                    @click="openBatchForward"
+                  >
+                    Переслать
+                  </button>
+                  <button
+                    type="button"
+                    class="tg-select-bar__btn tg-select-bar__btn--danger"
+                    :disabled="!selectedMsgIds.length"
+                    @click="confirmBatchDelete"
+                  >
+                    Удалить
+                  </button>
+                </div>
+              </div>
+
+              <!-- Плавающая строка ввода + круглая кнопка -->
+              <div v-else class="tg-composer-row">
+                <div class="tg-composer-pill">
+                  <!-- Превью Reply / Edit внутри капсулы -->
+                  <div v-if="replyingTo || editingMsg" class="tg-reply-bar">
+                    <div class="tg-reply-bar__line" />
+                    <div class="tg-reply-bar__body">
+                      <strong>{{ editingMsg ? 'Редактирование' : 'Ответ на сообщение' }}</strong>
+                      <p>{{ (editingMsg || replyingTo)?.text || '[Медиа]' }}</p>
+                    </div>
+                    <button type="button" class="tg-reply-bar__close" @click="cancelReplyOrEdit">✕</button>
+                  </div>
+
+                  <!-- Превью прикреплённого фото / файла / видео -->
+                  <div v-if="pendingAttachment" class="tg-photo-preview">
+                    <img v-if="pendingAttachment.isImage" :src="pendingAttachment.dataUrl" alt="Превью" />
+                    <span v-else class="tg-file-ico">{{ pendingAttachment.isVideo ? '🎬' : '📄' }}</span>
+                    <div class="tg-file-meta">
+                      <strong>{{ pendingAttachment.name }}</strong>
+                      <small v-if="pendingAttachment.size">{{ formatBytes(pendingAttachment.size) }}</small>
+                    </div>
+                    <button type="button" @click="pendingAttachment = null">✕</button>
+                  </div>
+
+                  <!-- Мини-панель форматирования (показывается по кнопке Aa) -->
+                  <div v-if="formatBarOpen" class="tg-format-bar">
+                    <button type="button" title="Жирный (**текст**)" @click="wrapSelection('**', '**')"><b>B</b></button>
+                    <button type="button" title="Курсив (__текст__)" @click="wrapSelection('__', '__')"><i>I</i></button>
+                    <button type="button" title="Зачёркнутый (~~текст~~)" @click="wrapSelection('~~', '~~')"><s>S</s></button>
+                    <button type="button" title="Моноширинный (`код`)" @click="wrapSelection('`', '`')">&lt;/&gt;</button>
+                    <button type="button" title="Спойлер (||текст||)" @click="wrapSelection('||', '||')">||</button>
+                    <button type="button" title="Цитата (> текст)" @click="wrapSelection('> ', '')">❝</button>
+                  </div>
+
+                  <div class="tg-composer-line">
+                    <label class="tg-composer-ico" title="Прикрепить фото, видео или файл (или Ctrl+V)">
+                      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                      </svg>
+                      <input type="file" hidden @change="onFileSelect" />
+                    </label>
+
+                    <template v-if="recordingVoice">
+                      <div class="tg-voice-rec">
+                        <span class="tg-rec-dot" />
+                        <strong>Запись: {{ recordingSec }}с</strong>
+                        <button type="button" class="tg-mini-btn" @click="cancelVoiceRecording">Отмена</button>
+                      </div>
+                    </template>
+
+                    <textarea
+                      v-else
+                      ref="inputEl"
+                      v-model="draftText"
+                      rows="1"
+                      class="tg-input"
+                      placeholder="Сообщение"
+                      @input="onInputChange"
+                      @paste="onPaste"
+                      @keydown="onComposerKeydown"
+                    />
+
+                    <button
+                      type="button"
+                      class="tg-composer-ico tg-composer-ico--text"
+                      :class="{ active: formatBarOpen }"
+                      title="Форматирование текста (жирный, курсив, спойлер, цитата)"
+                      @click="formatBarOpen = !formatBarOpen"
+                    >
+                      Aa
+                    </button>
+
+                    <button
+                      type="button"
+                      class="tg-composer-ico"
+                      :class="{ active: pickerOpen }"
+                      title="Эмодзи, стикеры, GIF"
+                      @click="pickerOpen = !pickerOpen"
+                    >
+                      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="10" />
+                        <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+                        <line x1="9" y1="9" x2="9.01" y2="9" />
+                        <line x1="15" y1="9" x2="15.01" y2="9" />
+                      </svg>
+                    </button>
+
+                    <button
+                      type="button"
+                      class="tg-composer-ico"
+                      :class="{ active: showQuickReplies }"
+                      title="Быстрые ответы Telegram Business и CRM"
+                      @click="showQuickReplies = !showQuickReplies"
+                    >
+                      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Отдельная круглая кнопка Telegram Web (Микрофон / Отправить) -->
+                <button
+                  v-if="recordingVoice"
+                  type="button"
+                  class="tg-fab-btn tg-fab-btn--rec"
+                  title="Отправить голосовое"
+                  @click="stopAndSendVoice"
+                >
+                  <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
+                  </svg>
+                </button>
+                <button
+                  v-else-if="!draftText.trim() && !pendingAttachment && !editingMsg"
+                  type="button"
+                  class="tg-fab-btn"
+                  title="Записать голосовое сообщение"
+                  @click="startVoiceRecording"
+                >
+                  <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                    <line x1="12" y1="19" x2="12" y2="23" />
+                    <line x1="8" y1="23" x2="16" y2="23" />
+                  </svg>
+                </button>
+                <button
+                  v-else
+                  type="button"
+                  class="tg-fab-btn"
+                  :disabled="sending"
+                  :title="editingMsg ? 'Сохранить' : 'Отправить'"
+                  @click="submitMessage"
+                >
+                  <svg v-if="editingMsg" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="20 6 9 17 4 12" />
+                  </svg>
+                  <svg v-else width="21" height="21" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
+                  </svg>
+                </button>
+              </div>
+
+              <!-- Блоки быстрых ответов Telegram Business + CRM -->
+              <QuickRepliesBar
+                v-if="showQuickReplies"
+                @select-business="onSelectBusinessReply"
+                @select-crm="onSelectCrmReply"
+              />
+            </div>
+          </div>
+        </template>
+      </section>
+
+      <!-- ПРАВАЯ КОЛОНКА: Карточка клиента -->
+      <ClientContextPanel
+        v-if="showRightPanel && !compact"
+        :class="{ 'tg-mobile-hidden': mobileView !== 'client' }"
+        :closable="true"
+        @close="closeClientPanel"
+        @open-profile="openFullCustomerHub"
+        @create-order="openNativeCreateOrder"
+        @open-cashback="openNativeCashbackModal"
+      />
+    </div>
+
+    <!-- Нативное контекстное меню сообщения (правый клик) -->
+    <div
+      v-if="msgCtxMenu"
+      class="tg-ctx-menu"
+      :style="{ left: `${msgCtxMenu.x}px`, top: `${msgCtxMenu.y}px` }"
+      @click.stop
+    >
+      <div class="tg-ctx-reactions">
+        <button
+          v-for="emo in ['👍', '❤️', '🔥', '😂', '😮', '😢', '🙏']"
+          :key="emo"
+          type="button"
+          @click="reactFromCtx(emo)"
+        >
+          {{ emo }}
+        </button>
+      </div>
+      <div class="tg-ctx-sep" />
+      <button type="button" class="tg-ctx-item" @click="startReply(msgCtxMenu.msg); msgCtxMenu = null">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7" /><path d="M20 18v-2a4 4 0 0 0-4-4H4" /></svg>
+        <span>Ответить</span>
+      </button>
+      <button type="button" class="tg-ctx-item" @click="openForwardModal(msgCtxMenu.msg); msgCtxMenu = null">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 17 20 12 15 7" /><path d="M4 18v-2a4 4 0 0 1 4-4h12" /></svg>
+        <span>Переслать</span>
+      </button>
+      <button type="button" class="tg-ctx-item" @click="togglePinMsgFromCtx(msgCtxMenu.msg)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5" /><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></svg>
+        <span>{{ store.activeDialog?.pinned_msg_id === msgCtxMenu.msg.telegram_msg_id ? 'Открепить' : 'Закрепить' }}</span>
+      </button>
+      <button type="button" class="tg-ctx-item" @click="enterSelectModeWith(msgCtxMenu.msg.telegram_msg_id)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4" /><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" /></svg>
+        <span>Выбрать</span>
+      </button>
+      <button v-if="msgCtxMenu.msg.text" type="button" class="tg-ctx-item" @click="copyMessageText(msgCtxMenu.msg)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+        <span>Копировать текст</span>
+      </button>
+      <button
+        v-if="msgCtxMenu.msg.direction === 'out' && msgCtxMenu.msg.text"
+        type="button"
+        class="tg-ctx-item"
+        @click="startEdit(msgCtxMenu.msg); msgCtxMenu = null"
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
+        <span>Редактировать</span>
+      </button>
+      <button
+        v-if="msgCtxMenu.msg.direction === 'out'"
+        type="button"
+        class="tg-ctx-item tg-ctx-item--danger"
+        @click="confirmDeleteMessage(msgCtxMenu.msg.telegram_msg_id); msgCtxMenu = null"
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /></svg>
+        <span>Удалить</span>
+      </button>
+    </div>
+
+    <!-- Нативное контекстное меню диалога (правый клик в левой колонке) -->
+    <div
+      v-if="dialogCtxMenu"
+      class="tg-ctx-menu"
+      :style="{ left: `${dialogCtxMenu.x}px`, top: `${dialogCtxMenu.y}px` }"
+      @click.stop
+    >
+      <button type="button" class="tg-ctx-item" @click="togglePinFromCtx">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5" /><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></svg>
+        <span>{{ dialogCtxMenu.dlg.is_pinned ? 'Открепить чат' : 'Закрепить чат' }}</span>
+      </button>
+      <button type="button" class="tg-ctx-item" @click="toggleMuteFromCtx">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg>
+        <span>{{ dialogCtxMenu.dlg.is_muted ? 'Включить уведомления' : 'Отключить уведомления' }}</span>
+      </button>
+      <button type="button" class="tg-ctx-item" @click="toggleArchiveFromCtx">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="21 8 21 21 3 21 3 8" /><rect x="1" y="3" width="22" height="5" /><line x1="10" y1="12" x2="14" y2="12" /></svg>
+        <span>{{ dialogCtxMenu.dlg.is_archived ? 'Вернуть из архива' : 'В архив' }}</span>
+      </button>
+      <div class="tg-ctx-sep" />
+      <button type="button" class="tg-ctx-item" :class="dialogCtxMenu.dlg.is_tg_blocked ? '' : 'tg-ctx-item--danger'" @click="blockFromCtx">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg>
+        <span>{{ dialogCtxMenu.dlg.is_tg_blocked ? 'Разблокировать в Telegram' : 'Заблокировать в Telegram (+ CRM)' }}</span>
+      </button>
+      <button type="button" class="tg-ctx-item tg-ctx-item--danger" @click="openDeleteDialogModal(dialogCtxMenu.dlg)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /></svg>
+        <span>Удалить диалог</span>
+      </button>
+    </div>
+
+    <!-- Модалка удаления всего диалога (как в Telegram: у себя / у обоих) -->
+    <div v-if="deletingDialog" class="tg-fwd-backdrop" @click.self="deletingDialog = null">
+      <div class="tg-fwd-modal" style="max-width: 380px; padding: 18px;">
+        <h4 style="margin: 0 0 8px; font-size: 16px;">Удалить чат «{{ deletingDialog.title }}»?</h4>
+        <p style="margin: 0 0 14px; font-size: 13px; color: var(--tg-ink-secondary);">
+          Выберите, удалить ли всю переписку только для вас или для обоих собеседников в Telegram.
+        </p>
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          <button type="button" class="tg-del-choice tg-del-choice--danger" @click="confirmDeleteDialog(true)">
+            Удалить у обоих в Telegram
+          </button>
+          <button type="button" class="tg-del-choice" @click="confirmDeleteDialog(false)">
+            Удалить только у меня
+          </button>
+          <button type="button" class="tg-del-choice tg-del-choice--ghost" @click="deletingDialog = null">
+            Отмена
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Модалка нового чата по @username или номеру телефона -->
+    <div v-if="newChatModalOpen" class="tg-fwd-backdrop" @click.self="newChatModalOpen = false">
+      <div class="tg-fwd-modal" style="max-width: 390px; padding: 18px;">
+        <div class="tg-fwd-head" style="padding: 0 0 12px; border: 0;">
+          <strong>Новый чат в Telegram</strong>
+          <button type="button" @click="newChatModalOpen = false">✕</button>
+        </div>
+        <p style="margin: 0 0 10px; font-size: 12.5px; color: var(--tg-ink-secondary);">
+          Введите @username или номер телефона (+375…), чтобы начать переписку, даже если чата ещё нет в списке.
+        </p>
+        <input
+          v-model="newChatQuery"
+          type="text"
+          class="tg-fwd-search"
+          style="margin: 0 0 10px;"
+          placeholder="@username или +375291234567"
+          @keyup.enter="submitNewChat"
+        />
+        <p v-if="newChatError" style="margin: 0 0 8px; font-size: 12px; color: #ef4444;">{{ newChatError }}</p>
+        <button
+          type="button"
+          class="tg-btn-primary"
+          style="width: 100%;"
+          :disabled="newChatBusy || !newChatQuery.trim()"
+          @click="submitNewChat"
+        >
+          {{ newChatBusy ? 'Ищем…' : 'Открыть чат' }}
+        </button>
+      </div>
+    </div>
+
+    <!-- Модалка аналитики мессенджера -->
+    <AnalyticsModal :open="analyticsModalOpen" @close="analyticsModalOpen = false" />
+
+    <!-- Нативный Telegram Toast-уведомитель -->
+    <div v-if="toastText" class="tg-toast">{{ toastText }}</div>
+
+    <!-- Лайтбокс фото -->
+    <div v-if="lightboxSrc" class="tg-lightbox" @click="lightboxSrc = ''">
+      <img :src="lightboxSrc" alt="Фото" />
+    </div>
+
+    <!-- Модалка пересылки сообщения -->
+    <div v-if="forwardingMsg" class="tg-fwd-backdrop" @click.self="forwardingMsg = null">
+      <div class="tg-fwd-modal">
+        <div class="tg-fwd-head">
+          <strong>Переслать сообщение</strong>
+          <button type="button" @click="forwardingMsg = null">✕</button>
+        </div>
+        <input v-model="forwardSearch" type="search" class="tg-fwd-search" placeholder="Найти чат…" />
+        <div class="tg-fwd-list">
+          <button
+            v-for="dlg in forwardTargets"
+            :key="dlg.peer_id"
+            type="button"
+            class="tg-fwd-item"
+            :disabled="forwardingBusy"
+            @click="confirmForward(dlg.peer_id)"
+          >
+            <span class="tg-mini-avatar" :style="{ background: avatarBg(dlg.peer_id) }">
+              {{ initials(dlg.title) }}
+            </span>
+            <span>{{ dlg.title }}</span>
+          </button>
+          <p v-if="!forwardTargets.length" class="tg-fwd-empty">Чаты не найдены</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Модалка добавления аккаунта (QR / SMS / 2FA / Proxy) -->
+    <AccountAuthModal :open="authModalOpen" @close="authModalOpen = false" />
+
+    <!-- Модалка управления аккаунтами -->
+    <AccountManagerModal
+      :open="accountManagerOpen"
+      @close="accountManagerOpen = false"
+      @add-account="accountManagerOpen = false; authModalOpen = true"
+    />
+
+    <!-- Модалка автоматизаций Telegram -->
+    <AutomationsModal :open="automationsModalOpen" @close="automationsModalOpen = false" />
+
+    <!-- Полная карточка клиента (переиспользуем существующий CustomerHubModal) -->
+    <CustomerHubModal
+      v-if="hubCustomerId"
+      :is-open="Boolean(hubCustomerId)"
+      :prefill="{ customerId: hubCustomerId }"
+      @close="hubCustomerId = null; refreshActiveClientContext()"
+      @action="handleHubAction"
+    />
+
+    <!-- Нативное создание заказа прямо из чата (с предзаполненным @username клиента) -->
+    <OrderCreateModal
+      :is-open="orderCreateOpen"
+      :initial-username="orderCreateUsername"
+      @close="orderCreateOpen = false"
+      @created="handleNativeOrderCreated"
+    />
+
+    <!-- Нативное управление кэшбэком клиента прямо из чата -->
+    <CustomerCashbackModal
+      :is-open="Boolean(cashbackModalTarget)"
+      :customer-id="cashbackModalTarget?.customerId || null"
+      :username="cashbackModalTarget?.username || null"
+      @close="cashbackModalTarget = null"
+      @changed="refreshActiveClientContext"
+    />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import {
+  getDialogWaitMinutes,
+  renderCrmQuickReply,
+  useMessengerStore,
+  type CrmQuickReply,
+  type MessengerDialog,
+  type MessengerMessage,
+  type TelegramQuickReply,
+} from '@/stores/messenger';
+import { useAdminStore } from '@/stores/admin';
+import { prepareOutgoingFormattedText, renderTelegramEntitiesHtml } from '@/utils/telegramFormat';
+import AccountAuthModal from './AccountAuthModal.vue';
+import AccountManagerModal from './AccountManagerModal.vue';
+import AnalyticsModal from './AnalyticsModal.vue';
+import AutomationsModal from './AutomationsModal.vue';
+import ClientContextPanel from './ClientContextPanel.vue';
+import QuickRepliesBar from './QuickRepliesBar.vue';
+import VoiceMessagePlayer from './VoiceMessagePlayer.vue';
+import CustomerHubModal from '@/components/admin/crm/CustomerHubModal.vue';
+import OrderCreateModal from '@/components/crm/OrderCreateModal.vue';
+import CustomerCashbackModal from '@/components/admin/CustomerCashbackModal.vue';
+import type { Order } from '@/stores/crm';
+import './messenger-theme.css';
+
+defineProps<{ compact?: boolean }>();
+
+const store = useMessengerStore();
+const adminStore = useAdminStore();
+
+const menuOpen = ref(false);
+const authModalOpen = ref(false);
+const accountManagerOpen = ref(false);
+const analyticsModalOpen = ref(false);
+const automationsModalOpen = ref(false);
+const deletingDialog = ref<MessengerDialog | null>(null);
+const newChatModalOpen = ref(false);
+const newChatQuery = ref('');
+const newChatBusy = ref(false);
+const newChatError = ref('');
+const forwardingMsg = ref<MessengerMessage | null>(null);
+const forwardMsgIds = ref<number[]>([]);
+const selectMode = ref(false);
+const selectedMsgIds = ref<number[]>([]);
+const unreadDividerMsgId = ref<number | null>(null);
+const forwardSearch = ref('');
+const forwardingBusy = ref(false);
+const showScrollDownBtn = ref(false);
+const msgCtxMenu = ref<{ x: number; y: number; msg: MessengerMessage } | null>(null);
+const dialogCtxMenu = ref<{ x: number; y: number; dlg: MessengerDialog } | null>(null);
+const toastText = ref('');
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+function showToast(text: string) {
+  toastText.value = text;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastText.value = ''; }, 2200);
+}
+
+function closeAllPopovers() {
+  menuOpen.value = false;
+  msgCtxMenu.value = null;
+  dialogCtxMenu.value = null;
+}
+
+function clampMenuPos(x: number, y: number, w = 230, h = 240) {
+  const maxX = Math.max(12, window.innerWidth - w - 12);
+  const maxY = Math.max(12, window.innerHeight - h - 12);
+  return { x: Math.min(x, maxX), y: Math.min(y, maxY) };
+}
+
+function openMsgContextMenu(ev: MouseEvent, msg: MessengerMessage) {
+  closeAllPopovers();
+  const pos = clampMenuPos(ev.clientX, ev.clientY, 240, 260);
+  msgCtxMenu.value = { ...pos, msg };
+}
+
+function openDialogContextMenu(ev: MouseEvent, dlg: MessengerDialog) {
+  closeAllPopovers();
+  const pos = clampMenuPos(ev.clientX, ev.clientY, 210, 120);
+  dialogCtxMenu.value = { ...pos, dlg };
+}
+
+async function reactFromCtx(emo: string) {
+  if (!msgCtxMenu.value) return;
+  const msgId = msgCtxMenu.value.msg.telegram_msg_id;
+  msgCtxMenu.value = null;
+  await store.reactToMessage(msgId, emo);
+}
+
+async function copyMessageText(msg: MessengerMessage) {
+  msgCtxMenu.value = null;
+  if (!msg.text) return;
+  try {
+    await navigator.clipboard.writeText(msg.text);
+    showToast('Текст скопирован');
+  } catch {
+    showToast('Не удалось скопировать');
+  }
+}
+
+async function togglePinFromCtx() {
+  if (!dialogCtxMenu.value) return;
+  const dlg = dialogCtxMenu.value.dlg;
+  dialogCtxMenu.value = null;
+  await store.togglePinDialog(dlg.peer_id, !dlg.is_pinned);
+  showToast(dlg.is_pinned ? 'Чат откреплён' : 'Чат закреплён');
+}
+
+async function toggleMuteFromCtx() {
+  if (!dialogCtxMenu.value) return;
+  const dlg = dialogCtxMenu.value.dlg;
+  dialogCtxMenu.value = null;
+  await store.toggleMuteDialog(dlg.peer_id, !dlg.is_muted);
+  showToast(dlg.is_muted ? 'Уведомления включены' : 'Уведомления отключены');
+}
+
+async function submitNewChat() {
+  const q = newChatQuery.value.trim();
+  if (!q || newChatBusy.value) return;
+  newChatBusy.value = true;
+  newChatError.value = '';
+  try {
+    await store.startChatByQuery(q);
+    newChatModalOpen.value = false;
+    mobileView.value = 'chat';
+    showToast('Чат открыт');
+  } catch (err: any) {
+    newChatError.value = err?.message === 'user_not_found'
+      ? 'Пользователь не найден в Telegram'
+      : (err?.message || 'Не удалось найти пользователя');
+  } finally {
+    newChatBusy.value = false;
+  }
+}
+
+async function toggleArchiveFromCtx() {
+  if (!dialogCtxMenu.value) return;
+  const dlg = dialogCtxMenu.value.dlg;
+  dialogCtxMenu.value = null;
+  await store.toggleArchiveDialog(dlg.peer_id, !dlg.is_archived);
+  showToast(dlg.is_archived ? 'Возвращено из архива' : 'Чат перенесён в архив');
+}
+
+function toggleDnd() {
+  if (store.isDndActive) {
+    store.clearDnd();
+    showToast('Режим «Не беспокоить» выключен');
+  } else {
+    store.setDndForMinutes(60);
+    showToast('Не беспокоить на 1 час');
+  }
+}
+
+async function enableBrowserNotifications() {
+  menuOpen.value = false;
+  const perm = await store.requestBrowserNotifications();
+  if (perm === 'granted') showToast('Пуш-уведомления браузера включены');
+  else if (perm === 'denied') showToast('Уведомления заблокированы в браузере');
+  else showToast('Браузер не поддерживает уведомления');
+}
+
+async function blockFromCtx() {
+  if (!dialogCtxMenu.value) return;
+  const dlg = dialogCtxMenu.value.dlg;
+  dialogCtxMenu.value = null;
+  if (dlg.is_tg_blocked) {
+    if (!window.confirm(`Разблокировать «${dlg.title}» в Telegram?`)) return;
+    await store.unblockPeer(dlg.peer_id);
+    showToast('Пользователь разблокирован в Telegram');
+  } else {
+    if (!window.confirm(`Заблокировать «${dlg.title}» в Telegram и навсегда в CRM?`)) return;
+    await store.blockPeer(dlg.peer_id);
+    showToast('Заблокирован в Telegram и CRM');
+  }
+}
+
+async function unblockActivePeer() {
+  if (!store.activePeerId) return;
+  await store.unblockPeer(store.activePeerId);
+  showToast('Пользователь разблокирован в Telegram');
+}
+
+async function runSyncBlocks() {
+  if (syncingBlocks.value) return;
+  syncingBlocks.value = true;
+  try {
+    const res = await store.syncTelegramBlocks();
+    showToast(`ЧС Telegram: ${res.total_blocked_tg} · Новых в CRM: ${res.crm_created}`);
+  } catch {
+    showToast('Ошибка синхронизации блокировок');
+  } finally {
+    syncingBlocks.value = false;
+  }
+}
+
+function customEmojiUrl(docId: string) {
+  const token = adminStore.token || '';
+  return `/api/admin/crm/messenger/custom-emoji/${encodeURIComponent(store.activeAccountId || '')}/${encodeURIComponent(docId)}?token=${encodeURIComponent(token)}`;
+}
+
+async function openPremiumEmojiTab() {
+  pickerTab.value = 'premium';
+  if (!customEmojiSets.value.length && store.activeAccountId) {
+    const res = await store.apiFetch(`/custom-emoji-sets/${encodeURIComponent(store.activeAccountId)}`);
+    customEmojiSets.value = res.sets || [];
+  }
+}
+
+function openDeleteDialogModal(dlg: MessengerDialog) {
+  dialogCtxMenu.value = null;
+  deletingDialog.value = dlg;
+}
+
+async function confirmDeleteDialog(revoke: boolean) {
+  if (!deletingDialog.value) return;
+  const peerId = deletingDialog.value.peer_id;
+  deletingDialog.value = null;
+  try {
+    await store.deleteDialogHistory(peerId, revoke);
+    showToast(revoke ? 'Диалог удалён у обоих' : 'Диалог удалён у вас');
+  } catch {
+    showToast('Ошибка при удалении диалога');
+  }
+}
+
+function onComposerKeydown(ev: KeyboardEvent) {
+  if (ev.key === 'Enter' && !ev.shiftKey) {
+    ev.preventDefault();
+    void submitMessage();
+    return;
+  }
+  // Стрелка вверх при пустом поле — редактирование последнего своего сообщения (как в Telegram!)
+  if (ev.key === 'ArrowUp' && !draftText.value.trim() && !editingMsg.value) {
+    const lastOut = [...store.activeMessages].reverse().find((m) => m.direction === 'out' && m.text);
+    if (lastOut) {
+      ev.preventDefault();
+      startEdit(lastOut);
+    }
+    return;
+  }
+  // Клавиатурные шорткаты форматирования (Ctrl/Cmd + B / I / E / Shift+X)
+  if (ev.metaKey || ev.ctrlKey) {
+    const k = ev.key.toLowerCase();
+    if (k === 'b') { ev.preventDefault(); wrapSelection('**', '**'); }
+    else if (k === 'i') { ev.preventDefault(); wrapSelection('__', '__'); }
+    else if (k === 'e') { ev.preventDefault(); wrapSelection('`', '`'); }
+    else if (k === 'x' && ev.shiftKey) { ev.preventDefault(); wrapSelection('~~', '~~'); }
+  }
+}
+
+function onGlobalKeydown(ev: KeyboardEvent) {
+  if (ev.key !== 'Escape') return;
+  if (lightboxSrc.value) { lightboxSrc.value = ''; return; }
+  if (msgCtxMenu.value || dialogCtxMenu.value || menuOpen.value) { closeAllPopovers(); return; }
+  if (forwardingMsg.value) { forwardingMsg.value = null; return; }
+  if (pickerOpen.value) { pickerOpen.value = false; return; }
+  if (inChatSearchOpen.value) { closeInChatSearch(); return; }
+  if (replyingTo.value || editingMsg.value) { cancelReplyOrEdit(); }
+}
+
+onMounted(() => window.addEventListener('keydown', onGlobalKeydown));
+const showRightPanel = ref(true);
+const showQuickReplies = ref(true);
+const mobileView = ref<'list' | 'chat' | 'client'>('list');
+const feedEl = ref<HTMLElement | null>(null);
+const inputEl = ref<HTMLTextAreaElement | null>(null);
+
+const draftText = ref('');
+const sending = ref(false);
+const replyingTo = ref<MessengerMessage | null>(null);
+const editingMsg = ref<MessengerMessage | null>(null);
+const pendingAttachment = ref<{ dataUrl: string; name: string; mimeType: string; size: number; isImage: boolean; isVideo: boolean } | null>(null);
+const formatBarOpen = ref(false);
+const failedAvatars = ref<Record<string, boolean>>({});
+const failedThumbs = ref<Record<string, boolean>>({});
+const isDraggingFile = ref(false);
+const lightboxSrc = ref('');
+const hubCustomerId = ref<string | null>(null);
+
+const inChatSearchOpen = ref(false);
+const inChatQuery = ref('');
+const inChatDate = ref('');
+const inChatResults = ref<MessengerMessage[]>([]);
+const globalResults = ref<Array<{
+  account_id: string;
+  peer_id: string;
+  telegram_msg_id: number;
+  direction: 'in' | 'out';
+  text: string;
+  created_at: string;
+  dialog_title: string | null;
+  dialog_username: string | null;
+}>>([]);
+const highlightedMsgId = ref<number | null>(null);
+
+const pickerOpen = ref(false);
+const pickerTab = ref<'emoji' | 'premium' | 'stickers' | 'gifs'>('emoji');
+const stickerSets = ref<any[]>([]);
+const customEmojiSets = ref<any[]>([]);
+const savedGifs = ref<any[]>([]);
+const syncingBlocks = ref(false);
+
+const isActivePeerBlocked = computed(() =>
+  Boolean(store.activeDialog?.is_tg_blocked || store.activeCustomerContext?.is_tg_blocked),
+);
+const quickEmojis = ['😊', '👍', '❤️', '🔥', '🙏', '👋', '✅', '🎉', '😎', '🤝', '📦', '🚗', '💸', '⚡', '👌', '😅'];
+
+// Голосовая запись
+const recordingVoice = ref(false);
+const recordingSec = ref(0);
+let mediaRecorder: MediaRecorder | null = null;
+let audioChunks: Blob[] = [];
+let recTimer: ReturnType<typeof setInterval> | null = null;
+let recCancelled = false;
+
+const smartFilters = [
+  { id: 'all', label: 'Все' },
+  { id: 'unread', label: 'Новые' },
+  { id: 'active_order', label: 'Заказ' },
+  { id: 'delivery', label: 'Доставка' },
+  { id: 'waiting_reply', label: 'Ждут' },
+  { id: 'archived', label: 'Архив' },
+] as const;
+
+// Фирменные градиенты аватаров Telegram
+const AVATAR_GRADIENTS = [
+  'linear-gradient(135deg, #ff885e, #ff516a)',
+  'linear-gradient(135deg, #ffcd6a, #ffa85c)',
+  'linear-gradient(135deg, #82b1ff, #665fff)',
+  'linear-gradient(135deg, #a0de7e, #54cb68)',
+  'linear-gradient(135deg, #53edd6, #28c9b7)',
+  'linear-gradient(135deg, #72d5fd, #2a9ef1)',
+  'linear-gradient(135deg, #e0a2f3, #d669ed)',
+];
+
+function avatarBg(seed: string) {
+  let hash = 0;
+  const s = String(seed || '0');
+  for (let i = 0; i < s.length; i++) hash = ((hash << 5) - hash + s.charCodeAt(i)) | 0;
+  return AVATAR_GRADIENTS[Math.abs(hash) % AVATAR_GRADIENTS.length];
+}
+
+const canLoadOlder = computed(() => {
+  if (!store.activeAccountId || !store.activePeerId) return false;
+  return Boolean(store.hasMoreByChat[`${store.activeAccountId}:${store.activePeerId}`]);
+});
+
+function parseIso(iso?: string | null): Date | null {
+  if (!iso) return null;
+  const d = new Date(iso.includes('T') ? iso : `${iso.replace(' ', 'T')}Z`);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function formatDateLabel(d: Date): string {
+  const now = new Date();
+  const startOfDay = (dt: Date) => new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
+  const diffDays = Math.round((startOfDay(now) - startOfDay(d)) / 86_400_000);
+  if (diffDays === 0) return 'Сегодня';
+  if (diffDays === 1) return 'Вчера';
+  return d.toLocaleDateString('ru-RU', {
+    day: 'numeric',
+    month: 'long',
+    ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}),
+  });
+}
+
+// Лента с автоматическими разделителями дат, группировкой альбомов и сообщений
+const feedItems = computed(() => {
+  const msgs = store.activeMessages;
+  const out: Array<
+    | { type: 'date'; key: string; label: string }
+    | { type: 'unread'; key: string }
+    | { type: 'album'; key: string; direction: 'in' | 'out'; msgs: MessengerMessage[] }
+    | { type: 'msg'; key: string; msg: MessengerMessage; grouped: boolean; isLastInGroup: boolean }
+  > = [];
+  let lastDayKey = '';
+  let insertedUnread = false;
+
+  for (let i = 0; i < msgs.length; i++) {
+    const msg = msgs[i];
+    if (!insertedUnread && unreadDividerMsgId.value && msg.telegram_msg_id === unreadDividerMsgId.value) {
+      insertedUnread = true;
+      out.push({ type: 'unread', key: 'unread-sep' });
+    }
+    const dt = parseIso(msg.created_at);
+    const dayKey = dt ? `${dt.getFullYear()}-${dt.getMonth()}-${dt.getDate()}` : '';
+    if (dt && dayKey !== lastDayKey) {
+      lastDayKey = dayKey;
+      out.push({ type: 'date', key: `d-${dayKey}-${i}`, label: formatDateLabel(dt) });
+    }
+
+    // Группировка подряд идущих фото (альбом Telegram)
+    if (msg.media_type === 'photo' && !msg.reply_to_msg_id && msg.telegram_msg_id > 0) {
+      const group: MessengerMessage[] = [msg];
+      let j = i + 1;
+      while (j < msgs.length && group.length < 10) {
+        const cand = msgs[j];
+        const candDt = parseIso(cand.created_at);
+        const within2Min = dt && candDt && Math.abs(candDt.getTime() - dt.getTime()) <= 120_000;
+        if (cand.media_type === 'photo' && cand.direction === msg.direction && !cand.reply_to_msg_id && within2Min) {
+          group.push(cand);
+          j++;
+        } else {
+          break;
+        }
+      }
+      if (group.length >= 2) {
+        out.push({ type: 'album', key: `alb-${msg.telegram_msg_id}`, direction: msg.direction, msgs: group });
+        i = j - 1;
+        continue;
+      }
+    }
+
+    const prev = i > 0 ? msgs[i - 1] : null;
+    const next = i + 1 < msgs.length ? msgs[i + 1] : null;
+    const prevDt = parseIso(prev?.created_at);
+    const nextDt = parseIso(next?.created_at);
+    const prevSameDay = Boolean(prevDt && dt && prevDt.toDateString() === dt.toDateString());
+    const nextSameDay = Boolean(nextDt && dt && nextDt.toDateString() === dt.toDateString());
+    const grouped = Boolean(prev && prev.direction === msg.direction && prevSameDay);
+    const isLastInGroup = !(next && next.direction === msg.direction && nextSameDay);
+
+    out.push({
+      type: 'msg',
+      key: `m-${msg.telegram_msg_id}`,
+      msg,
+      grouped,
+      isLastInGroup,
+    });
+  }
+  return out;
+});
+
+function avatarUrl(accountId: string, peerId: string) {
+  const token = adminStore.token || '';
+  return `/api/admin/crm/messenger/avatar/${encodeURIComponent(accountId)}/${encodeURIComponent(peerId)}?token=${encodeURIComponent(token)}`;
+}
+
+function markAvatarFailed(accountId: string, peerId: string) {
+  failedAvatars.value[`${accountId}:${peerId}`] = true;
+}
+
+function docThumbUrl(doc: { id: string; access_hash: string; file_reference_b64: string; mime_type?: string }) {
+  const token = adminStore.token || '';
+  const accId = store.activeAccountId || '';
+  return `/api/admin/crm/messenger/doc-thumb/${encodeURIComponent(accId)}/${encodeURIComponent(doc.id)}?accessHash=${encodeURIComponent(doc.access_hash)}&fileRef=${encodeURIComponent(doc.file_reference_b64 || '')}&mime=${encodeURIComponent(doc.mime_type || 'image/webp')}&token=${encodeURIComponent(token)}`;
+}
+
+function formatMessageHtml(msg: MessengerMessage) {
+  return renderTelegramEntitiesHtml(msg.text || '', msg.entities || [], {
+    accountId: msg.account_id,
+    token: adminStore.token || '',
+  });
+}
+
+function onMessageContentClick(ev: MouseEvent) {
+  const target = ev.target as HTMLElement | null;
+  if (target?.classList?.contains('tg-spoiler')) {
+    target.classList.toggle('revealed');
+  }
+}
+
+function formatBytes(bytes: number) {
+  if (!bytes || bytes < 1024) return `${bytes || 0} Б`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+}
+
+function wrapSelection(prefix: string, suffix: string) {
+  const el = inputEl.value;
+  if (!el) {
+    draftText.value += `${prefix}текст${suffix}`;
+    return;
+  }
+  const start = el.selectionStart ?? draftText.value.length;
+  const end = el.selectionEnd ?? draftText.value.length;
+  const selected = draftText.value.slice(start, end) || 'текст';
+  draftText.value = `${draftText.value.slice(0, start)}${prefix}${selected}${suffix}${draftText.value.slice(end)}`;
+  void nextTick(() => {
+    autoResizeInput();
+    el.focus();
+    el.setSelectionRange(start + prefix.length, start + prefix.length + selected.length);
+  });
+}
+
+const slashSuggestions = computed(() => {
+  if (!draftText.value.startsWith('/')) return [];
+  const q = draftText.value.slice(1).toLowerCase();
+  const out: Array<{ key: string; shortcut: string; preview: string; kind: 'business' | 'crm'; item: any }> = [];
+  for (const item of store.activeQuickReplies.telegram_business || []) {
+    if (!q || item.name.toLowerCase().includes(q) || (item.text || '').toLowerCase().includes(q)) {
+      out.push({ key: `b-${item.id}`, shortcut: item.name, preview: item.text || `/${item.name}`, kind: 'business', item });
+    }
+  }
+  for (const tpl of store.activeQuickReplies.crm_templates || []) {
+    const sc = tpl.shortcut || tpl.title;
+    if (!q || sc.toLowerCase().includes(q) || tpl.body.toLowerCase().includes(q)) {
+      out.push({ key: `c-${tpl.id}`, shortcut: sc, preview: tpl.body, kind: 'crm', item: tpl });
+    }
+  }
+  return out.slice(0, 6);
+});
+
+function initials(name: string) {
+  return String(name || '?').trim().slice(0, 1).toUpperCase();
+}
+
+function dialogWaitMin(dlg: MessengerDialog) {
+  return getDialogWaitMinutes(dlg);
+}
+
+function previewText(dlg: MessengerDialog) {
+  if (dlg.last_message_text) return dlg.last_message_text;
+  const map: Record<string, string> = {
+    photo: '🖼 Фото',
+    voice: '🎤 Голосовое сообщение',
+    sticker: '🧩 Стикер',
+    gif: '🎞 GIF',
+    video_note: '⏺ Видеосообщение',
+    document: '📎 Файл',
+  };
+  return (dlg.last_message_media_type && map[dlg.last_message_media_type]) || 'Нет сообщений';
+}
+
+function isPeerTyping(accountId: string, peerId: string) {
+  const entry = store.typingByChat?.[`${accountId}:${peerId}`];
+  return Boolean(entry && entry.expiresAt > Date.now());
+}
+
+function formatClock(iso?: string | null) {
+  const d = parseIso(iso);
+  if (!d) return '';
+  return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+}
+
+function formatShortTime(iso?: string | null) {
+  const d = parseIso(iso);
+  if (!d) return '';
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) {
+    return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  }
+  return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
+}
+
+function mediaUrl(msg: MessengerMessage) {
+  const token = adminStore.token || '';
+  return `/api/admin/crm/messenger/media/${encodeURIComponent(msg.account_id)}/${encodeURIComponent(msg.peer_id)}/${msg.telegram_msg_id}?token=${encodeURIComponent(token)}`;
+}
+
+function replyPreview(replyId: number) {
+  const found = store.activeMessages.find((m) => m.telegram_msg_id === replyId);
+  return found ? (found.text || `[${found.media_type || 'Сообщение'}]`) : `Сообщение #${replyId}`;
+}
+
+async function switchAccount(accountId: string) {
+  store.activeAccountId = accountId;
+  store.activePeerId = '';
+  store.activeFolderId = null;
+  await Promise.all([store.fetchDialogs(), store.fetchQuickReplies()]);
+}
+
+function selectSmartFilter(id: typeof smartFilters[number]['id']) {
+  store.filter = id;
+  store.activeFolderId = null;
+  store.activeTagId = '';
+  void store.fetchDialogs();
+}
+
+function selectFolder(folderId: number) {
+  store.activeFolderId = store.activeFolderId === folderId ? null : folderId;
+  store.filter = 'all';
+  void store.fetchDialogs();
+}
+
+function selectTag(tagId: string) {
+  store.activeTagId = store.activeTagId === tagId ? '' : tagId;
+  void store.fetchDialogs();
+}
+
+let searchDebounce: ReturnType<typeof setTimeout> | null = null;
+function debouncedFetchDialogs() {
+  if (searchDebounce) clearTimeout(searchDebounce);
+  searchDebounce = setTimeout(async () => {
+    void store.fetchDialogs();
+    const q = store.searchQuery.trim();
+    if (q.length >= 2) {
+      globalResults.value = await store.searchGlobalMessages(q);
+    } else {
+      globalResults.value = [];
+    }
+  }, 240);
+}
+
+async function jumpToGlobalResult(res: { peer_id: string; telegram_msg_id: number }) {
+  globalResults.value = [];
+  await openDialog(res.peer_id);
+  void nextTick(() => scrollToMessage(res.telegram_msg_id));
+}
+
+function jumpToDate() {
+  if (!inChatDate.value) return;
+  const target = inChatDate.value;
+  const found = store.activeMessages.find((m) => String(m.created_at || '').startsWith(target));
+  if (found) {
+    scrollToMessage(found.telegram_msg_id);
+    showToast(`Переход к ${target}`);
+  } else {
+    showToast('В загруженной истории сообщений за эту дату нет');
+  }
+}
+
+async function openDialog(peerId: string) {
+  mobileView.value = 'chat';
+  inChatSearchOpen.value = false;
+  inChatResults.value = [];
+  exitSelectMode();
+  unreadDividerMsgId.value = null;
+  const targetDlg = store.dialogs.find((d) => d.peer_id === peerId);
+  const unreadCount = targetDlg?.unread_count || 0;
+  cancelReplyOrEdit();
+  await store.selectChat(peerId);
+  if (unreadCount > 0) {
+    const incoming = store.activeMessages.filter((m) => m.direction === 'in' && m.telegram_msg_id > 0);
+    const idx = Math.max(0, incoming.length - unreadCount);
+    unreadDividerMsgId.value = incoming[idx]?.telegram_msg_id || null;
+  }
+  scrollToBottom();
+}
+
+function enterSelectModeWith(msgId: number) {
+  msgCtxMenu.value = null;
+  selectMode.value = true;
+  selectedMsgIds.value = [msgId];
+}
+
+function exitSelectMode() {
+  selectMode.value = false;
+  selectedMsgIds.value = [];
+}
+
+function toggleSelectMsg(msgId: number) {
+  if (msgId <= 0) return;
+  if (selectedMsgIds.value.includes(msgId)) {
+    selectedMsgIds.value = selectedMsgIds.value.filter((id) => id !== msgId);
+  } else {
+    selectedMsgIds.value = [...selectedMsgIds.value, msgId];
+  }
+}
+
+function openBatchForward() {
+  if (!selectedMsgIds.value.length) return;
+  forwardMsgIds.value = [...selectedMsgIds.value];
+  forwardingMsg.value = store.activeMessages.find((m) => m.telegram_msg_id === selectedMsgIds.value[0]) || null;
+  forwardSearch.value = '';
+}
+
+async function confirmBatchDelete() {
+  if (!selectedMsgIds.value.length) return;
+  if (!window.confirm(`Удалить выбранные сообщения (${selectedMsgIds.value.length}) у обоих?`)) return;
+  const ids = [...selectedMsgIds.value];
+  exitSelectMode();
+  await store.batchDeleteMessages(ids, true);
+  showToast(`Удалено сообщений: ${ids.length}`);
+}
+
+async function togglePinMsgFromCtx(msg: MessengerMessage) {
+  msgCtxMenu.value = null;
+  const isPinned = store.activeDialog?.pinned_msg_id === msg.telegram_msg_id;
+  await store.pinMessage(msg.telegram_msg_id, isPinned);
+  showToast(isPinned ? 'Сообщение откреплено' : 'Сообщение закреплено');
+}
+
+async function unpinActiveMessage() {
+  if (!store.activeDialog?.pinned_msg_id) return;
+  await store.pinMessage(store.activeDialog.pinned_msg_id, true);
+  showToast('Сообщение откреплено');
+}
+
+const forwardTargets = computed(() => {
+  const q = forwardSearch.value.trim().toLowerCase();
+  return store.dialogs.filter((d) => {
+    if (!q) return true;
+    return (d.title || '').toLowerCase().includes(q) || (d.username || '').toLowerCase().includes(q);
+  });
+});
+
+function openForwardModal(msg: MessengerMessage) {
+  forwardMsgIds.value = [msg.telegram_msg_id];
+  forwardingMsg.value = msg;
+  forwardSearch.value = '';
+}
+
+async function confirmForward(toPeerId: string) {
+  const ids = forwardMsgIds.value.length ? forwardMsgIds.value : (forwardingMsg.value ? [forwardingMsg.value.telegram_msg_id] : []);
+  if (!ids.length || forwardingBusy.value) return;
+  forwardingBusy.value = true;
+  try {
+    await store.forwardMessages(toPeerId, ids);
+    forwardingMsg.value = null;
+    forwardMsgIds.value = [];
+    if (selectMode.value) exitSelectMode();
+    showToast(ids.length > 1 ? `Переслано сообщений: ${ids.length}` : 'Сообщение переслано');
+  } finally {
+    forwardingBusy.value = false;
+  }
+}
+
+function scrollToBottom(smooth = false) {
+  void nextTick(() => {
+    if (!feedEl.value) return;
+    if (smooth) {
+      feedEl.value.scrollTo({ top: feedEl.value.scrollHeight, behavior: 'smooth' });
+    } else {
+      feedEl.value.scrollTop = feedEl.value.scrollHeight;
+    }
+    showScrollDownBtn.value = false;
+  });
+}
+
+function scrollToMessage(msgId: number) {
+  const el = feedEl.value?.querySelector(`[data-msg-id="${msgId}"]`) as HTMLElement | null;
+  if (el) {
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    highlightedMsgId.value = msgId;
+    setTimeout(() => { if (highlightedMsgId.value === msgId) highlightedMsgId.value = null; }, 1800);
+  }
+}
+
+async function loadOlderMessages() {
+  if (!store.activeAccountId || !store.activePeerId || !store.activeMessages.length) return;
+  const oldestId = store.activeMessages[0].telegram_msg_id;
+  await store.fetchMessages(store.activeAccountId, store.activePeerId, { beforeId: oldestId, sync: true });
+}
+
+function onFeedScroll() {
+  if (!feedEl.value) return;
+  const distFromBottom = feedEl.value.scrollHeight - feedEl.value.scrollTop - feedEl.value.clientHeight;
+  showScrollDownBtn.value = distFromBottom > 180;
+  if (distFromBottom < 40 && (store.activeDialog?.unread_count || 0) > 0) {
+    void store.markActiveChatRead();
+  }
+  if (!store.loadingMessages && canLoadOlder.value && feedEl.value.scrollTop < 40) {
+    void loadOlderMessages();
+  }
+}
+
+async function runInChatSearch() {
+  inChatResults.value = await store.searchMessagesInChat(inChatQuery.value);
+}
+
+function closeInChatSearch() {
+  inChatSearchOpen.value = false;
+  inChatQuery.value = '';
+  inChatResults.value = [];
+}
+
+function startReply(msg: MessengerMessage) {
+  editingMsg.value = null;
+  replyingTo.value = msg;
+  inputEl.value?.focus();
+}
+
+function startEdit(msg: MessengerMessage) {
+  replyingTo.value = null;
+  editingMsg.value = msg;
+  draftText.value = msg.text;
+  inputEl.value?.focus();
+}
+
+function cancelReplyOrEdit() {
+  replyingTo.value = null;
+  if (editingMsg.value) {
+    editingMsg.value = null;
+    draftText.value = '';
+  }
+}
+
+async function confirmDeleteMessage(msgId: number) {
+  if (!window.confirm('Удалить это сообщение для обеих сторон?')) return;
+  await store.deleteMessage(msgId);
+}
+
+function autoResizeInput() {
+  const el = inputEl.value;
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = `${Math.min(el.scrollHeight, 130)}px`;
+}
+
+function onInputChange() {
+  autoResizeInput();
+  store.notifyTyping('typing');
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+async function attachAnyFile(file: File) {
+  if (file.size > 18 * 1024 * 1024) {
+    window.alert('Максимальный размер файла — 18 МБ.');
+    return;
+  }
+  const dataUrl = await readFileAsDataUrl(file);
+  const mime = file.type || '';
+  pendingAttachment.value = {
+    dataUrl,
+    name: file.name || 'file',
+    mimeType: mime,
+    size: file.size || 0,
+    isImage: mime.startsWith('image/'),
+    isVideo: mime.startsWith('video/'),
+  };
+}
+
+async function onFileSelect(ev: Event) {
+  const input = ev.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (file) await attachAnyFile(file);
+  input.value = '';
+}
+
+async function onPaste(ev: ClipboardEvent) {
+  const items = ev.clipboardData?.items;
+  if (!items) return;
+  for (const item of items) {
+    if (item.kind === 'file') {
+      const file = item.getAsFile();
+      if (file) {
+        ev.preventDefault();
+        await attachAnyFile(file);
+        return;
+      }
+    }
+  }
+}
+
+async function onDropFile(ev: DragEvent) {
+  isDraggingFile.value = false;
+  const file = ev.dataTransfer?.files?.[0];
+  if (file) await attachAnyFile(file);
+}
+
+async function submitMessage() {
+  if (sending.value) return;
+  const text = draftText.value.trim();
+  if (!text && !pendingAttachment.value) return;
+  sending.value = true;
+  try {
+    if (editingMsg.value) {
+      await store.editMessage(editingMsg.value.telegram_msg_id, text);
+      editingMsg.value = null;
+      draftText.value = '';
+      void nextTick(autoResizeInput);
+      return;
+    }
+    const replyId = replyingTo.value?.telegram_msg_id || null;
+    if (pendingAttachment.value) {
+      const att = pendingAttachment.value;
+      if (att.isImage) {
+        await store.sendPhotoMessage(att.dataUrl, att.name, text, replyId);
+      } else {
+        await store.sendFileMessage(att.dataUrl, att.name, att.mimeType, text, replyId);
+      }
+      pendingAttachment.value = null;
+      draftText.value = '';
+    } else {
+      const prepared = prepareOutgoingFormattedText(text);
+      await store.sendTextMessage(prepared.text, replyId, prepared.parseMode);
+      draftText.value = '';
+    }
+    replyingTo.value = null;
+    pickerOpen.value = false;
+    void nextTick(autoResizeInput);
+    scrollToBottom();
+  } finally {
+    sending.value = false;
+  }
+}
+
+async function onSelectBusinessReply(item: TelegramQuickReply) {
+  if (store.quickSendInstant) {
+    await store.sendTelegramQuickReply(item);
+    scrollToBottom();
+  } else {
+    draftText.value = item.text || `/${item.name}`;
+    void nextTick(autoResizeInput);
+    inputEl.value?.focus();
+  }
+}
+
+async function onSelectCrmReply(tpl: CrmQuickReply) {
+  const rendered = renderCrmQuickReply(tpl.body, store.activeCustomerContext);
+  if (store.quickSendInstant) {
+    await store.sendTextMessage(rendered, replyingTo.value?.telegram_msg_id || null);
+    replyingTo.value = null;
+    scrollToBottom();
+  } else {
+    draftText.value = rendered;
+    void nextTick(autoResizeInput);
+    inputEl.value?.focus();
+  }
+}
+
+async function applySlashSuggestion(s: { kind: 'business' | 'crm'; item: any }) {
+  draftText.value = '';
+  if (s.kind === 'business') await onSelectBusinessReply(s.item);
+  else await onSelectCrmReply(s.item);
+}
+
+async function openStickersTab() {
+  pickerTab.value = 'stickers';
+  if (!stickerSets.value.length && store.activeAccountId) {
+    const res = await store.apiFetch(`/stickers/${encodeURIComponent(store.activeAccountId)}`);
+    stickerSets.value = res.sets || [];
+  }
+}
+
+async function openGifsTab() {
+  pickerTab.value = 'gifs';
+  if (!savedGifs.value.length && store.activeAccountId) {
+    const res = await store.apiFetch(`/gifs/${encodeURIComponent(store.activeAccountId)}`);
+    savedGifs.value = res.gifs || [];
+  }
+}
+
+async function sendStickerOrGif(doc: any) {
+  await store.sendDocumentByRef(doc, replyingTo.value?.telegram_msg_id || null);
+  pickerOpen.value = false;
+  replyingTo.value = null;
+  scrollToBottom();
+}
+
+// Запись голосового (MediaRecorder -> Opus)
+async function startVoiceRecording() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const mime = MediaRecorder.isTypeSupported('audio/ogg;codecs=opus')
+      ? 'audio/ogg;codecs=opus'
+      : 'audio/webm;codecs=opus';
+    audioChunks = [];
+    recCancelled = false;
+    recordingSec.value = 0;
+    mediaRecorder = new MediaRecorder(stream, { mimeType: mime });
+    mediaRecorder.ondataavailable = (ev) => { if (ev.data.size > 0) audioChunks.push(ev.data); };
+    mediaRecorder.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop());
+      if (recCancelled || !audioChunks.length) return;
+      const blob = new Blob(audioChunks, { type: mime });
+      const dataUrl = await readFileAsDataUrl(new File([blob], 'voice.ogg', { type: mime }));
+      await store.sendVoiceMessage(dataUrl, Math.max(1, recordingSec.value), replyingTo.value?.telegram_msg_id || null);
+      replyingTo.value = null;
+      scrollToBottom();
+    };
+    mediaRecorder.start();
+    recordingVoice.value = true;
+    store.notifyTyping('record_voice');
+    recTimer = setInterval(() => { recordingSec.value += 1; }, 1000);
+  } catch {
+    window.alert('Не удалось получить доступ к микрофону.');
+  }
+}
+
+function stopAndSendVoice() {
+  if (recTimer) { clearInterval(recTimer); recTimer = null; }
+  recordingVoice.value = false;
+  mediaRecorder?.stop();
+}
+
+function cancelVoiceRecording() {
+  recCancelled = true;
+  if (recTimer) { clearInterval(recTimer); recTimer = null; }
+  recordingVoice.value = false;
+  mediaRecorder?.stop();
+  store.notifyTyping('cancel');
+}
+
+function toggleClientPanel() {
+  if (window.innerWidth <= 768) {
+    mobileView.value = mobileView.value === 'client' ? 'chat' : 'client';
+  } else {
+    showRightPanel.value = !showRightPanel.value;
+  }
+}
+
+function closeClientPanel() {
+  if (window.innerWidth <= 768) mobileView.value = 'chat';
+  else showRightPanel.value = false;
+}
+
+const orderCreateOpen = ref(false);
+const orderCreateUsername = ref<string | null>(null);
+const cashbackModalTarget = ref<{ customerId: string; username: string | null } | null>(null);
+
+function refreshActiveClientContext() {
+  if (store.activeAccountId && store.activePeerId) {
+    void store.fetchClientContext(store.activeAccountId, store.activePeerId);
+  }
+}
+
+function openFullCustomerHub(customerId: string) {
+  hubCustomerId.value = customerId;
+}
+
+function openNativeCreateOrder(payload: { username: string | null }) {
+  orderCreateUsername.value = payload.username || null;
+  orderCreateOpen.value = true;
+}
+
+function openNativeCashbackModal(payload: { customerId: string; username: string | null }) {
+  cashbackModalTarget.value = {
+    customerId: payload.customerId,
+    username: payload.username || null,
+  };
+}
+
+function handleNativeOrderCreated(order: Order) {
+  orderCreateOpen.value = false;
+  showToast(`Заказ #${order.order_number} создан`);
+  refreshActiveClientContext();
+}
+
+function handleHubAction(action: string, context: { customerId?: string | null; username?: string | null }) {
+  if (action === 'cashback' && context?.customerId) {
+    hubCustomerId.value = null;
+    openNativeCashbackModal({
+      customerId: context.customerId,
+      username: context.username || null,
+    });
+  }
+}
+
+watch(() => store.activeMessages.length, (next, prev) => {
+  if (next > prev) scrollToBottom();
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onGlobalKeydown);
+  if (recTimer) clearInterval(recTimer);
+  if (searchDebounce) clearTimeout(searchDebounce);
+  if (toastTimer) clearTimeout(toastTimer);
+});
+</script>
+
+<style scoped>
+/* Общие круглые кнопки Telegram Web */
+.tg-circle-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.tg-circle-btn:hover {
+  background: var(--tg-surface-hover);
+  color: var(--tg-ink);
+}
+.tg-circle-btn.active {
+  color: var(--tg-accent);
+  background: var(--tg-accent-soft);
+}
+
+/* ЛЕВАЯ КОЛОНКА */
+.tg-left {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--tg-border);
+  background: var(--tg-surface);
+}
+.tg-archive-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 10px;
+  margin-bottom: 4px;
+  border-radius: 12px;
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink);
+  text-align: left;
+  cursor: pointer;
+}
+.tg-archive-row:hover { background: var(--tg-surface-hover); }
+.tg-archive-row--back { color: var(--tg-accent); font-size: 14px; }
+.tg-archive-ico {
+  width: 54px; height: 54px; border-radius: 50%;
+  background: var(--tg-surface-elevated); color: var(--tg-ink-secondary);
+  display: grid; place-items: center; flex-shrink: 0;
+}
+.tg-archive-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.tg-archive-body strong { font-size: 14.5px; font-weight: 600; }
+.tg-archive-body small { font-size: 12.5px; color: var(--tg-ink-secondary); }
+.tg-archive-badge {
+  min-width: 22px; height: 22px; padding: 0 7px; border-radius: 999px;
+  background: var(--tg-ink-muted); color: #fff; font-size: 12px; font-weight: 700;
+  display: inline-grid; place-items: center;
+}
+.tg-muted-ico { margin-left: 5px; opacity: 0.6; vertical-align: -1px; }
+.tg-new-chat-fab {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--tg-accent);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  transition: transform 120ms ease, background-color 140ms ease;
+  z-index: 12;
+}
+.tg-new-chat-fab:hover { background: var(--tg-accent-hover); transform: scale(1.05); }
+.tg-left-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 6px;
+  height: 56px;
+  flex-shrink: 0;
+}
+
+/* Выпадающее меню */
+.tg-menu-wrap { position: relative; }
+.tg-dropdown {
+  position: absolute;
+  top: 46px;
+  left: 0;
+  z-index: 60;
+  width: 276px;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--tg-surface);
+  border: 1px solid var(--tg-border-strong);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tg-dropdown__section {
+  padding: 6px 10px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--tg-ink-muted);
+}
+.tg-dropdown__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.tg-dropdown__item:hover { background: var(--tg-surface-hover); }
+.tg-dropdown__item.active { background: var(--tg-accent-soft); color: var(--tg-ink); }
+.tg-dropdown__item:disabled { opacity: 0.5; cursor: default; }
+.tg-dropdown__ico {
+  width: 24px;
+  text-align: center;
+  font-size: 16px;
+  color: var(--tg-ink-secondary);
+}
+.tg-dropdown__label {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.tg-dropdown__label strong {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tg-dropdown__label small {
+  font-size: 11px;
+  color: var(--tg-ink-secondary);
+}
+.tg-dropdown__sep {
+  height: 1px;
+  background: var(--tg-border);
+  margin: 4px 6px;
+}
+.tg-dropdown__foot {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px 4px;
+  font-size: 11px;
+  color: var(--tg-ink-secondary);
+}
+.tg-conn-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #e53935;
+}
+.tg-conn-dot.ok { background: var(--tg-success); }
+.tg-mini-avatar {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.tg-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid var(--tg-surface);
+}
+.tg-dot--ok { background: var(--tg-success); }
+.tg-dot--err { background: #e53935; }
+.tg-switch {
+  margin-left: auto;
+  width: 32px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--tg-border-strong);
+  position: relative;
+  transition: background-color 140ms ease;
+}
+.tg-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 140ms ease;
+}
+.tg-switch.on { background: var(--tg-accent); }
+.tg-switch.on::after { transform: translateX(14px); }
+
+/* Поисковая капсула */
+.tg-search-pill {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px 0 13px;
+  border-radius: 22px;
+  background: var(--tg-surface-muted);
+  border: 1px solid transparent;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.tg-search-pill:focus-within {
+  border-color: var(--tg-accent);
+  background: var(--tg-surface);
+}
+.tg-search-pill__ico {
+  color: var(--tg-ink-muted);
+  flex-shrink: 0;
+}
+.tg-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink);
+  font-size: 14px;
+  outline: none;
+}
+.tg-search-input::placeholder { color: var(--tg-ink-muted); }
+.tg-acc-stack {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  background: transparent;
+  padding: 2px;
+  cursor: pointer;
+}
+.tg-acc-stack__av {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  margin-left: -7px;
+  border: 2px solid var(--tg-surface-muted);
+}
+.tg-acc-stack__av:first-child { margin-left: 0; }
+.tg-acc-stack__av.active { border-color: var(--tg-accent); z-index: 2; }
+
+/* Вкладки папок с подчёркиванием (Telegram Web) */
+.tg-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--tg-border);
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex-shrink: 0;
+}
+.tg-tabs::-webkit-scrollbar { display: none; }
+.tg-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 9px 10px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  border-radius: 8px 8px 0 0;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+.tg-tab:hover { background: var(--tg-surface-hover); color: var(--tg-ink); }
+.tg-tab.active { color: var(--tg-accent); }
+.tg-tab.active::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 0;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--tg-accent);
+}
+.tg-tab__badge {
+  min-width: 19px;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--tg-accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-grid;
+  place-items: center;
+}
+
+.tg-wait-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 6px 10px 2px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  color: #fbbf24;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.tg-wait-banner__open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0;
+  text-align: left;
+}
+.tg-wait-banner__snooze {
+  border: 0;
+  border-radius: 6px;
+  padding: 2px 7px;
+  background: rgba(245, 158, 11, 0.24);
+  color: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.tg-mini-pill--wait-amber {
+  background: rgba(245, 158, 11, 0.2);
+  color: #f59e0b;
+}
+.tg-mini-pill--wait-red {
+  background: rgba(239, 68, 68, 0.22);
+  color: #ef4444;
+}
+.tg-dialog-item.active .tg-mini-pill--wait-amber,
+.tg-dialog-item.active .tg-mini-pill--wait-red {
+  background: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+/* Полоса тегов CRM */
+.tg-tag-strip {
+  display: flex;
+  gap: 5px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--tg-border);
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex-shrink: 0;
+}
+.tg-tag-strip::-webkit-scrollbar { display: none; }
+.tg-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--tg-border);
+  background: transparent;
+  color: var(--tg-ink-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tg-tag-pill:hover { background: var(--tg-surface-hover); }
+.tg-tag-dot { width: 7px; height: 7px; border-radius: 50%; }
+
+/* Список чатов */
+.tg-dialog-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 8px 84px;
+}
+.tg-empty-left {
+  padding: 32px 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--tg-ink-secondary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.tg-btn-primary {
+  border: 0;
+  border-radius: 12px;
+  padding: 10px 18px;
+  background: var(--tg-accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tg-dialog-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: background-color 110ms ease;
+}
+.tg-dialog-item:hover { background: var(--tg-surface-hover); }
+.tg-dialog-item.active {
+  background: var(--tg-accent);
+  color: #fff;
+}
+.tg-dialog-item.active .tg-dialog-title,
+.tg-dialog-item.active .tg-dialog-time,
+.tg-dialog-item.active .tg-dialog-preview,
+.tg-dialog-item.active .tg-check-inline,
+.tg-dialog-item.active .tg-typing-text {
+  color: #ffffff;
+}
+.tg-dialog-item.active .tg-unread-pill {
+  background: #ffffff;
+  color: var(--tg-accent);
+}
+.tg-dialog-item.active .tg-online-dot {
+  border-color: var(--tg-accent);
+}
+.tg-avatar {
+  position: relative;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  color: #fff;
+  font-weight: 600;
+  font-size: 20px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  user-select: none;
+}
+.tg-avatar--sm {
+  width: 42px;
+  height: 42px;
+  font-size: 16px;
+  cursor: pointer;
+}
+.tg-online-dot {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--tg-success);
+  border: 2.5px solid var(--tg-surface);
+}
+.tg-dialog-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.tg-dialog-row1,
+.tg-dialog-row2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.tg-dialog-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--tg-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tg-dialog-right1,
+.tg-dialog-right2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.tg-check-inline {
+  font-size: 12px;
+  color: var(--tg-accent);
+  font-weight: 700;
+}
+.tg-dialog-time {
+  font-size: 12px;
+  color: var(--tg-ink-muted);
+}
+.tg-dialog-preview {
+  font-size: 14px;
+  color: var(--tg-ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tg-typing-text {
+  color: var(--tg-accent);
+  font-style: normal;
+  font-weight: 500;
+}
+.tg-pin-ico {
+  font-size: 12px;
+  opacity: 0.7;
+}
+.tg-unread-pill,
+.tg-badge {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--tg-accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-grid;
+  place-items: center;
+}
+.tg-dialog-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+.tg-mini-pill {
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 700;
+}
+.tg-mini-pill--order {
+  background: rgba(135, 116, 225, 0.22);
+  color: var(--tg-accent);
+}
+.tg-dialog-item.active .tg-mini-pill--order {
+  background: rgba(255, 255, 255, 0.24);
+  color: #fff;
+}
+.tg-mini-pill--viewer {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fbbf24;
+}
+.tg-dialog-quick-actions {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  display: none;
+  gap: 3px;
+  background: var(--tg-surface-elevated);
+  padding: 2px 4px;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+}
+.tg-dialog-item:hover .tg-dialog-quick-actions { display: flex; }
+.tg-dialog-quick-actions button {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font-size: 12px;
+  padding: 3px 4px;
+  border-radius: 6px;
+}
+.tg-dialog-quick-actions button:hover { background: var(--tg-surface-hover); }
+
+/* ЦЕНТРАЛЬНАЯ КОЛОНКА */
+.tg-center {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+}
+.tg-center--drop {
+  outline: 2px dashed var(--tg-accent);
+  outline-offset: -8px;
+}
+.tg-center-empty {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.tg-empty-pill {
+  padding: 6px 16px;
+  border-radius: 999px;
+  background: var(--tg-date-pill-bg);
+  color: var(--tg-date-pill-text);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+/* Шапка чата (56px, как в Telegram Web) */
+.tg-chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 56px;
+  padding: 0 16px;
+  background: var(--tg-surface);
+  border-bottom: 1px solid var(--tg-border);
+  flex-shrink: 0;
+}
+.tg-chat-header__left,
+.tg-chat-header__right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.tg-mobile-back { display: none; }
+.tg-chat-header__info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  cursor: pointer;
+}
+.tg-chat-header__info strong {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--tg-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tg-chat-status {
+  font-size: 13px;
+  color: var(--tg-ink-secondary);
+}
+.tg-status-online { color: var(--tg-accent); }
+.tg-presence-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.16);
+  color: #f59e0b;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Поиск внутри чата */
+.tg-inchat-search {
+  display: flex;
+  gap: 8px;
+  padding: 8px 16px;
+  background: var(--tg-surface);
+  border-bottom: 1px solid var(--tg-border);
+}
+.tg-inchat-search input {
+  flex: 1;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--tg-border-strong);
+  background: var(--tg-surface-muted);
+  color: var(--tg-ink);
+  font-size: 13px;
+  outline: none;
+}
+.tg-mini-btn {
+  border: 1px solid var(--tg-border-strong);
+  background: var(--tg-surface-elevated);
+  color: var(--tg-ink);
+  border-radius: 10px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tg-inchat-results {
+  max-height: 150px;
+  overflow-y: auto;
+  background: var(--tg-surface);
+  border-bottom: 1px solid var(--tg-border);
+  display: flex;
+  flex-direction: column;
+}
+.tg-inchat-results button {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--tg-border);
+  background: transparent;
+  color: var(--tg-ink);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.tg-inchat-results button:hover { background: var(--tg-surface-hover); }
+
+/* Лента сообщений */
+.tg-feed {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 16px 8px;
+}
+.tg-feed-inner {
+  max-width: 728px;
+  width: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.tg-load-older {
+  text-align: center;
+  margin-bottom: 8px;
+}
+.tg-load-older button {
+  border: 0;
+  background: var(--tg-date-pill-bg);
+  color: var(--tg-date-pill-text);
+  border-radius: 999px;
+  padding: 5px 14px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+/* Плашка даты (как Yesterday / Today в Telegram Web) */
+.tg-date-divider {
+  display: flex;
+  justify-content: center;
+  margin: 10px 0 8px;
+}
+.tg-date-divider span {
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: var(--tg-date-pill-bg);
+  color: var(--tg-date-pill-text);
+  font-size: 13px;
+  font-weight: 500;
+  backdrop-filter: blur(4px);
+}
+
+.tg-msg-row {
+  display: flex;
+  justify-content: flex-start;
+  margin-top: 6px;
+}
+.tg-msg-row--grouped {
+  margin-top: 2px;
+}
+.tg-msg-row--out {
+  justify-content: flex-end;
+}
+.tg-msg-row--highlight .tg-bubble {
+  box-shadow: 0 0 0 2px var(--tg-accent);
+}
+
+/* Пузыри сообщений 1-в-1 Telegram Web */
+.tg-bubble {
+  position: relative;
+  max-width: min(480px, 82%);
+  padding: 7px 11px 6px;
+  border-radius: 15px;
+  font-size: 15px;
+  line-height: 1.38;
+  word-break: break-word;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+.tg-bubble--in {
+  background: var(--tg-bubble-in);
+  border: 1px solid var(--tg-bubble-in-border);
+  color: var(--tg-ink);
+  border-bottom-left-radius: 6px;
+}
+.tg-bubble--out {
+  background: var(--tg-bubble-out);
+  color: var(--tg-bubble-out-text);
+  border-bottom-right-radius: 6px;
+}
+/* Хвостики Telegram Web на последнем сообщении группы */
+.tg-bubble--in.tg-bubble--tail {
+  border-bottom-left-radius: 2px;
+}
+.tg-bubble--out.tg-bubble--tail {
+  border-bottom-right-radius: 2px;
+}
+.tg-bubble--sticker {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 2px;
+}
+
+.tg-reply-quote {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-left: 2.5px solid var(--tg-accent);
+  background: rgba(135, 116, 225, 0.14);
+  color: inherit;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  margin-bottom: 5px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tg-bubble--out .tg-reply-quote {
+  border-left-color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.16);
+}
+.tg-crm[data-theme="light"] .tg-bubble--out .tg-reply-quote {
+  border-left-color: #4fae4e;
+  background: rgba(79, 174, 78, 0.12);
+}
+
+.tg-msg-photo {
+  display: block;
+  max-width: 100%;
+  max-height: 340px;
+  border-radius: 10px;
+  margin-bottom: 4px;
+  cursor: zoom-in;
+}
+.tg-msg-sticker { max-width: 160px; max-height: 160px; display: block; }
+.tg-msg-gif { max-width: 240px; max-height: 240px; border-radius: 12px; display: block; margin-bottom: 4px; }
+.tg-msg-doc {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.1);
+  color: inherit;
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.tg-msg-text-wrap {
+  white-space: pre-wrap;
+}
+.tg-msg-link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.tg-bubble--in .tg-msg-link {
+  color: var(--tg-accent);
+}
+.tg-msg-meta-inline {
+  float: right;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin: 5px 0 -2px 10px;
+  font-size: 11px;
+  opacity: 0.72;
+  user-select: none;
+}
+.tg-msg-foot {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  margin-top: 3px;
+  opacity: 0.72;
+}
+.tg-check { font-size: 11px; letter-spacing: -1px; }
+.tg-edited { font-style: italic; }
+
+.tg-reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+.tg-reaction-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.12);
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.tg-reaction-pill.chosen {
+  background: rgba(135, 116, 225, 0.35);
+}
+
+.tg-msg-actions {
+  position: absolute;
+  top: -15px;
+  right: 8px;
+  display: none;
+  gap: 2px;
+  background: var(--tg-surface-elevated);
+  border: 1px solid var(--tg-border-strong);
+  border-radius: 999px;
+  padding: 2px 5px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  z-index: 5;
+}
+.tg-bubble--out .tg-msg-actions { right: auto; left: 8px; }
+.tg-bubble:hover .tg-msg-actions { display: flex; }
+.tg-msg-actions button {
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 999px;
+}
+.tg-msg-actions button:hover { background: var(--tg-surface-hover); }
+
+/* ПЛАВАЮЩИЙ COMPOSER (1-в-1 Telegram Web) */
+.tg-bottom-wrap {
+  padding: 4px 16px 14px;
+  flex-shrink: 0;
+}
+.tg-bottom-inner {
+  position: relative;
+  max-width: 728px;
+  width: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tg-composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.tg-composer-pill {
+  flex: 1;
+  min-width: 0;
+  background: var(--tg-surface);
+  border-radius: 24px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+}
+.tg-composer-line {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 4px 8px;
+  min-height: 48px;
+}
+.tg-composer-ico {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 130ms ease, background-color 130ms ease;
+}
+.tg-composer-ico:hover { color: var(--tg-ink); background: var(--tg-surface-hover); }
+.tg-composer-ico.active { color: var(--tg-accent); }
+
+.tg-input {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink);
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.4;
+  padding: 9px 4px;
+  max-height: 130px;
+  outline: none;
+}
+.tg-input::placeholder { color: var(--tg-ink-muted); }
+
+/* Круглая фиолетовая/синяя кнопка микрофона и отправки */
+.tg-fab-btn {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--tg-accent);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+  transition: background-color 140ms ease, transform 110ms ease;
+}
+.tg-fab-btn:hover { background: var(--tg-accent-hover); transform: scale(1.03); }
+.tg-fab-btn:disabled { opacity: 0.55; cursor: default; transform: none; }
+.tg-fab-btn--rec { background: #e53935; }
+
+.tg-reply-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px 4px;
+  border-bottom: 1px solid var(--tg-border);
+}
+.tg-reply-bar__line {
+  width: 3px;
+  height: 30px;
+  border-radius: 2px;
+  background: var(--tg-accent);
+  flex-shrink: 0;
+}
+.tg-reply-bar__body {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+}
+.tg-reply-bar__body strong { color: var(--tg-accent); display: block; }
+.tg-reply-bar__body p {
+  margin: 1px 0 0;
+  color: var(--tg-ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tg-reply-bar__close {
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink-muted);
+  cursor: pointer;
+  font-size: 15px;
+  padding: 4px;
+}
+
+.tg-photo-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--tg-border);
+  font-size: 12px;
+}
+.tg-photo-preview img { width: 42px; height: 42px; object-fit: cover; border-radius: 8px; }
+.tg-photo-preview button {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink-muted);
+  cursor: pointer;
+}
+
+.tg-voice-rec {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px;
+  height: 38px;
+  font-size: 14px;
+}
+.tg-rec-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #e53935;
+  animation: tg-pulse 1s infinite;
+}
+@keyframes tg-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+
+/* Slash-меню и пикер */
+.tg-slash-menu {
+  background: var(--tg-surface);
+  border: 1px solid var(--tg-border-strong);
+  border-radius: 14px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.tg-slash-menu button {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 9px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--tg-border);
+  background: transparent;
+  color: var(--tg-ink);
+  text-align: left;
+  font-size: 13px;
+  cursor: pointer;
+}
+.tg-slash-menu button:last-child { border-bottom: 0; }
+.tg-slash-menu button:hover { background: var(--tg-surface-hover); }
+.tg-slash-menu strong { color: var(--tg-accent); white-space: nowrap; }
+.tg-slash-menu span { color: var(--tg-ink-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.tg-picker {
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: var(--tg-surface);
+  border: 1px solid var(--tg-border-strong);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+}
+.tg-picker__tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+.tg-picker__tabs button {
+  border: 0;
+  background: var(--tg-surface-muted);
+  color: var(--tg-ink-secondary);
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tg-picker__tabs button.active { background: var(--tg-accent); color: #fff; }
+.tg-picker__emojis { display: flex; flex-wrap: wrap; gap: 4px; }
+.tg-picker__emojis button {
+  border: 0;
+  background: transparent;
+  font-size: 22px;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 8px;
+}
+.tg-picker__emojis button:hover { background: var(--tg-surface-hover); }
+.tg-picker__docs { max-height: 150px; overflow-y: auto; }
+.tg-picker__set-title { font-size: 11px; font-weight: 700; color: var(--tg-ink-muted); margin: 6px 0 4px; }
+.tg-picker__set-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+.tg-picker__sticker-btn {
+  border: 1px solid var(--tg-border);
+  background: var(--tg-surface-muted);
+  color: var(--tg-ink);
+  border-radius: 10px;
+  padding: 6px 10px;
+  font-size: 16px;
+  cursor: pointer;
+}
+.tg-picker__empty { margin: 8px 0; font-size: 12px; color: var(--tg-ink-muted); }
+
+.tg-avatar__img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+.tg-msg-video {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  border-radius: 10px;
+  margin-bottom: 4px;
+  background: #000;
+}
+.tg-file-ico { font-size: 24px; }
+.tg-file-meta { display: flex; flex-direction: column; min-width: 0; }
+.tg-file-meta strong { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-file-meta small { font-size: 11px; color: var(--tg-ink-secondary); }
+.tg-format-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px 2px;
+  border-bottom: 1px solid var(--tg-border);
+}
+.tg-format-bar button {
+  border: 0;
+  background: var(--tg-surface-muted);
+  color: var(--tg-ink);
+  border-radius: 7px;
+  padding: 3px 9px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.tg-format-bar button:hover { background: var(--tg-accent-soft); color: var(--tg-accent); }
+.tg-composer-ico--text { font-size: 13px; font-weight: 700; }
+.tg-picker__thumb { width: 52px; height: 52px; object-fit: contain; display: block; }
+.tg-picker__gif-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.tg-picker__gif-btn {
+  border: 1px solid var(--tg-border);
+  background: var(--tg-surface-muted);
+  border-radius: 10px;
+  overflow: hidden;
+  padding: 0;
+  height: 82px;
+  cursor: pointer;
+}
+.tg-picker__gif-vid { width: 100%; height: 100%; object-fit: cover; display: block; }
+:deep(.tg-inline-code) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.22);
+}
+:deep(.tg-code-block) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  padding: 8px 10px;
+  margin: 4px 0;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.28);
+  overflow-x: auto;
+}
+:deep(.tg-quote) {
+  margin: 4px 0;
+  padding: 4px 10px;
+  border-left: 3px solid var(--tg-accent);
+  background: rgba(135, 116, 225, 0.14);
+  border-radius: 6px;
+}
+:deep(.tg-spoiler) {
+  background: currentColor;
+  color: transparent;
+  border-radius: 4px;
+  padding: 0 3px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+:deep(.tg-spoiler.revealed) {
+  background: rgba(255, 255, 255, 0.14);
+  color: inherit;
+  user-select: text;
+}
+:deep(.tg-custom-emoji) {
+  width: 20px;
+  height: 20px;
+  vertical-align: -4px;
+  display: inline-block;
+  object-fit: contain;
+}
+
+.tg-status-blocked { color: #ef4444; font-weight: 600; }
+.tg-unblock-bar {
+  width: 100%;
+  height: 54px;
+  border-radius: 16px;
+  border: 0;
+  background: var(--tg-surface);
+  color: var(--tg-accent);
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.28);
+  transition: background-color 130ms ease;
+}
+.tg-unblock-bar:hover { background: var(--tg-surface-hover); }
+.tg-picker__premium-btn {
+  border: 0; background: transparent; padding: 4px; border-radius: 8px; cursor: pointer;
+  display: grid; place-items: center;
+}
+.tg-picker__premium-btn:hover { background: var(--tg-surface-hover); }
+.tg-picker__premium-img { width: 28px; height: 28px; object-fit: contain; display: block; }
+
+/* Комфортный масштаб под 80% zoom браузера (~+12-15%) */
+.tg-dialog-title { font-size: 16.5px !important; }
+.tg-dialog-preview { font-size: 15px !important; }
+.tg-dialog-time { font-size: 13px !important; }
+.tg-tab { font-size: 14.5px !important; }
+.tg-chat-header__info strong { font-size: 16.5px !important; }
+.tg-chat-status { font-size: 14px !important; }
+.tg-bubble { font-size: 16.5px !important; line-height: 1.42 !important; }
+.tg-input { font-size: 16.5px !important; }
+:deep(.tg-custom-emoji) { width: 23px !important; height: 23px !important; }
+
+.tg-pinned-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 14px;
+  background: var(--tg-surface);
+  border-bottom: 1px solid var(--tg-border);
+  flex-shrink: 0;
+}
+.tg-pinned-bar__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink);
+  text-align: left;
+  cursor: pointer;
+  padding: 0;
+}
+.tg-pinned-bar__line {
+  width: 3px;
+  height: 30px;
+  border-radius: 2px;
+  background: var(--tg-accent);
+  flex-shrink: 0;
+}
+.tg-pinned-bar__body { display: flex; flex-direction: column; min-width: 0; }
+.tg-pinned-bar__body strong { font-size: 12.5px; color: var(--tg-accent); }
+.tg-pinned-bar__body small {
+  font-size: 12.5px; color: var(--tg-ink-secondary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tg-pinned-bar__unpin {
+  border: 0; background: transparent; color: var(--tg-ink-muted);
+  cursor: pointer; font-size: 15px; width: 30px; height: 30px; border-radius: 50%;
+}
+.tg-pinned-bar__unpin:hover { background: var(--tg-surface-hover); color: var(--tg-ink); }
+.tg-unread-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 10px 0;
+  padding: 4px 0;
+  background: rgba(135, 116, 225, 0.14);
+  border-radius: 8px;
+}
+.tg-unread-divider span {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tg-accent);
+}
+.tg-msg-row--selectable { align-items: center; gap: 10px; cursor: pointer; }
+.tg-msg-row--selected { background: rgba(135, 116, 225, 0.14); border-radius: 12px; padding: 2px 6px; margin: 2px -6px; }
+.tg-select-check {
+  width: 22px; height: 22px; border-radius: 50%;
+  border: 2px solid var(--tg-ink-muted); background: transparent; color: #fff;
+  display: grid; place-items: center; flex-shrink: 0; cursor: pointer;
+}
+.tg-select-check.checked { border-color: var(--tg-accent); background: var(--tg-accent); }
+.tg-select-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 20px;
+  background: var(--tg-surface);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.28);
+}
+.tg-select-bar__cancel {
+  border: 0; background: transparent; color: var(--tg-ink-secondary);
+  font-size: 13.5px; font-weight: 600; cursor: pointer;
+}
+.tg-select-bar__count { font-size: 14px; color: var(--tg-ink); }
+.tg-select-bar__actions { display: flex; gap: 6px; }
+.tg-select-bar__btn {
+  border: 0; border-radius: 10px; padding: 7px 14px;
+  background: var(--tg-accent); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.tg-select-bar__btn--danger { background: #e53935; }
+.tg-select-bar__btn:disabled { opacity: 0.45; cursor: default; }
+
+.tg-del-choice {
+  width: 100%; padding: 9px 12px; border-radius: 10px;
+  border: 1px solid var(--tg-border-strong); background: var(--tg-surface-muted);
+  color: var(--tg-ink); font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.tg-del-choice--danger { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.4); color: #ef4444; }
+.tg-del-choice--ghost { background: transparent; border-color: transparent; color: var(--tg-ink-secondary); }
+
+/* Этап 5: альбомы, drag-drop оверлей, глобальный поиск, статус отправки */
+.tg-global-results {
+  border-bottom: 1px solid var(--tg-border);
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--tg-surface-muted);
+  flex-shrink: 0;
+}
+.tg-global-results__head {
+  padding: 6px 12px 2px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--tg-ink-muted);
+}
+.tg-global-results__item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--tg-border);
+  background: transparent;
+  color: var(--tg-ink);
+  text-align: left;
+  cursor: pointer;
+}
+.tg-global-results__item:hover { background: var(--tg-surface-hover); }
+.tg-global-results__top { display: flex; justify-content: space-between; gap: 6px; font-size: 12.5px; }
+.tg-global-results__top small { color: var(--tg-ink-muted); font-size: 11px; }
+.tg-global-results__text {
+  font-size: 12px;
+  color: var(--tg-ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tg-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: rgba(15, 15, 15, 0.72);
+  backdrop-filter: blur(6px);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.tg-drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 28px 36px;
+  border-radius: 20px;
+  border: 2px dashed var(--tg-accent);
+  background: rgba(33, 33, 33, 0.9);
+  color: #fff;
+  font-size: 14px;
+}
+.tg-drop-card span { font-size: 12px; color: var(--tg-ink-secondary); }
+.tg-inchat-date {
+  max-width: 135px;
+  padding: 5px 8px !important;
+  font-size: 12px !important;
+}
+.tg-bubble--album { padding: 4px; max-width: min(360px, 82%); }
+.tg-album-grid { display: grid; gap: 3px; border-radius: 12px; overflow: hidden; }
+.tg-album-grid--2 { grid-template-columns: 1fr 1fr; }
+.tg-album-grid--many { grid-template-columns: 1fr 1fr; }
+.tg-album-img { width: 100%; height: 150px; object-fit: cover; display: block; cursor: zoom-in; }
+.tg-album-caption { padding: 6px 7px 0; }
+.tg-send-clock { display: inline-flex; align-items: center; opacity: 0.8; }
+.tg-send-err {
+  width: 16px; height: 16px; border-radius: 50%; border: 0;
+  background: #ef4444; color: #fff; font-size: 11px; font-weight: 800;
+  display: inline-grid; place-items: center; cursor: pointer;
+}
+
+/* Нативный SVG-хвостик, контекстное меню, toast и анимации Telegram Web */
+.tg-dropdown {
+  backdrop-filter: blur(16px);
+  animation: tg-pop 120ms ease-out;
+}
+.tg-dropdown__ico {
+  width: 22px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--tg-ink-secondary);
+}
+.tg-pin-svg {
+  color: var(--tg-ink-muted);
+  opacity: 0.78;
+}
+.tg-dialog-item.active .tg-pin-svg {
+  color: #ffffff;
+  opacity: 0.9;
+}
+.tg-msg-row {
+  animation: tg-msg-in 150ms ease-out;
+}
+.tg-bubble-tail-svg {
+  position: absolute;
+  bottom: 0;
+  pointer-events: none;
+}
+.tg-bubble-tail-svg--in {
+  left: -8px;
+  color: var(--tg-bubble-in);
+}
+.tg-bubble-tail-svg--out {
+  right: -8px;
+  color: var(--tg-bubble-out);
+}
+.tg-ctx-menu {
+  position: fixed;
+  z-index: 160;
+  min-width: 215px;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(33, 33, 33, 0.92);
+  backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.48);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: tg-pop 110ms ease-out;
+}
+.tg-crm[data-theme="light"] .tg-ctx-menu {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(0, 0, 0, 0.08);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
+}
+.tg-ctx-reactions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 4px;
+  gap: 2px;
+}
+.tg-ctx-reactions button {
+  border: 0;
+  background: transparent;
+  font-size: 20px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+.tg-ctx-reactions button:hover {
+  transform: scale(1.22);
+  background: var(--tg-surface-hover);
+}
+.tg-ctx-sep {
+  height: 1px;
+  background: var(--tg-border);
+  margin: 3px 6px;
+}
+.tg-ctx-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.tg-ctx-item:hover { background: var(--tg-surface-hover); }
+.tg-ctx-item--danger { color: #ef4444; }
+.tg-ctx-item--danger:hover { background: rgba(239, 68, 68, 0.14); }
+.tg-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 26px;
+  transform: translateX(-50%);
+  z-index: 180;
+  padding: 9px 18px;
+  border-radius: 12px;
+  background: rgba(24, 24, 24, 0.92);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 500;
+  backdrop-filter: blur(12px);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.42);
+  animation: tg-toast-in 160ms ease-out;
+  pointer-events: none;
+}
+
+/* Кнопка скролла вниз и модалка пересылки */
+.tg-scroll-down-btn {
+  position: sticky;
+  bottom: 12px;
+  left: calc(100% - 52px);
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 1px solid var(--tg-border-strong);
+  background: var(--tg-surface);
+  color: var(--tg-ink);
+  font-size: 18px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  z-index: 10;
+}
+.tg-scroll-down-btn:hover { background: var(--tg-surface-hover); }
+.tg-fwd-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  background: rgba(0, 0, 0, 0.6);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.tg-fwd-modal {
+  width: 100%;
+  max-width: 360px;
+  max-height: 70vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  background: var(--tg-surface);
+  color: var(--tg-ink);
+  border: 1px solid var(--tg-border-strong);
+  overflow: hidden;
+}
+.tg-fwd-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--tg-border);
+  font-size: 14px;
+}
+.tg-fwd-head button { border: 0; background: transparent; color: var(--tg-ink-secondary); cursor: pointer; font-size: 15px; }
+.tg-fwd-search {
+  margin: 10px 12px 6px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--tg-border-strong);
+  background: var(--tg-surface-muted);
+  color: var(--tg-ink);
+  font-size: 13px;
+  outline: none;
+}
+.tg-fwd-list { flex: 1; overflow-y: auto; padding: 6px 8px 10px; display: flex; flex-direction: column; gap: 2px; }
+.tg-fwd-item {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+  border-radius: 10px; border: 0; background: transparent; color: var(--tg-ink);
+  font-size: 13px; font-weight: 500; text-align: left; cursor: pointer;
+}
+.tg-fwd-item:hover { background: var(--tg-surface-hover); }
+.tg-fwd-empty { text-align: center; font-size: 12px; color: var(--tg-ink-muted); padding: 14px; }
+
+/* Лайтбокс */
+.tg-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  background: rgba(0, 0, 0, 0.88);
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  cursor: zoom-out;
+}
+.tg-lightbox img {
+  max-width: 92vw;
+  max-height: 90vh;
+  border-radius: 12px;
+}
+
+@media (max-width: 768px) {
+  .tg-mobile-hidden { display: none !important; }
+  .tg-mobile-back { display: grid; }
+  .tg-presence-pill { display: none; }
+  .tg-bottom-wrap { padding: 4px 8px 10px; }
+}
+</style>

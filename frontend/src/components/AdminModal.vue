@@ -123,7 +123,7 @@ interface Props {
   isOpen: boolean
   title: string
   description?: string
-  size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | 'wide' | 'screen'
+  size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | 'wide' | 'modal80' | 'screen'
   showCloseButton?: boolean
   showActions?: boolean
   showCancelButton?: boolean
@@ -189,6 +189,7 @@ const panelClasses = computed(() => {
     xl: 'sm:max-w-2xl lg:max-w-3xl',
     '2xl': 'sm:max-w-3xl lg:max-w-4xl',
     wide: 'sm:!w-[min(96vw,1600px)] sm:!max-w-[min(96vw,1600px)]',
+    modal80: '!w-[94vw] lg:!w-[min(82vw,1340px)] !max-w-[calc(100vw-2rem)] !h-[84dvh] !max-h-[calc(100dvh-2rem)]',
     screen: '!w-[calc(100vw-2rem)] !max-w-[calc(100vw-2rem)] !h-[calc(100dvh-2rem)] !max-h-[calc(100dvh-2rem)]'
   }
 

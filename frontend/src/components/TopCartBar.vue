@@ -7,6 +7,7 @@
       :class="{
         'nav-top-cart--expanded': expandedVisual,
         'nav-top-cart--bump': bumping,
+        'nav-top-cart--lot-pulse': lotPulse,
         'nav-top-cart--disabled': isCartEmpty,
       }"
       data-navalivay-cart-bar
@@ -87,6 +88,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useCartFlight } from "@/composables/useCartFlight";
 import NumberFlow, { continuous } from "@number-flow/vue";
+import { useLotsStore } from "@/stores/lots";
 
 /**
  * Верхняя панель по демо-образцу: корзина слева, «Мой профиль» с
@@ -102,6 +104,7 @@ const props = defineProps<{
 void props;
 
 const route = useRoute();
+const lotsStore = useLotsStore();
 // В юнит-тестах App.vue vue-router замокан без useRouter — навигация
 // из панели тогда просто недоступна, панень не должна падать.
 const routerRef = (() => {
@@ -175,6 +178,8 @@ function goHome() {
 // без тряски. Реализован классом-модификатором, снимается по окончании.
 let bumpTimer: ReturnType<typeof setTimeout> | null = null;
 const bumping = ref(false);
+let lotPulseTimer: ReturnType<typeof setTimeout> | null = null;
+const lotPulse = ref(false);
 watch(arrivalTick, () => {
   bumping.value = true;
   if (bumpTimer) clearTimeout(bumpTimer);
@@ -182,6 +187,22 @@ watch(arrivalTick, () => {
     bumping.value = false;
   }, 320);
 });
+watch(
+  () => lotsStore.lotAddedTick,
+  () => {
+    syncExpandedVisualOnMount();
+    bumping.value = true;
+    lotPulse.value = true;
+    if (bumpTimer) clearTimeout(bumpTimer);
+    if (lotPulseTimer) clearTimeout(lotPulseTimer);
+    bumpTimer = setTimeout(() => {
+      bumping.value = false;
+    }, 380);
+    lotPulseTimer = setTimeout(() => {
+      lotPulse.value = false;
+    }, 1450);
+  },
+);
 
 function syncCartTarget() {
   // Полёт целится в иконку корзины, как в демо; на кнопку оставляем
@@ -195,6 +216,7 @@ function syncCartTarget() {
 onMounted(syncCartTarget);
 onBeforeUnmount(() => {
   if (bumpTimer) clearTimeout(bumpTimer);
+  if (lotPulseTimer) clearTimeout(lotPulseTimer);
 });
 </script>
 
@@ -498,6 +520,33 @@ onBeforeUnmount(() => {
 
   .nav-top-cart__title {
     font-size: 11px;
+  }
+}
+
+.nav-top-cart--lot-pulse {
+  animation: nav-cart-lot-pulse 1.35s cubic-bezier(0.22, 0.78, 0.18, 1);
+}
+
+@keyframes nav-cart-lot-pulse {
+  0% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(237, 23, 41, 0.65), 0 0 0 0 rgba(255, 255, 255, 0.9);
+  }
+  20% {
+    transform: scale(1.07);
+    box-shadow: 0 0 0 6px rgba(237, 23, 41, 0.35), 0 0 22px rgba(237, 23, 41, 0.45);
+  }
+  45% {
+    transform: scale(1);
+    box-shadow: 0 0 0 14px rgba(237, 23, 41, 0), 0 0 10px rgba(237, 23, 41, 0.15);
+  }
+  65% {
+    transform: scale(1.045);
+    box-shadow: 0 0 0 5px rgba(237, 23, 41, 0.3), 0 0 18px rgba(237, 23, 41, 0.35);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 16px rgba(237, 23, 41, 0), 0 0 0 rgba(237, 23, 41, 0);
   }
 }
 

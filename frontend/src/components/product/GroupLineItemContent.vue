@@ -152,6 +152,7 @@
 import { computed, nextTick, ref } from "vue";
 import { useCartStore } from "@/stores/cart";
 import { useCatalogStore } from "@/stores/catalog";
+import { useLotsStore } from "@/stores/lots";
 import { useCartFlight } from "@/composables/useCartFlight";
 import type { Product, ProductVariant } from "@/stores/catalog";
 import ColorPreviewModal from "@/components/product/ColorPreviewModal.vue";
@@ -312,6 +313,7 @@ function getQuantity(productId: string): number {
 
 function canAdd(product?: Product | null): boolean {
   if (!product) return false;
+  if (lotsStore.isSingleChoiceStep && getQuantity(product.id) > 0) return true;
   const reserved = cartStore.editingReservedStock[JSON.stringify([product.id, null])] || 0;
   if (product.isAvailable === false && reserved <= 0) return false;
   if (typeof product.stock === "number") {
@@ -324,6 +326,18 @@ function canAdd(product?: Product | null): boolean {
 
 function handleIncrement(product?: Product | null, event?: MouseEvent) {
   if (!product) return;
+  if (lotsStore.isSingleChoiceStep) {
+    if (getQuantity(product.id) > 0) {
+      lotsStore.selectOptionInCurrentStep(product.id, null, 1, { toggle: true });
+      return;
+    }
+    if (!canAdd(product)) {
+      emit("showToast", "Товара нет в наличии", "error");
+      return;
+    }
+    lotsStore.selectOptionInCurrentStep(product.id, null, 1);
+    return;
+  }
   if (!canAdd(product)) {
     if (
       product.isAvailable === false ||
@@ -363,7 +377,11 @@ function decrementQuantity(product: Product, event: MouseEvent) {
 }
 
 // Функции для работы с вариантами
+const lotsStore = useLotsStore();
 const variantQtyById = computed(() => {
+  if (lotsStore.isAssembling) {
+    return lotsStore.getStepVariantQtyMap();
+  }
   const map = new Map<string, number>();
   for (const item of cartStore.items) {
     if (item.variantId) {
@@ -391,6 +409,7 @@ function canAddVariant(variant?: {
   isAvailable?: boolean;
 } | null) {
   if (!variant || !variant.id) return false;
+  if (lotsStore.isSingleChoiceStep && getVariantQuantity(variant.id) > 0) return true;
   const reserved = reservedVariantStock(variant.id);
   if (variant.isAvailable === false && reserved <= 0) return false;
   if (typeof variant.stock === "number") {
@@ -423,6 +442,18 @@ function handleVariantIncrement(
   event?: MouseEvent,
 ) {
   if (!product || !variant?.id) return;
+  if (lotsStore.isSingleChoiceStep) {
+    if (getVariantQuantity(variant.id) > 0) {
+      lotsStore.selectOptionInCurrentStep(product.id, variant.id, 1, { toggle: true });
+      return;
+    }
+    if (!canAddVariant(variant)) {
+      emit("showToast", "Товара нет в наличии", "error");
+      return;
+    }
+    lotsStore.selectOptionInCurrentStep(product.id, variant.id, 1);
+    return;
+  }
   if (!canAddVariant(variant)) {
     if (
       variant.isAvailable === false ||

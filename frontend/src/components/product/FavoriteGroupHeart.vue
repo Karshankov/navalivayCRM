@@ -20,6 +20,7 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import { useFavoritesStore } from '@/stores/favorites'
+import { useLotsStore } from '@/stores/lots'
 import { FavoritesAuthError } from '@/utils/favoritesApi'
 import { hasTelegramMiniAppUserContext } from '@/utils/telegramMiniAppContext'
 
@@ -29,8 +30,9 @@ const props = defineProps<{
 }>()
 
 const favoritesStore = useFavoritesStore()
+const lotsStore = useLotsStore()
 
-const visible = computed(() => props.preview || (Boolean(props.groupId) && hasTelegramMiniAppUserContext()))
+const visible = computed(() => !lotsStore.isAssembling && (props.preview || (Boolean(props.groupId) && hasTelegramMiniAppUserContext())))
 
 const isOn = computed(() => favoritesStore.isGroupFavorite(props.groupId))
 

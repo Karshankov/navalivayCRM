@@ -3,6 +3,7 @@ import { ref, computed } from 'vue'
 import type { Product } from './catalog'
 import { useCatalogStore } from './catalog'
 import { useWholesaleStore } from './wholesale'
+import { useLotsStore } from './lots'
 import type { CustomerOrderItem } from '@/utils/customerOrders'
 import { hasTelegramMiniAppUserContext } from '@/utils/telegramMiniAppContext'
 
@@ -24,8 +25,36 @@ export interface CartItem {
   excludedFromWholesaleMin?: boolean
 }
 
+export interface CartLotSelection {
+  stepId: string
+  stepLabel: string
+  productId: string
+  productTitle: string
+  groupName?: string | null
+  variantId?: string | null
+  variantName?: string | null
+  image?: string | null
+  quantity: number
+  unitPriceRub: number
+  isGift?: boolean
+}
+
+export interface CartLot {
+  instanceId: string
+  lotId: string
+  title: string
+  kicker?: string
+  image?: string | null
+  priceRub: number
+  cashbackAccrual: boolean
+  cashbackRedemption: boolean
+  cashbackLevelProgress: boolean
+  selections: CartLotSelection[]
+}
+
 export const useCartStore = defineStore('cart', () => {
   const items = ref<CartItem[]>([])
+  const lots = ref<CartLot[]>([])
   const editingOrderId = ref<string | null>(null)
   const editingOrderRevision = ref<number | null>(null)
   const editingReservedStock = ref<Record<string, number>>({})
@@ -35,8 +64,12 @@ export const useCartStore = defineStore('cart', () => {
   const editingOriginalOptions = ref<EditingOrderOptions | null>(null)
 
   const totalItems = computed(() => {
-    return items.value.reduce((sum, item) => sum + item.quantity, 0)
+    const regularCount = items.value.reduce((sum, item) => sum + item.quantity, 0)
+    const lotCount = lots.value.length
+    return regularCount + lotCount
   })
+
+  const hasContent = computed(() => items.value.length > 0 || lots.value.length > 0)
 
   function itemTotal(item: CartItem): number {
     const layers = editingOrderId.value ? editingPriceLayers.value[JSON.stringify([item.productId, item.variantId || null])] || [] : []
@@ -50,7 +83,47 @@ export const useCartStore = defineStore('cart', () => {
     }
     return Math.round((total + remaining * item.priceRub + Number.EPSILON) * 100) / 100
   }
-  const totalAmount = computed(() => Math.round((items.value.reduce((sum, item) => sum + itemTotal(item), 0) + Number.EPSILON) * 100) / 100)
+
+  const lotsTotalAmount = computed(() =>
+    Math.round((lots.value.reduce((sum, lot) => sum + Number(lot.priceRub || 0), 0) + Number.EPSILON) * 100) / 100,
+  )
+
+  const totalAmount = computed(() =>
+    Math.round((items.value.reduce((sum, item) => sum + itemTotal(item), 0) + lotsTotalAmount.value + Number.EPSILON) * 100) / 100,
+  )
+
+  const nonRedeemableLotsAmount = computed(() =>
+    Math.round(
+      (lots.value.reduce((sum, lot) => (lot.cashbackRedemption ? sum : sum + Number(lot.priceRub || 0)), 0) + Number.EPSILON) * 100,
+    ) / 100,
+  )
+
+  const nonAccruableLotsAmount = computed(() =>
+    Math.round(
+      (lots.value.reduce((sum, lot) => (lot.cashbackAccrual ? sum : sum + Number(lot.priceRub || 0)), 0) + Number.EPSILON) * 100,
+    ) / 100,
+  )
+
+  const cashbackEligibleRedemptionTotal = computed(() =>
+    Math.max(0, Math.round((totalAmount.value - nonRedeemableLotsAmount.value + Number.EPSILON) * 100) / 100),
+  )
+
+  function getTotalReservedQuantity(
+    productId: string,
+    variantId: string | null = null,
+    excludeLotInstanceId: string | null = null,
+  ): number {
+    let total = getItemQuantity(productId, variantId)
+    for (const lot of lots.value) {
+      if (excludeLotInstanceId && lot.instanceId === excludeLotInstanceId) continue
+      for (const sel of lot.selections) {
+        if (sel.productId === productId && (sel.variantId ?? null) === (variantId ?? null)) {
+          total += sel.quantity
+        }
+      }
+    }
+    return total
+  }
 
   /** O(1) индекс количества по (productId, variantId) для списков вкусов. */
   const quantityByKey = computed(() => {
@@ -63,6 +136,10 @@ export const useCartStore = defineStore('cart', () => {
   })
 
   function getItemQuantity(productId: string, variantId: string | null = null): number {
+    const lotsStore = useLotsStore()
+    if (lotsStore.isAssembling) {
+      return lotsStore.getStepOptionQty(productId, variantId)
+    }
     return quantityByKey.value.get(`${productId}::${variantId ?? ''}`) ?? 0
   }
 
@@ -227,6 +304,13 @@ export const useCartStore = defineStore('cart', () => {
         syncItemPricesFromCatalog()
         saveToStorage()
       }
+      const storedLots = localStorage.getItem('navalivay_cart_lots')
+      if (storedLots) {
+        const parsedLots = JSON.parse(storedLots)
+        if (Array.isArray(parsedLots)) {
+          lots.value = parsedLots
+        }
+      }
     } catch (error) {
       console.error('[Cart] Failed to load from storage', error)
     }
@@ -251,6 +335,11 @@ export const useCartStore = defineStore('cart', () => {
   function saveToStorage() {
     try {
       localStorage.setItem('navalivay_cart', JSON.stringify(items.value))
+      if (lots.value.length > 0) {
+        localStorage.setItem('navalivay_cart_lots', JSON.stringify(lots.value))
+      } else {
+        localStorage.removeItem('navalivay_cart_lots')
+      }
     } catch (error) {
       console.error('[Cart] Failed to save to storage', error)
     }
@@ -286,6 +375,11 @@ export const useCartStore = defineStore('cart', () => {
   }
 
   function addItem(product: Product, quantity = 1, variantId?: string | null) {
+    const lotsStore = useLotsStore()
+    if (lotsStore.isAssembling) {
+      lotsStore.selectOptionInCurrentStep(product.id, variantId ?? null, Math.max(1, quantity))
+      return
+    }
     // Для товаров с вариантами учитываем variantId при поиске
     const existing = items.value.find(item => 
       item.productId === product.id && 
@@ -336,6 +430,12 @@ export const useCartStore = defineStore('cart', () => {
   }
 
   function updateQuantity(productId: string, quantity: number, variantId?: string | null) {
+    const lotsStore = useLotsStore()
+    if (lotsStore.isAssembling) {
+      const current = lotsStore.getStepOptionQty(productId, variantId ?? null)
+      lotsStore.selectOptionInCurrentStep(productId, variantId ?? null, quantity - current)
+      return
+    }
     const item = items.value.find(item => 
       item.productId === productId && 
       (!variantId || item.variantId === variantId)
@@ -347,42 +447,147 @@ export const useCartStore = defineStore('cart', () => {
   }
 
   function removeItem(productId: string, variantId?: string | null) {
+    const lotsStore = useLotsStore()
+    if (lotsStore.isAssembling) {
+      lotsStore.selectOptionInCurrentStep(productId, variantId ?? null, -999)
+      return
+    }
     items.value = items.value.filter(item => 
       !(item.productId === productId && (!variantId || item.variantId === variantId))
     )
     saveToStorage()
   }
 
+  function addLot(payload: Omit<CartLot, 'instanceId'> & { instanceId?: string }) {
+    const instanceId = payload.instanceId || `linst_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+    lots.value.push({
+      ...payload,
+      instanceId,
+    })
+    saveToStorage()
+    return instanceId
+  }
+
+  function updateLot(instanceId: string, payload: Omit<CartLot, 'instanceId'>) {
+    const idx = lots.value.findIndex((l) => l.instanceId === instanceId)
+    if (idx === -1) return
+    lots.value[idx] = {
+      ...payload,
+      instanceId,
+    }
+    saveToStorage()
+  }
+
+  function removeLot(instanceId: string) {
+    lots.value = lots.value.filter((l) => l.instanceId !== instanceId)
+    saveToStorage()
+  }
+
   function clearCart() {
     items.value = []
+    lots.value = []
     saveToStorage()
   }
 
   function replaceItemsFromOrder(orderItems: Array<CustomerOrderItem | CartItem>) {
-    items.value = orderItems.map((item) => {
+    const regularItems: CartItem[] = []
+    const lotBuckets = new Map<string, {
+      instanceId: string
+      lotId: string
+      title: string
+      kicker: string
+      image: string | null
+      priceSum: number
+      cashbackAccrual: boolean
+      cashbackRedemption: boolean
+      cashbackLevelProgress: boolean
+      selections: CartLotSelection[]
+    }>()
+
+    for (const item of orderItems) {
+      if ('cart_item' in item && item.lot_instance_id && item.lot_id) {
+        const instId = String(item.lot_instance_id)
+        let bucket = lotBuckets.get(instId)
+        if (!bucket) {
+          bucket = {
+            instanceId: instId,
+            lotId: String(item.lot_id),
+            title: String(item.lot_title || 'Лот'),
+            kicker: String(item.lot_kicker || 'ЛОТ'),
+            image: item.lot_image || item.image || item.cart_item.image || null,
+            priceSum: 0,
+            cashbackAccrual: Number(item.lot_cashback_accrual || 0) === 1 || item.lot_cashback_accrual === true,
+            cashbackRedemption: item.lot_cashback_redemption === null || item.lot_cashback_redemption === undefined
+              ? true
+              : (Number(item.lot_cashback_redemption) === 1 || item.lot_cashback_redemption === true),
+            cashbackLevelProgress: item.lot_cashback_level_progress === null || item.lot_cashback_level_progress === undefined
+              ? true
+              : (Number(item.lot_cashback_level_progress) === 1 || item.lot_cashback_level_progress === true),
+            selections: [],
+          }
+          lotBuckets.set(instId, bucket)
+        }
+        const qty = Math.max(1, Number(item.quantity || 1))
+        const unitPrice = Number(item.price_per_unit || 0)
+        const lineTotal = Number.isFinite(Number(item.total_price))
+          ? Number(item.total_price)
+          : unitPrice * qty
+        bucket.priceSum += lineTotal
+        if (!bucket.image && (item.image || item.cart_item.image)) {
+          bucket.image = item.image || item.cart_item.image || null
+        }
+        bucket.selections.push({
+          stepId: String(item.lot_step_id || ''),
+          stepLabel: String(item.lot_step_label || item.group_name || ''),
+          productId: String(item.product_id || item.cart_item.productId || ''),
+          productTitle: String(item.base_product_title || item.product_title || item.cart_item.title || ''),
+          groupName: item.group_name || item.cart_item.groupName || null,
+          variantId: item.variant_id || item.cart_item.variantId || null,
+          variantName: item.variant_name || item.cart_item.variantName || null,
+          image: item.image || item.cart_item.image || null,
+          quantity: qty,
+          unitPriceRub: unitPrice,
+          isGift: Boolean(item.lot_is_gift),
+        })
+        continue
+      }
+
       if ('cart_item' in item) {
-        return {
+        regularItems.push({
           ...item.cart_item,
           // Старые payload без флага: прямые товары (без линейки) не считаются.
           excludedFromWholesaleMin: item.cart_item.excludedFromWholesaleMin
             ?? (item.cart_item.groupId == null),
-        }
+        })
+      } else {
+        regularItems.push({
+          ...item,
+          excludedFromWholesaleMin: item.excludedFromWholesaleMin
+            ?? (item.groupId == null),
+        })
       }
+    }
 
-      return {
-        ...item,
-        excludedFromWholesaleMin: item.excludedFromWholesaleMin
-          ?? (item.groupId == null),
-      }
-    })
     const combined = new Map<string, CartItem>()
-    for (const item of items.value) {
+    for (const item of regularItems) {
       const key = JSON.stringify([item.productId, item.variantId || null])
       const existing = combined.get(key)
       if (existing) existing.quantity += item.quantity
       else combined.set(key, { ...item })
     }
     items.value = [...combined.values()]
+    lots.value = [...lotBuckets.values()].map((b) => ({
+      instanceId: b.instanceId,
+      lotId: b.lotId,
+      title: b.title,
+      kicker: b.kicker,
+      image: b.image,
+      priceRub: Math.round(b.priceSum * 100) / 100,
+      cashbackAccrual: b.cashbackAccrual,
+      cashbackRedemption: b.cashbackRedemption,
+      cashbackLevelProgress: b.cashbackLevelProgress,
+      selections: b.selections,
+    }))
     saveToStorage()
   }
 
@@ -437,6 +642,12 @@ export const useCartStore = defineStore('cart', () => {
 
   return {
     items,
+    lots,
+    hasContent,
+    lotsTotalAmount,
+    nonRedeemableLotsAmount,
+    nonAccruableLotsAmount,
+    cashbackEligibleRedemptionTotal,
     editingOrderId,
     editingOrderRevision,
     editingReservedStock,
@@ -450,9 +661,13 @@ export const useCartStore = defineStore('cart', () => {
     totalAmount,
     countableWholesaleUnits,
     getItemQuantity,
+    getTotalReservedQuantity,
     addItem,
     updateQuantity,
     removeItem,
+    addLot,
+    updateLot,
+    removeLot,
     clearCart,
     replaceItemsFromOrder,
     startOrderEdit,
