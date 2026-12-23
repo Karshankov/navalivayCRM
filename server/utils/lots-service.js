@@ -255,16 +255,19 @@ function resolveTargetProductRows(targets) {
 
   return db
     .prepare(
-      `SELECT p.*,
+      `SELECT p.id,
+              p.title,
+              p.categoryId,
+              p.groupId,
+              p.priceRub,
+              p.stock,
+              p.has_variants,
+              p.use_category_image,
               c.name AS category_name,
-              c.cover_image AS category_cover_image,
               g.name AS group_name,
               g.meta_value AS group_description,
-              g.cover_image AS group_cover_image,
               g.parent_group_id AS group_parent_id,
-              pg.name AS parent_group_name,
-              pg.meta_value AS parent_group_description,
-              pg.cover_image AS parent_group_cover_image
+              pg.name AS parent_group_name
        FROM products p
        LEFT JOIN categories c ON c.id = p.categoryId
        LEFT JOIN category_groups g ON g.id = p.groupId
@@ -275,37 +278,22 @@ function resolveTargetProductRows(targets) {
     .all(...params);
 }
 
-/**
- * Resolves first product image URL per productId.
- */
-function loadProductImagesMap(productIds) {
-  const map = new Map();
-  if (!productIds.length) return map;
-  const rows = db
-    .prepare(
-      `SELECT productId, url
-       FROM product_images
-       WHERE productId IN (${productIds.map(() => "?").join(",")})
-       ORDER BY position ASC`,
-    )
-    .all(...productIds);
-  for (const row of rows) {
-    if (!map.has(row.productId)) {
-      map.set(row.productId, row.url);
-    }
+function buildLightweightCoverUrl(product) {
+  if (product.groupId) {
+    return `/api/category-groups/${encodeURIComponent(product.groupId)}/cover`;
   }
-  return map;
+  return null;
 }
 
 /**
- * Resolves in-stock variants per productId.
+ * Resolves in-stock variants per productId (lightweight — never loads base64 color_image).
  */
 function loadInStockVariantsMap(productIds) {
   const map = new Map();
   if (!productIds.length) return map;
   const rows = db
     .prepare(
-      `SELECT id, product_id, name, color_code, color_image, price_rub, stock, position
+      `SELECT id, product_id, name, color_code, price_rub, stock, position
        FROM product_variants
        WHERE product_id IN (${productIds.map(() => "?").join(",")})
          AND COALESCE(stock, 0) > 0
@@ -374,7 +362,6 @@ export function resolveStepForStorefront(step, pricingMode) {
   }
 
   const productIds = productRows.map((p) => p.id);
-  const imageMap = loadProductImagesMap(productIds);
   const variantsMap = loadInStockVariantsMap(productIds);
 
   // Build families:
@@ -387,13 +374,7 @@ export function resolveStepForStorefront(step, pricingMode) {
 
   for (const product of productRows) {
     const hasVariants = Boolean(product.has_variants);
-    const productImage =
-      (!product.use_category_image && imageMap.get(product.id))
-      || product.group_cover_image
-      || product.parent_group_cover_image
-      || product.category_cover_image
-      || imageMap.get(product.id)
-      || null;
+    const productImage = buildLightweightCoverUrl(product);
 
     if (hasVariants) {
       const variants = variantsMap.get(product.id) || [];
@@ -405,8 +386,8 @@ export function resolveStepForStorefront(step, pricingMode) {
         family = {
           id: familyKey,
           title: product.group_name || product.title,
-          description: product.group_description || product.description || "",
-          image: product.group_cover_image || productImage,
+          description: product.group_description || "",
+          image: productImage,
           kind: "device",
           minPrice: null,
           maxPrice: null,
@@ -447,8 +428,8 @@ export function resolveStepForStorefront(step, pricingMode) {
           groupName: product.group_name || null,
           label: variant.name,
           colorCode: variant.color_code || null,
-          colorImage: variant.color_image || null,
-          image: variant.color_image || productImage,
+          colorImage: null,
+          image: productImage,
           stock,
           retailPrice,
           displayPrice,
@@ -472,7 +453,7 @@ export function resolveStepForStorefront(step, pricingMode) {
           id: familyKey,
           title: product.group_name || product.category_name || "Товары",
           description: product.group_description || "",
-          image: product.group_cover_image || product.category_cover_image || productImage,
+          image: productImage,
           kind: "line",
           minPrice: null,
           maxPrice: null,
