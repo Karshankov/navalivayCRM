@@ -377,10 +377,26 @@ if (!BOT_TOKEN) {
       for (const tgId of recipientIds) {
         try {
           if (isBetaEnv() && !isBetaTesterAllowed(tgId, { db })) {
+            console.log(`[emergency-lockdown] Skipped non-beta recipient ${tgId}`);
             continue;
           }
-          await bot.telegram.sendMessage(tgId, messageText);
-          sent += 1;
+          // Все клиентские уведомления в CRM уходят через userbot (аккаунт менеджера),
+          // с резервной отправкой через бота, если userbot недоступен.
+          const ubRes = await sendViaUserbot({
+            chatId: tgId,
+            text: messageText,
+            auto: true,
+          });
+          if (ubRes?.ok || ubRes?.outcome === 'ambiguous') {
+            sent += 1;
+            console.log(`[emergency-lockdown] Notified ${tgId} via userbot`);
+          } else if (ubRes?.blocked) {
+            console.log(`[emergency-lockdown] Blocked by beta-guard for ${tgId}`);
+          } else {
+            await bot.telegram.sendMessage(tgId, messageText);
+            sent += 1;
+            console.log(`[emergency-lockdown] Notified ${tgId} via bot fallback (userbot: ${ubRes?.error || ubRes?.outcome})`);
+          }
         } catch (err) {
           failed += 1;
           console.error(`[emergency-lockdown] Failed to notify ${tgId}:`, err?.message || err);
