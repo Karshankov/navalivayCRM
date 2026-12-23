@@ -25,6 +25,7 @@
           :key="lot.id"
           class="lot-deal"
           :class="themeClass(lot)"
+          :style="themeStyle(lot)"
           @click="$emit('select', lot)"
         >
           <div class="lot-ribbon" aria-hidden="true"></div>
@@ -62,6 +63,18 @@
             </button>
 
             <button
+              v-else-if="lot.pricing_mode === 'discount_rub' && lot.discount_rub"
+              type="button"
+              class="lot-cta lot-cta--price"
+              @click.stop="$emit('select', lot)"
+            >
+              <span class="lot-cta-label">{{ lot.cta_label || 'Собрать' }}</span>
+              <span class="lot-cta-price">
+                −{{ formatPrice(lot.discount_rub) }} <small>BYN</small>
+              </span>
+            </button>
+
+            <button
               v-else
               type="button"
               class="lot-cta"
@@ -77,6 +90,7 @@
               v-if="lot.image_url"
               :src="lot.image_url"
               :alt="lot.title"
+              :style="artImageStyle(lot)"
               loading="lazy"
               decoding="async"
             />
@@ -194,10 +208,57 @@ watch(
   },
 )
 
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
+
+function parseHexRgb(hex: string): [number, number, number] {
+  const clean = hex.slice(1)
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ]
+}
+
+function shiftRgb(rgb: [number, number, number], factor: number): string {
+  const [r, g, b] = rgb
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)))
+  if (factor >= 0) {
+    return `rgb(${clamp(r + (255 - r) * factor)}, ${clamp(g + (255 - g) * factor)}, ${clamp(b + (255 - b) * factor)})`
+  }
+  const f = 1 + factor
+  return `rgb(${clamp(r * f)}, ${clamp(g * f)}, ${clamp(b * f)})`
+}
+
 function themeClass(lot: PublicLot) {
   if (lot.theme === 'blue') return 'lot-deal--blue'
   if (lot.theme === 'graphite') return 'lot-deal--graphite'
+  if (HEX_COLOR_RE.test(String(lot.theme || ''))) return 'lot-deal--custom'
   return 'lot-deal--red'
+}
+
+function themeStyle(lot: PublicLot): Record<string, string> | undefined {
+  const raw = String(lot.theme || '')
+  if (!HEX_COLOR_RE.test(raw)) return undefined
+  const rgb = parseHexRgb(raw)
+  const [r, g, b] = rgb
+  return {
+    '--lot-accent': raw,
+    '--lot-accent-light': shiftRgb(rgb, 0.22),
+    '--lot-accent-dark': shiftRgb(rgb, -0.22),
+    '--lot-accent-soft': `rgba(${r}, ${g}, ${b}, 0.11)`,
+    '--lot-accent-glow': `rgba(${r}, ${g}, ${b}, 0.2)`,
+  }
+}
+
+function artImageStyle(lot: PublicLot): Record<string, string> | undefined {
+  const scale = Number(lot.image_scale ?? 1)
+  const ox = Number(lot.image_offset_x ?? 0)
+  const oy = Number(lot.image_offset_y ?? 0)
+  if (scale === 1 && ox === 0 && oy === 0) return undefined
+  return {
+    transform: `translate(${ox}px, ${oy}px) scale(${scale})`,
+    transformOrigin: 'center center',
+  }
 }
 
 function splitLines(text: string): string[] {
@@ -355,6 +416,12 @@ function formatPrice(val: number): string {
     radial-gradient(circle at 91% 100%, rgba(42, 102, 255, 0.12), transparent 42%);
 }
 
+.lot-deal--custom::before {
+  background:
+    radial-gradient(circle at 91% 11%, var(--lot-accent-glow, rgba(237, 23, 41, 0.18)), transparent 36%),
+    radial-gradient(circle at 88% 100%, var(--lot-accent-soft, rgba(237, 23, 41, 0.1)), transparent 42%);
+}
+
 .lot-ribbon {
   position: absolute;
   top: -46px;
@@ -374,6 +441,15 @@ function formatPrice(val: number): string {
 
 .lot-deal--graphite .lot-ribbon {
   background: linear-gradient(135deg, #484a52, #24262c 60%, #121419);
+}
+
+.lot-deal--custom .lot-ribbon {
+  background: linear-gradient(
+    135deg,
+    var(--lot-accent-light, #ff3148),
+    var(--lot-accent, #e71931) 58%,
+    var(--lot-accent-dark, #c4001b)
+  );
 }
 
 .lot-shine {
@@ -419,6 +495,11 @@ function formatPrice(val: number): string {
 .lot-deal--graphite .lot-kicker {
   background: #eff0f2;
   color: #30333a;
+}
+
+.lot-deal--custom .lot-kicker {
+  background: var(--lot-accent-soft, #fff0f2);
+  color: var(--lot-accent-dark, #de1930);
 }
 
 .lot-title {
@@ -524,6 +605,16 @@ function formatPrice(val: number): string {
 .lot-deal--graphite .lot-cta {
   background: linear-gradient(145deg, #454751, #292b32 62%, #24262b);
   box-shadow: 0 5px 12px rgba(32, 34, 40, 0.12);
+}
+
+.lot-deal--custom .lot-cta {
+  background: linear-gradient(
+    135deg,
+    var(--lot-accent-light, #fb3848),
+    var(--lot-accent, #ed1729) 60%,
+    var(--lot-accent-dark, #d81022)
+  );
+  box-shadow: 0 6px 15px var(--lot-accent-glow, rgba(237, 23, 41, 0.16));
 }
 
 .lot-cta-arrow {

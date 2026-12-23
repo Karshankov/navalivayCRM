@@ -4,15 +4,27 @@ import { resolveCatalogUnitPrice } from "./order-line-pricing.js";
 import { applyDiscountToPrice, resolveDiscountPrice } from "./catalog-discounts.js";
 
 export const VALID_LOT_THEMES = new Set(["red", "blue", "graphite"]);
-export const VALID_PRICING_MODES = new Set(["fixed", "dynamic"]);
+export const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+export const VALID_PRICING_MODES = new Set(["fixed", "dynamic", "discount_rub"]);
 export const VALID_STEP_PRICING_MODES = new Set([
   "included",
   "catalog",
   "gift",
   "fixed_price",
+  "discount_rub",
   "percent_discount",
 ]);
 export const VALID_TARGET_TYPES = new Set(["category", "group", "product"]);
+
+function isValidTheme(val) {
+  return VALID_LOT_THEMES.has(val) || HEX_COLOR_RE.test(val);
+}
+
+function clampNumber(val, min, max, fallback) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.min(max, num));
+}
 
 function roundMoney(value) {
   return Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
@@ -49,15 +61,18 @@ export function normalizeLotPayload(raw = {}) {
   const kicker = String(raw.kicker ?? "").trim();
   const description = String(raw.description ?? "").trim();
   const image_url = raw.image_url ? String(raw.image_url).trim() : null;
-  const theme = VALID_LOT_THEMES.has(String(raw.theme || "").trim())
-    ? String(raw.theme).trim()
-    : "red";
+  const image_scale = Math.round(clampNumber(raw.image_scale, 0.4, 2.5, 1) * 100) / 100;
+  const image_offset_x = Math.round(clampNumber(raw.image_offset_x, -80, 80, 0));
+  const image_offset_y = Math.round(clampNumber(raw.image_offset_y, -80, 80, 0));
+  const rawTheme = String(raw.theme || "").trim();
+  const theme = isValidTheme(rawTheme) ? rawTheme : "red";
   const cta_label = String(raw.cta_label ?? "").trim() || "Собрать";
   const pricing_mode = VALID_PRICING_MODES.has(String(raw.pricing_mode || "").trim())
     ? String(raw.pricing_mode).trim()
     : "fixed";
 
   let fixed_price = null;
+  let discount_rub = null;
   if (pricing_mode === "fixed") {
     const parsed = Number(raw.fixed_price);
     if (!Number.isFinite(parsed) || parsed < 0) {
@@ -67,6 +82,15 @@ export function normalizeLotPayload(raw = {}) {
       throw err;
     }
     fixed_price = roundMoney(parsed);
+  } else if (pricing_mode === "discount_rub") {
+    const parsed = Number(raw.discount_rub);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      const err = new Error("Укажите корректную скидку в рублях (больше 0)");
+      err.status = 400;
+      err.code = "lot_discount_rub_invalid";
+      throw err;
+    }
+    discount_rub = roundMoney(parsed);
   }
 
   let old_price = null;
@@ -96,12 +120,12 @@ export function normalizeLotPayload(raw = {}) {
     const subtitle = String(s?.subtitle ?? "").trim();
     const requiredQty = Math.max(1, Math.min(20, Math.floor(Number(s?.required_qty || 1))));
     const rawMode = String(s?.step_pricing_mode || "").trim();
-    const step_pricing_mode = pricing_mode === "fixed"
+    const step_pricing_mode = pricing_mode === "fixed" || pricing_mode === "discount_rub"
       ? "included"
       : (VALID_STEP_PRICING_MODES.has(rawMode) && rawMode !== "included" ? rawMode : "catalog");
 
     let step_price_value = 0;
-    if (step_pricing_mode === "fixed_price") {
+    if (step_pricing_mode === "fixed_price" || step_pricing_mode === "discount_rub") {
       const val = Number(s?.step_price_value);
       step_price_value = Number.isFinite(val) && val >= 0 ? roundMoney(val) : 0;
     } else if (step_pricing_mode === "percent_discount") {
@@ -151,10 +175,14 @@ export function normalizeLotPayload(raw = {}) {
     kicker,
     description,
     image_url,
+    image_scale,
+    image_offset_x,
+    image_offset_y,
     theme,
     cta_label,
     pricing_mode,
     fixed_price,
+    discount_rub,
     old_price,
     cashback_accrual_enabled,
     cashback_redemption_enabled,
@@ -313,8 +341,14 @@ function computeEffectiveRetailPrice(product, variant = null) {
  */
 function computeStepOptionDisplayPrice(step, pricingMode, effectiveRetailPrice) {
   if (pricingMode === "fixed") return null;
+  if (pricingMode === "discount_rub") return roundMoney(effectiveRetailPrice);
   if (step.step_pricing_mode === "gift") return 0;
   if (step.step_pricing_mode === "catalog") return roundMoney(effectiveRetailPrice);
+  if (step.step_pricing_mode === "discount_rub") {
+    const disc = Math.max(0, Number(step.step_price_value || 0));
+    const perUnitDisc = disc / Math.max(1, Number(step.required_qty || 1));
+    return roundMoney(Math.max(0, effectiveRetailPrice - perUnitDisc));
+  }
   if (step.step_pricing_mode === "percent_discount") {
     const pct = Math.max(0, Math.min(100, Number(step.step_price_value || 0)));
     return roundMoney(effectiveRetailPrice * (1 - pct / 100));
@@ -560,10 +594,14 @@ function hydrateLotRows(lotRows) {
     kicker: l.kicker || "",
     description: l.description || "",
     image_url: l.image_url || null,
+    image_scale: l.image_scale !== null && l.image_scale !== undefined ? Number(l.image_scale) : 1,
+    image_offset_x: l.image_offset_x !== null && l.image_offset_x !== undefined ? Number(l.image_offset_x) : 0,
+    image_offset_y: l.image_offset_y !== null && l.image_offset_y !== undefined ? Number(l.image_offset_y) : 0,
     theme: l.theme || "red",
     cta_label: l.cta_label || "Собрать",
     pricing_mode: l.pricing_mode || "fixed",
     fixed_price: l.fixed_price !== null && l.fixed_price !== undefined ? Number(l.fixed_price) : null,
+    discount_rub: l.discount_rub !== null && l.discount_rub !== undefined ? Number(l.discount_rub) : null,
     old_price: l.old_price !== null && l.old_price !== undefined ? Number(l.old_price) : null,
     cashback_accrual_enabled: Boolean(l.cashback_accrual_enabled),
     cashback_redemption_enabled: Boolean(l.cashback_redemption_enabled),
@@ -666,21 +704,27 @@ export function createLot(rawPayload) {
   const tx = db.transaction(() => {
     db.prepare(
       `INSERT INTO lots (
-        id, title, kicker, description, image_url, theme, cta_label,
-        pricing_mode, fixed_price, old_price,
+        id, title, kicker, description, image_url,
+        image_scale, image_offset_x, image_offset_y,
+        theme, cta_label,
+        pricing_mode, fixed_price, discount_rub, old_price,
         cashback_accrual_enabled, cashback_redemption_enabled, cashback_level_progress_enabled,
         is_active, display_order
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       lotId,
       data.title,
       data.kicker,
       data.description,
       data.image_url,
+      data.image_scale,
+      data.image_offset_x,
+      data.image_offset_y,
       data.theme,
       data.cta_label,
       data.pricing_mode,
       data.fixed_price,
+      data.discount_rub,
       data.old_price,
       data.cashback_accrual_enabled,
       data.cashback_redemption_enabled,
@@ -742,10 +786,14 @@ export function updateLot(id, rawPayload) {
            kicker = ?,
            description = ?,
            image_url = ?,
+           image_scale = ?,
+           image_offset_x = ?,
+           image_offset_y = ?,
            theme = ?,
            cta_label = ?,
            pricing_mode = ?,
            fixed_price = ?,
+           discount_rub = ?,
            old_price = ?,
            cashback_accrual_enabled = ?,
            cashback_redemption_enabled = ?,
@@ -758,10 +806,14 @@ export function updateLot(id, rawPayload) {
       data.kicker,
       data.description,
       data.image_url,
+      data.image_scale,
+      data.image_offset_x,
+      data.image_offset_y,
       data.theme,
       data.cta_label,
       data.pricing_mode,
       data.fixed_price,
+      data.discount_rub,
       data.old_price,
       data.cashback_accrual_enabled,
       data.cashback_redemption_enabled,
@@ -1035,6 +1087,11 @@ export function buildValidatedLotOrderItems({
     if (lot.pricing_mode === "fixed") {
       const flat = stepPreparedEntries.flatMap((s) => s.entries);
       pricedLotEntries = distributeAmountExact(flat, Number(lot.fixed_price || 0));
+    } else if (lot.pricing_mode === "discount_rub") {
+      const flat = stepPreparedEntries.flatMap((s) => s.entries);
+      const rawTotal = flat.reduce((sum, e) => sum + Number(e.retail_unit_price || 0) * Number(e.quantity || 1), 0);
+      const targetTotal = Math.max(0, roundMoney(rawTotal - Number(lot.discount_rub || 0)));
+      pricedLotEntries = distributeAmountExact(flat, targetTotal);
     } else {
       for (const { step, entries } of stepPreparedEntries) {
         if (step.step_pricing_mode === "gift") {
@@ -1043,6 +1100,11 @@ export function buildValidatedLotOrderItems({
           }
         } else if (step.step_pricing_mode === "fixed_price") {
           const distributed = distributeAmountExact(entries, Number(step.step_price_value || 0));
+          pricedLotEntries.push(...distributed);
+        } else if (step.step_pricing_mode === "discount_rub") {
+          const rawStepSum = entries.reduce((sum, e) => sum + Number(e.retail_unit_price || 0) * Number(e.quantity || 1), 0);
+          const targetStepSum = Math.max(0, roundMoney(rawStepSum - Number(step.step_price_value || 0)));
+          const distributed = distributeAmountExact(entries, targetStepSum);
           pricedLotEntries.push(...distributed);
         } else if (step.step_pricing_mode === "percent_discount") {
           const pct = Math.max(0, Math.min(100, Number(step.step_price_value || 0)));

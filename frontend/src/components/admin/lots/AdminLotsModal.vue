@@ -2,7 +2,7 @@
   <AdminModal
     :isOpen="isOpen"
     :title="wizardOpen ? (editingLot ? 'Редактирование лота' : 'Новый лот') : 'Конструктор лотов'"
-    size="screen"
+    size="modal80"
     :showActions="false"
     @close="handleClose"
     @cancel="handleClose"
@@ -52,7 +52,9 @@
                 {{
                   lot.pricing_mode === 'fixed'
                     ? `Фикс: ${lot.fixed_price} BYN`
-                    : 'Динамическая цена'
+                    : lot.pricing_mode === 'discount_rub'
+                      ? `Скидка −${lot.discount_rub} BYN от суммы`
+                      : 'Динамическая цена'
                 }}
               </span>
               <span>· Шагов: {{ lot.steps?.length || 0 }}</span>

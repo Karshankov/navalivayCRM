@@ -100,6 +100,35 @@
                   <i class="lw-theme-dot" :style="{ background: t.color }"></i>
                   <span>{{ t.label }}</span>
                 </button>
+                <label
+                  class="lw-theme-btn lw-theme-btn--custom"
+                  :class="{ 'lw-theme-btn--active': isCustomTheme }"
+                >
+                  <i class="lw-theme-dot" :style="{ background: customThemeHex }"></i>
+                  <span>Свой</span>
+                  <input
+                    type="color"
+                    :value="customThemeHex"
+                    class="lw-color-native"
+                    aria-label="Выбрать свой цвет карточки"
+                    @input="onCustomColorInput"
+                  />
+                </label>
+              </div>
+              <div v-if="isCustomTheme" class="lw-custom-color-bar">
+                <div class="lw-swatches">
+                  <button
+                    v-for="hex in customSwatches"
+                    :key="hex"
+                    type="button"
+                    class="lw-swatch"
+                    :class="{ 'lw-swatch--active': draft.theme.toLowerCase() === hex.toLowerCase() }"
+                    :style="{ background: hex }"
+                    :aria-label="`Выбрать цвет ${hex}`"
+                    @click="selectCustomColor(hex)"
+                  />
+                </div>
+                <span class="lw-hex-badge">{{ customThemeHex.toUpperCase() }}</span>
               </div>
             </div>
           </div>
@@ -109,7 +138,7 @@
             <div class="lw-upload-box">
               <div v-if="draft.image_url" class="lw-upload-preview">
                 <img :src="draft.image_url" alt="Картинка лота" />
-                <button type="button" class="lw-btn lw-btn--danger-sm" @click="draft.image_url = null">
+                <button type="button" class="lw-btn lw-btn--danger-sm" @click="clearImage">
                   Убрать картинку
                 </button>
               </div>
@@ -123,6 +152,73 @@
                 />
                 <span>{{ isUploadingImage ? 'Загрузка…' : draft.image_url ? 'Заменить картинку' : 'Загрузить картинку' }}</span>
               </label>
+            </div>
+
+            <!-- Редактор позиции и масштаба картинки с мгновенным превью -->
+            <div v-if="draft.image_url" class="lw-img-editor">
+              <div class="lw-img-editor-head">
+                <strong>Настройка картинки на карточке</strong>
+                <button
+                  type="button"
+                  class="lw-img-reset"
+                  :disabled="draft.image_scale === 1 && draft.image_offset_x === 0 && draft.image_offset_y === 0"
+                  @click="resetImageTransform"
+                >
+                  Сбросить
+                </button>
+              </div>
+              <div class="lw-img-controls">
+                <label class="lw-slider-row">
+                  <span>Масштаб</span>
+                  <div class="lw-slider-wrap">
+                    <button type="button" class="lw-nudge-btn" @click="nudgeScale(-0.1)">−</button>
+                    <input
+                      v-model.number="draft.image_scale"
+                      type="range"
+                      min="0.5"
+                      max="2.2"
+                      step="0.05"
+                      class="lw-range"
+                    />
+                    <button type="button" class="lw-nudge-btn" @click="nudgeScale(0.1)">+</button>
+                  </div>
+                  <b>{{ Math.round(draft.image_scale * 100) }}%</b>
+                </label>
+
+                <label class="lw-slider-row">
+                  <span>Влево / Вправо</span>
+                  <div class="lw-slider-wrap">
+                    <button type="button" class="lw-nudge-btn" @click="nudgeOffset('x', -4)">←</button>
+                    <input
+                      v-model.number="draft.image_offset_x"
+                      type="range"
+                      min="-60"
+                      max="60"
+                      step="1"
+                      class="lw-range"
+                    />
+                    <button type="button" class="lw-nudge-btn" @click="nudgeOffset('x', 4)">→</button>
+                  </div>
+                  <b>{{ draft.image_offset_x > 0 ? `+${draft.image_offset_x}` : draft.image_offset_x }} px</b>
+                </label>
+
+                <label class="lw-slider-row">
+                  <span>Вверх / Вниз</span>
+                  <div class="lw-slider-wrap">
+                    <button type="button" class="lw-nudge-btn" @click="nudgeOffset('y', -4)">↑</button>
+                    <input
+                      v-model.number="draft.image_offset_y"
+                      type="range"
+                      min="-60"
+                      max="60"
+                      step="1"
+                      class="lw-range"
+                    />
+                    <button type="button" class="lw-nudge-btn" @click="nudgeOffset('y', 4)">↓</button>
+                  </div>
+                  <b>{{ draft.image_offset_y > 0 ? `+${draft.image_offset_y}` : draft.image_offset_y }} px</b>
+                </label>
+              </div>
             </div>
           </div>
         </section>
@@ -276,15 +372,24 @@
         <section v-else-if="currentStep === 2" class="lw-section">
           <h3 class="lw-heading">Шаг 3. Ценообразование и правила кэшбэка</h3>
 
-          <div class="lw-mode-grid">
+          <div class="lw-mode-grid lw-mode-grid--3">
             <button
               type="button"
               class="lw-mode-card"
               :class="{ 'lw-mode-card--active': draft.pricing_mode === 'fixed' }"
               @click="draft.pricing_mode = 'fixed'"
             >
-              <strong>Фиксированная цена за лот</strong>
-              <span>Например: «Снюс + пластинки за 25 BYN» или «2 жидкости + расходник за 30 BYN»</span>
+              <strong>Фиксированная цена</strong>
+              <span>Точная цена за весь лот, например «25 BYN»</span>
+            </button>
+            <button
+              type="button"
+              class="lw-mode-card"
+              :class="{ 'lw-mode-card--active': draft.pricing_mode === 'discount_rub' }"
+              @click="draft.pricing_mode = 'discount_rub'"
+            >
+              <strong>Скидка в BYN от суммы</strong>
+              <span>Например: без лота 32 BYN → в лоте −5 BYN = 27 BYN</span>
             </button>
             <button
               type="button"
@@ -292,8 +397,8 @@
               :class="{ 'lw-mode-card--active': draft.pricing_mode === 'dynamic' }"
               @click="draft.pricing_mode = 'dynamic'"
             >
-              <strong>Динамическая цена (с подарком / скидкой)</strong>
-              <span>Например: «Под по своей цене + жидкость в подарок (0 BYN)»</span>
+              <strong>По шагам (подарок / скидка)</strong>
+              <span>Отдельное правило для каждого шага сборки</span>
             </button>
           </div>
 
@@ -308,6 +413,19 @@
             </label>
           </div>
 
+          <div v-else-if="draft.pricing_mode === 'discount_rub'" class="lw-grid-2 lw-mt">
+            <label class="lw-field">
+              <span>Скидка от суммы лота (BYN) *</span>
+              <input v-model.number="draft.discount_rub" type="number" min="0.01" step="0.01" placeholder="5" class="lw-input" />
+              <small>Вычитается из суммарной цены всех выбранных товаров в лоте</small>
+            </label>
+            <div class="lw-discount-example">
+              <span>Пример расчёта</span>
+              <strong>Без лота: 32 BYN → В лоте: {{ Math.max(0, 32 - Number(draft.discount_rub || 0)).toFixed(2).replace(/\.00$/, '') }} BYN</strong>
+              <small>На карточке в Mini App отобразится скидка −{{ Number(draft.discount_rub || 0) }} BYN</small>
+            </div>
+          </div>
+
           <div v-else class="lw-dynamic-steps lw-mt">
             <p class="lw-sub">Настройте правило цены для каждого шага:</p>
             <div v-for="(step, idx) in draft.steps" :key="step._uid" class="lw-dyn-row">
@@ -319,22 +437,21 @@
                 <option value="catalog">По цене каталога</option>
                 <option value="gift">В подарок (0 BYN)</option>
                 <option value="fixed_price">Фиксированная цена шага (BYN)</option>
-                <option value="percent_discount">Скидка на шаг (%)</option>
+                <option value="discount_rub">Скидка на шаг (BYN)</option>
               </select>
               <input
-                v-if="step.step_pricing_mode === 'fixed_price' || step.step_pricing_mode === 'percent_discount'"
+                v-if="step.step_pricing_mode === 'fixed_price' || step.step_pricing_mode === 'discount_rub'"
                 v-model.number="step.step_price_value"
                 type="number"
                 min="0"
-                :max="step.step_pricing_mode === 'percent_discount' ? 100 : undefined"
                 step="0.01"
-                :placeholder="step.step_pricing_mode === 'percent_discount' ? 'Скидка %' : 'Цена BYN'"
+                :placeholder="step.step_pricing_mode === 'discount_rub' ? '− BYN' : 'Цена BYN'"
                 class="lw-input lw-dyn-val"
               />
               <input
                 v-model="step.badge_label"
                 type="text"
-                :placeholder="step.step_pricing_mode === 'gift' ? 'В подарок' : 'Бейдж (опц.)'"
+                :placeholder="step.step_pricing_mode === 'gift' ? 'В подарок' : step.step_pricing_mode === 'discount_rub' ? `−${step.step_price_value || 0} BYN` : 'Бейдж (опц.)'"
                 class="lw-input lw-dyn-badge"
               />
             </div>
@@ -381,7 +498,9 @@
                 {{
                   draft.pricing_mode === 'fixed'
                     ? `Фиксированная цена: ${draft.fixed_price ?? 0} BYN`
-                    : 'Динамическая (по шагам)'
+                    : draft.pricing_mode === 'discount_rub'
+                      ? `Скидка −${draft.discount_rub ?? 0} BYN от суммы лота`
+                      : 'Динамическая (по шагам)'
                 }}
               </strong>
             </div>
@@ -422,13 +541,48 @@
           <LotsCarousel :lots="[previewLot]" />
         </div>
         <div class="lw-preview-steps">
-          <span class="lw-preview-caption">Шаги сборки ({{ draft.steps.length }})</span>
-          <div class="lw-preview-pills">
-            <span v-for="(s, idx) in draft.steps" :key="s._uid" class="lw-preview-step-chip">
-              <i>{{ idx + 1 }}</i>
-              <b>{{ s.short_label || `Шаг ${idx + 1}` }}</b>
-              <small v-if="s.required_qty > 1">×{{ s.required_qty }}</small>
-            </span>
+          <div class="lw-preview-steps-head">
+            <span class="lw-preview-caption">Предпросмотр шагов ({{ draft.steps.length }})</span>
+            <small class="lw-preview-hint">Кликни по шагу</small>
+          </div>
+          <div class="lw-hdr-preview">
+            <div class="lw-hdr-top">
+              <span class="lw-hdr-cancel">Отмена</span>
+              <span v-if="!draft.cashback_accrual_enabled" class="lw-hdr-cashback">
+                <i>*</i> За этот лот кэшбэк не начисляется
+              </span>
+            </div>
+            <div class="lw-hdr-scale">
+              <button
+                v-for="(s, idx) in draft.steps"
+                :key="s._uid"
+                type="button"
+                class="lw-hdr-seg"
+                :class="{
+                  'lw-hdr-seg--done': idx < clampedPreviewStepIndex,
+                  'lw-hdr-seg--active': idx === clampedPreviewStepIndex,
+                  'lw-hdr-seg--upcoming': idx > clampedPreviewStepIndex,
+                }"
+                @click="previewStepIndex = idx"
+              >
+                <span class="lw-hdr-seg-text">{{ idx + 1 }}. {{ s.short_label || `Шаг ${idx + 1}` }}</span>
+                <span class="lw-hdr-rail" aria-hidden="true"></span>
+              </button>
+            </div>
+            <div class="lw-hdr-titles">
+              <div
+                v-for="(s, idx) in draft.steps"
+                :key="`pt-${s._uid}`"
+                class="lw-hdr-title"
+                :class="{
+                  'lw-hdr-title--active': idx === clampedPreviewStepIndex,
+                  'lw-hdr-title--past': idx < clampedPreviewStepIndex,
+                  'lw-hdr-title--future': idx > clampedPreviewStepIndex,
+                }"
+              >
+                {{ s.title || s.short_label || `Шаг ${idx + 1}` }}
+              </div>
+            </div>
           </div>
         </div>
       </aside>
@@ -487,7 +641,7 @@ interface WizardStep {
   title: string
   subtitle: string
   required_qty: number
-  step_pricing_mode: 'included' | 'catalog' | 'gift' | 'fixed_price' | 'percent_discount'
+  step_pricing_mode: 'included' | 'catalog' | 'gift' | 'fixed_price' | 'discount_rub' | 'percent_discount'
   step_price_value: number
   badge_label: string
   targets: WizardTarget[]
@@ -518,6 +672,9 @@ const themeOptions = [
   { value: 'blue' as const, label: 'Синий', color: '#155be9' },
   { value: 'graphite' as const, label: 'Графит', color: '#24262c' },
 ]
+
+const customSwatches = ['#7c3aed', '#059669', '#ea580c', '#db2777', '#0891b2', '#ca8a04']
+const HEX_RE = /^#[0-9a-fA-F]{6}$/
 
 const pickerTabs = [
   { value: 'category' as const, label: 'Категории' },
@@ -636,10 +793,14 @@ const draft = reactive({
   kicker: props.initialLot?.kicker || 'ЛОТ НЕДЕЛИ',
   description: props.initialLot?.description || '',
   image_url: (props.initialLot?.image_url || null) as string | null,
-  theme: (props.initialLot?.theme || 'red') as 'red' | 'blue' | 'graphite',
+  image_scale: Number(props.initialLot?.image_scale ?? 1),
+  image_offset_x: Number(props.initialLot?.image_offset_x ?? 0),
+  image_offset_y: Number(props.initialLot?.image_offset_y ?? 0),
+  theme: (props.initialLot?.theme || 'red') as string,
   cta_label: props.initialLot?.cta_label || 'Собрать',
-  pricing_mode: (props.initialLot?.pricing_mode || 'fixed') as 'fixed' | 'dynamic',
+  pricing_mode: (props.initialLot?.pricing_mode || 'fixed') as 'fixed' | 'dynamic' | 'discount_rub',
   fixed_price: props.initialLot?.fixed_price ?? 25,
+  discount_rub: props.initialLot?.discount_rub ?? 5,
   old_price: props.initialLot?.old_price ?? null as number | null,
   cashback_accrual_enabled: Boolean(props.initialLot?.cashback_accrual_enabled ?? false),
   cashback_redemption_enabled: Boolean(props.initialLot?.cashback_redemption_enabled ?? true),
@@ -648,7 +809,49 @@ const draft = reactive({
   steps: initialSteps,
 })
 
+const customThemeHex = ref(HEX_RE.test(String(props.initialLot?.theme || '')) ? String(props.initialLot.theme) : '#7c3aed')
+const isCustomTheme = computed(() => HEX_RE.test(String(draft.theme || '')))
+
+function selectCustomColor(hex: string) {
+  customThemeHex.value = hex
+  draft.theme = hex
+}
+
+function onCustomColorInput(event: Event) {
+  const value = (event.target as HTMLInputElement).value
+  if (HEX_RE.test(value)) {
+    selectCustomColor(value)
+  }
+}
+
+function clearImage() {
+  draft.image_url = null
+  resetImageTransform()
+}
+
+function resetImageTransform() {
+  draft.image_scale = 1
+  draft.image_offset_x = 0
+  draft.image_offset_y = 0
+}
+
+function nudgeScale(delta: number) {
+  draft.image_scale = Math.round(Math.max(0.5, Math.min(2.2, Number(draft.image_scale || 1) + delta)) * 100) / 100
+}
+
+function nudgeOffset(axis: 'x' | 'y', delta: number) {
+  if (axis === 'x') {
+    draft.image_offset_x = Math.max(-60, Math.min(60, Math.round(Number(draft.image_offset_x || 0) + delta)))
+  } else {
+    draft.image_offset_y = Math.max(-60, Math.min(60, Math.round(Number(draft.image_offset_y || 0) + delta)))
+  }
+}
+
 const currentStep = ref(0)
+const previewStepIndex = ref(0)
+const clampedPreviewStepIndex = computed(() =>
+  Math.max(0, Math.min(draft.steps.length - 1, previewStepIndex.value)),
+)
 const validationError = ref('')
 const isUploadingImage = ref(false)
 
@@ -658,10 +861,14 @@ const previewLot = computed<PublicLot>(() => ({
   kicker: draft.kicker || '',
   description: draft.description || 'Описание лота появится здесь',
   image_url: draft.image_url,
+  image_scale: draft.image_scale,
+  image_offset_x: draft.image_offset_x,
+  image_offset_y: draft.image_offset_y,
   theme: draft.theme,
   cta_label: draft.cta_label || 'Собрать',
   pricing_mode: draft.pricing_mode,
   fixed_price: draft.pricing_mode === 'fixed' ? Number(draft.fixed_price || 0) : null,
+  discount_rub: draft.pricing_mode === 'discount_rub' ? Number(draft.discount_rub || 0) : null,
   old_price: draft.pricing_mode === 'fixed' && draft.old_price ? Number(draft.old_price) : null,
   cashback_accrual_enabled: draft.cashback_accrual_enabled,
   cashback_redemption_enabled: draft.cashback_redemption_enabled,
@@ -816,6 +1023,10 @@ function validateStep(stepIdx: number): boolean {
       validationError.value = 'Укажите корректную фиксированную цену лота'
       return false
     }
+    if (draft.pricing_mode === 'discount_rub' && (!Number.isFinite(Number(draft.discount_rub)) || Number(draft.discount_rub) <= 0)) {
+      validationError.value = 'Укажите корректную скидку в рублях (больше 0)'
+      return false
+    }
   }
   return true
 }
@@ -849,10 +1060,14 @@ function handleSubmit() {
     kicker: draft.kicker.trim(),
     description: draft.description.trim(),
     image_url: draft.image_url,
+    image_scale: draft.image_scale,
+    image_offset_x: draft.image_offset_x,
+    image_offset_y: draft.image_offset_y,
     theme: draft.theme,
     cta_label: draft.cta_label.trim() || 'Собрать',
     pricing_mode: draft.pricing_mode,
     fixed_price: draft.pricing_mode === 'fixed' ? Number(draft.fixed_price || 0) : null,
+    discount_rub: draft.pricing_mode === 'discount_rub' ? Number(draft.discount_rub || 0) : null,
     old_price: draft.pricing_mode === 'fixed' && draft.old_price ? Number(draft.old_price) : null,
     cashback_accrual_enabled: draft.cashback_accrual_enabled,
     cashback_redemption_enabled: draft.cashback_redemption_enabled,
@@ -863,7 +1078,7 @@ function handleSubmit() {
       title: s.title.trim() || s.short_label.trim(),
       subtitle: s.subtitle.trim(),
       required_qty: Math.max(1, Number(s.required_qty || 1)),
-      step_pricing_mode: draft.pricing_mode === 'fixed' ? 'included' : s.step_pricing_mode,
+      step_pricing_mode: draft.pricing_mode === 'fixed' || draft.pricing_mode === 'discount_rub' ? 'included' : s.step_pricing_mode,
       step_price_value: Number(s.step_price_value || 0),
       badge_label: s.badge_label.trim(),
       targets: s.targets,
@@ -1646,5 +1861,373 @@ function handleSubmit() {
 .lw-preview-step-chip small {
   color: #6b7280;
   font-weight: 700;
+}
+
+/* Custom color picker */
+.lw-theme-btn--custom {
+  position: relative;
+  overflow: hidden;
+}
+
+.lw-color-native {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+.lw-custom-color-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.lw-swatches {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lw-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.16);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.12s ease;
+}
+
+.lw-swatch:hover {
+  transform: scale(1.1);
+}
+
+.lw-swatch--active {
+  box-shadow: 0 0 0 2px #111827;
+}
+
+.lw-hex-badge {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+}
+
+/* Image position & scale editor */
+.lw-img-editor {
+  margin-top: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lw-img-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.lw-img-editor-head strong {
+  font-size: 12px;
+  font-weight: 700;
+  color: #1f2937;
+}
+
+.lw-img-reset {
+  border: 1px solid #d1d5db;
+  background: #ffffff;
+  color: #374151;
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lw-img-reset:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.lw-img-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lw-slider-row {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr) 54px;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #4b5563;
+}
+
+.lw-slider-row b {
+  text-align: right;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: #111827;
+}
+
+.lw-slider-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lw-nudge-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 1px solid #d1d5db;
+  background: #ffffff;
+  color: #1f2937;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.lw-range {
+  flex: 1;
+  accent-color: #ed1729;
+  cursor: pointer;
+}
+
+/* 3-column pricing mode & discount example */
+.lw-mode-grid--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 720px) {
+  .lw-mode-grid--3 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.lw-discount-example {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+}
+
+.lw-discount-example span {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: #15803d;
+}
+
+.lw-discount-example strong {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #14532d;
+}
+
+.lw-discount-example small {
+  font-size: 11px;
+  color: #166534;
+}
+
+/* Interactive live preview of LotAssemblyHeader */
+.lw-preview-steps-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lw-preview-hint {
+  font-size: 10.5px;
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+.lw-hdr-preview {
+  padding: 12px 12px 10px;
+  border-radius: 16px;
+  background: #f5f7fa;
+  border: 1px solid #e2e8f0;
+  font-family: 'Montserrat', -apple-system, BlinkMacSystemFont, sans-serif;
+  --p-curve: cubic-bezier(0.22, 0.74, 0.24, 1);
+}
+
+.lw-hdr-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.lw-hdr-cancel {
+  background: #eceef2;
+  border-radius: 9px;
+  color: #555863;
+  font-size: 10px;
+  font-weight: 700;
+  min-height: 25px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.lw-hdr-cashback {
+  font-size: 9.5px;
+  line-height: 1.25;
+  font-weight: 500;
+  color: #848993;
+  text-align: right;
+}
+
+.lw-hdr-cashback i {
+  font-style: normal;
+  color: #d96373;
+  font-weight: 700;
+}
+
+.lw-hdr-scale {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  width: 100%;
+  margin-bottom: 12px;
+}
+
+.lw-hdr-seg {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 4px;
+  flex: 1 1 0px;
+  overflow: hidden;
+  text-align: left;
+  cursor: pointer;
+  transition: flex-grow 500ms var(--p-curve), flex-basis 500ms var(--p-curve);
+}
+
+.lw-hdr-seg--done {
+  flex-grow: 0;
+  flex-shrink: 0;
+  flex-basis: 24px;
+}
+
+.lw-hdr-seg-text {
+  display: block;
+  min-height: 13px;
+  line-height: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 10px;
+  font-weight: 650;
+  color: #9297a1;
+  transition: color 250ms ease, opacity 180ms ease;
+}
+
+.lw-hdr-seg--active .lw-hdr-seg-text {
+  font-weight: 700;
+  color: #34373e;
+}
+
+.lw-hdr-seg--done .lw-hdr-seg-text {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.lw-hdr-rail {
+  display: block;
+  position: relative;
+  height: 4px;
+  border-radius: 9px;
+  overflow: hidden;
+  background: #e1e4e9;
+  transition: background-color 230ms ease;
+}
+
+.lw-hdr-rail::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, #fc3950, #df102f);
+  border-radius: 9px;
+  transform-origin: left;
+  transform: scaleX(0);
+  transition: transform 520ms var(--p-curve), opacity 220ms ease;
+}
+
+.lw-hdr-seg--active .lw-hdr-rail::after {
+  transform: scaleX(1);
+}
+
+.lw-hdr-seg--done .lw-hdr-rail {
+  background: #c8cdd6;
+}
+
+.lw-hdr-seg--done .lw-hdr-rail::after {
+  transform: scaleX(1);
+  opacity: 0;
+}
+
+.lw-hdr-titles {
+  display: grid;
+  overflow: hidden;
+}
+
+.lw-hdr-title {
+  grid-area: 1 / 1;
+  font-size: 16px;
+  line-height: 1.15;
+  letter-spacing: -0.45px;
+  font-weight: 800;
+  color: #353638;
+  opacity: 0;
+  transform: translate3d(18px, 0, 0);
+  pointer-events: none;
+  transition: opacity 280ms ease, transform 420ms var(--p-curve);
+}
+
+.lw-hdr-title--active {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.lw-hdr-title--past {
+  transform: translate3d(-18px, 0, 0);
 }
 </style>

@@ -68,6 +68,19 @@ export function migrateLots() {
         ON lot_step_targets(step_id, display_order);
     `);
 
+    const lotCols = db.prepare('PRAGMA table_info(lots)').all();
+    const lotColNames = new Set(lotCols.map((c) => c.name));
+    const addLotColIfMissing = (name, ddl) => {
+      if (!lotColNames.has(name)) {
+        db.prepare(`ALTER TABLE lots ADD COLUMN ${ddl}`).run();
+        lotColNames.add(name);
+      }
+    };
+    addLotColIfMissing('discount_rub', 'discount_rub REAL');
+    addLotColIfMissing('image_scale', 'image_scale REAL NOT NULL DEFAULT 1');
+    addLotColIfMissing('image_offset_x', 'image_offset_x REAL NOT NULL DEFAULT 0');
+    addLotColIfMissing('image_offset_y', 'image_offset_y REAL NOT NULL DEFAULT 0');
+
     const orderItemCols = db.prepare('PRAGMA table_info(order_items)').all();
     const colNames = new Set(orderItemCols.map((c) => c.name));
 

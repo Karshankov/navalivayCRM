@@ -44,7 +44,7 @@ export interface PublicLotStep {
   title: string
   subtitle: string
   required_qty: number
-  step_pricing_mode: 'included' | 'catalog' | 'gift' | 'fixed_price' | 'percent_discount'
+  step_pricing_mode: 'included' | 'catalog' | 'gift' | 'fixed_price' | 'discount_rub' | 'percent_discount'
   step_price_value: number
   badge_label: string
   families: PublicLotFamily[]
@@ -56,10 +56,14 @@ export interface PublicLot {
   kicker: string
   description: string
   image_url: string | null
-  theme: 'red' | 'blue' | 'graphite'
+  image_scale?: number
+  image_offset_x?: number
+  image_offset_y?: number
+  theme: 'red' | 'blue' | 'graphite' | string
   cta_label: string
-  pricing_mode: 'fixed' | 'dynamic'
+  pricing_mode: 'fixed' | 'dynamic' | 'discount_rub'
   fixed_price: number | null
+  discount_rub?: number | null
   old_price: number | null
   cashback_accrual_enabled: boolean
   cashback_redemption_enabled: boolean
@@ -153,12 +157,28 @@ export const useLotsStore = defineStore('lots', () => {
     if (activeLot.value.pricing_mode === 'fixed') {
       return Number(activeLot.value.fixed_price || 0)
     }
+    if (activeLot.value.pricing_mode === 'discount_rub') {
+      let rawSum = 0
+      for (const step of activeLot.value.steps) {
+        const entries = Object.values(selectionsByStep.value[step.id] || {})
+        for (const e of entries) {
+          rawSum += Number(e.option.retailPrice || 0) * e.quantity
+        }
+      }
+      const discounted = Math.max(0, rawSum - Number(activeLot.value.discount_rub || 0))
+      return Math.round((discounted + Number.EPSILON) * 100) / 100
+    }
     let sum = 0
     for (const step of activeLot.value.steps) {
       const entries = Object.values(selectionsByStep.value[step.id] || {})
       if (step.step_pricing_mode === 'gift') continue
       if (step.step_pricing_mode === 'fixed_price') {
         if (entries.length > 0) sum += Number(step.step_price_value || 0)
+        continue
+      }
+      if (step.step_pricing_mode === 'discount_rub') {
+        const stepRaw = entries.reduce((acc, e) => acc + Number(e.option.retailPrice || 0) * e.quantity, 0)
+        sum += Math.max(0, stepRaw - Number(step.step_price_value || 0))
         continue
       }
       for (const e of entries) {
