@@ -4,6 +4,7 @@ import type { Router } from 'vue-router'
 import { useCartStore, type CartLot, type CartLotSelection } from './cart'
 import { useCatalogStore } from './catalog'
 import { withTelegramAuthHeaders } from '@/utils/telegramAuth'
+import { getPreferredProductThumb, preloadImageUrlsPriority } from '@/utils/prefetchStorefront'
 
 export interface PublicLotOption {
   key: string
@@ -91,6 +92,9 @@ export const useLotsStore = defineStore('lots', () => {
   const isLoading = ref(false)
   const isLoaded = ref(false)
   const lastFetchedAt = ref(0)
+  const detailsFetchedAt = new Map<string, number>()
+  const detailsInFlight = new Map<string, Promise<PublicLot | null>>()
+  const DETAILS_CACHE_TTL_MS = 15_000
 
   // Активная сборка лота прямо внутри «Наш ассортимент» (CategoryView)
   const activeLot = ref<PublicLot | null>(null)
@@ -209,11 +213,73 @@ export const useLotsStore = defineStore('lots', () => {
     })
   }
 
+  function hasFreshDetails(lot: PublicLot | null | undefined): boolean {
+    if (!hasLoadedStepFamilies(lot)) return false
+    const ts = lot?.id ? detailsFetchedAt.get(lot.id) || 0 : 0
+    return ts > 0 && Date.now() - ts < DETAILS_CACHE_TTL_MS
+  }
+
+  function warmStepImages(step: PublicLotStep | null | undefined, priority = true) {
+    if (!step || typeof window === 'undefined') return
+    const catalogStore = useCatalogStore()
+    const allowedIds = new Set<string>()
+    const urls: string[] = []
+    for (const fam of step.families) {
+      if (fam.image) urls.push(fam.image)
+      for (const m of fam.models) {
+        for (const o of m.options) {
+          allowedIds.add(String(o.productId))
+        }
+      }
+    }
+    const groupIds = new Set<string>()
+    const thumbLimit = priority ? 24 : 12
+    let thumbsAdded = 0
+    for (const p of catalogStore.allProducts) {
+      if (!allowedIds.has(String(p.id))) continue
+      if (p.groupId && !groupIds.has(p.groupId)) {
+        groupIds.add(p.groupId)
+        const groupCover = catalogStore.getGroupImage(p.groupId)
+        if (groupCover) urls.push(groupCover)
+      }
+      if (thumbsAdded < thumbLimit) {
+        const thumb = getPreferredProductThumb(p)
+        if (thumb) {
+          urls.push(thumb)
+          thumbsAdded += 1
+        }
+      }
+    }
+    preloadImageUrlsPriority(urls, priority ? 6 : 3)
+  }
+
+  function prefetchLotDetailsIdle() {
+    if (typeof window === 'undefined' || import.meta.env.MODE === 'test') return
+    const pending = lots.value.filter((l) => !hasFreshDetails(l)).slice(0, 3)
+    if (!pending.length) return
+    const run = () => {
+      void (async () => {
+        for (const lot of pending) {
+          const detailed = await fetchLotDetails(lot.id)
+          if (detailed?.steps?.[0]) {
+            warmStepImages(detailed.steps[0], false)
+          }
+        }
+      })()
+    }
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(run, { timeout: 1500 })
+    } else {
+      window.setTimeout(run, 300)
+    }
+  }
+
   function hydrateFromBootstrap(rawLots: unknown): boolean {
     if (!Array.isArray(rawLots)) return false
     mergeLotList(rawLots as PublicLot[])
     isLoaded.value = true
     lastFetchedAt.value = Date.now()
+    prefetchLotDetailsIdle()
     return true
   }
 
@@ -234,6 +300,7 @@ export const useLotsStore = defineStore('lots', () => {
       mergeLotList(Array.isArray(data?.lots) ? data.lots : [])
       isLoaded.value = true
       lastFetchedAt.value = Date.now()
+      if (useSummary) prefetchLotDetailsIdle()
       return lots.value
     } catch (error) {
       console.error('[lots] failed to fetch public lots:', error)
@@ -244,27 +311,36 @@ export const useLotsStore = defineStore('lots', () => {
   }
 
   async function fetchLotDetails(lotId: string): Promise<PublicLot | null> {
-    try {
-      const response = await fetch(`/api/lots/${encodeURIComponent(lotId)}`, {
-        credentials: 'include',
-        headers: withTelegramAuthHeaders(),
-      })
-      if (!response.ok) return null
-      const data = await response.json()
-      const detailed = data?.lot as PublicLot | undefined
-      if (!detailed) return null
-      const normalized: PublicLot = { ...detailed, detailsLoaded: true }
-      const idx = lots.value.findIndex((l) => l.id === normalized.id)
-      if (idx >= 0) {
-        lots.value.splice(idx, 1, normalized)
-      } else {
-        lots.value.push(normalized)
+    const existing = detailsInFlight.get(lotId)
+    if (existing) return existing
+    const promise = (async () => {
+      try {
+        const response = await fetch(`/api/lots/${encodeURIComponent(lotId)}`, {
+          credentials: 'include',
+          headers: withTelegramAuthHeaders(),
+        })
+        if (!response.ok) return null
+        const data = await response.json()
+        const detailed = data?.lot as PublicLot | undefined
+        if (!detailed) return null
+        const normalized: PublicLot = { ...detailed, detailsLoaded: true }
+        detailsFetchedAt.set(normalized.id, Date.now())
+        const idx = lots.value.findIndex((l) => l.id === normalized.id)
+        if (idx >= 0) {
+          lots.value.splice(idx, 1, normalized)
+        } else {
+          lots.value.push(normalized)
+        }
+        return normalized
+      } catch (error) {
+        console.error('[lots] failed to fetch lot details:', error)
+        return null
+      } finally {
+        detailsInFlight.delete(lotId)
       }
-      return normalized
-    } catch (error) {
-      console.error('[lots] failed to fetch lot details:', error)
-      return null
-    }
+    })()
+    detailsInFlight.set(lotId, promise)
+    return promise
   }
 
   function findOptionInStep(step: PublicLotStep, productId: string, variantId: string | null): PublicLotOption | null {
@@ -305,11 +381,15 @@ export const useLotsStore = defineStore('lots', () => {
   }
 
   async function startLotAssembly(lot: PublicLot, router: Router, editingInstance: CartLot | null = null) {
-    let resolvedLot: PublicLot | null = lot
-    if (!hasLoadedStepFamilies(resolvedLot)) {
-      resolvedLot = await fetchLotDetails(lot.id)
-      if (!resolvedLot) return
-    }
+    const catalogStore = useCatalogStore()
+    const needDetails = !hasFreshDetails(lot)
+    const [fetchedLot] = await Promise.all([
+      needDetails ? fetchLotDetails(lot.id) : Promise.resolve(lot),
+      !catalogStore.categories.length ? catalogStore.fetchCategories().catch(() => {}) : Promise.resolve(),
+      !catalogStore.allProducts.length ? catalogStore.fetchAllProducts().catch(() => {}) : Promise.resolve(),
+    ])
+    const resolvedLot = fetchedLot || (hasLoadedStepFamilies(lot) ? lot : null)
+    if (!resolvedLot) return
     activeLot.value = resolvedLot
     editingCartInstance.value = editingInstance
     currentStepIndex.value = 0
@@ -331,6 +411,10 @@ export const useLotsStore = defineStore('lots', () => {
 
     const firstStep = resolvedLot.steps[0]
     if (firstStep) {
+      warmStepImages(firstStep, true)
+      if (resolvedLot.steps[1]) {
+        warmStepImages(resolvedLot.steps[1], false)
+      }
       const slug = await resolveCategorySlugForStep(firstStep)
       await router.push({ name: 'category', params: { slug } })
     }
@@ -435,6 +519,10 @@ export const useLotsStore = defineStore('lots', () => {
     currentStepIndex.value = idx
     const step = activeLot.value.steps[idx]
     if (step) {
+      warmStepImages(step, true)
+      if (activeLot.value.steps[idx + 1]) {
+        warmStepImages(activeLot.value.steps[idx + 1], false)
+      }
       const slug = await resolveCategorySlugForStep(step)
       if (router.currentRoute.value.params.slug !== slug) {
         await router.replace({ name: 'category', params: { slug } })

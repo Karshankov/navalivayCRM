@@ -124,7 +124,7 @@ import AdminLotWizard from './AdminLotWizard.vue'
 const props = defineProps<{
   isOpen: boolean
   categories: Array<{ id: string; name: string }>
-  groups: Array<{ id: string; name: string; categoryId?: string }>
+  groups: Array<{ id: string; name: string; categoryId?: string; parentId?: string | null; parent_group_id?: string | null }>
 }>()
 
 const emit = defineEmits<{
@@ -186,11 +186,13 @@ function handleClose() {
 function openCreate() {
   editingLot.value = null
   wizardOpen.value = true
+  void loadProductsForPicker()
 }
 
 function openEdit(lot: any) {
   editingLot.value = lot
   wizardOpen.value = true
+  void loadProductsForPicker()
 }
 
 function openDuplicate(lot: any) {
@@ -201,6 +203,7 @@ function openDuplicate(lot: any) {
     steps: (lot.steps || []).map((s: any) => ({ ...s, id: undefined })),
   }
   wizardOpen.value = true
+  void loadProductsForPicker()
 }
 
 async function handleSaveLot(payload: any) {

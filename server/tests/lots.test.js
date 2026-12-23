@@ -197,12 +197,30 @@ describe("Lots service — CRUD, stock visibility, pricing & cashback", () => {
       });
     }, /Недостаточно товара/);
 
-    // Verify updateLot works
+    // Verify updateLot preserves existing step IDs
+    const originalStepId = lot.steps[0].id;
     const updated = updateLot(lot.id, {
       ...lot,
       fixed_price: 27,
     });
     assert.equal(updated.fixed_price, 27);
+    assert.equal(updated.steps[0].id, originalStepId);
+
+    // Verify stale/regenerated stepId in client cart still validates via allowedProductIds fallback
+    const builtFromStaleStepId = buildValidatedLotOrderItems({
+      lotRequests: [
+        {
+          lotId: lot.id,
+          selections: [
+            { stepId: "lstep_stale_old_id", productId: "prod_liq_1", quantity: 1 },
+            { stepId: "lstep_stale_old_id", productId: "prod_liq_2", quantity: 1 },
+          ],
+        },
+      ],
+    });
+    assert.equal(builtFromStaleStepId.totalAmount, 27);
+    assert.equal(builtFromStaleStepId.items.length, 2);
+
     deleteLot(lot.id);
   });
 

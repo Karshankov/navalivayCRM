@@ -226,6 +226,16 @@ export function preloadRemainingCoversIdle(categories: Category[]): void {
 }
 
 /**
+ * Приоритетная предзагрузка конкретного списка URL картинок (например, обложки и превью текущего шага лота).
+ */
+export function preloadImageUrlsPriority(urls: Array<string | null | undefined>, concurrency = 6): void {
+  if (typeof window === 'undefined' || !Array.isArray(urls) || !urls.length) return
+  const clean = urls.filter((u): u is string => typeof u === 'string' && u.length > 0 && !preloadedImages.has(u))
+  if (!clean.length) return
+  void preloadImageQueue(clean, concurrency)
+}
+
+/**
  * Приоритетный прогрев фото конкретной линейки на pointerdown (80-150 мс до click).
  */
 export function warmGroupImages(products: Product[] | undefined): void {

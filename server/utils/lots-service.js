@@ -278,6 +278,7 @@ function resolveTargetProductRows(targets) {
               c.name AS category_name,
               g.name AS group_name,
               g.meta_value AS group_description,
+              CASE WHEN g.cover_image LIKE '/uploads/%' THEN g.cover_image ELSE NULL END AS group_cover_path,
               g.parent_group_id AS group_parent_id,
               pg.name AS parent_group_name
        FROM products p
@@ -291,6 +292,9 @@ function resolveTargetProductRows(targets) {
 }
 
 function buildLightweightCoverUrl(product) {
+  if (product.group_cover_path && String(product.group_cover_path).startsWith("/uploads/")) {
+    return product.group_cover_path;
+  }
   if (product.groupId) {
     return `/api/category-groups/${encodeURIComponent(product.groupId)}/cover`;
   }
@@ -933,6 +937,12 @@ export function updateLot(id, rawPayload) {
 
   const data = normalizeLotPayload(rawPayload);
 
+  const existingStepRows = db
+    .prepare("SELECT id FROM lot_steps WHERE lot_id = ?")
+    .all(id);
+  const existingStepIds = new Set(existingStepRows.map((r) => String(r.id)));
+  const usedStepIds = new Set();
+
   const tx = db.transaction(() => {
     db.prepare(
       `UPDATE lots
@@ -990,7 +1000,12 @@ export function updateLot(id, rawPayload) {
     );
 
     for (const step of data.steps) {
-      const stepId = generateId("lstep");
+      const candidateId = step.id ? String(step.id).trim() : "";
+      const stepId =
+        candidateId && existingStepIds.has(candidateId) && !usedStepIds.has(candidateId)
+          ? candidateId
+          : generateId("lstep");
+      usedStepIds.add(stepId);
       insertStep.run(
         stepId,
         id,
@@ -1125,14 +1140,46 @@ export function buildValidatedLotOrderItems({
     const instanceId = String(reqLot?.instanceId || reqLot?.instance_id || "").trim() || generateId("linst");
     const rawSelections = Array.isArray(reqLot?.selections) ? reqLot.selections : [];
 
-    // Group selections by stepId
+    // Pre-build allowed product IDs per step for validation and stale-stepId fallback
+    const currentStepIdSet = new Set(lot.steps.map((s) => s.id));
+    const allowedByStepId = new Map();
+    for (const step of lot.steps) {
+      allowedByStepId.set(step.id, buildAllowedProductIdSet(step.targets));
+    }
+
+    // Group selections by stepId; keep orphaned selections (e.g. if admin edited lot
+    // while customer already had it in cart) so we can map them safely by allowedProductIds.
     const selectionsByStep = new Map();
+    const orphanedSelections = [];
     for (const sel of rawSelections) {
       const sId = String(sel?.stepId || sel?.step_id || "").trim();
-      if (!sId) continue;
-      const list = selectionsByStep.get(sId) || [];
-      list.push(sel);
-      selectionsByStep.set(sId, list);
+      if (sId && currentStepIdSet.has(sId)) {
+        const list = selectionsByStep.get(sId) || [];
+        list.push(sel);
+        selectionsByStep.set(sId, list);
+      } else {
+        orphanedSelections.push(sel);
+      }
+    }
+
+    if (orphanedSelections.length > 0) {
+      for (const sel of orphanedSelections) {
+        const productId = String(sel?.productId || sel?.product_id || "").trim();
+        const qty = Number(sel?.quantity || 0);
+        if (!productId || !Number.isInteger(qty) || qty <= 0) continue;
+        // Find the first step that still needs quantity and allows this productId
+        const targetStep = lot.steps.find((step) => {
+          const existing = selectionsByStep.get(step.id) || [];
+          const usedQty = existing.reduce((sum, s) => sum + Number(s?.quantity || 0), 0);
+          if (usedQty + qty > step.required_qty) return false;
+          return allowedByStepId.get(step.id)?.has(productId);
+        });
+        if (targetStep) {
+          const list = selectionsByStep.get(targetStep.id) || [];
+          list.push(sel);
+          selectionsByStep.set(targetStep.id, list);
+        }
+      }
     }
 
     const stepPreparedEntries = [];
@@ -1147,7 +1194,7 @@ export function buildValidatedLotOrderItems({
         throw err;
       }
 
-      const allowedProductIds = buildAllowedProductIdSet(step.targets);
+      const allowedProductIds = allowedByStepId.get(step.id) || buildAllowedProductIdSet(step.targets);
 
       const stepEntries = [];
       for (const sel of stepSels) {

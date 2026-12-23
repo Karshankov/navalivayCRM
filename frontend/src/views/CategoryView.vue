@@ -351,7 +351,7 @@
 <script setup lang="ts">
 import { ref, computed, onBeforeUnmount, onMounted, watch, nextTick } from "vue";
 import { goBack as navigateBack, onPageActivated, scrollPageTo, usePageScroller } from "@/composables/usePage";
-import { preloadCategoryProductImages } from "@/utils/prefetchStorefront";
+import { preloadCategoryProductImages, warmGroupImages } from "@/utils/prefetchStorefront";
 import { useRouter, useRoute } from "vue-router";
 import { ChevronRightIcon, ExclamationTriangleIcon, PhotoIcon } from "@heroicons/vue/24/outline";
 
@@ -1445,6 +1445,18 @@ async function syncCategoryFilters() {
   await categoryFilters.loadTopSales(category.id, 5);
 }
 
+function preloadVisibleCategoryImages(slug: string) {
+  if (lotsStore.isAssembling) {
+    const allowed = lotsStore.currentStepAllowedProductIds;
+    if (allowed.size > 0) {
+      const lotProducts = catalogStore.products.filter((p) => allowed.has(String(p.id)));
+      warmGroupImages(lotProducts);
+    }
+    return;
+  }
+  preloadCategoryProductImages(catalogStore.products, slug);
+}
+
 onMounted(async () => {
   // Инициализируем каталог если ещё не загружен
   if (!catalogStore.categories.length) {
@@ -1455,7 +1467,7 @@ onMounted(async () => {
   void catalogStore.setActiveCategory(props.slug);
   void catalogStore.fetchCrossSell(props.slug);
   void syncCategoryFilters();
-  preloadCategoryProductImages(catalogStore.products, props.slug);
+  preloadVisibleCategoryImages(props.slug);
 });
 
 onPageActivated(() => {
@@ -1466,7 +1478,7 @@ onPageActivated(() => {
   if (props.slug) {
     void catalogStore.fetchCrossSell(props.slug);
   }
-  preloadCategoryProductImages(catalogStore.products, props.slug);
+  preloadVisibleCategoryImages(props.slug);
 });
 
 const editingReservedByProductId = computed(() => {
@@ -1526,10 +1538,10 @@ watch(
           if (!topCached && !isTestEnv) {
             void syncCategoryFilters();
           }
-          preloadCategoryProductImages(catalogStore.products, newSlug);
+          preloadVisibleCategoryImages(newSlug);
         }, 420);
       } else {
-        preloadCategoryProductImages(catalogStore.products, newSlug);
+        preloadVisibleCategoryImages(newSlug);
       }
       if (oldSlug && newSlug !== oldSlug) {
         triggerCategoryEnterCascade();

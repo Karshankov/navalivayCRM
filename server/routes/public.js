@@ -5367,6 +5367,13 @@ publicRouter.post(
         });
       }
       console.error("[public] Create order error:", error);
+      const status = Number(error?.status);
+      if (Number.isInteger(status) && status >= 400 && status < 500) {
+        return res.status(status).json({
+          error: error.code || "validation_error",
+          message: error.message || "Не удалось создать заказ",
+        });
+      }
       return res.status(500).json({
         error: "create_failed",
         message: error.message || "Не удалось создать заказ",

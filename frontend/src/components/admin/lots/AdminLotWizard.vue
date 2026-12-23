@@ -640,6 +640,7 @@ export interface WizardTarget {
 }
 
 interface WizardStep {
+  id?: string
   _uid: string
   _pickerTab: 'category' | 'group' | 'product'
   _search: string
@@ -657,7 +658,7 @@ interface WizardStep {
 const props = defineProps<{
   initialLot?: any | null
   categories: Array<{ id: string; name: string }>
-  groups: Array<{ id: string; name: string; categoryId?: string }>
+  groups: Array<{ id: string; name: string; categoryId?: string; parentId?: string | null; parent_group_id?: string | null }>
   products: Array<{ id: string; title: string; priceRub?: number; stock?: number; categoryId?: string; groupId?: string }>
   isSaving?: boolean
 }>()
@@ -691,6 +692,7 @@ const pickerTabs = [
 let uidCounter = 1
 function makeStep(seed?: any): WizardStep {
   return {
+    id: seed?.id ? String(seed.id) : undefined,
     _uid: `ws_${uidCounter++}`,
     _pickerTab: 'group',
     _search: '',
@@ -767,9 +769,96 @@ function applyPreset(preset: (typeof quickPresets)[number]) {
   draft.steps = preset.steps.map((s) => makeStep(s))
 }
 
+const groupById = computed(() => {
+  const map = new Map<string, (typeof props.groups)[number]>()
+  for (const g of props.groups) map.set(g.id, g)
+  return map
+})
+
+const categoryNameById = computed(() => {
+  const map = new Map<string, string>()
+  for (const c of props.categories) map.set(c.id, c.name)
+  return map
+})
+
+/** Для каждой группы — множество её ID + ID всех дочерних подгрупп (бренды → модели). */
+const groupDescendantsMap = computed(() => {
+  const childrenByParent = new Map<string, string[]>()
+  for (const g of props.groups) {
+    const parentId = g.parentId ?? g.parent_group_id ?? null
+    if (!parentId) continue
+    const list = childrenByParent.get(parentId) || []
+    list.push(g.id)
+    childrenByParent.set(parentId, list)
+  }
+
+  const result = new Map<string, Set<string>>()
+  for (const g of props.groups) {
+    const set = new Set<string>([g.id])
+    const queue = [g.id]
+    while (queue.length > 0) {
+      const cur = queue.shift()!
+      for (const childId of childrenByParent.get(cur) || []) {
+        if (!set.has(childId)) {
+          set.add(childId)
+          queue.push(childId)
+        }
+      }
+    }
+    result.set(g.id, set)
+  }
+  return result
+})
+
+function expandGroupIds(ids: Iterable<string>): Set<string> {
+  const expanded = new Set<string>()
+  for (const id of ids) {
+    const desc = groupDescendantsMap.value.get(id)
+    if (desc) {
+      for (const d of desc) expanded.add(d)
+    } else {
+      expanded.add(id)
+    }
+  }
+  return expanded
+}
+
+const directGroupStockMap = computed(() => {
+  const map = new Map<string, number>()
+  for (const p of props.products) {
+    if (!p.groupId) continue
+    map.set(p.groupId, (map.get(p.groupId) || 0) + Number(p.stock || 0))
+  }
+  return map
+})
+
+const totalGroupStockMap = computed(() => {
+  const map = new Map<string, number>()
+  for (const g of props.groups) {
+    const desc = groupDescendantsMap.value.get(g.id)
+    let sum = 0
+    if (desc) {
+      for (const id of desc) sum += directGroupStockMap.value.get(id) || 0
+    } else {
+      sum = directGroupStockMap.value.get(g.id) || 0
+    }
+    map.set(g.id, sum)
+  }
+  return map
+})
+
+const categoryStockMap = computed(() => {
+  const map = new Map<string, number>()
+  for (const p of props.products) {
+    if (!p.categoryId) continue
+    map.set(p.categoryId, (map.get(p.categoryId) || 0) + Number(p.stock || 0))
+  }
+  return map
+})
+
 function stepAvailableStock(step: WizardStep): number {
   const catIds = new Set(step.targets.filter((t) => t.target_type === 'category').map((t) => t.target_id))
-  const grpIds = new Set(step.targets.filter((t) => t.target_type === 'group').map((t) => t.target_id))
+  const grpIds = expandGroupIds(step.targets.filter((t) => t.target_type === 'group').map((t) => t.target_id))
   const prodIds = new Set(step.targets.filter((t) => t.target_type === 'product').map((t) => t.target_id))
   let total = 0
   for (const p of props.products) {
@@ -897,7 +986,7 @@ const livePriceStats = computed(() => {
 
   for (const step of draft.steps) {
     const catIds = new Set(step.targets.filter((t) => t.target_type === 'category').map((t) => t.target_id))
-    const grpIds = new Set(step.targets.filter((t) => t.target_type === 'group').map((t) => t.target_id))
+    const grpIds = expandGroupIds(step.targets.filter((t) => t.target_type === 'group').map((t) => t.target_id))
     const prodIds = new Set(step.targets.filter((t) => t.target_type === 'product').map((t) => t.target_id))
     const qty = Math.max(1, Number(step.required_qty || 1))
 
@@ -1043,45 +1132,59 @@ function toggleTarget(step: WizardStep, type: 'category' | 'group' | 'product', 
 
 function filteredPickerOptions(step: WizardStep): Array<{ id: string; name: string; meta?: string }> {
   const q = step._search.trim().toLowerCase()
-  const onlyInStock = step._onlyInStock
+  const hasProductsLoaded = props.products.length > 0
+  const onlyInStock = step._onlyInStock && hasProductsLoaded
   if (step._pickerTab === 'category') {
     return props.categories
       .filter((c) => !q || c.name.toLowerCase().includes(q))
       .map((c) => {
-        const stockSum = props.products
-          .filter((p) => p.categoryId === c.id)
-          .reduce((s, p) => s + Number(p.stock || 0), 0)
-        return { id: c.id, name: c.name, meta: `ост. ${stockSum} шт.`, stockSum }
+        const stockSum = categoryStockMap.value.get(c.id) || 0
+        return {
+          id: c.id,
+          name: c.name,
+          meta: hasProductsLoaded ? `ост. ${stockSum} шт.` : 'загрузка…',
+          stockSum,
+        }
       })
       .filter((c) => !onlyInStock || c.stockSum > 0)
       .slice(0, 60)
   }
   if (step._pickerTab === 'group') {
     return props.groups
-      .filter((g) => !q || g.name.toLowerCase().includes(q))
       .map((g) => {
-        const stockSum = props.products
-          .filter((p) => p.groupId === g.id)
-          .reduce((s, p) => s + Number(p.stock || 0), 0)
-        const catName = props.categories.find((c) => c.id === g.categoryId)?.name || ''
+        const stockSum = totalGroupStockMap.value.get(g.id) || 0
+        const parentId = g.parentId ?? g.parent_group_id ?? null
+        const parentName = parentId ? groupById.value.get(parentId)?.name || '' : ''
+        const catName = g.categoryId ? categoryNameById.value.get(g.categoryId) || '' : ''
+        const pathParts = [catName, parentName].filter(Boolean)
+        const metaPrefix = pathParts.length ? `${pathParts.join(' › ')} · ` : ''
         return {
           id: g.id,
           name: g.name,
-          meta: `${catName ? `${catName} · ` : ''}ост. ${stockSum}`,
+          searchHaystack: `${g.name} ${parentName} ${catName}`.toLowerCase(),
+          meta: hasProductsLoaded ? `${metaPrefix}ост. ${stockSum}` : pathParts.join(' › '),
           stockSum,
         }
       })
-      .filter((g) => !onlyInStock || g.stockSum > 0)
+      .filter((g) => (!q || g.searchHaystack.includes(q)) && (!onlyInStock || g.stockSum > 0))
       .slice(0, 80)
   }
   return props.products
-    .filter((p) => (!q || p.title.toLowerCase().includes(q)) && (!onlyInStock || Number(p.stock || 0) > 0))
+    .filter((p) => {
+      if (onlyInStock && Number(p.stock || 0) <= 0) return false
+      if (!q) return true
+      const groupName = p.groupId ? groupById.value.get(p.groupId)?.name || '' : ''
+      return p.title.toLowerCase().includes(q) || groupName.toLowerCase().includes(q)
+    })
     .slice(0, 80)
-    .map((p) => ({
-      id: p.id,
-      name: p.title,
-      meta: `${p.priceRub ?? 0} BYN · ост. ${p.stock ?? 0}`,
-    }))
+    .map((p) => {
+      const groupName = p.groupId ? groupById.value.get(p.groupId)?.name || '' : ''
+      return {
+        id: p.id,
+        name: p.title,
+        meta: `${groupName ? `${groupName} · ` : ''}${p.priceRub ?? 0} BYN · ост. ${p.stock ?? 0}`,
+      }
+    })
 }
 
 async function handleImageUpload(event: Event) {
@@ -1187,6 +1290,7 @@ function handleSubmit() {
     cashback_level_progress_enabled: draft.cashback_level_progress_enabled,
     is_active: draft.is_active,
     steps: draft.steps.map((s) => ({
+      ...(s.id ? { id: s.id } : {}),
       short_label: s.short_label.trim(),
       title: s.title.trim() || s.short_label.trim(),
       subtitle: s.subtitle.trim(),
