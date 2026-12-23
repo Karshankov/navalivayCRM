@@ -102,35 +102,35 @@
               </select>
             </label>
 
-            <div
-              v-if="paymentAmount > 0 && paymentMethod === 'cash'"
-              class="issue-payment-cash"
-              data-test="change-calculator"
-            >
-              <label for="issue-payment-received-topmost">Клиент дал, BYN</label>
-              <input
-                id="issue-payment-received-topmost"
-                ref="cashReceivedInput"
-                v-model.number="cashReceived"
-                type="number"
-                min="0"
-                step="0.01"
-                inputmode="decimal"
-                placeholder="0"
-                :disabled="isIssuing"
-                @focus="($event.target as HTMLInputElement).select()"
-              />
-              <div v-if="cashReceived > 0" class="issue-payment-change">
-                <p v-if="changeDue >= 0" class="issue-payment-change-due" data-test="change-due">
-                  Сдача: {{ formatCurrency(changeDue) }}
-                </p>
-                <p v-else class="issue-payment-change-shortfall" role="alert" data-test="change-shortfall">
-                  Не хватает {{ formatCurrency(-changeDue) }}
-                </p>
-                <p v-if="convenientChangeHint" class="issue-payment-change-hint" data-test="convenient-change-hint">
-                  {{ convenientChangeHint }}
-                </p>
-              </div>
+            <div class="issue-payment-adjust" data-test="issue-price-adjust">
+              <label class="issue-payment-adjust-field">
+                <span>Скидка, BYN</span>
+                <input
+                  v-model.number="discountAmount"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  inputmode="decimal"
+                  placeholder="0"
+                  data-test="issue-discount-input"
+                  :disabled="isIssuing"
+                  @focus="($event.target as HTMLInputElement).select()"
+                />
+              </label>
+              <label class="issue-payment-adjust-field">
+                <span>Добавочная стоимость, BYN</span>
+                <input
+                  v-model.number="additionalCost"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  inputmode="decimal"
+                  placeholder="0"
+                  data-test="issue-surcharge-input"
+                  :disabled="isIssuing"
+                  @focus="($event.target as HTMLInputElement).select()"
+                />
+              </label>
             </div>
 
             <div
@@ -181,7 +181,6 @@
     :showActions="false"
     :isLoading="isIssuing"
     :persistent="isIssuing"
-    :initialFocus="cashReceivedInput"
     @close="handleClose"
     @cancel="handleClose"
   >
@@ -260,45 +259,36 @@
         </select>
       </label>
 
-      <!-- Подсчёт сдачи: вводим, сколько дал клиент, сразу после
-           открытия окна — курсор уже в поле, кликать не нужно. -->
-      <div
-        v-if="paymentAmount > 0 && paymentMethod === 'cash'"
-        class="issue-payment-cash"
-        data-test="change-calculator"
-      >
-        <label for="issue-payment-received">Клиент дал, BYN</label>
-        <input
-          id="issue-payment-received"
-          ref="cashReceivedInput"
-          v-model.number="cashReceived"
-          type="number"
-          min="0"
-          step="0.01"
-          inputmode="decimal"
-          placeholder="0"
-          :disabled="isIssuing"
-          @focus="($event.target as HTMLInputElement).select()"
-        />
-        <div v-if="cashReceived > 0" class="issue-payment-change">
-          <p
-            v-if="changeDue >= 0"
-            class="issue-payment-change-due"
-            data-test="change-due"
-          >
-            Сдача: {{ formatCurrency(changeDue) }}
-          </p>
-          <p v-else class="issue-payment-change-shortfall" role="alert" data-test="change-shortfall">
-            Не хватает {{ formatCurrency(-changeDue) }}
-          </p>
-          <p
-            v-if="convenientChangeHint"
-            class="issue-payment-change-hint"
-            data-test="convenient-change-hint"
-          >
-            {{ convenientChangeHint }}
-          </p>
-        </div>
+      <!-- Скидка и добавочная стоимость прямо в окне выдачи -->
+      <div class="issue-payment-adjust" data-test="issue-price-adjust">
+        <label class="issue-payment-adjust-field">
+          <span>Скидка, BYN</span>
+          <input
+            v-model.number="discountAmount"
+            type="number"
+            min="0"
+            step="0.01"
+            inputmode="decimal"
+            placeholder="0"
+            data-test="issue-discount-input"
+            :disabled="isIssuing"
+            @focus="($event.target as HTMLInputElement).select()"
+          />
+        </label>
+        <label class="issue-payment-adjust-field">
+          <span>Добавочная стоимость, BYN</span>
+          <input
+            v-model.number="additionalCost"
+            type="number"
+            min="0"
+            step="0.01"
+            inputmode="decimal"
+            placeholder="0"
+            data-test="issue-surcharge-input"
+            :disabled="isIssuing"
+            @focus="($event.target as HTMLInputElement).select()"
+          />
+        </label>
       </div>
 
       <!-- Смешанная оплата: карта + наличная доплата. -->
@@ -357,7 +347,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { BanknotesIcon, CreditCardIcon, XMarkIcon } from "@heroicons/vue/24/outline";
 import AdminModal from "@/components/AdminModal.vue";
@@ -393,11 +383,19 @@ const { cashAccounts } = storeToRefs(crmStore);
 const itemsExpanded = ref(false);
 const paymentMethod = ref<"cash" | "card" | "bank_transfer">("cash");
 const selectedAccountId = ref("");
-const paymentAmount = ref(0);
 const paymentNotes = ref("");
-const cashReceived = ref(0);
-const cashReceivedInput = ref<HTMLInputElement | null>(null);
+const baseAmountBeforeAdjust = ref(0);
+const initialDiscountAmount = ref(0);
+const initialAdditionalCost = ref(0);
+const discountAmount = ref(0);
+const additionalCost = ref(0);
 const isIssuing = ref(false);
+
+const paymentAmount = computed(() => {
+  const disc = Math.max(0, Number(discountAmount.value) || 0);
+  const add = Math.max(0, Number(additionalCost.value) || 0);
+  return Math.max(0, roundMoneyTo2(baseAmountBeforeAdjust.value - disc + add));
+});
 
 const modalTitle = computed(() => {
   const order = props.order;
@@ -442,32 +440,15 @@ function roundMoneyTo2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
-const changeDue = computed(() => {
-  const received = Number(cashReceived.value) || 0;
-  if (received <= 0) return 0;
-  return roundMoneyTo2(received - (Number(paymentAmount.value) || 0));
-});
-
-const convenientChangeHint = computed(() => {
-  const received = Number(cashReceived.value) || 0;
-  const total = Number(paymentAmount.value) || 0;
-  if (received <= 0 || total <= 0 || changeDue.value < 0) return "";
-  const roundSteps = [5, 10, 20, 50, 100, 200, 500];
-  let bestHint = "";
-  let bestExtra = Infinity;
-  for (const step of roundSteps) {
-    const extra = roundMoneyTo2(total + step - received);
-    if (extra > 0 && extra < bestExtra && extra <= 10) {
-      bestExtra = extra;
-      bestHint = `Если клиент даст ещё ${formatCurrency(extra)} — сдача будет ровно ${formatCurrency(step)}`;
-    }
-  }
-  return bestHint;
-});
-
 async function initForOrder(order: Order) {
   itemsExpanded.value = false;
-  paymentAmount.value = order.final_amount;
+  const initDisc = roundMoneyTo2(Math.max(0, Number(order.discount_amount || 0)));
+  const initAdd = roundMoneyTo2(Math.max(0, Number(order.additional_cost || 0)));
+  initialDiscountAmount.value = initDisc;
+  initialAdditionalCost.value = initAdd;
+  discountAmount.value = initDisc;
+  additionalCost.value = initAdd;
+  baseAmountBeforeAdjust.value = roundMoneyTo2(Number(order.final_amount || 0) + initDisc - initAdd);
   paymentMethod.value =
     order.delivery_type === "delivery"
       ? "bank_transfer"
@@ -475,7 +456,6 @@ async function initForOrder(order: Order) {
         ? "card"
         : "cash";
   paymentNotes.value = order.payment_notes || "";
-  cashReceived.value = 0;
 
   try {
     if (paymentAmount.value === 0) {
@@ -498,15 +478,12 @@ watch(
   [() => props.isOpen, () => props.order],
   ([open, order]) => {
     if (open && order) {
-      void initForOrder(order).then(() => {
-        if (props.topmost) {
-          void nextTick(() => cashReceivedInput.value?.focus());
-        }
-      });
+      void initForOrder(order);
     } else if (!open) {
       itemsExpanded.value = false;
       paymentNotes.value = "";
-      cashReceived.value = 0;
+      discountAmount.value = 0;
+      additionalCost.value = 0;
     }
   },
   { immediate: true },
@@ -514,9 +491,6 @@ watch(
 
 function setPaymentMethod(method: "cash" | "card") {
   paymentMethod.value = method;
-  if (method === "cash") {
-    void nextTick(() => cashReceivedInput.value?.focus());
-  }
 }
 
 function handleClose() {
@@ -571,10 +545,27 @@ async function submitPayment(): Promise<boolean> {
   const barcode = props.scannedBarcode || undefined;
 
   try {
+    const nextDisc = roundMoneyTo2(Math.max(0, Number(discountAmount.value) || 0));
+    const nextAdd = roundMoneyTo2(Math.max(0, Number(additionalCost.value) || 0));
+    let finalAmountToIssue = paymentAmount.value;
+
+    if (nextDisc !== initialDiscountAmount.value || nextAdd !== initialAdditionalCost.value) {
+      const updatedOrder = await crmStore.updateOrder(orderId, {
+        discount_amount: nextDisc,
+        discount_percent: Number(props.order.discount_percent || 0),
+        additional_cost: nextAdd,
+      });
+      if (updatedOrder && Number.isFinite(Number(updatedOrder.final_amount))) {
+        finalAmountToIssue = Number(updatedOrder.final_amount);
+      }
+      initialDiscountAmount.value = nextDisc;
+      initialAdditionalCost.value = nextAdd;
+    }
+
     const result = await crmStore.issueOrder(orderId, {
       payment_type: paymentMethod.value,
-      payment_account_id: paymentAmount.value > 0 ? selectedAccountId.value || undefined : undefined,
-      amount: paymentAmount.value,
+      payment_account_id: finalAmountToIssue > 0 ? selectedAccountId.value || undefined : undefined,
+      amount: finalAmountToIssue,
       pickup_barcode: barcode,
       payment_notes: paymentNotes.value || undefined,
     });
@@ -687,6 +678,51 @@ async function submitPayment(): Promise<boolean> {
   letter-spacing: 0.02em;
   text-transform: uppercase;
   box-shadow: 0 8px 20px rgba(220, 38, 38, 0.28);
+}
+.issue-payment-adjust {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0 0 18px;
+  padding: 16px;
+  border: 1px solid #e3ecf9;
+  border-radius: 14px;
+  background: #ffffff;
+}
+.issue-payment-adjust-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+.issue-payment-adjust-field span {
+  color: #425778;
+  font-size: 12px;
+  font-weight: 700;
+}
+.issue-payment-adjust-field input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 11px 13px;
+  border: 1px solid #dce8fa;
+  border-radius: 11px;
+  background: #f7fbff;
+  color: #081b4b;
+  font: inherit;
+  font-size: 18px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  caret-color: #0958ff;
+}
+.issue-payment-adjust-field input::placeholder {
+  color: #9ba8c0;
+  opacity: 1;
+}
+@media (max-width: 520px) {
+  .issue-payment-adjust {
+    grid-template-columns: 1fr;
+  }
 }
 @media (max-width: 640px) {
   .issue-payment-method-button { font-size: 13px; }
