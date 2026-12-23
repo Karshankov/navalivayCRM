@@ -191,7 +191,6 @@ export function getLifetimeSpentMinor(customerId, { excludeOrderId = null } = {}
                 SELECT SUM(oi.total_price)
                 FROM order_items oi
                 WHERE oi.order_id = o.id
-                  AND oi.lot_instance_id IS NOT NULL
                   AND COALESCE(oi.lot_cashback_level_progress, 1) = 0
               ), 0) AS excluded_lot_amount
        FROM orders o
@@ -366,7 +365,113 @@ export function renderLevel2UpgradeMessage(settings = getCashbackSettings()) {
     .replace(/\{order_tiers\}/g, orderTiersText);
 }
 
-/** Начисление при выдаче заказа. База = final_amount (уже после всех скидок и списаний). */
+/**
+ * Единый расчёт базы начисления кэшбэка и прогресса уровня для заказа с учётом лотов.
+ * Исключает позиции с lot_cashback_accrual = 0 (и lot_cashback_level_progress = 0).
+ * Если все позиции заказа не участвуют в начислении — база всегда 0 (даже при надбавке).
+ * Списание кэшбэка не уменьшает исключённую долю лотов с lot_cashback_redemption = 0.
+ */
+export function computeOrderCashbackBases(orderId, finalAmountByn) {
+  const finalByn = Math.max(0, Number(finalAmountByn || 0));
+  if (!orderId) {
+    return {
+      eligibleAccrualByn: finalByn,
+      eligibleLevelProgressByn: finalByn,
+      excludedAccrualNonRedeemableByn: 0,
+      excludedAccrualRedeemableByn: 0,
+      totalItemsByn: finalByn,
+      allItemsNonAccruable: false,
+    };
+  }
+  const row = db
+    .prepare(
+      `SELECT o.total_amount,
+              COALESCE(o.cashback_redeemed_minor, 0) AS cashback_redeemed_minor,
+              (SELECT COUNT(*) FROM order_items oi WHERE oi.order_id = o.id) AS items_count,
+              (SELECT COUNT(*) FROM order_items oi WHERE oi.order_id = o.id AND COALESCE(oi.lot_cashback_accrual, 1) != 0) AS accruable_items_count,
+              (SELECT COUNT(*) FROM order_items oi WHERE oi.order_id = o.id AND COALESCE(oi.lot_cashback_level_progress, 1) != 0) AS progress_items_count,
+              COALESCE((SELECT SUM(oi.total_price) FROM order_items oi WHERE oi.order_id = o.id), 0) AS total_items_price,
+              COALESCE((
+                SELECT SUM(oi.total_price) FROM order_items oi
+                WHERE oi.order_id = o.id AND COALESCE(oi.lot_cashback_accrual, 1) = 0 AND COALESCE(oi.lot_cashback_redemption, 1) = 0
+              ), 0) AS excluded_accrual_non_redeemable,
+              COALESCE((
+                SELECT SUM(oi.total_price) FROM order_items oi
+                WHERE oi.order_id = o.id AND COALESCE(oi.lot_cashback_accrual, 1) = 0 AND COALESCE(oi.lot_cashback_redemption, 1) != 0
+              ), 0) AS excluded_accrual_redeemable,
+              COALESCE((
+                SELECT SUM(oi.total_price) FROM order_items oi
+                WHERE oi.order_id = o.id AND COALESCE(oi.lot_cashback_level_progress, 1) = 0 AND COALESCE(oi.lot_cashback_redemption, 1) = 0
+              ), 0) AS excluded_progress_non_redeemable,
+              COALESCE((
+                SELECT SUM(oi.total_price) FROM order_items oi
+                WHERE oi.order_id = o.id AND COALESCE(oi.lot_cashback_level_progress, 1) = 0 AND COALESCE(oi.lot_cashback_redemption, 1) != 0
+              ), 0) AS excluded_progress_redeemable
+       FROM orders o WHERE o.id = ?`,
+    )
+    .get(String(orderId));
+
+  if (!row) {
+    return {
+      eligibleAccrualByn: finalByn,
+      eligibleLevelProgressByn: finalByn,
+      excludedAccrualNonRedeemableByn: 0,
+      excludedAccrualRedeemableByn: 0,
+      totalItemsByn: finalByn,
+      allItemsNonAccruable: false,
+    };
+  }
+
+  const itemsCount = Number(row.items_count || 0);
+  const accruableItemsCount = Number(row.accruable_items_count || 0);
+  const progressItemsCount = Number(row.progress_items_count || 0);
+  const totalItemsByn = Math.max(0, Number(row.total_items_price || row.total_amount || 0));
+  const redeemedByn = Math.max(0, Number(row.cashback_redeemed_minor || 0) / 100);
+  const amountBeforeRedeem = finalByn + redeemedByn;
+  const orderDiscountRatio =
+    totalItemsByn > 0 && amountBeforeRedeem < totalItemsByn
+      ? amountBeforeRedeem / totalItemsByn
+      : 1;
+  const finalRatio =
+    totalItemsByn > 0 && finalByn < totalItemsByn
+      ? finalByn / totalItemsByn
+      : 1;
+
+  const excludedAccrualNonRedeemable = Math.max(0, Number(row.excluded_accrual_non_redeemable || 0));
+  const excludedAccrualRedeemable = Math.max(0, Number(row.excluded_accrual_redeemable || 0));
+  const excludedProgressNonRedeemable = Math.max(0, Number(row.excluded_progress_non_redeemable || 0));
+  const excludedProgressRedeemable = Math.max(0, Number(row.excluded_progress_redeemable || 0));
+
+  const allItemsNonAccruable = itemsCount > 0 && accruableItemsCount === 0;
+  const allItemsNonProgress = itemsCount > 0 && progressItemsCount === 0;
+
+  let eligibleAccrualByn = 0;
+  if (!allItemsNonAccruable) {
+    const excludedShare =
+      excludedAccrualNonRedeemable * orderDiscountRatio +
+      excludedAccrualRedeemable * finalRatio;
+    eligibleAccrualByn = Math.max(0, Math.round((finalByn - excludedShare + Number.EPSILON) * 100) / 100);
+  }
+
+  let eligibleLevelProgressByn = 0;
+  if (!allItemsNonProgress) {
+    const excludedProgressShare =
+      excludedProgressNonRedeemable * orderDiscountRatio +
+      excludedProgressRedeemable * finalRatio;
+    eligibleLevelProgressByn = Math.max(0, Math.round((finalByn - excludedProgressShare + Number.EPSILON) * 100) / 100);
+  }
+
+  return {
+    eligibleAccrualByn,
+    eligibleLevelProgressByn,
+    excludedAccrualNonRedeemableByn: excludedAccrualNonRedeemable,
+    excludedAccrualRedeemableByn: excludedAccrualRedeemable,
+    totalItemsByn,
+    allItemsNonAccruable,
+  };
+}
+
+/** Начисление при выдаче заказа. База = final_amount (уже после всех скидок и списаний), за вычетом лотов с lot_cashback_accrual = 0. */
 export function accrueForIssuedOrder({ orderId, customerId, finalAmountByn, isWholesale, actor }) {
   if (!customerId) return null;
   if (orderId) {
@@ -387,34 +492,7 @@ export function accrueForIssuedOrder({ orderId, customerId, finalAmountByn, isWh
   const spentBeforeOrderMinor = getLifetimeSpentMinor(customerId, { excludeOrderId: orderId });
   const level = resolveLevel(spentBeforeOrderMinor, balanceRow?.manual_level_override ?? null, settings);
 
-  // Исключаем из базы начисления кэшбэка позиции лотов с lot_cashback_accrual = 0,
-  // а из прогресса уровня — позиции с lot_cashback_level_progress = 0.
-  let eligibleAccrualByn = Number(finalAmountByn || 0);
-  let eligibleLevelProgressByn = Number(finalAmountByn || 0);
-  if (orderId) {
-    const orderAmounts = db
-      .prepare(
-        `SELECT o.total_amount,
-                COALESCE((
-                  SELECT SUM(oi.total_price) FROM order_items oi
-                  WHERE oi.order_id = o.id AND oi.lot_instance_id IS NOT NULL AND COALESCE(oi.lot_cashback_accrual, 1) = 0
-                ), 0) AS excluded_accrual_amount,
-                COALESCE((
-                  SELECT SUM(oi.total_price) FROM order_items oi
-                  WHERE oi.order_id = o.id AND oi.lot_instance_id IS NOT NULL AND COALESCE(oi.lot_cashback_level_progress, 1) = 0
-                ), 0) AS excluded_progress_amount
-         FROM orders o WHERE o.id = ?`,
-      )
-      .get(String(orderId));
-    if (orderAmounts) {
-      const totalAmt = Number(orderAmounts.total_amount || 0);
-      const ratio = totalAmt > 0 && eligibleAccrualByn < totalAmt ? eligibleAccrualByn / totalAmt : 1;
-      const excludedAccrual = Math.max(0, Number(orderAmounts.excluded_accrual_amount || 0)) * ratio;
-      const excludedProgress = Math.max(0, Number(orderAmounts.excluded_progress_amount || 0)) * ratio;
-      eligibleAccrualByn = Math.max(0, eligibleAccrualByn - excludedAccrual);
-      eligibleLevelProgressByn = Math.max(0, eligibleLevelProgressByn - excludedProgress);
-    }
-  }
+  const { eligibleAccrualByn, eligibleLevelProgressByn } = computeOrderCashbackBases(orderId, finalAmountByn);
 
   const baseMinor = toMinor(eligibleAccrualByn);
   const progressBaseMinor = toMinor(eligibleLevelProgressByn);
@@ -436,13 +514,17 @@ export function accrueForIssuedOrder({ orderId, customerId, finalAmountByn, isWh
   const accrualMinor = Math.floor((baseMinor * rate) / 100);
   if (accrualMinor <= 0) return crossedToLevel2 ? { accrualMinor: 0, rate, level, crossedToLevel2 } : null;
 
+  const noteBase = eligibleAccrualByn < Number(finalAmountByn || 0)
+    ? `Начисление ${rate}% от ${eligibleAccrualByn} BYN (из ${finalAmountByn} BYN, без учёта лотов)`
+    : `Начисление ${rate}% от ${eligibleAccrualByn} BYN`;
+
   addCashbackMinor({
     customerId,
     deltaMinor: accrualMinor,
     reason: "order_issue",
     orderId,
     actor,
-    note: `Начисление ${rate}% от ${finalAmountByn} BYN`,
+    note: noteBase,
   });
   return { accrualMinor, rate, level, crossedToLevel2 };
 }
@@ -458,6 +540,14 @@ export function getOrderCashbackPreviewContext({ orderId = null, customerId = nu
     rate: Number(t.rate || 0),
   }));
   const wholesaleRate = Number(settings.wholesale_rate ?? 0);
+  const lotBases = orderId
+    ? computeOrderCashbackBases(orderId, 0)
+    : {
+        excludedAccrualNonRedeemableByn: 0,
+        excludedAccrualRedeemableByn: 0,
+        totalItemsByn: 0,
+        allItemsNonAccruable: false,
+      };
   if (!customerId) {
     return {
       eligible: false,
@@ -467,6 +557,10 @@ export function getOrderCashbackPreviewContext({ orderId = null, customerId = nu
       is_wholesale: Boolean(isWholesale),
       wholesale_rate: wholesaleRate,
       order_tiers: orderTiers,
+      excluded_accrual_non_redeemable_byn: lotBases.excludedAccrualNonRedeemableByn,
+      excluded_accrual_redeemable_byn: lotBases.excludedAccrualRedeemableByn,
+      total_items_byn: lotBases.totalItemsByn,
+      all_items_non_accruable: lotBases.allItemsNonAccruable,
     };
   }
   const frozen = isCashbackFrozen(customerId);
@@ -482,6 +576,10 @@ export function getOrderCashbackPreviewContext({ orderId = null, customerId = nu
     is_wholesale: Boolean(isWholesale),
     wholesale_rate: wholesaleRate,
     order_tiers: orderTiers,
+    excluded_accrual_non_redeemable_byn: lotBases.excludedAccrualNonRedeemableByn,
+    excluded_accrual_redeemable_byn: lotBases.excludedAccrualRedeemableByn,
+    total_items_byn: lotBases.totalItemsByn,
+    all_items_non_accruable: lotBases.allItemsNonAccruable,
   };
 }
 

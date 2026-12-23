@@ -101,7 +101,7 @@ import {
 import { STOREFRONT_FILTER_PROFILES } from "../utils/storefront-filters.js";
 import { resolveCatalogUnitPrice } from "../utils/order-line-pricing.js";
 import { resolveCoverImage, getCachedCoverUrl, getCachedProductThumbUrl } from "../services/image-thumbnail-service.js";
-import { getRateForOrder, getCustomerCashbackSummary, validateRedemption, revertAccrualForOrder, revertRedemptionForOrder, redeemForOrder } from "../utils/cashback-service.js";
+import { computeOrderCashbackBases, getRateForOrder, getCustomerCashbackSummary, validateRedemption, revertAccrualForOrder, revertRedemptionForOrder, redeemForOrder } from "../utils/cashback-service.js";
 import { roundMoney } from "../utils/money.js";
 import { ensureCustomerClientNumber } from "../utils/client-number.js";
 import { getPublicLotCards, getPublicLotById, getPublicLots, buildValidatedLotOrderItems, invalidatePublicLotsCache } from "../utils/lots-service.js";
@@ -920,10 +920,11 @@ function loadCustomerOrderItems(orderId) {
 function serializeCustomerOrder(order) {
   const items = loadCustomerOrderItems(order.id);
   const summary = order.customer_id ? getCustomerCashbackSummary(order.customer_id) : null;
-  const dueMinor = Math.round(Number(order.final_amount ?? 0) * 100);
-  const rate = !summary || summary.frozen ? 0 : getRateForOrder({
+  const cashbackBases = computeOrderCashbackBases(order.id, Number(order.final_amount ?? 0));
+  const eligibleDueMinor = Math.round(Number(cashbackBases.eligibleAccrualByn ?? 0) * 100);
+  const rate = !summary || summary.frozen || eligibleDueMinor <= 0 ? 0 : getRateForOrder({
     level: summary.level,
-    orderAmountMinor: dueMinor,
+    orderAmountMinor: eligibleDueMinor,
     wholesale: Boolean(order.is_wholesale),
   });
   const isActive = ACTIVE_CUSTOMER_ORDER_STATUSES.has(order.status);
@@ -972,9 +973,10 @@ function serializeCustomerOrder(order) {
     client_number: order.customer_client_number || null,
     pickup_barcode: order.delivery_type === "delivery" ? null : pickupBarcode(db, order.customer_id),
     no_cashback_accrual: Number(order.no_cashback_accrual || 0) === 1,
-    expected_cashback_minor: Number(order.no_cashback_accrual || 0) === 1
+    all_items_non_accruable: Boolean(cashbackBases.allItemsNonAccruable),
+    expected_cashback_minor: Number(order.no_cashback_accrual || 0) === 1 || cashbackBases.allItemsNonAccruable
       ? 0
-      : Math.max(0, Math.floor(dueMinor * rate / 100)),
+      : Math.max(0, Math.floor(eligibleDueMinor * rate / 100)),
     created_at: order.created_at,
     updated_at: order.updated_at,
     needs_manager_action: Number(order.needs_manager_action || 0),

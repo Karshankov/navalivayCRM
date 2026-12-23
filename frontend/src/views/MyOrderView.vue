@@ -290,8 +290,13 @@ const order = ref<CustomerActiveOrder | null>(activeOrderStore.order);
 
 const barcode = computed(() => buildBarcode(order.value?.pickup_barcode));
 const rewardLabel = computed(() => {
-  if (order.value?.no_cashback_accrual) return "0 BYN (не начисляется)";
+  if (order.value?.no_cashback_accrual || order.value?.all_items_non_accruable) {
+    return "0 BYN (не начисляется)";
+  }
   const minor = order.value?.expected_cashback_minor;
+  if (minor === 0 && orderLots.value.length > 0) {
+    return "0 BYN (не начисляется)";
+  }
   return minor == null ? "—" : "+" + (minor / 100).toFixed(2).replace(".", ",") + " BYN";
 });
 const paymentLabel = computed(() => {

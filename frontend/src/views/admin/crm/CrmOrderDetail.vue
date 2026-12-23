@@ -1296,6 +1296,7 @@ async function saveChanges() {
     const maxDiscount = Math.max(price * quantity, 0)
     if (manualDiscount > maxDiscount) manualDiscount = maxDiscount
     const result: any = {
+      ...(item.originalItemId ? { id: item.originalItemId } : {}),
       product_id: item.baseProductId || item.productId,
       quantity,
       price_per_unit: price,
@@ -1311,15 +1312,17 @@ async function saveChanges() {
       result.lot_instance_id = item.lotInstanceId
       result.lot_title = item.lotTitle || null
       result.lot_step_id = item.lotStepId || null
-      if (item.lotCashbackAccrual !== undefined && item.lotCashbackAccrual !== null) {
-        result.lot_cashback_accrual = item.lotCashbackAccrual
-      }
-      if (item.lotCashbackRedemption !== undefined && item.lotCashbackRedemption !== null) {
-        result.lot_cashback_redemption = item.lotCashbackRedemption
-      }
-      if (item.lotCashbackLevelProgress !== undefined && item.lotCashbackLevelProgress !== null) {
-        result.lot_cashback_level_progress = item.lotCashbackLevelProgress
-      }
+      result.lot_cashback_accrual = item.lotCashbackAccrual ?? 1
+      result.lot_cashback_redemption = item.lotCashbackRedemption ?? 1
+      result.lot_cashback_level_progress = item.lotCashbackLevelProgress ?? 1
+    } else {
+      result.lot_id = null
+      result.lot_instance_id = null
+      result.lot_title = null
+      result.lot_step_id = null
+      result.lot_cashback_accrual = item.lotCashbackAccrual ?? 1
+      result.lot_cashback_redemption = item.lotCashbackRedemption ?? 1
+      result.lot_cashback_level_progress = item.lotCashbackLevelProgress ?? 1
     }
     return result
   })

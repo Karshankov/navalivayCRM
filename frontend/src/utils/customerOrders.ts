@@ -86,6 +86,7 @@ export interface CustomerActiveOrder {
   pickup_barcode?: string | null;
   expected_cashback_minor?: number;
   no_cashback_accrual?: boolean | number;
+  all_items_non_accruable?: boolean;
   created_at: string;
   updated_at: string;
   needs_manager_action: number;

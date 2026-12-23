@@ -257,5 +257,48 @@ describe("Lots service — CRUD, stock visibility, pricing & cashback", () => {
       actor: "test",
     });
     assert.equal(res.accrualMinor, 60);
+
+    // Pure lot order with accrual=0 must accrue 0 even if surcharge raises final_amount above total_amount
+    db.prepare(
+      `INSERT INTO orders (id, order_number, customer_id, status, total_amount, final_amount, additional_cost, paid_at, is_wholesale)
+       VALUES ('ord_lot_only', 9002, 'cust_lot_1', 'delivered', 50, 55, 5, DATETIME('now'), 0)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO order_items (
+        id, order_id, product_id, product_title, quantity, price_per_unit, cost_per_unit,
+        total_price, total_cost, lot_id, lot_instance_id, lot_cashback_accrual, lot_cashback_redemption, lot_cashback_level_progress
+      ) VALUES
+        ('oi_lot_only', 'ord_lot_only', 'prod_liq_2', 'Box', 1, 50, 20, 50, 20, 'lot_box', 'linst_box', 0, 0, 1)`,
+    ).run();
+    const resOnly = accrueForIssuedOrder({
+      orderId: "ord_lot_only",
+      customerId: "cust_lot_1",
+      finalAmountByn: 55,
+      isWholesale: false,
+      actor: "test",
+    });
+    assert.equal(resOnly, null);
+
+    // Lot 50 BYN (accrual=0, redeem=0) + regular 20 BYN with 10 BYN cashback redeemed => final 60 BYN, eligible = 10 BYN => 3% = 30 minor
+    db.prepare(
+      `INSERT INTO orders (id, order_number, customer_id, status, total_amount, final_amount, cashback_redeemed_minor, paid_at, is_wholesale)
+       VALUES ('ord_lot_redeem', 9003, 'cust_lot_1', 'delivered', 70, 60, 1000, DATETIME('now'), 0)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO order_items (
+        id, order_id, product_id, product_title, quantity, price_per_unit, cost_per_unit,
+        total_price, total_cost, lot_id, lot_instance_id, lot_cashback_accrual, lot_cashback_redemption, lot_cashback_level_progress
+      ) VALUES
+        ('oi_lr_lot', 'ord_lot_redeem', 'prod_liq_2', 'Box', 1, 50, 20, 50, 20, 'lot_box', 'linst_box2', 0, 0, 1),
+        ('oi_lr_reg', 'ord_lot_redeem', 'prod_liq_1', 'Regular', 1, 20, 10, 20, 10, NULL, NULL, 1, 1, 1)`,
+    ).run();
+    const resRedeem = accrueForIssuedOrder({
+      orderId: "ord_lot_redeem",
+      customerId: "cust_lot_1",
+      finalAmountByn: 60,
+      isWholesale: false,
+      actor: "test",
+    });
+    assert.equal(resRedeem.accrualMinor, 30);
   });
 });

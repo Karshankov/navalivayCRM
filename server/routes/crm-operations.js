@@ -453,21 +453,21 @@ function buildAdminOrderItemsWithLoyalty({
       catalog_discount_per_unit: roundMoney(basePricePerUnit - catalogPricePerUnit),
       cost_per_unit: costPerUnit,
       manual_discount_amount: manualDiscountAmount,
-      lot_id: item.lot_id || null,
-      lot_instance_id: item.lot_instance_id || null,
-      lot_title: item.lot_title || null,
-      lot_step_id: item.lot_step_id || null,
+      lot_id: item.lot_id === undefined ? undefined : (item.lot_id || null),
+      lot_instance_id: item.lot_instance_id === undefined ? undefined : (item.lot_instance_id || null),
+      lot_title: item.lot_title === undefined ? undefined : (item.lot_title || null),
+      lot_step_id: item.lot_step_id === undefined ? undefined : (item.lot_step_id || null),
       lot_cashback_accrual:
         item.lot_cashback_accrual === undefined || item.lot_cashback_accrual === null
-          ? 1
+          ? undefined
           : Number(item.lot_cashback_accrual) ? 1 : 0,
       lot_cashback_redemption:
         item.lot_cashback_redemption === undefined || item.lot_cashback_redemption === null
-          ? 1
+          ? undefined
           : Number(item.lot_cashback_redemption) ? 1 : 0,
       lot_cashback_level_progress:
         item.lot_cashback_level_progress === undefined || item.lot_cashback_level_progress === null
-          ? 1
+          ? undefined
           : Number(item.lot_cashback_level_progress) ? 1 : 0,
     };
   });
@@ -491,10 +491,10 @@ function buildAdminOrderItemsWithLoyalty({
       discount_amount: Number(item.manual_discount_amount || 0),
       total_price: Number(item.price_per_unit || 0) * Number(item.quantity || 0) - Number(item.manual_discount_amount || 0),
       total_cost: Number(item.cost_per_unit || 0) * Number(item.quantity || 0),
-      lot_id: item.lot_id || null,
-      lot_instance_id: item.lot_instance_id || null,
-      lot_title: item.lot_title || null,
-      lot_step_id: item.lot_step_id || null,
+      lot_id: item.lot_id,
+      lot_instance_id: item.lot_instance_id,
+      lot_title: item.lot_title,
+      lot_step_id: item.lot_step_id,
       lot_cashback_accrual: item.lot_cashback_accrual,
       lot_cashback_redemption: item.lot_cashback_redemption,
       lot_cashback_level_progress: item.lot_cashback_level_progress,
@@ -1843,6 +1843,20 @@ crmOperationsRouter.patch(
               old,
             ]),
           );
+          const oldItemsById = new Map(
+            oldItems.filter((old) => old.id).map((old) => [String(old.id), old]),
+          );
+          // Очередь старых лотовых строк по (product_id, variant_id), чтобы даже старый
+          // клиент, не приславший lot_* в PATCH, не стёр принадлежность к лоту и флаги кэшбэка.
+          const oldLotQueueByProduct = new Map();
+          for (const old of oldItems) {
+            if (!old.lot_instance_id && !old.lot_id && Number(old.lot_cashback_accrual ?? 1) === 1) continue;
+            const k = `${old.product_id}::${old.variant_id || ""}`;
+            const list = oldLotQueueByProduct.get(k) || [];
+            list.push(old);
+            oldLotQueueByProduct.set(k, list);
+          }
+          const consumedOldLotIds = new Set();
           
           const newItemsSorted = [...items]
             .map((item) => ({
@@ -2003,6 +2017,37 @@ crmOperationsRouter.patch(
               }
             }
 
+            // Сохраняем метаданные лота и правила кэшбэка: сначала из payload,
+            // а если клиент не передал поля лота (undefined) — восстанавливаем из исходной строки.
+            let fallbackLotRow = null;
+            if (item.lot_instance_id === undefined && item.lot_id === undefined) {
+              const byId = item.id ? oldItemsById.get(String(item.id)) : null;
+              if (byId && (byId.lot_instance_id || byId.lot_id || Number(byId.lot_cashback_accrual ?? 1) === 0)) {
+                fallbackLotRow = byId;
+                if (byId.id) consumedOldLotIds.add(String(byId.id));
+              } else {
+                const queue = oldLotQueueByProduct.get(`${item.product_id}::${item.variant_id || ""}`) || [];
+                const nextLot = queue.find((candidate) => !candidate.id || !consumedOldLotIds.has(String(candidate.id)));
+                if (nextLot) {
+                  fallbackLotRow = nextLot;
+                  if (nextLot.id) consumedOldLotIds.add(String(nextLot.id));
+                }
+              }
+            }
+            const resolvedLotId = item.lot_id !== undefined ? (item.lot_id || null) : (fallbackLotRow?.lot_id || null);
+            const resolvedLotInstanceId = item.lot_instance_id !== undefined ? (item.lot_instance_id || null) : (fallbackLotRow?.lot_instance_id || null);
+            const resolvedLotTitle = item.lot_title !== undefined ? (item.lot_title || null) : (fallbackLotRow?.lot_title || null);
+            const resolvedLotStepId = item.lot_step_id !== undefined ? (item.lot_step_id || null) : (fallbackLotRow?.lot_step_id || null);
+            const resolvedLotCashbackAccrual = item.lot_cashback_accrual !== undefined
+              ? item.lot_cashback_accrual
+              : (fallbackLotRow?.lot_cashback_accrual ?? 1);
+            const resolvedLotCashbackRedemption = item.lot_cashback_redemption !== undefined
+              ? item.lot_cashback_redemption
+              : (fallbackLotRow?.lot_cashback_redemption ?? 1);
+            const resolvedLotCashbackLevelProgress = item.lot_cashback_level_progress !== undefined
+              ? item.lot_cashback_level_progress
+              : (fallbackLotRow?.lot_cashback_level_progress ?? 1);
+
             itemStmt.run(
               item.id || generateId("oi"),
               id,
@@ -2022,13 +2067,13 @@ crmOperationsRouter.patch(
               itemDiscount,
               totalPrice,
               totalItemCost,
-              item.lot_id || null,
-              item.lot_instance_id || null,
-              item.lot_title || null,
-              item.lot_step_id || null,
-              item.lot_cashback_accrual ?? 1,
-              item.lot_cashback_redemption ?? 1,
-              item.lot_cashback_level_progress ?? 1,
+              resolvedLotId,
+              resolvedLotInstanceId,
+              resolvedLotTitle,
+              resolvedLotStepId,
+              resolvedLotCashbackAccrual,
+              resolvedLotCashbackRedemption,
+              resolvedLotCashbackLevelProgress,
             );
 
             // Списываем сток ТОЛЬКО если заказ уже был собран (stock_deducted = 1) И позиции изменились
