@@ -598,7 +598,7 @@ onBeforeUnmount(() => {
    анимация звёзд. Интерактив (переход, модалка, отправка) не
    переносился — это только визуальная часть. */
 .review-entry {
-  margin-top: 16px;
+  margin-top: 12px;
   overflow: hidden;
   border-radius: 21px;
   background: var(--customer-surface, #ffffff);
@@ -1427,12 +1427,12 @@ onBeforeUnmount(() => {
   flex: 1 1 auto;
   min-height: 0;
   margin: 0 auto;
-  padding: 8px 16px calc(16px + max(var(--tg-content-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+  padding: 6px 16px calc(16px + max(var(--tg-content-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
   position: relative;
   z-index: 10;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-start;
 }
 
 .home-upcoming-hint {
