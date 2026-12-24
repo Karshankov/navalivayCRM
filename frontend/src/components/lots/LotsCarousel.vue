@@ -298,7 +298,7 @@ function formatPrice(val: number): string {
   -webkit-overflow-scrolling: touch;
   touch-action: pan-x pan-y;
   scrollbar-width: none;
-  padding: 2px max(var(--lot-edge), calc(100% - var(--lot-card-width) - var(--lot-edge))) 8px var(--lot-edge);
+  padding: 2px max(var(--lot-edge), calc(100% - var(--lot-card-width) - var(--lot-edge))) 0 var(--lot-edge);
   scroll-padding-left: var(--lot-edge);
   scroll-behavior: smooth;
 }
@@ -373,7 +373,7 @@ function formatPrice(val: number): string {
   border-radius: 25px;
   background: #ffffff;
   overflow: hidden;
-  box-shadow: 0 9px 24px rgba(30, 34, 43, 0.055), inset 0 0 0 1px rgba(25, 28, 34, 0.025);
+  box-shadow: none;
   isolation: isolate;
   display: grid;
   column-gap: 9px;
@@ -399,27 +399,19 @@ function formatPrice(val: number): string {
   position: absolute;
   inset: 0;
   z-index: -1;
-  background:
-    radial-gradient(circle at 91% 11%, rgba(255, 29, 53, 0.15), transparent 34%),
-    radial-gradient(circle at 90% 100%, rgba(42, 102, 255, 0.1), transparent 39%);
+  background: radial-gradient(circle at 91% 11%, rgba(255, 29, 53, 0.14), transparent 34%);
 }
 
 .lot-deal--blue::before {
-  background:
-    radial-gradient(circle at 91% 11%, rgba(31, 101, 255, 0.19), transparent 35%),
-    radial-gradient(circle at 88% 100%, rgba(255, 32, 55, 0.09), transparent 42%);
+  background: radial-gradient(circle at 91% 11%, rgba(31, 101, 255, 0.17), transparent 35%);
 }
 
 .lot-deal--graphite::before {
-  background:
-    radial-gradient(circle at 90% 12%, rgba(40, 42, 49, 0.12), transparent 35%),
-    radial-gradient(circle at 91% 100%, rgba(42, 102, 255, 0.12), transparent 42%);
+  background: radial-gradient(circle at 90% 12%, rgba(40, 42, 49, 0.1), transparent 35%);
 }
 
 .lot-deal--custom::before {
-  background:
-    radial-gradient(circle at 91% 11%, var(--lot-accent-glow, rgba(237, 23, 41, 0.18)), transparent 36%),
-    radial-gradient(circle at 88% 100%, var(--lot-accent-soft, rgba(237, 23, 41, 0.1)), transparent 42%);
+  background: radial-gradient(circle at 91% 11%, var(--lot-accent-glow, rgba(237, 23, 41, 0.16)), transparent 36%);
 }
 
 .lot-ribbon {
