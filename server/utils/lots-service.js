@@ -1,12 +1,6 @@
 import crypto from "crypto";
 import { db } from "../db.js";
 import { resolveCatalogUnitPrice } from "./order-line-pricing.js";
-import {
-  applyDiscountToPrice,
-  loadActiveDiscounts,
-  pickDiscountFromMaps,
-  resolveDiscountPrice,
-} from "./catalog-discounts.js";
 
 const PUBLIC_LOT_CARDS_CACHE_TTL_MS = 10_000;
 let publicLotCardsCache = { expiresAt: 0, data: null };
@@ -325,21 +319,12 @@ function loadInStockVariantsMap(productIds) {
 }
 
 /**
- * Computes effective retail unit price of a product/variant (with active catalog discount if any).
- * Accepts optional preloaded activeDiscounts map to avoid N+1 SQL queries.
+ * В лотах каталожные скидки на отдельные вкусы/цвета/линейки НЕ применяются:
+ * лот всегда считается от полной розничной стоимости товара/варианта.
  */
-function computeEffectiveRetailPrice(product, variant = null, activeDiscounts = null) {
+function computeEffectiveRetailPrice(product, variant = null) {
   const basePrice = resolveCatalogUnitPrice(variant?.price_rub, product.priceRub);
-  if (basePrice <= 0) return 0;
-  const target = {
-    productId: product.id,
-    variantId: variant?.id || null,
-    groupId: product.groupId || null,
-  };
-  const discountPrice = activeDiscounts
-    ? pickDiscountFromMaps(activeDiscounts, target)
-    : resolveDiscountPrice(target);
-  return applyDiscountToPrice(basePrice, discountPrice);
+  return basePrice > 0 ? basePrice : 0;
 }
 
 /**
@@ -369,7 +354,7 @@ function computeStepOptionDisplayPrice(step, pricingMode, effectiveRetailPrice) 
 /**
  * Resolves a single step into accordion families with strictly in-stock options (stock > 0).
  */
-export function resolveStepForStorefront(step, pricingMode, activeDiscounts = null) {
+export function resolveStepForStorefront(step, pricingMode) {
   const productRows = resolveTargetProductRows(step.targets || []);
   if (productRows.length === 0) {
     return {
@@ -379,7 +364,6 @@ export function resolveStepForStorefront(step, pricingMode, activeDiscounts = nu
     };
   }
 
-  const discounts = activeDiscounts || loadActiveDiscounts();
   const productIds = productRows.map((p) => p.id);
   const variantsMap = loadInStockVariantsMap(productIds);
 
@@ -430,7 +414,7 @@ export function resolveStepForStorefront(step, pricingMode, activeDiscounts = nu
       for (const variant of variants) {
         const stock = Number(variant.stock || 0);
         if (stock <= 0) continue;
-        const retailPrice = computeEffectiveRetailPrice(product, variant, discounts);
+        const retailPrice = computeEffectiveRetailPrice(product, variant);
         if (retailPrice <= 0) continue;
         const displayPrice = computeStepOptionDisplayPrice(step, pricingMode, retailPrice);
 
@@ -459,7 +443,7 @@ export function resolveStepForStorefront(step, pricingMode, activeDiscounts = nu
     } else {
       const stock = Number(product.stock || 0);
       if (stock <= 0) continue;
-      const retailPrice = computeEffectiveRetailPrice(product, null, discounts);
+      const retailPrice = computeEffectiveRetailPrice(product, null);
       if (retailPrice <= 0) continue;
       const displayPrice = computeStepOptionDisplayPrice(step, pricingMode, retailPrice);
 
@@ -741,10 +725,9 @@ export function getPublicLotById(lotId) {
   const lot = hydrateLotRows([row])[0];
   if (!lot || !lot.steps.length) return null;
 
-  const activeDiscounts = loadActiveDiscounts();
   const resolvedSteps = [];
   for (const step of lot.steps) {
-    const resolved = resolveStepForStorefront(step, lot.pricing_mode, activeDiscounts);
+    const resolved = resolveStepForStorefront(step, lot.pricing_mode);
     if (resolved.totalAvailableStock < step.required_qty || resolved.families.length === 0) {
       return null;
     }
@@ -779,7 +762,6 @@ export function getPublicLots() {
     .all();
 
   const hydrated = hydrateLotRows(lotRows);
-  const activeDiscounts = loadActiveDiscounts();
   const availableLots = [];
 
   for (const lot of hydrated) {
@@ -788,7 +770,7 @@ export function getPublicLots() {
     const resolvedSteps = [];
 
     for (const step of lot.steps) {
-      const resolved = resolveStepForStorefront(step, lot.pricing_mode, activeDiscounts);
+      const resolved = resolveStepForStorefront(step, lot.pricing_mode);
       if (resolved.totalAvailableStock < step.required_qty || resolved.families.length === 0) {
         isLotAvailable = false;
         break;
@@ -1122,7 +1104,6 @@ export function buildValidatedLotOrderItems({
   }
 
   const cumulativeDemand = new Map(regularDemandByKey);
-  const activeDiscounts = loadActiveDiscounts();
   const finalizedItems = [];
   let grandTotalAmount = 0;
   let grandTotalCost = 0;
@@ -1253,7 +1234,7 @@ export function buildValidatedLotOrderItems({
         cumulativeDemand.set(stockKey, prevDemand + qty);
 
         const basePricePerUnit = resolveCatalogUnitPrice(variantData?.price_rub, product.priceRub);
-        const retailUnitPrice = computeEffectiveRetailPrice(product, variantData, activeDiscounts);
+        const retailUnitPrice = computeEffectiveRetailPrice(product, variantData);
         const costPerUnit = Number(product.cost_price || 0);
         const groupName = product.groupId
           ? db.prepare("SELECT name FROM category_groups WHERE id = ?").get(product.groupId)?.name || null

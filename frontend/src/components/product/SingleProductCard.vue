@@ -82,6 +82,9 @@ import { computed } from "vue";
 import { PlusIcon, MinusIcon } from "@heroicons/vue/24/outline";
 import { hasPositivePrice } from "@/components/product/groupPrice";
 import type { Product } from "@/stores/catalog";
+import { useLotsStore } from "@/stores/lots";
+
+const lotsStore = useLotsStore();
 
 interface Props {
   product: Product;
@@ -133,10 +136,19 @@ const productImage = computed(() => {
   return null;
 });
 
-const showPrice = computed(() => hasPositivePrice(props.product.priceRub));
+const displayPriceRub = computed(() => {
+  const price = Number(props.product.priceRub ?? 0);
+  const oldPrice = Number(props.product.oldPriceRub ?? 0);
+  if (lotsStore.isAssembling && oldPrice > price) {
+    return oldPrice;
+  }
+  return price;
+});
+
+const showPrice = computed(() => hasPositivePrice(displayPriceRub.value));
 
 const formattedPrice = computed(() => {
-  return props.product.priceRub.toLocaleString("ru-RU");
+  return displayPriceRub.value.toLocaleString("ru-RU");
 });
 
 const canAdd = computed(() => {

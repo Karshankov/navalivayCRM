@@ -30,7 +30,7 @@
             <span class="group-variant-title">{{ variant.name }}</span>
             <span v-if="shouldShowVariantPrice(variant)" class="group-variant-price">
               <span v-if="oldPriceOf(variant)" class="group-price-old">{{ formatPrice(oldPriceOf(variant)) }}</span>
-              <span class="group-price-amount">{{ formatPrice(variant.priceRub) }}</span>
+              <span class="group-price-amount">{{ formatPrice(displayPriceOf(variant)) }}</span>
               {{ ' ' }}
               <span class="group-price-currency">BYN</span>
               <span v-if="priceDropPercent(variant) > 0" class="group-price-drop">-{{ priceDropPercent(variant) }}%</span>
@@ -104,7 +104,7 @@
           <span class="group-product-title">{{ product.title }}</span>
           <span v-if="shouldShowProductPrice(product)" class="group-product-price">
             <span v-if="oldPriceOf(product)" class="group-price-old">{{ formatPrice(oldPriceOf(product)) }}</span>
-            <span class="group-price-amount">{{ formatPrice(product.priceRub) }}</span>
+            <span class="group-price-amount">{{ formatPrice(displayPriceOf(product)) }}</span>
             {{ ' ' }}
             <span class="group-price-currency">BYN</span>
             <span v-if="priceDropPercent(product) > 0" class="group-price-drop">-{{ priceDropPercent(product) }}%</span>
@@ -236,22 +236,41 @@ const firstProductPrice = computed(() =>
   getMinBasePriceForProducts(props.node.products),
 );
 
+function displayPriceOf(item: { priceRub?: number | null; oldPriceRub?: number | null }): number {
+  const price = Number(item?.priceRub ?? 0)
+  const oldPrice = Number(item?.oldPriceRub ?? 0)
+  if (lotsStore.isAssembling && oldPrice > price) return oldPrice
+  return price
+}
+
 function shouldShowVariantPrice(variant: ProductVariant): boolean {
+  if (lotsStore.isAssembling) {
+    const price = displayPriceOf(variant)
+    if (price <= 0) return false
+    return firstProductPrice.value === null || Math.abs(price - firstProductPrice.value) > 0.001
+  }
   return shouldShowPrice(variant, firstProductPrice.value);
 }
 
 function shouldShowProductPrice(product: Product): boolean {
+  if (lotsStore.isAssembling) {
+    const price = displayPriceOf(product)
+    if (price <= 0) return false
+    return firstProductPrice.value === null || Math.abs(price - firstProductPrice.value) > 0.001
+  }
   return shouldShowPrice(product, firstProductPrice.value);
 }
 
-/** Цена до скидки: ноль означает, что зачёркивать нечего. */
+/** Цена до скидки: ноль означает, что зачёркивать нечего (в лотах каталожные скидки не действуют). */
 function oldPriceOf(item: { hasDiscount?: boolean; oldPriceRub?: number | null }): number {
+  if (lotsStore.isAssembling) return 0
   const oldPrice = Number(item?.oldPriceRub ?? 0)
   return item?.hasDiscount && oldPrice > 0 ? oldPrice : 0
 }
 
 /** Насколько подешевела позиция: для бейджа рядом с ценой. */
 function priceDropPercent(item: Product | ProductVariant): number {
+  if (lotsStore.isAssembling) return 0
   return discountPercent(oldPriceOf(item), Number(item.priceRub ?? 0));
 }
 
