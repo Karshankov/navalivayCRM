@@ -33,8 +33,8 @@
               </div>
               
               <div v-else class="space-y-6">
-                <!-- Тумблер переключения: Финансы / Клиенты -->
-                <div class="flex flex-wrap items-center justify-between gap-3">
+                <!-- Тумблер переключения: Финансы / Клиенты + Рекорд дневной прибыли -->
+                <div class="flex flex-wrap items-center gap-3">
                   <div
                     class="inline-flex items-center rounded-2xl bg-white p-1.5 shadow-sm border border-[#eaf0f9]"
                     role="tablist"
@@ -69,6 +69,37 @@
                       <UsersIcon class="w-4 h-4" aria-hidden="true" />
                       <span>Клиенты</span>
                     </button>
+                  </div>
+
+                  <div
+                    v-if="overviewMode === 'finance' && dailyProfitRecord"
+                    data-test="daily-profit-record"
+                    :title="dailyProfitRecordTooltip"
+                    class="inline-flex items-center gap-2.5 rounded-2xl px-4 py-2.5 shadow-sm border transition-all"
+                    :class="dailyProfitRecord.isToday
+                      ? 'bg-gradient-to-r from-amber-50 via-yellow-50 to-emerald-50 border-amber-300/80 text-amber-950'
+                      : 'bg-white border-[#eaf0f9] text-[#1d2d4a]'"
+                  >
+                    <span
+                      class="inline-flex h-6 w-6 items-center justify-center rounded-lg text-xs"
+                      :class="dailyProfitRecord.isToday ? 'bg-amber-400/25 text-amber-700' : 'bg-amber-50 text-amber-600'"
+                      aria-hidden="true"
+                    >
+                      🏆
+                    </span>
+                    <span class="text-xs font-semibold text-slate-500">
+                      {{ dailyProfitRecord.isToday ? 'Новый рекорд сегодня:' : 'Последний рекорд:' }}
+                    </span>
+                    <span class="text-xs font-bold text-slate-800">
+                      {{ formatRecordDate(dailyProfitRecord.date) }}
+                    </span>
+                    <span class="text-slate-300" aria-hidden="true">·</span>
+                    <span
+                      class="text-sm font-extrabold tabular-nums"
+                      :class="dailyProfitRecord.isToday ? 'text-emerald-700' : 'text-[#185dff]'"
+                    >
+                      {{ formatRecordProfit(dailyProfitRecord.profit) }}
+                    </span>
                   </div>
                 </div>
 
@@ -2025,6 +2056,31 @@ const stats = computed(() => ({
   products: adminStore.productsPagination?.total || 0,
   banners: adminStore.banners?.length || 0
 }))
+
+const dailyProfitRecord = computed(() => dashboardStats.value?.dailyProfitRecord ?? null)
+
+function formatRecordDate(isoDate: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDate || ''))
+  if (!m) return isoDate || ''
+  const date = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+  return date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).replace(/\s*г\.?$/, '')
+}
+
+function formatRecordProfit(value: number): string {
+  const rounded = Math.round(Number(value || 0))
+  return `${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(rounded)} BYN`
+}
+
+const dailyProfitRecordTooltip = computed(() => {
+  const rec = dailyProfitRecord.value
+  if (!rec) return ''
+  const exact = `${new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(rec.profit)} BYN`
+  if (rec.isToday && rec.previousRecord) {
+    const prevExact = `${new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(rec.previousRecord.profit)} BYN`
+    return `Сегодня установлен новый рекорд: ${exact}. Предыдущий рекорд: ${formatRecordDate(rec.previousRecord.date)} — ${prevExact}`
+  }
+  return `Максимальная дневная прибыль за всё время: ${exact} (${formatRecordDate(rec.date)})`
+})
 
 // Метрики вычисляются из детализированных данных графика
 // Это гарантирует 100% синхронизацию между карточками и графиком

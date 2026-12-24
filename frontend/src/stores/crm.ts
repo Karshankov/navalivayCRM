@@ -1203,6 +1203,12 @@ export interface DashboardStats {
     deliveries: number;
     profit: number;
   };
+  dailyProfitRecord?: {
+    date: string;
+    profit: number;
+    isToday: boolean;
+    previousRecord?: { date: string; profit: number } | null;
+  } | null;
 }
 
 /**
