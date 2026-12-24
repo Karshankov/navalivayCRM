@@ -161,16 +161,18 @@ const isAtStockLimit = computed(() => {
 </script>
 
 <style scoped>
-/* Figma Redesign - Карточка единичного товара */
+/* Карточка одиночного / cross-sell товара — 1 в 1 с LiquidLineCard из ассортимента */
 .single-product-card {
   background: #ffffff;
   border-radius: 20px;
-  padding: 16px;
+  padding: 14px 16px 14px 12px;
+  min-height: 87px;
   margin-bottom: 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  box-sizing: border-box;
 }
 
 .single-product-card:last-of-type {
@@ -180,23 +182,23 @@ const isAtStockLimit = computed(() => {
 .single-product-main {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex: 1;
   min-width: 0;
 }
 
-/* Изображение товара */
+/* Изображение товара: чуть компактнее и сдвинуто влево, как обложка в ассортименте */
 .single-product-image-wrapper {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  margin-left: -4px;
 }
 
 .single-product-image {
-  width: 116px;
-  height: 128px;
+  width: 92px;
+  height: 102px;
   background: transparent;
   border: none;
   border-radius: 0;
@@ -216,47 +218,56 @@ const isAtStockLimit = computed(() => {
 
 .single-product-image-placeholder {
   background: #fafafa;
+  border-radius: 12px;
 }
 
+/* Цена снизу под описанием — 1 в 1 шрифт, вес и цвета из LiquidLineCard */
 .single-product-image-price {
-  margin: 0;
+  margin: 4px 0 0;
   display: inline-flex;
   align-items: baseline;
   justify-content: flex-start;
-  gap: 4px;
+  gap: 3px;
   font-family: "Montserrat", sans-serif;
   font-style: normal;
-  font-weight: 700;
-  font-size: 15px;
-  line-height: 19px;
   white-space: nowrap;
 }
 
 .single-product-image-price-amount {
-  color: var(--navalivay-red, #d32f2f);
+  font-size: 16.2px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--customer-red-start, #f50302);
 }
 
 .single-product-image-price-currency {
-  color: var(--customer-ink, #191919);
+  font-size: 10.8px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: #3a3a3a;
+  opacity: 0.8;
 }
 
 /* Информация о товаре */
 .single-product-info {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
   min-width: 0;
   flex: 1;
 }
 
 .single-product-title {
   margin: 0;
+  max-width: 100%;
   font-family: "Montserrat", sans-serif;
   font-style: normal;
-  font-weight: 700;
+  font-weight: 650;
   font-size: 16px;
   line-height: 20px;
-  color: var(--customer-ink, #191919);
+  color: #3a3a3a;
   /* Длинные названия переносятся по словам целиком — без обрезки
      и без уменьшения шрифта. */
   overflow-wrap: break-word;
@@ -264,16 +275,12 @@ const isAtStockLimit = computed(() => {
 
 .single-product-description {
   margin: 0;
-  font-family:
-    "SF Pro Display",
-    -apple-system,
-    BlinkMacSystemFont,
-    sans-serif;
+  font-family: "Montserrat", sans-serif;
   font-style: normal;
   font-weight: 500;
-  font-size: 14.4px;
-  line-height: 17.3px;
-  color: #6b7280;
+  font-size: 13.2px;
+  line-height: 17px;
+  color: #535b68;
 }
 
 /* Кнопки действий */
@@ -351,12 +358,12 @@ const isAtStockLimit = computed(() => {
 /* Адаптивные стили */
 @media (max-width: 1024px) {
   .single-product-card {
-    padding: 16px;
+    padding: 14px 16px 14px 12px;
   }
 
   .single-product-image {
-    width: 116px;
-    height: 128px;
+    width: 92px;
+    height: 102px;
     padding: 0;
   }
 
@@ -367,11 +374,6 @@ const isAtStockLimit = computed(() => {
 
   .single-product-title {
     font-size: 16px;
-  }
-
-  .single-product-image-price {
-    font-size: 16px;
-    line-height: 20px;
   }
 
   .single-qty-btn {
@@ -388,18 +390,18 @@ const isAtStockLimit = computed(() => {
 
 @media (max-width: 768px) {
   .single-product-card {
-    padding: 16px;
+    padding: 14px 16px 14px 12px;
     border-radius: 20px;
     margin-bottom: 8px;
   }
 
   .single-product-main {
-    gap: 10px;
+    gap: 8px;
   }
 
   .single-product-image {
-    width: 116px;
-    height: 128px;
+    width: 92px;
+    height: 102px;
     border-radius: 0;
     padding: 0;
   }
@@ -410,7 +412,7 @@ const isAtStockLimit = computed(() => {
   }
 
   .single-product-info {
-    gap: 6px;
+    gap: 2px;
   }
 
   .single-product-title {
@@ -419,12 +421,8 @@ const isAtStockLimit = computed(() => {
   }
 
   .single-product-description {
-    font-size: 14.4px;
-  }
-
-  .single-product-image-price {
-    font-size: 15px;
-    line-height: 19px;
+    font-size: 13.2px;
+    line-height: 17px;
   }
 
   .single-product-actions {
@@ -451,17 +449,17 @@ const isAtStockLimit = computed(() => {
 
 @media (max-width: 480px) {
   .single-product-card {
-    padding: 16px;
+    padding: 14px 14px 14px 10px;
     border-radius: 20px;
   }
 
   .single-product-main {
-    gap: 10px;
+    gap: 8px;
   }
 
   .single-product-image {
-    width: 116px;
-    height: 128px;
+    width: 90px;
+    height: 100px;
     border-radius: 0;
     padding: 0;
   }
@@ -472,7 +470,7 @@ const isAtStockLimit = computed(() => {
   }
 
   .single-product-info {
-    gap: 6px;
+    gap: 2px;
   }
 
   .single-product-title {
@@ -481,12 +479,8 @@ const isAtStockLimit = computed(() => {
   }
 
   .single-product-description {
-    font-size: 14.4px;
-  }
-
-  .single-product-image-price {
-    font-size: 14px;
-    line-height: 18px;
+    font-size: 13.2px;
+    line-height: 17px;
   }
 
   .single-product-actions {
@@ -513,17 +507,17 @@ const isAtStockLimit = computed(() => {
 
 @media (max-width: 360px) {
   .single-product-card {
-    padding: 14px;
+    padding: 12px 12px 12px 8px;
     border-radius: 18px;
   }
 
   .single-product-main {
-    gap: 10px;
+    gap: 7px;
   }
 
   .single-product-image {
-    width: 104px;
-    height: 116px;
+    width: 82px;
+    height: 92px;
     border-radius: 0;
     padding: 0;
   }
@@ -539,12 +533,16 @@ const isAtStockLimit = computed(() => {
   }
 
   .single-product-description {
-    font-size: 14.4px;
+    font-size: 12.6px;
+    line-height: 16px;
   }
 
-  .single-product-image-price {
-    font-size: 13px;
-    line-height: 17px;
+  .single-product-image-price-amount {
+    font-size: 15.2px;
+  }
+
+  .single-product-image-price-currency {
+    font-size: 10.2px;
   }
 
   .single-product-actions {
