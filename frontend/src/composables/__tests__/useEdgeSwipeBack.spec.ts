@@ -57,6 +57,35 @@ describe('useEdgeSwipeBack', () => {
     wrapper.unmount();
   });
 
+  it('triggers router.back() on horizontal swipe from anywhere on screen', () => {
+    const wrapper = mountHarness(true);
+    window.dispatchEvent(createTouchEvent('touchstart', 180, 300));
+    window.dispatchEvent(createTouchEvent('touchmove', 250, 304));
+    window.dispatchEvent(createTouchEvent('touchmove', 340, 306));
+    window.dispatchEvent(createTouchEvent('touchend', 340, 306));
+
+    vi.advanceTimersByTime(200);
+    expect(backSpy).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it('ignores swipe starting inside data-no-swipe-back element', () => {
+    const wrapper = mountHarness(true);
+    const carousel = document.createElement('div');
+    carousel.setAttribute('data-no-swipe-back', '');
+    document.body.appendChild(carousel);
+
+    const startEvt = createTouchEvent('touchstart', 180, 300);
+    Object.defineProperty(startEvt, 'target', { value: carousel });
+    window.dispatchEvent(startEvt);
+    window.dispatchEvent(createTouchEvent('touchmove', 340, 305));
+    window.dispatchEvent(createTouchEvent('touchend', 340, 305));
+
+    vi.advanceTimersByTime(200);
+    expect(backSpy).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
   it('does not trigger on root route /', () => {
     currentPath = '/';
     const wrapper = mountHarness(true);
