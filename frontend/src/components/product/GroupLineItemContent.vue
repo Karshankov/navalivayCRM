@@ -237,6 +237,7 @@ const firstProductPrice = computed(() =>
 );
 
 function displayPriceOf(item: { priceRub?: number | null; oldPriceRub?: number | null }): number {
+  if (lotsStore.isCurrentStepGift) return 0
   const price = Number(item?.priceRub ?? 0)
   const oldPrice = Number(item?.oldPriceRub ?? 0)
   if (lotsStore.isAssembling && oldPrice > price) return oldPrice
@@ -244,6 +245,7 @@ function displayPriceOf(item: { priceRub?: number | null; oldPriceRub?: number |
 }
 
 function shouldShowVariantPrice(variant: ProductVariant): boolean {
+  if (lotsStore.isCurrentStepGift) return false
   if (lotsStore.isAssembling) {
     const price = displayPriceOf(variant)
     if (price <= 0) return false
@@ -253,6 +255,7 @@ function shouldShowVariantPrice(variant: ProductVariant): boolean {
 }
 
 function shouldShowProductPrice(product: Product): boolean {
+  if (lotsStore.isCurrentStepGift) return false
   if (lotsStore.isAssembling) {
     const price = displayPriceOf(product)
     if (price <= 0) return false

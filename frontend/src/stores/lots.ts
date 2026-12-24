@@ -117,6 +117,9 @@ export const useLotsStore = defineStore('lots', () => {
   const isSingleChoiceStep = computed(
     () => isAssembling.value && Number(currentStep.value?.required_qty || 0) === 1,
   )
+  const isCurrentStepGift = computed(
+    () => isAssembling.value && currentStep.value?.step_pricing_mode === 'gift',
+  )
 
   const currentStep = computed<PublicLotStep | null>(() => {
     if (!activeLot.value) return null
@@ -647,6 +650,7 @@ export const useLotsStore = defineStore('lots', () => {
     currentStepIndex,
     isAssembling,
     isSingleChoiceStep,
+    isCurrentStepGift,
     currentStep,
     currentStepAllowedProductIds,
     currentStepEntries,

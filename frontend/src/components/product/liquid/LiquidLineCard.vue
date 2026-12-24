@@ -489,6 +489,9 @@ const groupMinPrice = computed(() =>
  * вкусов. Свою цену вкус называет сам в раскрытом списке.
  */
 const groupPriceLabel = computed(() => {
+  if (lotsStore.isCurrentStepGift) {
+    return props.products.length > 0 ? "0" : null;
+  }
   const price = getMaxBasePriceForProducts(props.products);
   return price === null ? null : formatPrice(price);
 });
@@ -527,6 +530,7 @@ const hasDiscount = computed(() =>
 );
 
 function displayPriceOf(item: { priceRub?: number | null; oldPriceRub?: number | null }): number {
+  if (lotsStore.isCurrentStepGift) return 0;
   const price = Number(item.priceRub ?? 0);
   const oldPrice = Number(item.oldPriceRub ?? 0);
   if (lotsStore.isAssembling && oldPrice > price) {
@@ -542,6 +546,7 @@ function priceDropPercent(item: Product | ProductVariant): number {
 }
 
 function shouldShowFlavorPrice(product: Product): boolean {
+  if (lotsStore.isCurrentStepGift) return false;
   if (lotsStore.isAssembling) {
     const price = displayPriceOf(product);
     if (price <= 0) return false;
@@ -551,6 +556,7 @@ function shouldShowFlavorPrice(product: Product): boolean {
 }
 
 function shouldShowVariantPrice(variant: ProductVariant, product: Product): boolean {
+  if (lotsStore.isCurrentStepGift) return false;
   if (lotsStore.isAssembling) {
     const price = displayPriceOf(variant);
     if (price <= 0) return false;
