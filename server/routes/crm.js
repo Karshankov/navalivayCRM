@@ -47,7 +47,7 @@ import {
   toSqliteUtcString,
 } from '../utils/business-time.js';
 import { queryTopSalesGroups } from '../utils/top-sales-groups.js';
-import { queryCrmFinancialStats } from '../utils/crm-financial-stats.js';
+import { queryCrmFinancialStats, queryDailyProfitRecord } from '../utils/crm-financial-stats.js';
 import { queryCrmCustomersAnalytics } from '../utils/crm-customers-analytics.js';
 import { getLatestPickupCellAssignment } from '../utils/pickup-cells.js';
 import {
@@ -1224,6 +1224,7 @@ crmRouter.get('/api/admin/crm/dashboard', authMiddleware, requireDashboardAccess
 
     // Общий источник финансовых итогов для «Обзора» и закрытия дня.
     const combinedStats = queryCrmFinancialStats(db, { start, end });
+    const dailyProfitRecord = queryDailyProfitRecord(db);
 
     const { items: topItems, hasMore: topProductsHasMore } = queryTopSalesGroups({
       start,
@@ -1279,7 +1280,8 @@ crmRouter.get('/api/admin/crm/dashboard', authMiddleware, requireDashboardAccess
       deliveryStats: {
         deliveries: deliveryStats?.deliveries || 0,
         profit: deliveryStats?.delivery_profit || 0
-      }
+      },
+      dailyProfitRecord
     });
   } catch (error) {
     console.error('[crm] Dashboard error:', error);
