@@ -137,6 +137,7 @@ const productImage = computed(() => {
 });
 
 const displayPriceRub = computed(() => {
+  if (lotsStore.isCurrentStepGift) return 0;
   const price = Number(props.product.priceRub ?? 0);
   const oldPrice = Number(props.product.oldPriceRub ?? 0);
   if (lotsStore.isAssembling && oldPrice > price) {
@@ -145,7 +146,7 @@ const displayPriceRub = computed(() => {
   return price;
 });
 
-const showPrice = computed(() => hasPositivePrice(displayPriceRub.value));
+const showPrice = computed(() => lotsStore.isCurrentStepGift || hasPositivePrice(displayPriceRub.value));
 
 const formattedPrice = computed(() => {
   return displayPriceRub.value.toLocaleString("ru-RU");

@@ -354,6 +354,9 @@ const totalProductCount = computed(() => {
 
 const firstProductPrice = computed(() => {
   if (props.node.children.length > 0) return null;
+  if (lotsStore.isCurrentStepGift) {
+    return props.node.products.length > 0 ? 0 : null;
+  }
   // Скидка на отдельный вкус цену линейки не занижает: остальные вкусы
   // продаются по-старому.
   return getMinBasePriceForProducts(props.node.products);
