@@ -175,8 +175,8 @@
                       <!-- Название варианта - всегда черным текстом -->
                       <span class="liquid-variant-title">{{ variant.name }}</span>
                       <span v-if="shouldShowVariantPrice(variant, product)" class="liquid-variant-price">
-                        <span v-if="variant.oldPriceRub" class="liquid-price-old">{{ formatPrice(variant.oldPriceRub) }}</span>
-                        {{ formatPrice(variant.priceRub) }} BYN
+                        <span v-if="!lotsStore.isAssembling && variant.oldPriceRub" class="liquid-price-old">{{ formatPrice(variant.oldPriceRub) }}</span>
+                        {{ formatPrice(displayPriceOf(variant)) }} BYN
                         <span v-if="priceDropPercent(variant) > 0" class="liquid-price-drop">-{{ priceDropPercent(variant) }}%</span>
                       </span>
                       <!--
@@ -234,8 +234,8 @@
             <div class="liquid-flavor-info">
               <span class="liquid-flavor-title">{{ product.title }}</span>
               <span v-if="shouldShowFlavorPrice(product)" class="liquid-flavor-price">
-                <span v-if="product.oldPriceRub" class="liquid-price-old">{{ formatPrice(product.oldPriceRub) }}</span>
-                {{ formatPrice(product.priceRub) }} BYN
+                <span v-if="!lotsStore.isAssembling && product.oldPriceRub" class="liquid-price-old">{{ formatPrice(product.oldPriceRub) }}</span>
+                {{ formatPrice(displayPriceOf(product)) }} BYN
                 <span v-if="priceDropPercent(product) > 0" class="liquid-price-drop">-{{ priceDropPercent(product) }}%</span>
               </span>
             </div>
@@ -478,7 +478,7 @@ const wholeLineDiscounted = computed(
  * реально можно взять. Новую цену показываем, только когда подешевело всё.
  */
 const groupMinPrice = computed(() =>
-  wholeLineDiscounted.value ? discountedMinPrice.value : baseMinPrice.value,
+  !lotsStore.isAssembling && wholeLineDiscounted.value ? discountedMinPrice.value : baseMinPrice.value,
 );
 
 /**
@@ -521,21 +521,42 @@ const childrenCountLabel = computed(() => {
   return `${head} ${count} ${word}`;
 });
 
-/*/** Плашка: показываем, пока скидка есть хоть где-то в линейке или внутри неё. */
+/*/** Плашка: показываем, пока скидка есть хоть где-то в линейке или внутри неё (вне сборки лота). */
 const hasDiscount = computed(() =>
-  hasDiscountInTree({ products: props.products, children: props.subgroups }),
+  !lotsStore.isAssembling && hasDiscountInTree({ products: props.products, children: props.subgroups }),
 );
 
-/** Насколько подешевела позиция: для бейджа рядом с ценой. */
+function displayPriceOf(item: { priceRub?: number | null; oldPriceRub?: number | null }): number {
+  const price = Number(item.priceRub ?? 0);
+  const oldPrice = Number(item.oldPriceRub ?? 0);
+  if (lotsStore.isAssembling && oldPrice > price) {
+    return oldPrice;
+  }
+  return price;
+}
+
+/** Насколько подешевела позиция: для бейджа рядом с ценой (в лотах скидки каталога не применяются). */
 function priceDropPercent(item: Product | ProductVariant): number {
+  if (lotsStore.isAssembling) return 0;
   return discountPercent(Number(item.oldPriceRub ?? 0), Number(item.priceRub ?? 0));
 }
 
 function shouldShowFlavorPrice(product: Product): boolean {
+  if (lotsStore.isAssembling) {
+    const price = displayPriceOf(product);
+    if (price <= 0) return false;
+    return groupMinPrice.value === null || Math.abs(price - groupMinPrice.value) > 0.001;
+  }
   return shouldShowPrice(product, groupMinPrice.value);
 }
 
 function shouldShowVariantPrice(variant: ProductVariant, product: Product): boolean {
+  if (lotsStore.isAssembling) {
+    const price = displayPriceOf(variant);
+    if (price <= 0) return false;
+    const base = displayPriceOf(product);
+    return base <= 0 || Math.abs(price - base) > 0.001;
+  }
   return shouldShowPrice(variant, Number(product.priceRub ?? 0));
 }
 

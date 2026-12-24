@@ -184,6 +184,7 @@ import { usePageScroller } from "@/composables/usePage";
 
 import DiscountBadge from "@/components/product/DiscountBadge.vue";
 import { getMinBasePriceForProducts, hasDiscountInTree } from "@/components/product/groupPrice";
+import { useLotsStore } from "@/stores/lots";
 
 const GroupLineItem = defineAsyncComponent(
   () => import("@/components/product/GroupLineItem.vue"),
@@ -358,8 +359,9 @@ const firstProductPrice = computed(() => {
   return getMinBasePriceForProducts(props.node.products);
 });
 
-/** Плашка: скидка где угодно в линейке, включая вложенные. */
-const hasDiscount = computed(() => hasDiscountInTree(props.node));
+const lotsStore = useLotsStore();
+/** Плашка: скидка где угодно в линейке, включая вложенные (вне сборки лота). */
+const hasDiscount = computed(() => !lotsStore.isAssembling && hasDiscountInTree(props.node));
 
 const metaText = computed(() => {
   const label = (props.node.metaLabel ?? "").trim();
