@@ -7,6 +7,7 @@
         <div 
           ref="emblaRef"
           class="embla overflow-hidden"
+          :data-no-swipe-back="images.length > 1 ? '' : undefined"
           @touchstart="onTouchStart"
           @touchmove="onTouchMove" 
           @touchend="onTouchEnd"

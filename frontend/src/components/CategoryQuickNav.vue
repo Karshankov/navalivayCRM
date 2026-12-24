@@ -56,7 +56,7 @@
 
     <!-- Дорожка-карусель: viewport прячет горизонтальный скролл
          страниц, чтобы страница карусели не выезжала за панель. -->
-    <div v-if="!checkoutOnly" class="qnav__viewport">
+    <div v-if="!checkoutOnly" class="qnav__viewport" data-no-swipe-back>
       <div
         class="qnav__track"
         :class="{ 'qnav__track--teasing': teasing && teasingAnimating }"

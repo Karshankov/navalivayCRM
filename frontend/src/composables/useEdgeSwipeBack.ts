@@ -41,6 +41,7 @@ function isInsideHorizontalScroller(target: EventTarget | null): boolean {
   while (el && el !== document.body) {
     if (
       el.hasAttribute('data-no-swipe-back') ||
+      el.isContentEditable ||
       el.tagName === 'INPUT' ||
       el.tagName === 'TEXTAREA' ||
       el.tagName === 'SELECT'
@@ -65,7 +66,7 @@ export function useEdgeSwipeBack({
   onSwipeStart,
   onSwipeCancel,
   onSwipeComplete,
-  edgeThresholdPx = 28,
+  edgeThresholdPx = Infinity,
 }: EdgeSwipeBackOptions) {
   const dragOffset = ref(0);
   const isDragging = ref(false);
@@ -76,6 +77,7 @@ export function useEdgeSwipeBack({
     startX: number;
     startY: number;
     lastX: number;
+    fromEdge: boolean;
     samples: Array<{ x: number; t: number }>;
     locked: 'horizontal' | 'vertical' | null;
   } | null = null;
@@ -253,7 +255,7 @@ export function useEdgeSwipeBack({
       return;
     }
     const touch = e.touches[0];
-    if (touch.clientX > edgeThresholdPx) return;
+    if (Number.isFinite(edgeThresholdPx) && touch.clientX > edgeThresholdPx) return;
     if (!canNavigateBack()) return;
     if (hasOpenModalOrDialog()) return;
     if (isInsideHorizontalScroller(e.target)) return;
@@ -267,6 +269,7 @@ export function useEdgeSwipeBack({
       startX: touch.clientX,
       startY: touch.clientY,
       lastX: touch.clientX,
+      fromEdge: touch.clientX <= 32,
       samples: [{ x: touch.clientX, t: now }],
       locked: null,
     };
@@ -280,8 +283,10 @@ export function useEdgeSwipeBack({
     const dy = touch.clientY - touchState.startY;
 
     if (!touchState.locked) {
-      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-      if (dx > 0 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+      const minMove = touchState.fromEdge ? 8 : 14;
+      const ratio = touchState.fromEdge ? 1.35 : 1.65;
+      if (Math.abs(dx) < minMove && Math.abs(dy) < minMove) return;
+      if (dx > 0 && Math.abs(dx) > Math.abs(dy) * ratio) {
         touchState.locked = 'horizontal';
         isDragging.value = true;
         onSwipeStart?.();
