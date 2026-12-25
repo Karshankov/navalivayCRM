@@ -4,8 +4,14 @@
       <div v-if="store.drawerOpen" class="tg-drawer-backdrop" @click.self="store.closeDrawer()">
         <div class="tg-drawer-panel tg-crm" :data-theme="store.theme">
           <div class="tg-drawer-topbar">
-            <strong>💬 Быстрый чат</strong>
+            <strong class="tg-drawer-title">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
+              Быстрый чат
+            </strong>
             <div class="tg-drawer-topbar__actions">
+              <button type="button" class="tg-drawer-btn" @click="store.toggleTheme()">
+                {{ store.theme === 'dark' ? '☀ Белая тема' : '☾ Тёмная тема' }}
+              </button>
               <button type="button" class="tg-drawer-btn" @click="openFullScreen">
                 На весь экран ↗
               </button>
@@ -60,21 +66,37 @@ function openFullScreen() {
   justify-content: space-between;
   padding: 10px 16px;
   border-bottom: 1px solid var(--tg-border);
+  background: var(--tg-surface);
   font-size: 14px;
+}
+.tg-drawer-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--tg-ink);
+  font-weight: 750;
+}
+.tg-drawer-title svg {
+  color: var(--tg-accent);
 }
 .tg-drawer-topbar__actions {
   display: flex;
-  gap: 8px;
+  gap: 7px;
 }
 .tg-drawer-btn {
-  border: 1px solid var(--tg-border);
-  background: var(--tg-surface-muted);
-  color: var(--tg-ink);
-  border-radius: 8px;
+  border: 1px solid var(--tg-border-strong);
+  background: var(--tg-btn-gray-bg);
+  color: var(--tg-btn-gray-ink);
+  border-radius: 9px;
   padding: 5px 10px;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease;
+}
+.tg-drawer-btn:hover {
+  border-color: var(--tg-accent);
+  color: var(--tg-accent);
 }
 .tg-drawer-content {
   flex: 1;

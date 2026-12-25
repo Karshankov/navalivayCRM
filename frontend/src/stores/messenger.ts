@@ -164,7 +164,7 @@ export interface MessengerCustomerContext {
   tags: ChatTag[];
 }
 
-const THEME_STORAGE_KEY = 'navalivay_messenger_theme';
+const THEME_STORAGE_KEY = 'navalivay_crm_chat_theme';
 const SOUND_STORAGE_KEY = 'navalivay_messenger_sound';
 const QUICK_SEND_MODE_KEY = 'navalivay_messenger_quick_send_mode';
 const DND_STORAGE_KEY = 'navalivay_messenger_dnd_until';
@@ -366,7 +366,7 @@ export const useMessengerStore = defineStore('messenger', () => {
 
   const drawerOpen = ref(false);
   const theme = ref<'light' | 'dark'>(
-    (typeof localStorage !== 'undefined' && localStorage.getItem(THEME_STORAGE_KEY) === 'light') ? 'light' : 'dark',
+    (typeof localStorage !== 'undefined' && localStorage.getItem(THEME_STORAGE_KEY) === 'dark') ? 'dark' : 'light',
   );
   const soundEnabled = ref<boolean>(
     typeof localStorage === 'undefined' ? true : localStorage.getItem(SOUND_STORAGE_KEY) !== '0',

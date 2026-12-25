@@ -12,185 +12,246 @@
         'tg-crm-body--compact': compact,
       }"
     >
-      <!-- ЛЕВАЯ КОЛОНКА: список чатов как в Telegram Web -->
+      <!-- ЛЕВАЯ КОЛОНКА: список чатов в стилистике NAVALIVAY CRM -->
       <aside class="tg-left" :class="{ 'tg-mobile-hidden': mobileView !== 'list' }">
-        <!-- Верхняя строка: меню (☰) + поиск + переключатель аккаунтов -->
-        <div class="tg-left-head">
-          <div class="tg-menu-wrap" @click.stop>
-            <button
-              type="button"
-              class="tg-circle-btn"
-              title="Меню и аккаунты"
-              @click="menuOpen = !menuOpen"
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-                <line x1="3" y1="6" x2="21" y2="6" />
-                <line x1="3" y1="12" x2="21" y2="12" />
-                <line x1="3" y1="18" x2="21" y2="18" />
-              </svg>
-            </button>
-
-            <!-- Выпадающее меню Telegram Web -->
-            <div v-if="menuOpen" class="tg-dropdown">
-              <div class="tg-dropdown__section">Аккаунты Telegram</div>
-              <button
-                v-for="acc in store.accounts"
-                :key="acc.id"
-                type="button"
-                class="tg-dropdown__item"
-                :class="{ active: acc.id === store.activeAccountId }"
-                @click="switchAccount(acc.id); menuOpen = false"
-              >
-                <span class="tg-mini-avatar" :style="{ background: avatarBg(acc.id) }">
-                  {{ initials(acc.label || acc.username || 'T') }}
-                  <i class="tg-dot" :class="acc.connected ? 'tg-dot--ok' : 'tg-dot--err'" />
-                </span>
-                <span class="tg-dropdown__label">
-                  <strong>{{ acc.label || (acc.username ? `@${acc.username}` : 'Аккаунт') }}</strong>
-                  <small v-if="acc.username">@{{ acc.username }}</small>
-                </span>
-                <span v-if="acc.unread_total > 0" class="tg-badge">{{ acc.unread_total > 99 ? '99+' : acc.unread_total }}</span>
-              </button>
-
+        <!-- Шапка колонки чатов: меню, заголовок, переключатель темы (Белая/Тёмная), новый чат -->
+        <div class="tg-left-top">
+          <div class="tg-left-top__main">
+            <div class="tg-menu-wrap" @click.stop>
               <button
                 type="button"
-                class="tg-dropdown__item"
-                @click="authModalOpen = true; menuOpen = false"
+                class="tg-tool-btn"
+                :class="{ active: menuOpen }"
+                title="Меню, аккаунты и настройки"
+                @click="menuOpen = !menuOpen"
               >
-                <span class="tg-dropdown__ico">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
-                </span>
-                <span>Добавить аккаунт</span>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                  <line x1="3" y1="6" x2="21" y2="6" />
+                  <line x1="3" y1="12" x2="21" y2="12" />
+                  <line x1="3" y1="18" x2="21" y2="18" />
+                </svg>
               </button>
 
-              <button
-                type="button"
-                class="tg-dropdown__item"
-                @click="accountManagerOpen = true; menuOpen = false"
-              >
-                <span class="tg-dropdown__ico">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
-                </span>
-                <span>Управление аккаунтами</span>
-              </button>
+              <!-- Выпадающее меню настроек и аккаунтов -->
+              <div v-if="menuOpen" class="tg-dropdown">
+                <div class="tg-dropdown__section">Тема оформления</div>
+                <div class="tg-theme-seg">
+                  <button
+                    type="button"
+                    :class="{ active: store.theme === 'light' }"
+                    @click="store.setTheme('light')"
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" /></svg>
+                    Белая
+                  </button>
+                  <button
+                    type="button"
+                    :class="{ active: store.theme === 'dark' }"
+                    @click="store.setTheme('dark')"
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>
+                    Тёмная
+                  </button>
+                </div>
 
-              <div class="tg-dropdown__sep" />
+                <div class="tg-dropdown__sep" />
+                <div class="tg-dropdown__section">Аккаунты Telegram</div>
+                <button
+                  v-for="acc in store.accounts"
+                  :key="acc.id"
+                  type="button"
+                  class="tg-dropdown__item"
+                  :class="{ active: acc.id === store.activeAccountId }"
+                  @click="switchAccount(acc.id); menuOpen = false"
+                >
+                  <span class="tg-mini-avatar" :style="{ background: avatarBg(acc.id) }">
+                    {{ initials(acc.label || acc.username || 'T') }}
+                    <i class="tg-dot" :class="acc.connected ? 'tg-dot--ok' : 'tg-dot--err'" />
+                  </span>
+                  <span class="tg-dropdown__label">
+                    <strong>{{ acc.label || (acc.username ? `@${acc.username}` : 'Аккаунт') }}</strong>
+                    <small v-if="acc.username">@{{ acc.username }}</small>
+                  </span>
+                  <span v-if="acc.unread_total > 0" class="tg-badge">{{ acc.unread_total > 99 ? '99+' : acc.unread_total }}</span>
+                </button>
 
-              <button
-                type="button"
-                class="tg-dropdown__item"
-                @click="analyticsModalOpen = true; menuOpen = false"
-              >
-                <span class="tg-dropdown__ico">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10" /><line x1="12" y1="20" x2="12" y2="4" /><line x1="6" y1="20" x2="6" y2="14" /></svg>
-                </span>
-                <span>Аналитика чатов</span>
-              </button>
+                <button
+                  type="button"
+                  class="tg-dropdown__item"
+                  @click="authModalOpen = true; menuOpen = false"
+                >
+                  <span class="tg-dropdown__ico">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+                  </span>
+                  <span>Добавить аккаунт</span>
+                </button>
 
-              <button
-                type="button"
-                class="tg-dropdown__item"
-                @click="store.toggleReminder()"
-              >
-                <span class="tg-dropdown__ico">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15 14" /></svg>
-                </span>
-                <span>Напоминания 5 мин (10–21)</span>
-                <span class="tg-switch" :class="{ on: store.reminderEnabled }" />
-              </button>
+                <button
+                  type="button"
+                  class="tg-dropdown__item"
+                  @click="accountManagerOpen = true; menuOpen = false"
+                >
+                  <span class="tg-dropdown__ico">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
+                  </span>
+                  <span>Управление аккаунтами</span>
+                </button>
 
-              <button
-                type="button"
-                class="tg-dropdown__item"
-                @click="toggleDnd"
-              >
-                <span class="tg-dropdown__ico">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg>
-                </span>
-                <span>Не беспокоить (1 час)</span>
-                <span class="tg-switch" :class="{ on: store.isDndActive }" />
-              </button>
+                <div class="tg-dropdown__sep" />
 
-              <button
-                type="button"
-                class="tg-dropdown__item"
-                @click="enableBrowserNotifications"
-              >
-                <span class="tg-dropdown__ico">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg>
-                </span>
-                <span>Пуш-уведомления</span>
-              </button>
+                <button
+                  type="button"
+                  class="tg-dropdown__item"
+                  @click="analyticsModalOpen = true; menuOpen = false"
+                >
+                  <span class="tg-dropdown__ico">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10" /><line x1="12" y1="20" x2="12" y2="4" /><line x1="6" y1="20" x2="6" y2="14" /></svg>
+                  </span>
+                  <span>Аналитика чатов</span>
+                </button>
 
-              <button
-                type="button"
-                class="tg-dropdown__item"
-                @click="automationsModalOpen = true; menuOpen = false"
-              >
-                <span class="tg-dropdown__ico">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>
-                </span>
-                <span>Автоматизации</span>
-              </button>
+                <button
+                  type="button"
+                  class="tg-dropdown__item"
+                  @click="store.toggleReminder()"
+                >
+                  <span class="tg-dropdown__ico">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15 14" /></svg>
+                  </span>
+                  <span>Напоминания 5 мин (10–21)</span>
+                  <span class="tg-switch" :class="{ on: store.reminderEnabled }" />
+                </button>
 
-              <button
-                type="button"
-                class="tg-dropdown__item"
-                :disabled="syncingBlocks || !store.activeAccountId"
-                @click="runSyncBlocks(); menuOpen = false"
-              >
-                <span class="tg-dropdown__ico">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg>
-                </span>
-                <span>{{ syncingBlocks ? 'Синхронизация ЧС…' : 'Синхронизировать ЧС TG → CRM' }}</span>
-              </button>
+                <button
+                  type="button"
+                  class="tg-dropdown__item"
+                  @click="toggleDnd"
+                >
+                  <span class="tg-dropdown__ico">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg>
+                  </span>
+                  <span>Не беспокоить (1 час)</span>
+                  <span class="tg-switch" :class="{ on: store.isDndActive }" />
+                </button>
 
-              <button
-                type="button"
-                class="tg-dropdown__item"
-                :disabled="store.syncingDialogs || !store.activeAccountId"
-                @click="store.syncDialogs(); menuOpen = false"
-              >
-                <span class="tg-dropdown__ico">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" /></svg>
-                </span>
-                <span>{{ store.syncingDialogs ? 'Синхронизация…' : 'Синхронизировать чаты' }}</span>
-              </button>
+                <button
+                  type="button"
+                  class="tg-dropdown__item"
+                  @click="enableBrowserNotifications"
+                >
+                  <span class="tg-dropdown__ico">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg>
+                  </span>
+                  <span>Пуш-уведомления</span>
+                </button>
 
-              <button
-                type="button"
-                class="tg-dropdown__item"
-                @click="store.toggleSound()"
-              >
-                <span class="tg-dropdown__ico">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg>
-                </span>
-                <span>Звук сообщений</span>
-                <span class="tg-switch" :class="{ on: store.soundEnabled }" />
-              </button>
+                <button
+                  type="button"
+                  class="tg-dropdown__item"
+                  @click="automationsModalOpen = true; menuOpen = false"
+                >
+                  <span class="tg-dropdown__ico">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>
+                  </span>
+                  <span>Автоматизации</span>
+                </button>
 
-              <button
-                type="button"
-                class="tg-dropdown__item"
-                @click="store.toggleTheme()"
-              >
-                <span class="tg-dropdown__ico">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>
-                </span>
-                <span>Ночной режим</span>
-                <span class="tg-switch" :class="{ on: store.theme === 'dark' }" />
-              </button>
+                <button
+                  type="button"
+                  class="tg-dropdown__item"
+                  :disabled="syncingBlocks || !store.activeAccountId"
+                  @click="runSyncBlocks(); menuOpen = false"
+                >
+                  <span class="tg-dropdown__ico">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg>
+                  </span>
+                  <span>{{ syncingBlocks ? 'Синхронизация ЧС…' : 'Синхронизировать ЧС TG → CRM' }}</span>
+                </button>
 
-              <div class="tg-dropdown__foot">
-                <i class="tg-conn-dot" :class="{ ok: store.activeAccount?.connected && store.sseConnected }" />
-                {{ store.activeAccount?.connected ? 'Telegram подключён' : 'Нет подключения' }}
+                <button
+                  type="button"
+                  class="tg-dropdown__item"
+                  :disabled="store.syncingDialogs || !store.activeAccountId"
+                  @click="store.syncDialogs(); menuOpen = false"
+                >
+                  <span class="tg-dropdown__ico">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" /></svg>
+                  </span>
+                  <span>{{ store.syncingDialogs ? 'Синхронизация…' : 'Синхронизировать чаты' }}</span>
+                </button>
+
+                <button
+                  type="button"
+                  class="tg-dropdown__item"
+                  @click="store.toggleSound()"
+                >
+                  <span class="tg-dropdown__ico">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><path d="M15.54 8.46a5 5 0 0 1 0 7.07" /></svg>
+                  </span>
+                  <span>Звук сообщений</span>
+                  <span class="tg-switch" :class="{ on: store.soundEnabled }" />
+                </button>
+
+                <div class="tg-dropdown__foot">
+                  <i class="tg-conn-dot" :class="{ ok: store.activeAccount?.connected && store.sseConnected }" />
+                  {{ store.activeAccount?.connected ? 'Telegram подключён' : 'Нет подключения' }}
+                </div>
               </div>
+            </div>
+
+            <div class="tg-left-heading">
+              <strong class="tg-left-title">Чаты</strong>
+              <button
+                v-if="store.activeAccount"
+                type="button"
+                class="tg-account-chip"
+                :title="`${store.activeAccount.label || store.activeAccount.username || 'Telegram'} · ${store.activeAccount.connected && store.sseConnected ? 'онлайн' : 'переподключение'}`"
+                @click.stop="menuOpen = !menuOpen"
+              >
+                <i class="tg-account-chip__dot" :class="{ ok: store.activeAccount.connected && store.sseConnected }" />
+                <span>{{ store.activeAccount.username ? `@${store.activeAccount.username}` : (store.activeAccount.label || 'Telegram') }}</span>
+              </button>
             </div>
           </div>
 
-          <!-- Поисковая капсула Telegram Web -->
+          <div class="tg-left-top__actions">
+            <!-- Кнопка переключения темы (Белая / Тёмная) прямо в шапке -->
+            <button
+              type="button"
+              class="tg-theme-toggle"
+              data-test="messenger-theme-toggle"
+              :title="store.theme === 'light' ? 'Включить тёмную тему' : 'Включить белую тему'"
+              @click="store.toggleTheme()"
+            >
+              <svg v-if="store.theme === 'dark'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+              </svg>
+              <svg v-else width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              </svg>
+              <span>{{ store.theme === 'dark' ? 'Белая' : 'Тёмная' }}</span>
+            </button>
+
+            <!-- Кнопка «Новый чат» в шапке -->
+            <button
+              type="button"
+              class="tg-new-chat-btn"
+              title="Новый чат по @username или телефону"
+              @click="newChatModalOpen = true; newChatQuery = ''; newChatError = ''"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Строка поиска в стилистике «Заказов» -->
+        <div class="tg-left-search">
           <div class="tg-search-pill">
-            <svg class="tg-search-pill__ico" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <svg class="tg-search-pill__ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
               <circle cx="11" cy="11" r="7" />
               <line x1="21" y1="21" x2="16.65" y2="16.65" />
             </svg>
@@ -199,15 +260,14 @@
               v-model="store.searchQuery"
               type="search"
               class="tg-search-input"
-              placeholder="Поиск (Ctrl+K)"
+              placeholder="Поиск чата или сообщения (Ctrl+K)"
               @input="debouncedFetchDialogs"
             />
-            <!-- Компактные аватары аккаунтов справа в строке поиска + live-индикатор -->
             <button
-              v-if="store.accounts.length"
+              v-if="store.accounts.length > 1"
               type="button"
               class="tg-acc-stack"
-              :title="`${store.activeAccount?.label || store.activeAccount?.username || 'Аккаунты'} · ${store.activeAccount?.connected && store.sseConnected ? 'онлайн' : 'переподключение'}`"
+              title="Переключить аккаунт"
               @click.stop="menuOpen = !menuOpen"
             >
               <span
@@ -218,11 +278,6 @@
                 :style="{ background: avatarBg(acc.id) }"
               >
                 {{ initials(acc.label || acc.username || 'T') }}
-                <i
-                  v-if="acc.id === store.activeAccountId"
-                  class="tg-acc-live-dot"
-                  :class="{ ok: acc.connected && store.sseConnected }"
-                />
               </span>
             </button>
           </div>
@@ -465,22 +520,9 @@
             </div>
           </div>
         </div>
-
-        <!-- Плавающая кнопка «Новый чат» в углу левой колонки (как в Telegram Web) -->
-        <button
-          type="button"
-          class="tg-new-chat-fab"
-          title="Новый чат по @username или телефону"
-          @click="newChatModalOpen = true; newChatQuery = ''; newChatError = ''"
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 20h9" />
-            <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
-          </svg>
-        </button>
       </aside>
 
-      <!-- ЦЕНТРАЛЬНАЯ КОЛОНКА: переписка поверх фирменных обоев Telegram -->
+      <!-- ЦЕНТРАЛЬНАЯ КОЛОНКА: переписка -->
       <section
         class="tg-center tg-wallpaper"
         :class="{ 'tg-mobile-hidden': mobileView !== 'chat', 'tg-center--drop': isDraggingFile }"
@@ -537,11 +579,11 @@
         </div>
 
         <template v-else>
-          <!-- Шапка чата (56px, как в Telegram Web) -->
+          <!-- Шапка чата -->
           <header class="tg-chat-header">
             <div class="tg-chat-header__left">
-              <button type="button" class="tg-mobile-back tg-circle-btn" @click="mobileView = 'list'">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <button type="button" class="tg-mobile-back tg-tool-btn" @click="mobileView = 'list'">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="15 18 9 12 15 6" />
                 </svg>
               </button>
@@ -585,17 +627,18 @@
               <span v-if="store.syncingActiveChat" class="tg-sync-pill" title="Синхронизация с Telegram">
                 <span class="tg-sync-spinner" />
               </span>
-              <span v-if="store.activePeerViewers.length" class="tg-presence-pill">
-                👀 {{ store.activePeerViewers.map((v) => v.name).join(', ') }}
+              <span v-if="store.activePeerViewers.length" class="tg-presence-pill" title="Коллега сейчас просматривает этот чат">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z" /><circle cx="12" cy="12" r="3" /></svg>
+                {{ store.activePeerViewers.map((v) => v.name).join(', ') }}
               </span>
               <button
                 type="button"
-                class="tg-circle-btn"
+                class="tg-tool-btn"
                 :class="{ active: inChatSearchOpen }"
                 title="Поиск по чату"
                 @click="inChatSearchOpen = !inChatSearchOpen"
               >
-                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                   <circle cx="11" cy="11" r="7" />
                   <line x1="21" y1="21" x2="16.65" y2="16.65" />
                 </svg>
@@ -603,12 +646,12 @@
               <button
                 v-if="!compact"
                 type="button"
-                class="tg-circle-btn"
+                class="tg-tool-btn"
                 :class="{ active: showRightPanel }"
                 title="Карточка клиента"
                 @click="toggleClientPanel"
               >
-                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <rect x="3" y="3" width="18" height="18" rx="3" />
                   <line x1="15" y1="3" x2="15" y2="21" />
                 </svg>
@@ -789,27 +832,6 @@
                       </button>
                     </div>
 
-                    <!-- Нативный SVG-хвостик Telegram Web -->
-                    <svg
-                      v-if="entry.isLastInGroup && entry.msg.media_type !== 'sticker'"
-                      class="tg-bubble-tail-svg"
-                      :class="entry.msg.direction === 'out' ? 'tg-bubble-tail-svg--out' : 'tg-bubble-tail-svg--in'"
-                      width="11"
-                      height="20"
-                      viewBox="0 0 11 20"
-                      aria-hidden="true"
-                    >
-                      <path
-                        v-if="entry.msg.direction === 'out'"
-                        d="M0 0v20h11C5.2 18.6 2 13.8 2 7V0H0z"
-                        fill="currentColor"
-                      />
-                      <path
-                        v-else
-                        d="M11 0v20H0c5.8-1.4 9-6.2 9-13V0h2z"
-                        fill="currentColor"
-                      />
-                    </svg>
                     <!-- Цитата ответа (Reply) -->
                     <button
                       v-if="entry.msg.reply_to_msg_id"
@@ -914,9 +936,13 @@
                       rel="noopener"
                       class="tg-msg-doc"
                     >
-                      <span>📎</span>
-                      <span>{{ entry.msg.media_meta?.fileName || 'Файл' }}</span>
-                      <small v-if="entry.msg.media_meta?.size">{{ formatBytes(entry.msg.media_meta.size) }}</small>
+                      <span class="tg-msg-doc__ico">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
+                      </span>
+                      <span class="tg-msg-doc__meta">
+                        <strong>{{ entry.msg.media_meta?.fileName || 'Файл' }}</strong>
+                        <small v-if="entry.msg.media_meta?.size">{{ formatBytes(entry.msg.media_meta.size) }}</small>
+                      </span>
                     </a>
 
                     <!-- Текст сообщения с форматированием Telegram и Premium Emoji -->
@@ -2026,15 +2052,15 @@ const smartFilters = [
   { id: 'archived', label: 'Архив' },
 ] as const;
 
-// Фирменные градиенты аватаров Telegram
+// Фирменные спокойные градиенты аватаров в палитре NAVALIVAY CRM
 const AVATAR_GRADIENTS = [
-  'linear-gradient(135deg, #ff885e, #ff516a)',
-  'linear-gradient(135deg, #ffcd6a, #ffa85c)',
-  'linear-gradient(135deg, #82b1ff, #665fff)',
-  'linear-gradient(135deg, #a0de7e, #54cb68)',
-  'linear-gradient(135deg, #53edd6, #28c9b7)',
-  'linear-gradient(135deg, #72d5fd, #2a9ef1)',
-  'linear-gradient(135deg, #e0a2f3, #d669ed)',
+  'linear-gradient(135deg, #0ea5ff, #185dff)',
+  'linear-gradient(135deg, #14b8a6, #0d9488)',
+  'linear-gradient(135deg, #3b82f6, #1d4ed8)',
+  'linear-gradient(135deg, #10b981, #059669)',
+  'linear-gradient(135deg, #f59e0b, #d97706)',
+  'linear-gradient(135deg, #06b6d4, #0284c7)',
+  'linear-gradient(135deg, #f43f5e, #e11d48)',
 ];
 
 function avatarBg(seed: string) {
@@ -2907,118 +2933,302 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* Общие круглые кнопки Telegram Web */
+/* Кнопки тулбара в стилистике NAVALIVAY CRM («Заказы» / «Обзор») */
+.tg-tool-btn,
 .tg-circle-btn {
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  border: 0;
-  background: transparent;
-  color: var(--tg-ink-secondary);
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid var(--tg-border-strong);
+  background: var(--tg-btn-gray-bg);
+  color: var(--tg-btn-gray-ink);
   display: grid;
   place-items: center;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 140ms ease, color 140ms ease;
+  transition: transform 120ms ease, border-color 140ms ease, background-color 140ms ease, color 140ms ease;
 }
+.tg-tool-btn:hover,
 .tg-circle-btn:hover {
-  background: var(--tg-surface-hover);
-  color: var(--tg-ink);
+  border-color: var(--tg-accent);
+  color: var(--tg-accent);
 }
+.tg-tool-btn:focus-visible,
+.tg-circle-btn:focus-visible,
+.tg-theme-toggle:focus-visible,
+.tg-new-chat-btn:focus-visible {
+  outline: 2px solid #0958ff;
+  outline-offset: 2px;
+}
+.tg-tool-btn.active,
 .tg-circle-btn.active {
   color: var(--tg-accent);
   background: var(--tg-accent-soft);
+  border-color: var(--tg-dialog-active-border);
 }
 
-/* ЛЕВАЯ КОЛОНКА */
+/* ЛЕВАЯ КОЛОНКА — карточка 19px как колонки на странице «Заказы» */
 .tg-left {
   position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid var(--tg-border);
+  border-radius: 19px;
+  border: 1px solid var(--tg-border);
+  box-shadow: var(--tg-card-shadow);
   background: var(--tg-surface);
+  overflow: hidden;
 }
+.tg-crm-body--compact .tg-left {
+  border-radius: 0;
+  border: 0;
+  border-right: 1px solid var(--tg-border);
+  box-shadow: none;
+}
+
+.tg-left-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 12px 8px;
+  flex-shrink: 0;
+}
+.tg-left-top__main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.tg-left-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.tg-left-title {
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  color: var(--tg-ink);
+  line-height: 1;
+}
+.tg-account-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 132px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--tg-border);
+  background: var(--tg-surface-muted);
+  color: var(--tg-ink-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+.tg-account-chip:hover {
+  border-color: var(--tg-accent);
+  color: var(--tg-ink);
+}
+.tg-account-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tg-account-chip__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f59e0b;
+  flex-shrink: 0;
+}
+.tg-account-chip__dot.ok {
+  background: var(--tg-success);
+  animation: tg-live-pulse 2.2s infinite;
+}
+
+.tg-left-top__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.tg-theme-toggle {
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px solid var(--tg-border-strong);
+  background: var(--tg-btn-gray-bg);
+  color: var(--tg-btn-gray-ink);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, transform 110ms ease;
+}
+.tg-theme-toggle:hover {
+  border-color: var(--tg-accent);
+  color: var(--tg-accent);
+}
+.tg-theme-toggle:active {
+  transform: scale(0.98);
+}
+
+.tg-new-chat-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 0;
+  background: var(--tg-accent-gradient);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 0 6px 14px rgba(20, 140, 255, 0.24);
+  transition: transform 120ms ease, filter 120ms ease;
+}
+.tg-new-chat-btn:hover {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
+}
+.tg-new-chat-btn:active {
+  transform: translateY(0);
+}
+
+.tg-left-search {
+  padding: 0 12px 8px;
+  flex-shrink: 0;
+}
+
 .tg-archive-row {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 9px 10px;
+  gap: 11px;
+  padding: 8px 10px;
   margin-bottom: 4px;
-  border-radius: 12px;
-  border: 0;
+  border-radius: 13px;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--tg-ink);
   text-align: left;
   cursor: pointer;
+  transition: background-color 130ms ease, border-color 130ms ease;
 }
-.tg-archive-row:hover { background: var(--tg-surface-hover); }
-.tg-archive-row--back { color: var(--tg-accent); font-size: 14px; }
+.tg-archive-row:hover {
+  background: var(--tg-surface-hover);
+  border-color: var(--tg-border);
+}
+.tg-archive-row--back {
+  color: var(--tg-accent);
+  font-size: 13.5px;
+}
 .tg-archive-ico {
-  width: 54px; height: 54px; border-radius: 50%;
-  background: var(--tg-surface-elevated); color: var(--tg-ink-secondary);
-  display: grid; place-items: center; flex-shrink: 0;
-}
-.tg-archive-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.tg-archive-body strong { font-size: 14.5px; font-weight: 600; }
-.tg-archive-body small { font-size: 12.5px; color: var(--tg-ink-secondary); }
-.tg-archive-badge {
-  min-width: 22px; height: 22px; padding: 0 7px; border-radius: 999px;
-  background: var(--tg-ink-muted); color: #fff; font-size: 12px; font-weight: 700;
-  display: inline-grid; place-items: center;
-}
-.tg-muted-ico { margin-left: 5px; opacity: 0.6; vertical-align: -1px; }
-.tg-new-chat-fab {
-  position: absolute;
-  right: 16px;
-  bottom: 16px;
-  width: 50px;
-  height: 50px;
-  border-radius: 50%;
-  border: 0;
-  background: var(--tg-accent);
-  color: #fff;
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  background: var(--tg-surface-muted);
+  border: 1px solid var(--tg-border);
+  color: var(--tg-ink-secondary);
   display: grid;
   place-items: center;
-  cursor: pointer;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
-  transition: transform 120ms ease, background-color 140ms ease;
-  z-index: 12;
-}
-.tg-new-chat-fab:hover { background: var(--tg-accent-hover); transform: scale(1.05); }
-.tg-left-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px 6px;
-  height: 56px;
   flex-shrink: 0;
 }
-
-/* Выпадающее меню */
-.tg-menu-wrap { position: relative; }
-.tg-dropdown {
-  position: absolute;
-  top: 46px;
-  left: 0;
-  z-index: 60;
-  width: 276px;
-  padding: 6px;
-  border-radius: 14px;
-  background: var(--tg-surface);
-  border: 1px solid var(--tg-border-strong);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+.tg-archive-body {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
+.tg-archive-body strong {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.tg-archive-body small {
+  font-size: 12px;
+  color: var(--tg-ink-secondary);
+}
+.tg-archive-badge {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--tg-surface-muted);
+  border: 1px solid var(--tg-border-strong);
+  color: var(--tg-ink-secondary);
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-grid;
+  place-items: center;
+}
+.tg-muted-ico {
+  margin-left: 4px;
+  opacity: 0.58;
+  vertical-align: -1px;
+}
+
+/* Выпадающее меню настроек (в стилистике .crm-orders-menu) */
+.tg-menu-wrap {
+  position: relative;
+}
+.tg-dropdown {
+  position: absolute;
+  top: 42px;
+  left: 0;
+  z-index: 60;
+  width: 282px;
+  padding: 7px;
+  border-radius: 16px;
+  background: var(--tg-surface);
+  border: 1px solid var(--tg-border-strong);
+  box-shadow: var(--tg-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: tg-pop 120ms ease-out;
+}
+.tg-theme-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  margin: 2px 4px 4px;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--tg-surface-muted);
+  border: 1px solid var(--tg-border);
+}
+.tg-theme-seg button {
+  border: 0;
+  border-radius: 8px;
+  padding: 6px 8px;
+  background: transparent;
+  color: var(--tg-ink-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
+}
+.tg-theme-seg button.active {
+  background: var(--tg-surface);
+  color: var(--tg-accent);
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(8, 27, 75, 0.08);
+}
 .tg-dropdown__section {
   padding: 6px 10px 4px;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 10.5px;
+  font-weight: 800;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.07em;
   color: var(--tg-ink-muted);
 }
 .tg-dropdown__item {
@@ -3032,17 +3242,26 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--tg-ink);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
   text-align: left;
   cursor: pointer;
+  transition: background-color 120ms ease;
 }
-.tg-dropdown__item:hover { background: var(--tg-surface-hover); }
-.tg-dropdown__item.active { background: var(--tg-accent-soft); color: var(--tg-ink); }
-.tg-dropdown__item:disabled { opacity: 0.5; cursor: default; }
+.tg-dropdown__item:hover {
+  background: var(--tg-surface-hover);
+}
+.tg-dropdown__item.active {
+  background: var(--tg-accent-soft);
+  color: var(--tg-accent);
+}
+.tg-dropdown__item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 .tg-dropdown__ico {
-  width: 24px;
-  text-align: center;
-  font-size: 16px;
+  width: 22px;
+  display: inline-grid;
+  place-items: center;
   color: var(--tg-ink-secondary);
 }
 .tg-dropdown__label {
@@ -3053,7 +3272,7 @@ onBeforeUnmount(() => {
 }
 .tg-dropdown__label strong {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3072,16 +3291,19 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 7px;
   padding: 6px 10px 4px;
-  font-size: 11px;
+  font-size: 11.5px;
+  font-weight: 600;
   color: var(--tg-ink-secondary);
 }
 .tg-conn-dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #e53935;
+  background: #e11d48;
 }
-.tg-conn-dot.ok { background: var(--tg-success); }
+.tg-conn-dot.ok {
+  background: var(--tg-success);
+}
 .tg-mini-avatar {
   position: relative;
   width: 28px;
@@ -3103,8 +3325,12 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   border: 2px solid var(--tg-surface);
 }
-.tg-dot--ok { background: var(--tg-success); }
-.tg-dot--err { background: #e53935; }
+.tg-dot--ok {
+  background: var(--tg-success);
+}
+.tg-dot--err {
+  background: #e11d48;
+}
 .tg-switch {
   margin-left: auto;
   width: 32px;
@@ -3123,28 +3349,33 @@ onBeforeUnmount(() => {
   height: 14px;
   border-radius: 50%;
   background: #fff;
+  box-shadow: 0 1px 3px rgba(8, 27, 75, 0.2);
   transition: transform 140ms ease;
 }
-.tg-switch.on { background: var(--tg-accent); }
-.tg-switch.on::after { transform: translateX(14px); }
+.tg-switch.on {
+  background: var(--tg-accent);
+}
+.tg-switch.on::after {
+  transform: translateX(14px);
+}
 
-/* Поисковая капсула */
+/* Поле поиска в стилистике «Заказов» */
 .tg-search-pill {
-  flex: 1;
-  min-width: 0;
-  height: 40px;
+  width: 100%;
+  height: 38px;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 6px 0 13px;
-  border-radius: 22px;
-  background: var(--tg-surface-muted);
-  border: 1px solid transparent;
-  transition: border-color 140ms ease, background-color 140ms ease;
+  padding: 0 8px 0 11px;
+  border-radius: 11px;
+  background: var(--tg-surface-elevated);
+  border: 1px solid var(--tg-border-strong);
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
 }
 .tg-search-pill:focus-within {
   border-color: var(--tg-accent);
   background: var(--tg-surface);
+  box-shadow: 0 0 0 3px var(--tg-accent-soft);
 }
 .tg-search-pill__ico {
   color: var(--tg-ink-muted);
@@ -3156,10 +3387,13 @@ onBeforeUnmount(() => {
   border: 0;
   background: transparent;
   color: var(--tg-ink);
-  font-size: 14px;
+  font-size: 13.5px;
+  font-weight: 500;
   outline: none;
 }
-.tg-search-input::placeholder { color: var(--tg-ink-muted); }
+.tg-search-input::placeholder {
+  color: var(--tg-ink-muted);
+}
 .tg-acc-stack {
   display: inline-flex;
   align-items: center;
@@ -3170,46 +3404,44 @@ onBeforeUnmount(() => {
 }
 .tg-acc-stack__av {
   position: relative;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   color: #fff;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   display: grid;
   place-items: center;
-  margin-left: -7px;
-  border: 2px solid var(--tg-surface-muted);
-}
-.tg-acc-stack__av:first-child { margin-left: 0; }
-.tg-acc-stack__av.active { border-color: var(--tg-accent); z-index: 2; }
-.tg-acc-live-dot {
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: #f59e0b;
+  margin-left: -6px;
   border: 2px solid var(--tg-surface);
 }
-.tg-acc-live-dot.ok {
-  background: var(--tg-success);
-  animation: tg-live-pulse 2.2s infinite;
+.tg-acc-stack__av:first-child {
+  margin-left: 0;
 }
+.tg-acc-stack__av.active {
+  border-color: var(--tg-accent);
+  z-index: 2;
+}
+
+/* Баннеры соединения и ожидания (контрастные на белом и тёмном фоне) */
 .tg-conn-banner {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 10px 6px;
-  padding: 6px 10px;
-  border-radius: 10px;
-  background: rgba(245, 158, 11, 0.14);
-  border: 1px solid rgba(245, 158, 11, 0.28);
-  color: #f59e0b;
+  margin: 0 12px 8px;
+  padding: 7px 10px;
+  border-radius: 11px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #b45309;
   font-size: 12px;
   font-weight: 600;
   flex-shrink: 0;
+}
+.tg-crm[data-theme="dark"] .tg-conn-banner {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.3);
+  color: #fbbf24;
 }
 .tg-conn-banner__dot {
   width: 7px;
@@ -3224,62 +3456,71 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: 7px;
   padding: 3px 9px;
-  background: rgba(245, 158, 11, 0.22);
+  background: rgba(245, 158, 11, 0.2);
   color: inherit;
   font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
 }
-.tg-conn-banner button:hover { background: rgba(245, 158, 11, 0.34); }
+.tg-conn-banner button:hover {
+  background: rgba(245, 158, 11, 0.32);
+}
 
-/* Вкладки папок с подчёркиванием (Telegram Web) */
+/* Сегментные вкладки папок и фильтров (как переключатели на «Заказах» и «Обзоре») */
 .tg-tabs {
   display: flex;
-  align-items: stretch;
+  align-items: center;
   gap: 2px;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--tg-border);
+  margin: 0 12px 8px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--tg-surface-muted);
+  border: 1px solid var(--tg-border);
   overflow-x: auto;
   scrollbar-width: none;
   flex-shrink: 0;
 }
-.tg-tabs::-webkit-scrollbar { display: none; }
+.tg-tabs::-webkit-scrollbar {
+  display: none;
+}
 .tg-tab {
   position: relative;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 9px 10px 10px;
+  padding: 6px 10px;
   border: 0;
+  border-radius: 9px;
   background: transparent;
   color: var(--tg-ink-secondary);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
-  border-radius: 8px 8px 0 0;
-  transition: color 140ms ease, background-color 140ms ease;
+  transition: color 130ms ease, background-color 130ms ease, box-shadow 130ms ease;
 }
-.tg-tab:hover { background: var(--tg-surface-hover); color: var(--tg-ink); }
-.tg-tab.active { color: var(--tg-accent); }
-.tg-tab.active::after {
-  content: '';
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 0;
-  height: 3px;
-  border-radius: 3px 3px 0 0;
-  background: var(--tg-accent);
+.tg-tab:hover {
+  color: var(--tg-ink);
+}
+.tg-tab.active {
+  background: var(--tg-surface);
+  color: var(--tg-ink);
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(8, 27, 75, 0.08);
+}
+.tg-crm[data-theme="dark"] .tg-tab.active {
+  background: var(--tg-surface-elevated);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(2, 6, 23, 0.35);
 }
 .tg-tab__badge {
-  min-width: 19px;
-  height: 19px;
-  padding: 0 6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
   border-radius: 999px;
-  background: var(--tg-accent);
+  background: var(--tg-accent-gradient);
   color: #fff;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   display: inline-grid;
   place-items: center;
@@ -3290,14 +3531,20 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  margin: 6px 10px 2px;
+  margin: 0 12px 6px;
   padding: 6px 10px;
-  border-radius: 10px;
-  background: rgba(245, 158, 11, 0.14);
-  border: 1px solid rgba(245, 158, 11, 0.32);
-  color: #fbbf24;
+  border-radius: 11px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #b45309;
   font-size: 12px;
+  font-weight: 600;
   flex-shrink: 0;
+}
+.tg-crm[data-theme="dark"] .tg-wait-banner {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.3);
+  color: #fbbf24;
 }
 .tg-wait-banner__open {
   display: inline-flex;
@@ -3307,72 +3554,91 @@ onBeforeUnmount(() => {
   background: transparent;
   color: inherit;
   font-size: 12px;
+  font-weight: 600;
   cursor: pointer;
   padding: 0;
   text-align: left;
 }
 .tg-wait-banner__snooze {
   border: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   padding: 2px 7px;
-  background: rgba(245, 158, 11, 0.24);
+  background: rgba(245, 158, 11, 0.2);
   color: inherit;
   font-size: 11px;
   font-weight: 700;
   cursor: pointer;
 }
 .tg-mini-pill--wait-amber {
+  background: #fef3c7;
+  color: #b45309;
+}
+.tg-crm[data-theme="dark"] .tg-mini-pill--wait-amber {
   background: rgba(245, 158, 11, 0.2);
-  color: #f59e0b;
+  color: #fbbf24;
 }
 .tg-mini-pill--wait-red {
-  background: rgba(239, 68, 68, 0.22);
-  color: #ef4444;
+  background: #ffe4e6;
+  color: #be123c;
 }
-.tg-dialog-item.active .tg-mini-pill--wait-amber,
-.tg-dialog-item.active .tg-mini-pill--wait-red {
-  background: rgba(255, 255, 255, 0.24);
-  color: #ffffff;
+.tg-crm[data-theme="dark"] .tg-mini-pill--wait-red {
+  background: rgba(244, 63, 94, 0.22);
+  color: #fb7185;
 }
 
 /* Полоса тегов CRM */
 .tg-tag-strip {
   display: flex;
   gap: 5px;
-  padding: 6px 12px;
+  padding: 2px 12px 8px;
   border-bottom: 1px solid var(--tg-border);
   overflow-x: auto;
   scrollbar-width: none;
   flex-shrink: 0;
 }
-.tg-tag-strip::-webkit-scrollbar { display: none; }
+.tg-tag-strip::-webkit-scrollbar {
+  display: none;
+}
 .tg-tag-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 3px 9px;
   border-radius: 999px;
-  border: 1px solid var(--tg-border);
-  background: transparent;
+  border: 1px solid var(--tg-border-strong);
+  background: var(--tg-surface-elevated);
   color: var(--tg-ink-secondary);
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
 }
-.tg-tag-pill:hover { background: var(--tg-surface-hover); }
-.tg-tag-dot { width: 7px; height: 7px; border-radius: 50%; }
+.tg-tag-pill:hover {
+  background: var(--tg-surface-hover);
+  border-color: var(--tg-accent);
+}
+.tg-tag-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
 
 /* Список чатов */
 .tg-dialog-list {
   flex: 1;
   overflow-y: auto;
-  padding: 6px 8px 84px;
+  padding: 6px 8px 80px;
 }
 .tg-empty-left {
-  padding: 32px 16px;
+  margin: 12px 6px;
+  padding: 28px 16px;
+  border-radius: 14px;
+  border: 1px dashed var(--tg-border-strong);
+  background: var(--tg-surface-elevated);
   text-align: center;
   font-size: 13px;
+  font-weight: 500;
   color: var(--tg-ink-secondary);
   display: flex;
   flex-direction: column;
@@ -3381,32 +3647,40 @@ onBeforeUnmount(() => {
 }
 .tg-btn-primary {
   border: 0;
-  border-radius: 12px;
-  padding: 10px 18px;
-  background: var(--tg-accent-gradient, var(--tg-accent));
+  border-radius: 11px;
+  padding: 9px 17px;
+  background: var(--tg-accent-gradient);
   color: #fff;
-  font-size: 13.5px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 700;
   cursor: pointer;
-  box-shadow: var(--tg-accent-glow, none);
+  box-shadow: var(--tg-accent-glow);
   transition: transform 120ms ease, filter 120ms ease;
 }
-.tg-btn-primary:hover { filter: brightness(1.06); transform: translateY(-1px); }
-.tg-btn-primary:active { transform: translateY(0); }
+.tg-btn-primary:hover {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
+}
+.tg-btn-primary:active {
+  transform: translateY(0);
+}
 .tg-btn-ghost {
   border: 1px solid var(--tg-border-strong);
-  border-radius: 12px;
-  padding: 10px 16px;
-  background: var(--tg-surface-elevated);
-  color: var(--tg-ink);
-  font-size: 13.5px;
-  font-weight: 600;
+  border-radius: 11px;
+  padding: 9px 16px;
+  background: var(--tg-btn-gray-bg);
+  color: var(--tg-btn-gray-ink);
+  font-size: 13px;
+  font-weight: 700;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  transition: border-color 120ms ease, color 120ms ease;
 }
-.tg-btn-ghost:hover { background: var(--tg-surface-hover); border-color: var(--tg-accent); }
+.tg-btn-ghost:hover {
+  border-color: var(--tg-accent);
+  color: var(--tg-accent);
+}
 
-/* Скелетон-загрузчики (без пустых скачков) */
+/* Скелетон-загрузчики */
 .tg-skeleton-list {
   display: flex;
   flex-direction: column;
@@ -3416,8 +3690,8 @@ onBeforeUnmount(() => {
 .tg-skeleton-dialog {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 9px 10px;
+  gap: 11px;
+  padding: 8px 10px;
 }
 .tg-skeleton-dialog__lines {
   flex: 1;
@@ -3431,9 +3705,18 @@ onBeforeUnmount(() => {
   animation: tg-shimmer 1.4s infinite linear;
   border-radius: 8px;
 }
-.tg-skel--av { width: 52px; height: 52px; border-radius: 50%; flex-shrink: 0; }
-.tg-skel--title { height: 13px; }
-.tg-skel--sub { height: 11px; }
+.tg-skel--av {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.tg-skel--title {
+  height: 13px;
+}
+.tg-skel--sub {
+  height: 11px;
+}
 
 .tg-skeleton-feed {
   display: flex;
@@ -3443,82 +3726,90 @@ onBeforeUnmount(() => {
 }
 .tg-skel-bubble {
   height: 44px;
-  border-radius: 16px;
+  border-radius: 15px;
   background: linear-gradient(90deg, var(--tg-shimmer-base) 25%, var(--tg-shimmer-hi) 50%, var(--tg-shimmer-base) 75%);
   background-size: 220% 100%;
   animation: tg-shimmer 1.4s infinite linear;
 }
-.tg-skel-bubble--in { align-self: flex-start; border-bottom-left-radius: 4px; }
-.tg-skel-bubble--out { align-self: flex-end; border-bottom-right-radius: 4px; }
+.tg-skel-bubble--in {
+  align-self: flex-start;
+  border-bottom-left-radius: 5px;
+}
+.tg-skel-bubble--out {
+  align-self: flex-end;
+  border-bottom-right-radius: 5px;
+}
 
+/* Элемент списка диалогов — живая карточка CRM */
 .tg-dialog-item {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 9px 11px;
-  border-radius: 14px;
+  gap: 11px;
+  padding: 8px 10px;
+  margin-bottom: 2px;
+  border-radius: 13px;
+  border: 1px solid transparent;
   cursor: pointer;
-  transition: background-color 130ms ease, box-shadow 150ms ease, transform 110ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
-.tg-dialog-item:hover { background: var(--tg-surface-hover); }
+.tg-dialog-item:hover {
+  background: var(--tg-surface-hover);
+}
 .tg-dialog-item.active {
-  background: var(--tg-accent-gradient, var(--tg-accent));
-  box-shadow: var(--tg-accent-glow, none);
-  color: #fff;
+  background: var(--tg-dialog-active-bg);
+  border-color: var(--tg-dialog-active-border);
 }
-.tg-dialog-item.active .tg-draft-prefix {
-  color: #fde68a;
+.tg-dialog-item.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 3.5px;
+  border-radius: 0 4px 4px 0;
+  background: var(--tg-accent-gradient);
 }
-.tg-dialog-item.active .tg-dialog-title,
-.tg-dialog-item.active .tg-dialog-time,
-.tg-dialog-item.active .tg-dialog-preview,
-.tg-dialog-item.active .tg-check-inline,
-.tg-dialog-item.active .tg-typing-text {
-  color: #ffffff;
+.tg-dialog-item.active .tg-dialog-title {
+  color: var(--tg-ink);
+  font-weight: 700;
 }
-.tg-dialog-item.active .tg-unread-pill {
-  background: #ffffff;
-  color: var(--tg-accent);
-}
-.tg-dialog-item.active .tg-online-dot {
-  border-color: var(--tg-accent);
-}
+
 .tg-avatar {
   position: relative;
-  width: 54px;
-  height: 54px;
+  width: 46px;
+  height: 46px;
   border-radius: 50%;
   color: #fff;
-  font-weight: 600;
-  font-size: 20px;
+  font-weight: 700;
+  font-size: 17px;
   display: grid;
   place-items: center;
   flex-shrink: 0;
   user-select: none;
 }
 .tg-avatar--sm {
-  width: 42px;
-  height: 42px;
-  font-size: 16px;
+  width: 40px;
+  height: 40px;
+  font-size: 15px;
   cursor: pointer;
 }
 .tg-online-dot {
   position: absolute;
-  right: 1px;
-  bottom: 1px;
-  width: 13px;
-  height: 13px;
+  right: 0;
+  bottom: 0;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
   background: var(--tg-success);
-  border: 2.5px solid var(--tg-surface);
+  border: 2px solid var(--tg-surface);
 }
 .tg-dialog-content {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 .tg-dialog-row1,
 .tg-dialog-row2 {
@@ -3528,8 +3819,9 @@ onBeforeUnmount(() => {
   gap: 6px;
 }
 .tg-dialog-title {
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.005em;
   color: var(--tg-ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3556,15 +3848,15 @@ onBeforeUnmount(() => {
   color: var(--tg-ink-muted);
 }
 .tg-dialog-preview {
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--tg-ink-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .tg-draft-prefix {
-  color: var(--tg-draft-color, #ef4444);
-  font-weight: 600;
+  color: var(--tg-draft-color);
+  font-weight: 700;
 }
 .tg-typing-inline {
   display: inline-flex;
@@ -3575,13 +3867,10 @@ onBeforeUnmount(() => {
   width: 4.5px;
   height: 4.5px;
 }
-.tg-dialog-item.active .tg-typing-dots--sm i {
-  background: #ffffff;
-}
 .tg-typing-text {
   color: var(--tg-accent);
   font-style: normal;
-  font-weight: 500;
+  font-weight: 600;
 }
 .tg-typing-row {
   margin-top: 4px;
@@ -3626,19 +3915,15 @@ onBeforeUnmount(() => {
     opacity: 1;
   }
 }
-.tg-pin-ico {
-  font-size: 12px;
-  opacity: 0.7;
-}
 .tg-unread-pill,
 .tg-badge {
-  min-width: 22px;
-  height: 22px;
-  padding: 0 7px;
+  min-width: 21px;
+  height: 21px;
+  padding: 0 6px;
   border-radius: 999px;
-  background: var(--tg-accent);
+  background: var(--tg-accent-gradient);
   color: #fff;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
   display: inline-grid;
   place-items: center;
@@ -3647,55 +3932,43 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  margin-top: 2px;
+  margin-top: 3px;
 }
 .tg-mini-pill {
-  padding: 1px 6px;
+  padding: 1.5px 7px;
   border-radius: 6px;
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
 }
 .tg-mini-pill--order {
-  background: rgba(135, 116, 225, 0.22);
+  background: var(--tg-accent-soft);
   color: var(--tg-accent);
 }
-.tg-dialog-item.active .tg-mini-pill--order {
-  background: rgba(255, 255, 255, 0.24);
-  color: #fff;
-}
 .tg-mini-pill--viewer {
+  background: #fef3c7;
+  color: #b45309;
+}
+.tg-crm[data-theme="dark"] .tg-mini-pill--viewer {
   background: rgba(245, 158, 11, 0.2);
   color: #fbbf24;
 }
-.tg-dialog-quick-actions {
-  position: absolute;
-  right: 8px;
-  top: 8px;
-  display: none;
-  gap: 3px;
-  background: var(--tg-surface-elevated);
-  padding: 2px 4px;
-  border-radius: 8px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
-}
-.tg-dialog-item:hover .tg-dialog-quick-actions { display: flex; }
-.tg-dialog-quick-actions button {
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  font-size: 12px;
-  padding: 3px 4px;
-  border-radius: 6px;
-}
-.tg-dialog-quick-actions button:hover { background: var(--tg-surface-hover); }
 
-/* ЦЕНТРАЛЬНАЯ КОЛОНКА */
+/* ЦЕНТРАЛЬНАЯ КОЛОНКА — карточка 19px */
 .tg-center {
   display: flex;
   flex-direction: column;
   min-height: 0;
   min-width: 0;
   position: relative;
+  border-radius: 19px;
+  border: 1px solid var(--tg-border);
+  box-shadow: var(--tg-card-shadow);
+  overflow: hidden;
+}
+.tg-crm-body--compact .tg-center {
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
 }
 .tg-center--drop {
   outline: 2px dashed var(--tg-accent);
@@ -3707,45 +3980,46 @@ onBeforeUnmount(() => {
   place-items: center;
   padding: 24px;
 }
+
+/* Пустое состояние в стилистике .crm-orders-empty (без нейрослопных светящихся пятен) */
 .tg-empty-card {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
-  max-width: 390px;
-  padding: 30px 32px 26px;
-  border-radius: 24px;
-  background: var(--tg-surface-glass);
-  backdrop-filter: blur(22px) saturate(165%);
-  -webkit-backdrop-filter: blur(22px) saturate(165%);
-  border: 1px solid var(--tg-border-strong);
-  box-shadow: var(--tg-shadow);
+  gap: 11px;
+  max-width: 396px;
+  width: 100%;
+  padding: 28px 30px 24px;
+  border-radius: 18px;
+  background: var(--tg-surface);
+  border: 1.5px dashed var(--tg-border-strong);
+  box-shadow: var(--tg-card-shadow);
   text-align: center;
-  animation: tg-pop 200ms ease-out;
+  animation: tg-pop 180ms ease-out;
 }
 .tg-empty-card__icon {
-  width: 64px;
-  height: 64px;
-  border-radius: 20px;
-  background: var(--tg-accent-gradient, var(--tg-accent));
-  color: #fff;
+  width: 54px;
+  height: 54px;
+  border-radius: 15px;
+  background: var(--tg-accent-soft);
+  color: var(--tg-accent);
   display: grid;
   place-items: center;
-  box-shadow: var(--tg-accent-glow, none);
 }
 .tg-empty-card h3 {
-  margin: 4px 0 0;
-  font-size: 17px;
-  font-weight: 700;
+  margin: 2px 0 0;
+  font-size: 16.5px;
+  font-weight: 750;
   color: var(--tg-ink);
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
 }
 .tg-empty-card p {
   margin: 0;
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 13px;
+  font-size: 12.5px;
+  font-weight: 500;
   color: var(--tg-ink-secondary);
 }
 .tg-empty-card__actions {
@@ -3779,25 +4053,23 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-/* Шапка чата (стеклянная, как в macOS Telegram) */
+/* Шапка открытого чата */
 .tg-chat-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  height: 58px;
+  height: 60px;
   padding: 0 16px;
-  background: var(--tg-surface-glass);
-  backdrop-filter: blur(20px) saturate(165%);
-  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  background: var(--tg-surface);
   border-bottom: 1px solid var(--tg-border);
   flex-shrink: 0;
   z-index: 6;
 }
 .tg-sync-pill {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
   display: grid;
   place-items: center;
   background: var(--tg-accent-soft);
@@ -3817,10 +4089,12 @@ onBeforeUnmount(() => {
 .tg-chat-header__right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
-.tg-mobile-back { display: none; }
+.tg-mobile-back {
+  display: none;
+}
 .tg-chat-header__info {
   display: flex;
   flex-direction: column;
@@ -3829,25 +4103,38 @@ onBeforeUnmount(() => {
 }
 .tg-chat-header__info strong {
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: -0.01em;
   color: var(--tg-ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .tg-chat-status {
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--tg-ink-secondary);
 }
-.tg-status-online { color: var(--tg-accent); }
+.tg-status-online {
+  color: var(--tg-success);
+  font-weight: 600;
+}
 .tg-presence-pill {
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: rgba(245, 158, 11, 0.16);
-  color: #f59e0b;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  background: #fef3c7;
+  border: 1px solid #fde68a;
+  color: #b45309;
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
+}
+.tg-crm[data-theme="dark"] .tg-presence-pill {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.3);
+  color: #fbbf24;
 }
 
 /* Поиск внутри чата */
@@ -3860,23 +4147,31 @@ onBeforeUnmount(() => {
 }
 .tg-inchat-search input {
   flex: 1;
-  padding: 7px 14px;
-  border-radius: 999px;
+  padding: 7px 12px;
+  border-radius: 10px;
   border: 1px solid var(--tg-border-strong);
-  background: var(--tg-surface-muted);
+  background: var(--tg-surface-elevated);
   color: var(--tg-ink);
   font-size: 13px;
   outline: none;
 }
+.tg-inchat-search input:focus {
+  border-color: var(--tg-accent);
+  background: var(--tg-surface);
+}
 .tg-mini-btn {
   border: 1px solid var(--tg-border-strong);
-  background: var(--tg-surface-elevated);
-  color: var(--tg-ink);
+  background: var(--tg-btn-gray-bg);
+  color: var(--tg-btn-gray-ink);
   border-radius: 10px;
   padding: 5px 12px;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
+}
+.tg-mini-btn:hover {
+  border-color: var(--tg-accent);
+  color: var(--tg-accent);
 }
 .tg-inchat-results {
   max-height: 150px;
@@ -3899,16 +4194,18 @@ onBeforeUnmount(() => {
   text-align: left;
   cursor: pointer;
 }
-.tg-inchat-results button:hover { background: var(--tg-surface-hover); }
+.tg-inchat-results button:hover {
+  background: var(--tg-surface-hover);
+}
 
 /* Лента сообщений */
 .tg-feed {
   flex: 1;
   overflow-y: auto;
-  padding: 12px 16px 8px;
+  padding: 14px 18px 10px;
 }
 .tg-feed-inner {
-  max-width: 728px;
+  max-width: 740px;
   width: 100%;
   margin: 0 auto;
   display: flex;
@@ -3920,36 +4217,43 @@ onBeforeUnmount(() => {
   margin-bottom: 8px;
 }
 .tg-load-older button {
-  border: 0;
+  border: 1px solid var(--tg-date-pill-border);
   background: var(--tg-date-pill-bg);
   color: var(--tg-date-pill-text);
   border-radius: 999px;
   padding: 5px 14px;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
+  box-shadow: 0 2px 8px rgba(8, 27, 75, 0.04);
+}
+.tg-load-older button:hover {
+  border-color: var(--tg-accent);
+  color: var(--tg-accent);
 }
 
-/* Плашка даты (как Yesterday / Today в Telegram Web) */
+/* Плашка даты */
 .tg-date-divider {
   display: flex;
   justify-content: center;
   margin: 10px 0 8px;
 }
 .tg-date-divider span {
-  padding: 3px 12px;
+  padding: 4px 13px;
   border-radius: 999px;
   background: var(--tg-date-pill-bg);
+  border: 1px solid var(--tg-date-pill-border);
   color: var(--tg-date-pill-text);
-  font-size: 13px;
-  font-weight: 500;
-  backdrop-filter: blur(4px);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(8, 27, 75, 0.04);
 }
 
 .tg-msg-row {
   display: flex;
   justify-content: flex-start;
   margin-top: 6px;
+  animation: tg-msg-in 150ms ease-out;
 }
 .tg-msg-row--grouped {
   margin-top: 2px;
@@ -3961,14 +4265,14 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 0 2px var(--tg-accent);
 }
 
-/* Пузыри сообщений: глубина, мягкие градиенты и точная геометрия */
+/* Пузыри сообщений — чистые карточки NAVALIVAY CRM без мультяшных хвостиков */
 .tg-bubble {
   position: relative;
   max-width: min(510px, 82%);
-  padding: 8px 12px 7px;
-  border-radius: 17px;
-  font-size: 14.5px;
-  line-height: 1.44;
+  padding: 8px 13px 7px;
+  border-radius: 15px;
+  font-size: 14px;
+  line-height: 1.45;
   word-break: break-word;
   transition: box-shadow 140ms ease;
 }
@@ -3976,22 +4280,19 @@ onBeforeUnmount(() => {
   background: var(--tg-bubble-in);
   border: 1px solid var(--tg-bubble-in-border);
   color: var(--tg-ink);
-  border-bottom-left-radius: 6px;
-  box-shadow: var(--tg-bubble-in-shadow, 0 1px 2px rgba(0, 0, 0, 0.22));
+  box-shadow: var(--tg-bubble-in-shadow);
 }
 .tg-bubble--out {
-  background: var(--tg-bubble-out-bg, var(--tg-bubble-out));
-  border: 1px solid var(--tg-bubble-out-border, transparent);
+  background: var(--tg-bubble-out-bg);
+  border: 1px solid var(--tg-bubble-out-border);
   color: var(--tg-bubble-out-text);
-  border-bottom-right-radius: 6px;
-  box-shadow: var(--tg-bubble-out-shadow, 0 1px 2px rgba(0, 0, 0, 0.22)), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  box-shadow: var(--tg-bubble-out-shadow);
 }
-/* Хвостики Telegram Web на последнем сообщении группы */
 .tg-bubble--in.tg-bubble--tail {
-  border-bottom-left-radius: 2px;
+  border-bottom-left-radius: 5px;
 }
 .tg-bubble--out.tg-bubble--tail {
-  border-bottom-right-radius: 2px;
+  border-bottom-right-radius: 5px;
 }
 .tg-bubble--sticker {
   background: transparent !important;
@@ -4006,11 +4307,12 @@ onBeforeUnmount(() => {
   text-align: left;
   border: 0;
   border-left: 2.5px solid var(--tg-accent);
-  background: rgba(135, 116, 225, 0.14);
+  background: var(--tg-accent-soft);
   color: inherit;
-  padding: 4px 8px;
-  border-radius: 6px;
-  font-size: 13px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
   margin-bottom: 5px;
   cursor: pointer;
   overflow: hidden;
@@ -4018,19 +4320,16 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .tg-bubble--out .tg-reply-quote {
-  border-left-color: rgba(255, 255, 255, 0.85);
-  background: rgba(255, 255, 255, 0.16);
-}
-.tg-crm[data-theme="light"] .tg-bubble--out .tg-reply-quote {
-  border-left-color: #4fae4e;
-  background: rgba(79, 174, 78, 0.12);
+  border-left-color: rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
 }
 
 .tg-photo-frame {
   position: relative;
   max-width: 100%;
   max-height: 340px;
-  border-radius: 12px;
+  border-radius: 11px;
   overflow: hidden;
   margin-bottom: 4px;
   cursor: zoom-in;
@@ -4041,7 +4340,7 @@ onBeforeUnmount(() => {
 .tg-photo-frame--loaded,
 .tg-photo-frame--error {
   animation: none;
-  background: rgba(0, 0, 0, 0.14);
+  background: rgba(8, 27, 75, 0.08);
 }
 .tg-photo-frame--error {
   cursor: pointer;
@@ -4063,7 +4362,7 @@ onBeforeUnmount(() => {
   max-width: 100%;
   max-height: 340px;
   object-fit: cover;
-  border-radius: 12px;
+  border-radius: 11px;
   opacity: 0;
   transition: opacity 220ms ease;
 }
@@ -4075,7 +4374,7 @@ onBeforeUnmount(() => {
   inset: 0;
   display: grid;
   place-items: center;
-  background: rgba(10, 12, 20, 0.24);
+  background: rgba(8, 27, 75, 0.18);
   pointer-events: none;
 }
 .tg-photo-spinner {
@@ -4084,7 +4383,7 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   border: 3px solid rgba(255, 255, 255, 0.28);
   border-top-color: #ffffff;
-  background: rgba(0, 0, 0, 0.32);
+  background: rgba(8, 27, 75, 0.36);
   backdrop-filter: blur(6px);
   animation: tg-spin 0.78s linear infinite;
 }
@@ -4092,7 +4391,7 @@ onBeforeUnmount(() => {
   position: absolute;
   inset: 0;
   border: 0;
-  background: rgba(15, 18, 28, 0.72);
+  background: rgba(8, 27, 75, 0.72);
   color: #f8fafc;
   display: flex;
   flex-direction: column;
@@ -4108,22 +4407,70 @@ onBeforeUnmount(() => {
 .tg-photo-retry small {
   font-size: 11.5px;
   font-weight: 400;
-  opacity: 0.78;
+  opacity: 0.82;
 }
-.tg-msg-sticker { max-width: 160px; max-height: 160px; display: block; }
-.tg-msg-gif { max-width: 240px; max-height: 240px; border-radius: 12px; display: block; margin-bottom: 4px; }
+.tg-msg-sticker {
+  max-width: 160px;
+  max-height: 160px;
+  display: block;
+}
+.tg-msg-gif {
+  max-width: 240px;
+  max-height: 240px;
+  border-radius: 11px;
+  display: block;
+  margin-bottom: 4px;
+}
 .tg-msg-doc {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 9px;
   padding: 7px 11px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.1);
+  border-radius: 11px;
+  background: var(--tg-surface-muted);
+  border: 1px solid var(--tg-border);
   color: inherit;
   text-decoration: none;
-  font-size: 13px;
-  font-weight: 600;
   margin-bottom: 4px;
+  transition: border-color 120ms ease;
+}
+.tg-msg-doc:hover {
+  border-color: var(--tg-accent);
+}
+.tg-bubble--out .tg-msg-doc {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+.tg-msg-doc__ico {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--tg-accent-soft);
+  color: var(--tg-accent);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.tg-bubble--out .tg-msg-doc__ico {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+.tg-msg-doc__meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.tg-msg-doc__meta strong {
+  font-size: 13px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tg-msg-doc__meta small {
+  font-size: 11px;
+  opacity: 0.78;
 }
 
 .tg-msg-text-wrap {
@@ -4145,8 +4492,11 @@ onBeforeUnmount(() => {
   margin: 5px 0 -2px 10px;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  opacity: 0.78;
+  opacity: 0.72;
   user-select: none;
+}
+.tg-bubble--out .tg-msg-meta-inline {
+  opacity: 0.88;
 }
 .tg-msg-foot {
   display: flex;
@@ -4156,18 +4506,23 @@ onBeforeUnmount(() => {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   margin-top: 3px;
-  opacity: 0.78;
+  opacity: 0.75;
+}
+.tg-bubble--out .tg-msg-foot {
+  opacity: 0.9;
 }
 .tg-check {
   display: inline-flex;
   align-items: center;
-  opacity: 0.85;
+  opacity: 0.88;
 }
 .tg-check.read {
   color: var(--tg-check-read);
   opacity: 1;
 }
-.tg-edited { font-style: italic; }
+.tg-edited {
+  font-style: italic;
+}
 
 .tg-reactions {
   display: flex;
@@ -4181,27 +4536,33 @@ onBeforeUnmount(() => {
   gap: 4px;
   padding: 2px 9px;
   border-radius: 999px;
-  border: 1px solid transparent;
-  background: rgba(255, 255, 255, 0.12);
-  color: inherit;
-  font-size: 12.5px;
+  border: 1px solid var(--tg-border);
+  background: var(--tg-surface-muted);
+  color: var(--tg-ink);
+  font-size: 12px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   transition: transform 120ms ease, background-color 120ms ease, border-color 120ms ease;
 }
 .tg-reaction-pill:hover {
-  transform: scale(1.07);
-  background: rgba(255, 255, 255, 0.2);
+  transform: scale(1.05);
+  border-color: var(--tg-accent);
 }
-.tg-crm[data-theme="light"] .tg-bubble--in .tg-reaction-pill {
-  background: rgba(15, 23, 42, 0.06);
-}
-.tg-crm[data-theme="light"] .tg-bubble--out .tg-reaction-pill {
-  background: rgba(63, 166, 72, 0.14);
+.tg-bubble--out .tg-reaction-pill {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.25);
+  color: #ffffff;
 }
 .tg-reaction-pill.chosen {
-  background: rgba(130, 112, 244, 0.34);
-  border-color: rgba(255, 255, 255, 0.25);
+  background: var(--tg-accent-soft);
+  border-color: var(--tg-accent);
+  color: var(--tg-accent);
+}
+.tg-bubble--out .tg-reaction-pill.chosen {
+  background: rgba(255, 255, 255, 0.32);
+  border-color: rgba(255, 255, 255, 0.65);
+  color: #ffffff;
 }
 
 .tg-msg-actions {
@@ -4211,20 +4572,21 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 1px;
-  background: var(--tg-surface-glass);
-  backdrop-filter: blur(16px) saturate(160%);
-  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  background: var(--tg-surface);
   border: 1px solid var(--tg-border-strong);
-  border-radius: 999px;
+  border-radius: 11px;
   padding: 2px 5px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.32);
+  box-shadow: var(--tg-shadow);
   z-index: 8;
   opacity: 0;
-  transform: translateY(4px) scale(0.96);
+  transform: translateY(4px) scale(0.97);
   pointer-events: none;
   transition: opacity 130ms ease, transform 140ms ease;
 }
-.tg-bubble--out .tg-msg-actions { right: auto; left: 10px; }
+.tg-bubble--out .tg-msg-actions {
+  right: auto;
+  left: 10px;
+}
 .tg-bubble:hover .tg-msg-actions,
 .tg-msg-actions:focus-within {
   opacity: 1;
@@ -4247,22 +4609,22 @@ onBeforeUnmount(() => {
   height: 26px;
   display: grid;
   place-items: center;
-  border-radius: 50%;
+  border-radius: 7px;
   transition: background-color 110ms ease, transform 110ms ease;
 }
 .tg-msg-actions button:hover {
   background: var(--tg-surface-hover);
-  transform: scale(1.14);
+  transform: scale(1.1);
 }
 
-/* ПЛАВАЮЩИЙ COMPOSER (1-в-1 Telegram Web) */
+/* НИЖНИЙ БЛОК ВВОДА СООБЩЕНИЯ */
 .tg-bottom-wrap {
-  padding: 4px 16px 14px;
+  padding: 6px 16px 14px;
   flex-shrink: 0;
 }
 .tg-bottom-inner {
   position: relative;
-  max-width: 728px;
+  max-width: 740px;
   width: 100%;
   margin: 0 auto;
   display: flex;
@@ -4277,30 +4639,31 @@ onBeforeUnmount(() => {
 .tg-composer-pill {
   flex: 1;
   min-width: 0;
-  background: var(--tg-surface-glass);
-  backdrop-filter: blur(22px) saturate(165%);
-  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  background: var(--tg-surface);
   border: 1px solid var(--tg-border-strong);
-  border-radius: 24px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+  border-radius: 15px;
+  box-shadow: 0 6px 20px rgba(8, 27, 75, 0.06);
   overflow: hidden;
-  transition: border-color 150ms ease, box-shadow 150ms ease;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.tg-crm[data-theme="dark"] .tg-composer-pill {
+  box-shadow: 0 8px 24px rgba(2, 6, 23, 0.36);
 }
 .tg-composer-pill:focus-within {
   border-color: var(--tg-accent);
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.32), 0 0 0 3px var(--tg-accent-soft);
+  box-shadow: 0 6px 20px rgba(24, 93, 255, 0.1), 0 0 0 3px var(--tg-accent-soft);
 }
 .tg-composer-line {
   display: flex;
   align-items: flex-end;
-  gap: 4px;
+  gap: 3px;
   padding: 4px 8px;
-  min-height: 48px;
+  min-height: 46px;
 }
 .tg-composer-ico {
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
   border: 0;
   background: transparent;
   color: var(--tg-ink-secondary);
@@ -4310,8 +4673,14 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
   transition: color 130ms ease, background-color 130ms ease;
 }
-.tg-composer-ico:hover { color: var(--tg-ink); background: var(--tg-surface-hover); }
-.tg-composer-ico.active { color: var(--tg-accent); }
+.tg-composer-ico:hover {
+  color: var(--tg-ink);
+  background: var(--tg-surface-hover);
+}
+.tg-composer-ico.active {
+  color: var(--tg-accent);
+  background: var(--tg-accent-soft);
+}
 
 .tg-input {
   flex: 1;
@@ -4321,44 +4690,58 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--tg-ink);
   font-family: inherit;
-  font-size: 15px;
-  line-height: 1.4;
-  padding: 9px 4px;
+  font-size: 14px;
+  line-height: 1.42;
+  padding: 8px 4px;
   max-height: 130px;
   outline: none;
 }
-.tg-input::placeholder { color: var(--tg-ink-muted); }
+.tg-input::placeholder {
+  color: var(--tg-ink-muted);
+}
 
-/* Круглая акцентная кнопка микрофона и отправки */
+/* Акцентная кнопка отправки / микрофона в стилистике кнопок NAVALIVAY */
 .tg-fab-btn {
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
   border: 0;
-  background: var(--tg-accent-gradient, var(--tg-accent));
+  background: var(--tg-accent-gradient);
   color: #fff;
   display: grid;
   place-items: center;
   cursor: pointer;
   flex-shrink: 0;
-  box-shadow: var(--tg-accent-glow, 0 4px 16px rgba(0, 0, 0, 0.28));
-  transition: filter 140ms ease, transform 120ms ease;
+  box-shadow: var(--tg-accent-glow);
+  transition: filter 130ms ease, transform 120ms ease;
 }
-.tg-fab-btn:hover { filter: brightness(1.07); transform: scale(1.05); }
-.tg-fab-btn:active { transform: scale(0.96); }
-.tg-fab-btn:disabled { opacity: 0.55; cursor: default; transform: none; }
-.tg-fab-btn--rec { background: linear-gradient(135deg, #f43f5e, #dc2626); }
+.tg-fab-btn:hover {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
+}
+.tg-fab-btn:active {
+  transform: translateY(0) scale(0.97);
+}
+.tg-fab-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+  transform: none;
+}
+.tg-fab-btn--rec {
+  background: var(--tg-danger-gradient);
+}
 
 .tg-reply-bar {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 14px 4px;
+  padding: 8px 14px 5px;
   border-bottom: 1px solid var(--tg-border);
+  background: var(--tg-surface-elevated);
 }
 .tg-reply-bar__line {
   width: 3px;
-  height: 30px;
+  height: 28px;
   border-radius: 2px;
   background: var(--tg-accent);
   flex-shrink: 0;
@@ -4368,7 +4751,10 @@ onBeforeUnmount(() => {
   min-width: 0;
   font-size: 12px;
 }
-.tg-reply-bar__body strong { color: var(--tg-accent); display: block; }
+.tg-reply-bar__body strong {
+  color: var(--tg-accent);
+  display: block;
+}
 .tg-reply-bar__body p {
   margin: 1px 0 0;
   color: var(--tg-ink-secondary);
@@ -4391,9 +4777,15 @@ onBeforeUnmount(() => {
   gap: 10px;
   padding: 8px 14px;
   border-bottom: 1px solid var(--tg-border);
+  background: var(--tg-surface-elevated);
   font-size: 12px;
 }
-.tg-photo-preview img { width: 42px; height: 42px; object-fit: cover; border-radius: 8px; }
+.tg-photo-preview img {
+  width: 42px;
+  height: 42px;
+  object-fit: cover;
+  border-radius: 9px;
+}
 .tg-photo-preview button {
   margin-left: auto;
   border: 0;
@@ -4408,24 +4800,27 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 10px;
   padding: 0 8px;
-  height: 38px;
-  font-size: 14px;
+  height: 36px;
+  font-size: 13.5px;
 }
 .tg-rec-dot {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: #e53935;
+  background: #e11d48;
   animation: tg-pulse 1s infinite;
 }
-@keyframes tg-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+@keyframes tg-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
 
 /* Slash-меню и пикер */
 .tg-slash-menu {
   background: var(--tg-surface);
   border: 1px solid var(--tg-border-strong);
   border-radius: 14px;
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--tg-shadow);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -4443,32 +4838,60 @@ onBeforeUnmount(() => {
   font-size: 13px;
   cursor: pointer;
 }
-.tg-slash-menu button:last-child { border-bottom: 0; }
+.tg-slash-menu button:last-child {
+  border-bottom: 0;
+}
 .tg-slash-menu button:hover,
-.tg-slash-menu button.active { background: var(--tg-accent-soft); }
-.tg-slash-menu strong { color: var(--tg-accent); white-space: nowrap; }
-.tg-slash-menu span { color: var(--tg-ink-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-slash-menu button.active {
+  background: var(--tg-accent-soft);
+}
+.tg-slash-menu strong {
+  color: var(--tg-accent);
+  white-space: nowrap;
+}
+.tg-slash-menu span {
+  color: var(--tg-ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .tg-picker {
   padding: 10px 12px;
   border-radius: 16px;
   background: var(--tg-surface);
   border: 1px solid var(--tg-border-strong);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+  box-shadow: var(--tg-shadow);
 }
-.tg-picker__tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+.tg-picker__tabs {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--tg-surface-muted);
+  border: 1px solid var(--tg-border);
+  margin-bottom: 8px;
+}
 .tg-picker__tabs button {
   border: 0;
-  background: var(--tg-surface-muted);
+  background: transparent;
   color: var(--tg-ink-secondary);
   padding: 5px 12px;
-  border-radius: 999px;
+  border-radius: 7px;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 650;
   cursor: pointer;
 }
-.tg-picker__tabs button.active { background: var(--tg-accent); color: #fff; }
-.tg-picker__emojis { display: flex; flex-wrap: wrap; gap: 4px; }
+.tg-picker__tabs button.active {
+  background: var(--tg-surface);
+  color: var(--tg-accent);
+  box-shadow: 0 2px 6px rgba(8, 27, 75, 0.08);
+}
+.tg-picker__emojis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
 .tg-picker__emojis button {
   border: 0;
   background: transparent;
@@ -4477,10 +4900,24 @@ onBeforeUnmount(() => {
   padding: 4px 6px;
   border-radius: 8px;
 }
-.tg-picker__emojis button:hover { background: var(--tg-surface-hover); }
-.tg-picker__docs { max-height: 150px; overflow-y: auto; }
-.tg-picker__set-title { font-size: 11px; font-weight: 700; color: var(--tg-ink-muted); margin: 6px 0 4px; }
-.tg-picker__set-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+.tg-picker__emojis button:hover {
+  background: var(--tg-surface-hover);
+}
+.tg-picker__docs {
+  max-height: 150px;
+  overflow-y: auto;
+}
+.tg-picker__set-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--tg-ink-muted);
+  margin: 6px 0 4px;
+}
+.tg-picker__set-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .tg-picker__sticker-btn {
   border: 1px solid var(--tg-border);
   background: var(--tg-surface-muted);
@@ -4490,7 +4927,11 @@ onBeforeUnmount(() => {
   font-size: 16px;
   cursor: pointer;
 }
-.tg-picker__empty { margin: 8px 0; font-size: 12px; color: var(--tg-ink-muted); }
+.tg-picker__empty {
+  margin: 8px 0;
+  font-size: 12px;
+  color: var(--tg-ink-muted);
+}
 
 .tg-avatar__img {
   width: 100%;
@@ -4507,30 +4948,61 @@ onBeforeUnmount(() => {
   margin-bottom: 4px;
   background: #000;
 }
-.tg-file-ico { font-size: 24px; }
-.tg-file-meta { display: flex; flex-direction: column; min-width: 0; }
-.tg-file-meta strong { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tg-file-meta small { font-size: 11px; color: var(--tg-ink-secondary); }
+.tg-file-ico {
+  font-size: 22px;
+}
+.tg-file-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.tg-file-meta strong {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tg-file-meta small {
+  font-size: 11px;
+  color: var(--tg-ink-secondary);
+}
 .tg-format-bar {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 6px 12px 2px;
+  padding: 6px 12px 4px;
   border-bottom: 1px solid var(--tg-border);
 }
 .tg-format-bar button {
-  border: 0;
+  border: 1px solid var(--tg-border);
   background: var(--tg-surface-muted);
   color: var(--tg-ink);
   border-radius: 7px;
   padding: 3px 9px;
   font-size: 12px;
+  font-weight: 600;
   cursor: pointer;
 }
-.tg-format-bar button:hover { background: var(--tg-accent-soft); color: var(--tg-accent); }
-.tg-composer-ico--text { font-size: 13px; font-weight: 700; }
-.tg-picker__thumb { width: 52px; height: 52px; object-fit: contain; display: block; }
-.tg-picker__gif-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.tg-format-bar button:hover {
+  background: var(--tg-accent-soft);
+  border-color: var(--tg-accent);
+  color: var(--tg-accent);
+}
+.tg-composer-ico--text {
+  font-size: 12.5px;
+  font-weight: 750;
+}
+.tg-picker__thumb {
+  width: 52px;
+  height: 52px;
+  object-fit: contain;
+  display: block;
+}
+.tg-picker__gif-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
 .tg-picker__gif-btn {
   border: 1px solid var(--tg-border);
   background: var(--tg-surface-muted);
@@ -4540,12 +5012,21 @@ onBeforeUnmount(() => {
   height: 82px;
   cursor: pointer;
 }
-.tg-picker__gif-vid { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tg-picker__gif-vid {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
 :deep(.tg-inline-code) {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
+  font-size: 12.5px;
   padding: 1px 5px;
   border-radius: 5px;
+  background: rgba(8, 27, 75, 0.07);
+}
+.tg-bubble--out :deep(.tg-inline-code),
+.tg-crm[data-theme="dark"] :deep(.tg-inline-code) {
   background: rgba(0, 0, 0, 0.22);
 }
 :deep(.tg-code-block) {
@@ -4554,15 +5035,23 @@ onBeforeUnmount(() => {
   padding: 8px 10px;
   margin: 4px 0;
   border-radius: 8px;
-  background: rgba(0, 0, 0, 0.28);
+  background: rgba(8, 27, 75, 0.06);
   overflow-x: auto;
+}
+.tg-bubble--out :deep(.tg-code-block),
+.tg-crm[data-theme="dark"] :deep(.tg-code-block) {
+  background: rgba(0, 0, 0, 0.24);
 }
 :deep(.tg-quote) {
   margin: 4px 0;
   padding: 4px 10px;
   border-left: 3px solid var(--tg-accent);
-  background: rgba(135, 116, 225, 0.14);
+  background: var(--tg-accent-soft);
   border-radius: 6px;
+}
+.tg-bubble--out :deep(.tg-quote) {
+  border-left-color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.18);
 }
 :deep(.tg-spoiler) {
   background: currentColor;
@@ -4574,59 +5063,66 @@ onBeforeUnmount(() => {
   transition: background-color 180ms ease, color 180ms ease;
 }
 :deep(.tg-spoiler.revealed) {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(24, 93, 255, 0.12);
   color: inherit;
   user-select: text;
 }
 :deep(.tg-custom-emoji) {
-  width: 20px;
-  height: 20px;
+  width: 21px;
+  height: 21px;
   vertical-align: -4px;
   display: inline-block;
   object-fit: contain;
 }
 
-.tg-status-blocked { color: #ef4444; font-weight: 600; }
+.tg-status-blocked {
+  color: var(--tg-danger-solid);
+  font-weight: 700;
+}
 .tg-unblock-bar {
   width: 100%;
-  height: 54px;
-  border-radius: 16px;
-  border: 0;
+  height: 50px;
+  border-radius: 14px;
+  border: 1px solid var(--tg-border-strong);
   background: var(--tg-surface);
   color: var(--tg-accent);
-  font-size: 15.5px;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 800;
   letter-spacing: 0.04em;
   cursor: pointer;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.28);
-  transition: background-color 130ms ease;
+  box-shadow: var(--tg-card-shadow);
+  transition: background-color 130ms ease, border-color 130ms ease;
 }
-.tg-unblock-bar:hover { background: var(--tg-surface-hover); }
+.tg-unblock-bar:hover {
+  background: var(--tg-accent-soft);
+  border-color: var(--tg-accent);
+}
 .tg-picker__premium-btn {
-  border: 0; background: transparent; padding: 4px; border-radius: 8px; cursor: pointer;
-  display: grid; place-items: center;
+  border: 0;
+  background: transparent;
+  padding: 4px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
 }
-.tg-picker__premium-btn:hover { background: var(--tg-surface-hover); }
-.tg-picker__premium-img { width: 28px; height: 28px; object-fit: contain; display: block; }
-
-/* Сбалансированная типографика и читаемость на 100% и 80% масштабе */
-.tg-dialog-title { font-size: 14.5px; letter-spacing: -0.005em; }
-.tg-dialog-preview { font-size: 13.5px; }
-.tg-dialog-time { font-size: 11.5px; }
-.tg-tab { font-size: 13.5px; }
-.tg-chat-header__info strong { font-size: 15px; letter-spacing: -0.01em; }
-.tg-chat-status { font-size: 12.5px; }
-.tg-bubble { font-size: 14.5px; line-height: 1.44; }
-.tg-input { font-size: 14.5px; }
-:deep(.tg-custom-emoji) { width: 21px; height: 21px; }
+.tg-picker__premium-btn:hover {
+  background: var(--tg-surface-hover);
+}
+.tg-picker__premium-img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  display: block;
+}
 
 .tg-pinned-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 14px;
-  background: var(--tg-surface);
+  padding: 7px 16px;
+  background: var(--tg-surface-elevated);
   border-bottom: 1px solid var(--tg-border);
   flex-shrink: 0;
 }
@@ -4645,89 +5141,169 @@ onBeforeUnmount(() => {
 }
 .tg-pinned-bar__line {
   width: 3px;
-  height: 30px;
+  height: 28px;
   border-radius: 2px;
   background: var(--tg-accent);
   flex-shrink: 0;
 }
-.tg-pinned-bar__body { display: flex; flex-direction: column; min-width: 0; }
-.tg-pinned-bar__body strong { font-size: 12.5px; color: var(--tg-accent); }
+.tg-pinned-bar__body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.tg-pinned-bar__body strong {
+  font-size: 12px;
+  color: var(--tg-accent);
+}
 .tg-pinned-bar__body small {
-  font-size: 12.5px; color: var(--tg-ink-secondary);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--tg-ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tg-pinned-bar__unpin {
-  border: 0; background: transparent; color: var(--tg-ink-muted);
-  cursor: pointer; font-size: 15px; width: 30px; height: 30px; border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink-muted);
+  cursor: pointer;
+  font-size: 14px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
 }
-.tg-pinned-bar__unpin:hover { background: var(--tg-surface-hover); color: var(--tg-ink); }
+.tg-pinned-bar__unpin:hover {
+  background: var(--tg-surface-hover);
+  color: var(--tg-ink);
+}
 .tg-unread-divider {
   display: flex;
   align-items: center;
   justify-content: center;
   margin: 10px 0;
-  padding: 4px 0;
-  background: rgba(135, 116, 225, 0.14);
-  border-radius: 8px;
+  padding: 5px 12px;
+  background: var(--tg-accent-soft);
+  border: 1px solid var(--tg-dialog-active-border);
+  border-radius: 9px;
 }
 .tg-unread-divider span {
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 700;
   color: var(--tg-accent);
 }
-.tg-msg-row--selectable { align-items: center; gap: 10px; cursor: pointer; }
-.tg-msg-row--selected { background: rgba(135, 116, 225, 0.14); border-radius: 12px; padding: 2px 6px; margin: 2px -6px; }
-.tg-select-check {
-  width: 22px; height: 22px; border-radius: 50%;
-  border: 2px solid var(--tg-ink-muted); background: transparent; color: #fff;
-  display: grid; place-items: center; flex-shrink: 0; cursor: pointer;
+.tg-msg-row--selectable {
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
 }
-.tg-select-check.checked { border-color: var(--tg-accent); background: var(--tg-accent); }
+.tg-msg-row--selected {
+  background: var(--tg-accent-soft);
+  border-radius: 12px;
+  padding: 2px 6px;
+  margin: 2px -6px;
+}
+.tg-select-check {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  border: 2px solid var(--tg-ink-muted);
+  background: transparent;
+  color: #fff;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.tg-select-check.checked {
+  border-color: var(--tg-accent);
+  background: var(--tg-accent);
+}
 .tg-select-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   padding: 10px 14px;
-  border-radius: 20px;
+  border-radius: 15px;
   background: var(--tg-surface);
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--tg-border-strong);
+  box-shadow: var(--tg-card-shadow);
 }
 .tg-select-bar__cancel {
-  border: 0; background: transparent; color: var(--tg-ink-secondary);
-  font-size: 13.5px; font-weight: 600; cursor: pointer;
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink-secondary);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
 }
-.tg-select-bar__count { font-size: 14px; color: var(--tg-ink); }
-.tg-select-bar__actions { display: flex; gap: 6px; }
+.tg-select-bar__count {
+  font-size: 13.5px;
+  color: var(--tg-ink);
+}
+.tg-select-bar__actions {
+  display: flex;
+  gap: 6px;
+}
 .tg-select-bar__btn {
-  border: 0; border-radius: 10px; padding: 7px 14px;
-  background: var(--tg-accent); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer;
+  border: 0;
+  border-radius: 10px;
+  padding: 7px 14px;
+  background: var(--tg-accent-gradient);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
 }
-.tg-select-bar__btn--danger { background: #e53935; }
-.tg-select-bar__btn:disabled { opacity: 0.45; cursor: default; }
+.tg-select-bar__btn--danger {
+  background: var(--tg-danger-gradient);
+}
+.tg-select-bar__btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
 
 .tg-del-choice {
-  width: 100%; padding: 9px 12px; border-radius: 10px;
-  border: 1px solid var(--tg-border-strong); background: var(--tg-surface-muted);
-  color: var(--tg-ink); font-size: 13px; font-weight: 600; cursor: pointer;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--tg-border-strong);
+  background: var(--tg-btn-gray-bg);
+  color: var(--tg-btn-gray-ink);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
 }
-.tg-del-choice--danger { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.4); color: #ef4444; }
-.tg-del-choice--ghost { background: transparent; border-color: transparent; color: var(--tg-ink-secondary); }
+.tg-del-choice--danger {
+  background: #fff1f2;
+  border-color: #fecdd3;
+  color: #e11d48;
+}
+.tg-crm[data-theme="dark"] .tg-del-choice--danger {
+  background: rgba(244, 63, 94, 0.16);
+  border-color: rgba(244, 63, 94, 0.36);
+  color: #fb7185;
+}
+.tg-del-choice--ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--tg-ink-secondary);
+}
 
-/* Этап 5: альбомы, drag-drop оверлей, глобальный поиск, статус отправки */
+/* Глобальный поиск, drag-drop, альбомы */
 .tg-global-results {
   border-bottom: 1px solid var(--tg-border);
   max-height: 220px;
   overflow-y: auto;
-  background: var(--tg-surface-muted);
+  background: var(--tg-surface-elevated);
   flex-shrink: 0;
 }
 .tg-global-results__head {
   padding: 6px 12px 2px;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 10.5px;
+  font-weight: 800;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   color: var(--tg-ink-muted);
 }
 .tg-global-results__item {
@@ -4743,9 +5319,19 @@ onBeforeUnmount(() => {
   text-align: left;
   cursor: pointer;
 }
-.tg-global-results__item:hover { background: var(--tg-surface-hover); }
-.tg-global-results__top { display: flex; justify-content: space-between; gap: 6px; font-size: 12.5px; }
-.tg-global-results__top small { color: var(--tg-ink-muted); font-size: 11px; }
+.tg-global-results__item:hover {
+  background: var(--tg-surface-hover);
+}
+.tg-global-results__top {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.tg-global-results__top small {
+  color: var(--tg-ink-muted);
+  font-size: 11px;
+}
 .tg-global-results__text {
   font-size: 12px;
   color: var(--tg-ink-secondary);
@@ -4757,8 +5343,8 @@ onBeforeUnmount(() => {
   position: absolute;
   inset: 0;
   z-index: 40;
-  background: rgba(15, 15, 15, 0.72);
-  backdrop-filter: blur(6px);
+  background: rgba(8, 27, 75, 0.32);
+  backdrop-filter: blur(4px);
   display: grid;
   place-items: center;
   pointer-events: none;
@@ -4769,85 +5355,86 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   padding: 28px 36px;
-  border-radius: 20px;
+  border-radius: 18px;
   border: 2px dashed var(--tg-accent);
-  background: rgba(33, 33, 33, 0.9);
-  color: #fff;
+  background: var(--tg-surface);
+  color: var(--tg-ink);
+  box-shadow: var(--tg-shadow);
   font-size: 14px;
 }
-.tg-drop-card span { font-size: 12px; color: var(--tg-ink-secondary); }
+.tg-drop-card span {
+  font-size: 12px;
+  color: var(--tg-ink-secondary);
+}
 .tg-inchat-date {
-  max-width: 135px;
+  max-width: 140px;
   padding: 5px 8px !important;
   font-size: 12px !important;
 }
-.tg-bubble--album { padding: 4px; max-width: min(360px, 82%); }
-.tg-album-grid { display: grid; gap: 3px; border-radius: 12px; overflow: hidden; }
-.tg-album-grid--2 { grid-template-columns: 1fr 1fr; }
-.tg-album-grid--many { grid-template-columns: 1fr 1fr; }
-.tg-album-img { width: 100%; height: 150px; object-fit: cover; display: block; cursor: zoom-in; }
-.tg-album-caption { padding: 6px 7px 0; }
-.tg-send-clock { display: inline-flex; align-items: center; opacity: 0.8; }
+.tg-bubble--album {
+  padding: 4px;
+  max-width: min(360px, 82%);
+}
+.tg-album-grid {
+  display: grid;
+  gap: 3px;
+  border-radius: 11px;
+  overflow: hidden;
+}
+.tg-album-grid--2 {
+  grid-template-columns: 1fr 1fr;
+}
+.tg-album-grid--many {
+  grid-template-columns: 1fr 1fr;
+}
+.tg-album-img {
+  width: 100%;
+  height: 150px;
+  object-fit: cover;
+  display: block;
+  cursor: zoom-in;
+}
+.tg-album-caption {
+  padding: 6px 7px 0;
+}
+.tg-send-clock {
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.85;
+}
 .tg-send-err {
-  width: 16px; height: 16px; border-radius: 50%; border: 0;
-  background: #ef4444; color: #fff; font-size: 11px; font-weight: 800;
-  display: inline-grid; place-items: center; cursor: pointer;
-}
-
-/* Нативный SVG-хвостик, контекстное меню, toast и анимации Telegram Web */
-.tg-dropdown {
-  backdrop-filter: blur(16px);
-  animation: tg-pop 120ms ease-out;
-}
-.tg-dropdown__ico {
-  width: 22px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 0;
+  background: #e11d48;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
   display: inline-grid;
   place-items: center;
-  color: var(--tg-ink-secondary);
+  cursor: pointer;
 }
+
 .tg-pin-svg {
   color: var(--tg-ink-muted);
-  opacity: 0.78;
+  opacity: 0.8;
 }
-.tg-dialog-item.active .tg-pin-svg {
-  color: #ffffff;
-  opacity: 0.9;
-}
-.tg-msg-row {
-  animation: tg-msg-in 150ms ease-out;
-}
-.tg-bubble-tail-svg {
-  position: absolute;
-  bottom: 0;
-  pointer-events: none;
-}
-.tg-bubble-tail-svg--in {
-  left: -8px;
-  color: var(--tg-bubble-in);
-}
-.tg-bubble-tail-svg--out {
-  right: -8px;
-  color: var(--tg-bubble-out);
-}
+
+/* Контекстное меню (в стилистике .crm-orders-menu) */
 .tg-ctx-menu {
   position: fixed;
   z-index: 160;
-  min-width: 215px;
+  min-width: 218px;
   padding: 6px;
-  border-radius: 14px;
-  background: rgba(33, 33, 33, 0.92);
-  backdrop-filter: blur(18px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.48);
+  border-radius: 15px;
+  background: var(--tg-surface);
+  border: 1px solid var(--tg-border-strong);
+  box-shadow: var(--tg-shadow);
   display: flex;
   flex-direction: column;
   gap: 2px;
   animation: tg-pop 110ms ease-out;
-}
-.tg-crm[data-theme="light"] .tg-ctx-menu {
-  background: rgba(255, 255, 255, 0.94);
-  border-color: rgba(0, 0, 0, 0.08);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
 }
 .tg-ctx-reactions {
   display: flex;
@@ -4859,17 +5446,17 @@ onBeforeUnmount(() => {
 .tg-ctx-reactions button {
   border: 0;
   background: transparent;
-  font-size: 20px;
+  font-size: 19px;
   width: 30px;
   height: 30px;
-  border-radius: 50%;
+  border-radius: 8px;
   cursor: pointer;
   display: grid;
   place-items: center;
-  transition: transform 120ms ease, background-color 120ms ease;
+  transition: transform 110ms ease, background-color 110ms ease;
 }
 .tg-ctx-reactions button:hover {
-  transform: scale(1.22);
+  transform: scale(1.18);
   background: var(--tg-surface-hover);
 }
 .tg-ctx-sep {
@@ -4887,14 +5474,20 @@ onBeforeUnmount(() => {
   border: 0;
   background: transparent;
   color: var(--tg-ink);
-  font-size: 13.5px;
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 600;
   text-align: left;
   cursor: pointer;
 }
-.tg-ctx-item:hover { background: var(--tg-surface-hover); }
-.tg-ctx-item--danger { color: #ef4444; }
-.tg-ctx-item--danger:hover { background: rgba(239, 68, 68, 0.14); }
+.tg-ctx-item:hover {
+  background: var(--tg-surface-hover);
+}
+.tg-ctx-item--danger {
+  color: var(--tg-danger-solid);
+}
+.tg-ctx-item--danger:hover {
+  background: rgba(225, 29, 72, 0.1);
+}
 .tg-toast {
   position: fixed;
   left: 50%;
@@ -4903,111 +5496,147 @@ onBeforeUnmount(() => {
   z-index: 180;
   padding: 9px 18px;
   border-radius: 12px;
-  background: rgba(24, 24, 24, 0.92);
+  background: #081b4b;
   color: #ffffff;
-  font-size: 13.5px;
-  font-weight: 500;
-  backdrop-filter: blur(12px);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.42);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 10px 28px rgba(8, 27, 75, 0.28);
   animation: tg-toast-in 160ms ease-out;
   pointer-events: none;
 }
 
-/* Кнопка скролла вниз с бейджем непрочитанных и модалка пересылки */
+/* Кнопка скролла вниз и модалки */
 .tg-scroll-down-btn {
   position: sticky;
   bottom: 14px;
-  left: calc(100% - 54px);
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
+  left: calc(100% - 52px);
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
   border: 1px solid var(--tg-border-strong);
-  background: var(--tg-surface-glass);
-  backdrop-filter: blur(18px) saturate(160%);
-  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  background: var(--tg-surface);
   color: var(--tg-ink);
   display: grid;
   place-items: center;
   cursor: pointer;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.34);
+  box-shadow: var(--tg-shadow);
   z-index: 10;
-  transition: transform 130ms ease, background-color 130ms ease;
+  transition: transform 120ms ease, border-color 120ms ease, color 120ms ease;
 }
-.tg-scroll-down-btn:hover { background: var(--tg-surface-elevated); transform: translateY(-2px); }
+.tg-scroll-down-btn:hover {
+  border-color: var(--tg-accent);
+  color: var(--tg-accent);
+  transform: translateY(-2px);
+}
 .tg-scroll-down-badge {
   position: absolute;
   top: -7px;
-  right: -4px;
+  right: -5px;
   min-width: 20px;
   height: 20px;
   padding: 0 6px;
   border-radius: 999px;
-  background: var(--tg-accent-gradient, var(--tg-accent));
+  background: var(--tg-accent-gradient);
   color: #fff;
   font-size: 11px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   display: inline-grid;
   place-items: center;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 3px 8px rgba(24, 93, 255, 0.3);
 }
 .tg-fwd-backdrop {
   position: fixed;
   inset: 0;
   z-index: 140;
-  background: rgba(0, 0, 0, 0.6);
+  background: rgba(8, 27, 75, 0.46);
+  backdrop-filter: blur(3px);
   display: grid;
   place-items: center;
   padding: 16px;
 }
 .tg-fwd-modal {
   width: 100%;
-  max-width: 360px;
-  max-height: 70vh;
+  max-width: 380px;
+  max-height: 72vh;
   display: flex;
   flex-direction: column;
-  border-radius: 16px;
+  border-radius: 18px;
   background: var(--tg-surface);
   color: var(--tg-ink);
   border: 1px solid var(--tg-border-strong);
+  box-shadow: var(--tg-shadow);
   overflow: hidden;
 }
 .tg-fwd-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 12px 16px;
+  padding: 13px 16px;
   border-bottom: 1px solid var(--tg-border);
-  font-size: 14px;
+  font-size: 14.5px;
 }
-.tg-fwd-head button { border: 0; background: transparent; color: var(--tg-ink-secondary); cursor: pointer; font-size: 15px; }
+.tg-fwd-head button {
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink-secondary);
+  cursor: pointer;
+  font-size: 15px;
+}
 .tg-fwd-search {
   margin: 10px 12px 6px;
-  padding: 8px 12px;
-  border-radius: 999px;
+  padding: 9px 12px;
+  border-radius: 11px;
   border: 1px solid var(--tg-border-strong);
-  background: var(--tg-surface-muted);
+  background: var(--tg-surface-elevated);
   color: var(--tg-ink);
   font-size: 13px;
   outline: none;
 }
-.tg-fwd-list { flex: 1; overflow-y: auto; padding: 6px 8px 10px; display: flex; flex-direction: column; gap: 2px; }
-.tg-fwd-item {
-  display: flex; align-items: center; gap: 10px; padding: 8px 10px;
-  border-radius: 10px; border: 0; background: transparent; color: var(--tg-ink);
-  font-size: 13px; font-weight: 500; text-align: left; cursor: pointer;
+.tg-fwd-search:focus {
+  border-color: var(--tg-accent);
+  background: var(--tg-surface);
 }
-.tg-fwd-item:hover { background: var(--tg-surface-hover); }
-.tg-fwd-empty { text-align: center; font-size: 12px; color: var(--tg-ink-muted); padding: 14px; }
+.tg-fwd-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tg-fwd-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--tg-ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.tg-fwd-item:hover {
+  background: var(--tg-surface-hover);
+}
+.tg-fwd-empty {
+  text-align: center;
+  font-size: 12px;
+  color: var(--tg-ink-muted);
+  padding: 14px;
+}
 
 /* Лайтбокс-галерея */
 .tg-lightbox {
   position: fixed;
   inset: 0;
   z-index: 170;
-  background: rgba(8, 10, 16, 0.9);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  background: rgba(6, 12, 24, 0.9);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -5031,7 +5660,7 @@ onBeforeUnmount(() => {
   font-size: 14px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: rgba(255, 255, 255, 0.9);
+  color: rgba(255, 255, 255, 0.92);
 }
 .tg-lightbox__tools {
   display: flex;
@@ -5041,8 +5670,8 @@ onBeforeUnmount(() => {
 .tg-lightbox__btn {
   width: 38px;
   height: 38px;
-  border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.1);
   color: #fff;
   display: grid;
@@ -5051,15 +5680,18 @@ onBeforeUnmount(() => {
   text-decoration: none;
   transition: background-color 120ms ease, transform 120ms ease;
 }
-.tg-lightbox__btn:hover { background: rgba(255, 255, 255, 0.22); transform: scale(1.06); }
+.tg-lightbox__btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+  transform: scale(1.05);
+}
 .tg-lightbox__nav {
   position: fixed;
   top: 50%;
   transform: translateY(-50%);
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
   background: rgba(255, 255, 255, 0.1);
   backdrop-filter: blur(12px);
   color: #fff;
@@ -5068,9 +5700,16 @@ onBeforeUnmount(() => {
   cursor: pointer;
   transition: background-color 120ms ease, transform 120ms ease;
 }
-.tg-lightbox__nav:hover { background: rgba(255, 255, 255, 0.22); transform: translateY(-50%) scale(1.08); }
-.tg-lightbox__nav--prev { left: 20px; }
-.tg-lightbox__nav--next { right: 20px; }
+.tg-lightbox__nav:hover {
+  background: rgba(255, 255, 255, 0.22);
+  transform: translateY(-50%) scale(1.06);
+}
+.tg-lightbox__nav--prev {
+  left: 20px;
+}
+.tg-lightbox__nav--next {
+  right: 20px;
+}
 .tg-lightbox__img {
   max-width: 100%;
   max-height: 100%;
@@ -5085,9 +5724,9 @@ onBeforeUnmount(() => {
   transform: translateX(-50%);
   max-width: min(640px, 88vw);
   padding: 9px 16px;
-  border-radius: 14px;
-  background: rgba(15, 18, 28, 0.82);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  background: rgba(8, 27, 75, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   color: #f8fafc;
   font-size: 13.5px;
   line-height: 1.45;
@@ -5096,9 +5735,23 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 768px) {
-  .tg-mobile-hidden { display: none !important; }
-  .tg-mobile-back { display: grid; }
-  .tg-presence-pill { display: none; }
-  .tg-bottom-wrap { padding: 4px 8px 10px; }
+  .tg-left,
+  .tg-center {
+    border-radius: 0;
+    border: 0;
+    box-shadow: none;
+  }
+  .tg-mobile-hidden {
+    display: none !important;
+  }
+  .tg-mobile-back {
+    display: grid;
+  }
+  .tg-presence-pill {
+    display: none;
+  }
+  .tg-bottom-wrap {
+    padding: 4px 8px 10px;
+  }
 }
 </style>

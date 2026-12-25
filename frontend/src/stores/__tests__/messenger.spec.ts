@@ -48,9 +48,9 @@ describe('useMessengerStore & CRM quick reply interpolation', () => {
 
   it('toggles theme, sound and computes totalUnreadCount across accounts', () => {
     const store = useMessengerStore();
-    expect(store.theme).toBe('dark');
-    store.toggleTheme();
     expect(store.theme).toBe('light');
+    store.toggleTheme();
+    expect(store.theme).toBe('dark');
 
     store.accounts = [
       {

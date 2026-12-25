@@ -1,92 +1,118 @@
-/* Премиальная дизайн-система встроенного Telegram-клиента CRM (Obsidian Dark + Airy Light) */
+/*
+ * Дизайн-система Telegram-чатов NAVALIVAY CRM.
+ * Эталон: страницы «Заказы» (crm-orders-reference.css) и «Обзор» (AdminView.vue).
+ * По умолчанию — живая светлая тема NAVALIVAY (#f6f9fc + белые карточки 19px + градиент #05b8ff → #185dff)
+ * с мгновенным переключением в фирменную тёмную тему (глубокий тёмно-синий slate/navy из дашборда «Обзор»).
+ */
 
 .tg-crm {
-  /* Obsidian Glass Dark */
-  --tg-bg: #0b0d13;
-  --tg-surface: #141721;
-  --tg-surface-glass: rgba(20, 23, 33, 0.82);
-  --tg-surface-elevated: #1c202e;
-  --tg-surface-muted: #181c28;
-  --tg-surface-hover: rgba(255, 255, 255, 0.06);
-  --tg-border: rgba(255, 255, 255, 0.075);
-  --tg-border-strong: rgba(255, 255, 255, 0.14);
-  --tg-ink: #f4f6fb;
-  --tg-ink-secondary: #9aa3b8;
-  --tg-ink-muted: #697288;
-  --tg-accent: #8270f4;
-  --tg-accent-hover: #715ee9;
-  --tg-accent-gradient: linear-gradient(135deg, #8675f7 0%, #6653df 100%);
-  --tg-accent-soft: rgba(130, 112, 244, 0.16);
-  --tg-accent-glow: 0 8px 24px rgba(114, 96, 236, 0.32);
-  --tg-primary: #8270f4;
-  --tg-primary-solid: #8270f4;
-  --tg-primary-soft: rgba(130, 112, 244, 0.16);
-  --tg-danger-solid: #ef4444;
-  --tg-draft-color: #f87171;
-  --tg-success: #34d399;
-  --tg-check-read: #93c5fd;
-  --tg-bubble-in: #1b202e;
-  --tg-bubble-in-border: rgba(255, 255, 255, 0.065);
-  --tg-bubble-in-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
-  --tg-bubble-out: #7765ec;
-  --tg-bubble-out-bg: linear-gradient(135deg, #8372f5 0%, #6552dd 100%);
+  /* === Фирменная светлая тема NAVALIVAY CRM (по умолчанию) === */
+  --tg-page-bg: radial-gradient(ellipse at 60% 0%, #e7f1ff 0%, transparent 55%), #f6f9fc;
+  --tg-bg: #f4f8fd;
+  --tg-surface: #ffffff;
+  --tg-surface-glass: rgba(255, 255, 255, 0.92);
+  --tg-surface-elevated: #f7faff;
+  --tg-surface-muted: #f2f6fd;
+  --tg-surface-hover: #f2f6fd;
+  --tg-btn-gray-bg: linear-gradient(180deg, #f7faff 0%, #e9f0fa 100%);
+  --tg-btn-gray-ink: #233e70;
+  --tg-border: #eaf0f9;
+  --tg-border-strong: #dce6f4;
+  --tg-card-shadow: 0 12px 35px rgba(32, 56, 105, 0.05);
+  --tg-ink: #081b4b;
+  --tg-ink-secondary: #5c6f94;
+  --tg-ink-muted: #8999b7;
+  --tg-accent: #185dff;
+  --tg-accent-hover: #0f4fe6;
+  --tg-accent-gradient: linear-gradient(100deg, #05b8ff 0%, #185dff 100%);
+  --tg-accent-soft: #e7f1ff;
+  --tg-accent-glow: 0 8px 18px rgba(24, 93, 255, 0.22);
+  --tg-primary: #185dff;
+  --tg-primary-solid: #185dff;
+  --tg-primary-soft: #e7f1ff;
+  --tg-danger-solid: #e11d48;
+  --tg-danger-gradient: linear-gradient(115deg, #ff685a, #fa104f);
+  --tg-draft-color: #e11d48;
+  --tg-success: #16a34a;
+  --tg-check-read: #ffffff;
+  --tg-dialog-active-bg: linear-gradient(100deg, #eef6ff 0%, #e4efff 100%);
+  --tg-dialog-active-border: #c5dbfb;
+  --tg-bubble-in: #ffffff;
+  --tg-bubble-in-border: #e5edf8;
+  --tg-bubble-in-shadow: 0 2px 10px rgba(8, 27, 75, 0.045);
+  --tg-bubble-out: #185dff;
+  --tg-bubble-out-bg: linear-gradient(105deg, #0ea5ff 0%, #185dff 100%);
   --tg-bubble-out-border: rgba(255, 255, 255, 0.14);
-  --tg-bubble-out-shadow: 0 4px 16px rgba(98, 80, 220, 0.28);
+  --tg-bubble-out-shadow: 0 6px 16px rgba(24, 93, 255, 0.2);
   --tg-bubble-out-text: #ffffff;
-  --tg-date-pill-bg: rgba(15, 18, 28, 0.62);
-  --tg-date-pill-border: rgba(255, 255, 255, 0.08);
-  --tg-date-pill-text: #e2e8f0;
-  --tg-pattern-color: rgba(134, 117, 247, 0.12);
-  --tg-shadow: 0 16px 44px rgba(0, 0, 0, 0.52);
-  --tg-shimmer-base: rgba(255, 255, 255, 0.05);
-  --tg-shimmer-hi: rgba(255, 255, 255, 0.12);
+  --tg-date-pill-bg: #ffffff;
+  --tg-date-pill-border: #e2ecf8;
+  --tg-date-pill-text: #4d6089;
+  --tg-shadow: 0 14px 38px rgba(32, 56, 105, 0.14);
+  --tg-shimmer-base: #eef3fb;
+  --tg-shimmer-hi: #e1eaf8;
   color: var(--tg-ink);
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Arial, sans-serif;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
-.tg-crm[data-theme="light"] {
-  /* Airy Telegram Light */
-  --tg-bg: #dbe9d6;
-  --tg-surface: #ffffff;
-  --tg-surface-glass: rgba(255, 255, 255, 0.84);
-  --tg-surface-elevated: #f8fafc;
-  --tg-surface-muted: #f1f4f9;
-  --tg-surface-hover: rgba(15, 23, 42, 0.05);
-  --tg-border: rgba(15, 23, 42, 0.08);
-  --tg-border-strong: rgba(15, 23, 42, 0.14);
-  --tg-ink: #0f172a;
-  --tg-ink-secondary: #5c667a;
-  --tg-ink-muted: #8b95a7;
-  --tg-accent: #2b8be6;
-  --tg-accent-hover: #1f7ad1;
-  --tg-accent-gradient: linear-gradient(135deg, #3799f4 0%, #247cd8 100%);
-  --tg-accent-soft: rgba(43, 139, 230, 0.12);
-  --tg-accent-glow: 0 6px 18px rgba(43, 139, 230, 0.24);
-  --tg-primary: #2b8be6;
-  --tg-primary-solid: #2b8be6;
-  --tg-primary-soft: rgba(43, 139, 230, 0.12);
-  --tg-danger-solid: #dc2626;
-  --tg-draft-color: #dc2626;
+.tg-crm ::selection {
+  background: #d9ecff;
+  color: #081b4b;
+}
+
+.tg-crm[data-theme="dark"] {
+  /* === Фирменная тёмная тема NAVALIVAY (глубокий slate-navy как карточка «Обзор», без фиолетового) === */
+  --tg-page-bg: radial-gradient(ellipse at 60% 0%, rgba(24, 93, 255, 0.14) 0%, transparent 55%), #0b1120;
+  --tg-bg: #0d1526;
+  --tg-surface: #121c31;
+  --tg-surface-glass: rgba(18, 28, 49, 0.9);
+  --tg-surface-elevated: #182540;
+  --tg-surface-muted: #16223b;
+  --tg-surface-hover: rgba(255, 255, 255, 0.05);
+  --tg-btn-gray-bg: linear-gradient(180deg, #1b2946 0%, #15213a 100%);
+  --tg-btn-gray-ink: #cbd8f0;
+  --tg-border: #1e2d4a;
+  --tg-border-strong: #293c61;
+  --tg-card-shadow: 0 14px 36px rgba(2, 6, 23, 0.42);
+  --tg-ink: #f1f5fb;
+  --tg-ink-secondary: #94a6c6;
+  --tg-ink-muted: #64789b;
+  --tg-accent: #2d8cff;
+  --tg-accent-hover: #1b7bf2;
+  --tg-accent-gradient: linear-gradient(100deg, #05b8ff 0%, #185dff 100%);
+  --tg-accent-soft: rgba(24, 93, 255, 0.18);
+  --tg-accent-glow: 0 8px 20px rgba(24, 93, 255, 0.3);
+  --tg-primary: #2d8cff;
+  --tg-primary-solid: #2d8cff;
+  --tg-primary-soft: rgba(24, 93, 255, 0.18);
+  --tg-danger-solid: #fb7185;
+  --tg-danger-gradient: linear-gradient(115deg, #ff685a, #fa104f);
+  --tg-draft-color: #fb7185;
   --tg-success: #22c55e;
-  --tg-check-read: #3fa648;
-  --tg-bubble-in: #ffffff;
-  --tg-bubble-in-border: rgba(15, 23, 42, 0.05);
-  --tg-bubble-in-shadow: 0 1px 3px rgba(15, 23, 42, 0.07), 0 4px 12px rgba(15, 23, 42, 0.04);
-  --tg-bubble-out: #e6fcd9;
-  --tg-bubble-out-bg: linear-gradient(135deg, #ecffe0 0%, #dff8cf 100%);
-  --tg-bubble-out-border: rgba(63, 166, 72, 0.16);
-  --tg-bubble-out-shadow: 0 1px 3px rgba(34, 97, 40, 0.08), 0 4px 12px rgba(34, 97, 40, 0.04);
-  --tg-bubble-out-text: #0f172a;
-  --tg-date-pill-bg: rgba(43, 98, 52, 0.42);
-  --tg-date-pill-border: rgba(255, 255, 255, 0.22);
-  --tg-date-pill-text: #ffffff;
-  --tg-pattern-color: rgba(62, 130, 56, 0.12);
-  --tg-shadow: 0 12px 34px rgba(15, 23, 42, 0.12);
-  --tg-shimmer-base: rgba(15, 23, 42, 0.05);
-  --tg-shimmer-hi: rgba(15, 23, 42, 0.11);
+  --tg-check-read: #ffffff;
+  --tg-dialog-active-bg: linear-gradient(100deg, rgba(5, 184, 255, 0.16) 0%, rgba(24, 93, 255, 0.22) 100%);
+  --tg-dialog-active-border: rgba(45, 140, 255, 0.42);
+  --tg-bubble-in: #182540;
+  --tg-bubble-in-border: #233557;
+  --tg-bubble-in-shadow: 0 3px 12px rgba(2, 6, 23, 0.28);
+  --tg-bubble-out: #185dff;
+  --tg-bubble-out-bg: linear-gradient(105deg, #099ef8 0%, #185dff 100%);
+  --tg-bubble-out-border: rgba(255, 255, 255, 0.14);
+  --tg-bubble-out-shadow: 0 6px 18px rgba(14, 98, 255, 0.28);
+  --tg-bubble-out-text: #ffffff;
+  --tg-date-pill-bg: rgba(18, 28, 49, 0.88);
+  --tg-date-pill-border: #243659;
+  --tg-date-pill-text: #b7c6e0;
+  --tg-shadow: 0 18px 46px rgba(2, 6, 23, 0.58);
+  --tg-shimmer-base: rgba(255, 255, 255, 0.04);
+  --tg-shimmer-hi: rgba(255, 255, 255, 0.09);
+}
+
+.tg-crm[data-theme="dark"] ::selection {
+  background: rgba(24, 93, 255, 0.35);
+  color: #ffffff;
 }
 
 .tg-crm-shell {
@@ -95,17 +121,18 @@
   height: 100%;
   width: 100%;
   min-height: 0;
-  background: var(--tg-bg);
+  background: var(--tg-page-bg);
   overflow: hidden;
 }
 
-/* Тонкие нативные скроллбары */
+/* Тонкие аккуратные скроллбары как в «Заказах» */
 .tg-crm * {
+  box-sizing: border-box;
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  scrollbar-color: #b7c5dc transparent;
 }
-.tg-crm[data-theme="light"] * {
-  scrollbar-color: rgba(15, 23, 42, 0.16) transparent;
+.tg-crm[data-theme="dark"] * {
+  scrollbar-color: #293c61 transparent;
 }
 .tg-crm *::-webkit-scrollbar {
   width: 6px;
@@ -115,31 +142,31 @@
   background: transparent;
 }
 .tg-crm *::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(137, 153, 183, 0.38);
   border-radius: 999px;
 }
 .tg-crm *::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.28);
+  background: rgba(137, 153, 183, 0.62);
 }
-.tg-crm[data-theme="light"] *::-webkit-scrollbar-thumb {
-  background: rgba(15, 23, 42, 0.15);
+.tg-crm[data-theme="dark"] *::-webkit-scrollbar-thumb {
+  background: rgba(100, 120, 155, 0.35);
 }
-.tg-crm[data-theme="light"] *::-webkit-scrollbar-thumb:hover {
-  background: rgba(15, 23, 42, 0.28);
+.tg-crm[data-theme="dark"] *::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 120, 155, 0.58);
 }
 
 @keyframes tg-pop {
-  from { opacity: 0; transform: scale(0.95) translateY(-4px); }
+  from { opacity: 0; transform: scale(0.97) translateY(-3px); }
   to { opacity: 1; transform: scale(1) translateY(0); }
 }
 
 @keyframes tg-msg-in {
-  from { opacity: 0; transform: translateY(7px) scale(0.99); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 @keyframes tg-toast-in {
-  from { opacity: 0; transform: translate(-50%, 10px) scale(0.96); }
+  from { opacity: 0; transform: translate(-50%, 8px) scale(0.97); }
   to { opacity: 1; transform: translate(-50%, 0) scale(1); }
 }
 
@@ -149,50 +176,51 @@
 }
 
 @keyframes tg-live-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.55); }
-  65% { box-shadow: 0 0 0 5px rgba(52, 211, 153, 0); }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.45); }
+  65% { box-shadow: 0 0 0 5px rgba(22, 163, 74, 0); }
 }
 
+/* 3 карточные колонки с воздухом как Kanban-колонки на странице «Заказы» */
 .tg-crm-body {
   display: grid;
-  grid-template-columns: 364px minmax(0, 1fr) 348px;
+  grid-template-columns: 356px minmax(0, 1fr) 340px;
+  gap: 12px;
+  padding: 12px 14px;
   flex: 1;
   min-height: 0;
   overflow: hidden;
 }
 
 .tg-crm-body--no-right {
-  grid-template-columns: 364px minmax(0, 1fr);
+  grid-template-columns: 356px minmax(0, 1fr);
 }
 
 .tg-crm-body--compact {
-  grid-template-columns: 280px minmax(0, 1fr);
+  grid-template-columns: 276px minmax(0, 1fr);
+  gap: 0;
+  padding: 0;
 }
 
-/* Атмосферный фон-обои Telegram (Dark Aurora + Airy Sage Light) */
+/* Чистый архитектурный холст чата (без клипарт-паттернов) */
 .tg-wallpaper {
   background-color: var(--tg-bg);
   background-image:
-    radial-gradient(ellipse 68% 54% at 18% 12%, rgba(124, 107, 240, 0.15), transparent 62%),
-    radial-gradient(ellipse 62% 52% at 84% 86%, rgba(56, 189, 248, 0.1), transparent 60%),
-    radial-gradient(ellipse 50% 42% at 52% 48%, rgba(139, 92, 246, 0.06), transparent 68%),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cg fill='none' stroke='%238774e1' stroke-opacity='0.1' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 28l18-7-6 18-4-7-8-4z'/%3E%3Ccircle cx='84' cy='26' r='10'/%3E%3Cpath d='M80 24h.01M88 24h.01M80 30c2 2 6 2 8 0'/%3E%3Cpath d='M140 20c5-5 13 0 10 7-2 5-10 10-10 10s-8-5-10-10c-3-7 5-12 10-7z'/%3E%3Crect x='20' y='78' width='22' height='16' rx='4'/%3E%3Cpath d='M25 86h12M25 90h7'/%3E%3Cpath d='M92 74l3 7 8 1-6 5 2 8-7-4-7 4 2-8-6-5 8-1z'/%3E%3Cpath d='M148 76a10 10 0 1 0 10 10 8 8 0 0 1-10-10z'/%3E%3Cpath d='M26 140a11 11 0 0 1 20-6 9 9 0 0 1 2 18H26a8 8 0 0 1 0-12z'/%3E%3Cpath d='M86 130v16m0-16l12-3v14'/%3E%3Ccircle cx='83' cy='146' r='3'/%3E%3Ccircle cx='95' cy='141' r='3'/%3E%3Cpath d='M138 134h20v14h-12l-5 4v-4h-3z'/%3E%3C/g%3E%3C/svg%3E");
-  background-size: 100% 100%, 100% 100%, 100% 100%, 180px 180px;
+    radial-gradient(ellipse 75% 50% at 50% 0%, rgba(5, 184, 255, 0.06), transparent 65%),
+    radial-gradient(rgba(24, 93, 255, 0.055) 1px, transparent 1px);
+  background-size: 100% 100%, 22px 22px;
 }
 
-.tg-crm[data-theme="light"] .tg-wallpaper {
-  background-color: #d7e8d2;
+.tg-crm[data-theme="dark"] .tg-wallpaper {
+  background-color: var(--tg-bg);
   background-image:
-    radial-gradient(ellipse 68% 58% at 22% 16%, rgba(255, 255, 255, 0.55), transparent 60%),
-    radial-gradient(ellipse 60% 56% at 84% 82%, rgba(134, 197, 130, 0.45), transparent 60%),
-    radial-gradient(ellipse 52% 48% at 74% 18%, rgba(186, 224, 245, 0.35), transparent 58%),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cg fill='none' stroke='%233d7d34' stroke-opacity='0.11' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 28l18-7-6 18-4-7-8-4z'/%3E%3Ccircle cx='84' cy='26' r='10'/%3E%3Cpath d='M80 24h.01M88 24h.01M80 30c2 2 6 2 8 0'/%3E%3Cpath d='M140 20c5-5 13 0 10 7-2 5-10 10-10 10s-8-5-10-10c-3-7 5-12 10-7z'/%3E%3Crect x='20' y='78' width='22' height='16' rx='4'/%3E%3Cpath d='M25 86h12M25 90h7'/%3E%3Cpath d='M92 74l3 7 8 1-6 5 2 8-7-4-7 4 2-8-6-5 8-1z'/%3E%3Cpath d='M148 76a10 10 0 1 0 10 10 8 8 0 0 1-10-10z'/%3E%3Cpath d='M26 140a11 11 0 0 1 20-6 9 9 0 0 1 2 18H26a8 8 0 0 1 0-12z'/%3E%3Cpath d='M86 130v16m0-16l12-3v14'/%3E%3Ccircle cx='83' cy='146' r='3'/%3E%3Ccircle cx='95' cy='141' r='3'/%3E%3Cpath d='M138 134h20v14h-12l-5 4v-4h-3z'/%3E%3C/g%3E%3C/svg%3E");
-  background-size: 100% 100%, 100% 100%, 100% 100%, 180px 180px;
+    radial-gradient(ellipse 70% 50% at 50% 0%, rgba(24, 93, 255, 0.09), transparent 65%),
+    radial-gradient(rgba(148, 166, 198, 0.055) 1px, transparent 1px);
+  background-size: 100% 100%, 22px 22px;
 }
 
-@media (max-width: 1200px) {
+@media (max-width: 1220px) {
   .tg-crm-body {
-    grid-template-columns: 310px minmax(0, 1fr);
+    grid-template-columns: 312px minmax(0, 1fr);
   }
 }
 
@@ -204,5 +232,7 @@
   .tg-crm-body--no-right,
   .tg-crm-body--compact {
     grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    padding: 0;
   }
 }
