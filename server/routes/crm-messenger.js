@@ -551,7 +551,7 @@ crmMessengerRouter.post('/api/admin/crm/messenger/messages/:accountId/:peerId/se
   }
 });
 
-crmMessengerRouter.post('/api/admin/crm/messenger/messages/:accountId/:peerId/photo', authMiddleware, express.json({ limit: '16mb' }), async (req, res) => {
+crmMessengerRouter.post('/api/admin/crm/messenger/messages/:accountId/:peerId/photo', authMiddleware, express.json({ limit: '30mb' }), async (req, res) => {
   try {
     const data = await callUserbot('/messenger/messages/photo', {
       method: 'POST',
@@ -564,6 +564,7 @@ crmMessengerRouter.post('/api/admin/crm/messenger/messages/:accountId/:peerId/ph
         reply_to_msg_id: req.body?.reply_to_msg_id,
         employee_id: req.staff?.employeeId || null,
       },
+      timeoutMs: 60_000,
     });
     res.json(data);
   } catch (err) {
@@ -571,7 +572,7 @@ crmMessengerRouter.post('/api/admin/crm/messenger/messages/:accountId/:peerId/ph
   }
 });
 
-crmMessengerRouter.post('/api/admin/crm/messenger/messages/:accountId/:peerId/file', authMiddleware, express.json({ limit: '25mb' }), async (req, res) => {
+crmMessengerRouter.post('/api/admin/crm/messenger/messages/:accountId/:peerId/file', authMiddleware, express.json({ limit: '30mb' }), async (req, res) => {
   try {
     const data = await callUserbot('/messenger/messages/file', {
       method: 'POST',
@@ -594,7 +595,7 @@ crmMessengerRouter.post('/api/admin/crm/messenger/messages/:accountId/:peerId/fi
   }
 });
 
-crmMessengerRouter.post('/api/admin/crm/messenger/messages/:accountId/:peerId/voice', authMiddleware, express.json({ limit: '16mb' }), async (req, res) => {
+crmMessengerRouter.post('/api/admin/crm/messenger/messages/:accountId/:peerId/voice', authMiddleware, express.json({ limit: '30mb' }), async (req, res) => {
   try {
     const data = await callUserbot('/messenger/messages/voice', {
       method: 'POST',
@@ -606,6 +607,7 @@ crmMessengerRouter.post('/api/admin/crm/messenger/messages/:accountId/:peerId/vo
         reply_to_msg_id: req.body?.reply_to_msg_id,
         employee_id: req.staff?.employeeId || null,
       },
+      timeoutMs: 60_000,
     });
     res.json(data);
   } catch (err) {
@@ -626,6 +628,7 @@ crmMessengerRouter.post('/api/admin/crm/messenger/messages/:accountId/:peerId/do
         reply_to_msg_id: req.body?.reply_to_msg_id,
         employee_id: req.staff?.employeeId || null,
       },
+      timeoutMs: 60_000,
     });
     res.json(data);
   } catch (err) {

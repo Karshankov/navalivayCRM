@@ -692,6 +692,7 @@ client.addEventHandler((event) => {
 // ---------------------------------------------------------------------------
 const app = express();
 app.use('/send-story', express.json({ limit: '16mb' }));
+app.use('/messenger', express.json({ limit: '32mb' }));
 app.use(express.json({ limit: '64kb' }));
 
 // Constant-time сравнение секрета (защита от timing-side-channel,

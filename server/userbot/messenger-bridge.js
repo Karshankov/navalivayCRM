@@ -611,9 +611,9 @@ export function attachMessengerListeners(accountEntry) {
 
       pushEventToApi('message:new', { accountId, peerId, message: saved, unreadCount: nextUnread });
 
-      // Проактивно скачиваем входящее фото/голосовое/стикер сразу в фоне, чтобы к моменту
+      // Проактивно скачиваем входящее медиа сразу в фоне, чтобы к моменту
       // запроса из браузера файл уже качался или лежал на диске (без лишнего getMessages)
-      if (saved.media_type === 'photo' || saved.media_type === 'voice' || saved.media_type === 'sticker') {
+      if (['photo', 'voice', 'sticker', 'gif', 'video_note'].includes(saved.media_type)) {
         void downloadAndCacheMedia(accountEntry, peerId, saved.telegram_msg_id, msg).catch(() => {});
       }
 
@@ -1051,7 +1051,10 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
       const buf = Buffer.from(String(image_base64 || '').replace(/^data:[^;]+;base64,/, ''), 'base64');
       if (!buf.length) return res.status(400).json({ ok: false, error: 'empty_photo' });
       const peer = resolvePeer(acc, peer_id);
-      const file = new CustomFile(filename, buf.length, '', buf);
+      const extMatchIn = String(filename || '').match(/\.([a-z0-9]{2,5})$/i);
+      const safeExt = extMatchIn && /^(jpg|jpeg|png|webp|gif)$/i.test(extMatchIn[1]) ? extMatchIn[1].toLowerCase() : 'jpg';
+      const safePhotoName = `photo.${safeExt}`;
+      const file = new CustomFile(safePhotoName, buf.length, '', buf);
       const sent = await acc.client.sendFile(peer, {
         file,
         caption: String(caption || ''),
@@ -1060,9 +1063,7 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
       const saved = upsertGramJsMessage(acc.id, String(peer_id), sent, employee_id || null);
       if (saved) {
         // Сразу кэшируем отправленное фото на диск — браузер получит его за <1мс без перекачивания из Telegram
-        const extMatch = String(filename || '').match(/\.([a-z0-9]{2,5})$/i);
-        const photoExt = extMatch && /^(jpg|jpeg|png|webp|gif)$/i.test(extMatch[1]) ? extMatch[1].toLowerCase() : 'jpg';
-        saveLocalMediaCache(acc.id, String(peer_id), saved.telegram_msg_id, buf, photoExt);
+        saveLocalMediaCache(acc.id, String(peer_id), saved.telegram_msg_id, buf, safeExt);
         if (!saved.media_type) {
           saved.media_type = 'photo';
           db.prepare(`UPDATE tg_messages SET media_type = 'photo' WHERE account_id = ? AND peer_id = ? AND telegram_msg_id = ?`)
@@ -1100,10 +1101,12 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
       const peer = resolvePeer(acc, peer_id);
       const file = new CustomFile(safeName, buf.length, '', buf);
       const isMediaNative = /^image\/|^video\//i.test(String(mime_type || ''));
+      const isVideo = /^video\//i.test(String(mime_type || ''));
       const sent = await acc.client.sendFile(peer, {
         file,
         caption: String(caption || ''),
         forceDocument: Boolean(force_document || !isMediaNative),
+        supportsStreaming: isVideo,
         replyTo: reply_to_msg_id ? Number(reply_to_msg_id) : undefined,
       });
       const saved = upsertGramJsMessage(acc.id, String(peer_id), sent, employee_id || null);

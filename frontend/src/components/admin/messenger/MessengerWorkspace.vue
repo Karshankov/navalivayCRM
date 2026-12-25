@@ -880,6 +880,10 @@
                       <div v-else-if="entry.msg.send_state === 'sending'" class="tg-photo-loader" aria-label="Отправка фото">
                         <span class="tg-photo-spinner" />
                       </div>
+                      <div v-else-if="entry.msg.send_state === 'error'" class="tg-photo-retry" @click.stop>
+                        <span>! Не удалось отправить</span>
+                        <small>Попробуйте отправить файл ещё раз</small>
+                      </div>
                       <button
                         v-if="failedPhotos[photoKey(entry.msg)]"
                         type="button"
@@ -965,7 +969,7 @@
                             !
                           </button>
                           <span
-                            v-else
+                            v-else-if="entry.msg.telegram_msg_id > 0"
                             class="tg-check"
                             :class="{ read: entry.msg.telegram_msg_id <= (store.activeDialog?.last_read_outbox_max_id || 0) }"
                             :title="entry.msg.telegram_msg_id <= (store.activeDialog?.last_read_outbox_max_id || 0) ? 'Прочитано' : 'Отправлено'"
@@ -981,14 +985,27 @@
                     <div v-else class="tg-msg-foot">
                       <span v-if="entry.msg.is_edited" class="tg-edited">изм.</span>
                       <span>{{ formatClock(entry.msg.created_at) }}</span>
-                      <span
-                        v-if="entry.msg.direction === 'out'"
-                        class="tg-check"
-                        :class="{ read: entry.msg.telegram_msg_id <= (store.activeDialog?.last_read_outbox_max_id || 0) }"
-                      >
-                        <svg v-if="entry.msg.telegram_msg_id <= (store.activeDialog?.last_read_outbox_max_id || 0)" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 12 6 17 16 7" /><polyline points="9 12 14 17 23 7" /></svg>
-                        <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
-                      </span>
+                      <template v-if="entry.msg.direction === 'out'">
+                        <span v-if="entry.msg.send_state === 'sending'" class="tg-send-clock" title="Отправляется…">
+                          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15 14" /></svg>
+                        </span>
+                        <span
+                          v-else-if="entry.msg.send_state === 'error'"
+                          class="tg-send-err"
+                          title="Не отправлено"
+                        >
+                          !
+                        </span>
+                        <span
+                          v-else-if="entry.msg.telegram_msg_id > 0"
+                          class="tg-check"
+                          :class="{ read: entry.msg.telegram_msg_id <= (store.activeDialog?.last_read_outbox_max_id || 0) }"
+                          :title="entry.msg.telegram_msg_id <= (store.activeDialog?.last_read_outbox_max_id || 0) ? 'Прочитано' : 'Отправлено'"
+                        >
+                          <svg v-if="entry.msg.telegram_msg_id <= (store.activeDialog?.last_read_outbox_max_id || 0)" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 12 6 17 16 7" /><polyline points="9 12 14 17 23 7" /></svg>
+                          <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+                        </span>
+                      </template>
                     </div>
 
                     <!-- Реакции -->
