@@ -167,6 +167,11 @@ export function migrateBusinessBot() {
         'Ваш заказ отменён. Если это ошибка или нужна помощь — напишите.',
     },
     {
+      event: 'order_cancelled_by_customer',
+      title: 'Заказ отменён клиентом',
+      body: 'Вы отменили свой заказ',
+    },
+    {
       event: 'price_list',
       title: 'Выдача прайса (с кодом верификации)',
       body:

@@ -61,6 +61,7 @@ function isNotificationContextCurrent(orderId, event, assignmentId = null) {
     pickup_postponed_cancelled: new Set(['cancelled']),
     order_issued: new Set(['completed', 'delivered']),
     order_cancelled: new Set(['cancelled']),
+    order_cancelled_by_customer: new Set(['cancelled']),
     order_cashback_disabled: new Set(['new', 'in_progress']),
     order_no_change: new Set(['in_progress']),
   };
@@ -621,4 +622,11 @@ export async function autoNotifyOrderCashbackDisabled({ orderId } = {}) {
     return { sent: false, skipped: true, reason: 'order_id_required' };
   }
   return executeAutoNotify({ orderId, event: 'order_cashback_disabled' });
+}
+
+export async function autoNotifyOrderCancelledByCustomer({ orderId } = {}) {
+  if (!orderId) {
+    return { sent: false, skipped: true, reason: 'order_id_required' };
+  }
+  return executeAutoNotify({ orderId, event: 'order_cancelled_by_customer' });
 }

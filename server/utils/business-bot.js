@@ -45,6 +45,7 @@ export const BOT_STATUS_EVENTS = Object.freeze([
   'delivery_paid',
   'order_issued',
   'order_cancelled',
+  'order_cancelled_by_customer',
   'pickup_reminder_2045',
   'pickup_postponed_tomorrow',
   'pickup_postponed_cancelled',

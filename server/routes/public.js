@@ -58,7 +58,10 @@ import {
 } from "../utils/business-bot.js";
 import { convertLegacyTelegramMarkup } from "../utils/telegram-message-format.js";
 import { savePreparedInlineMessage } from "../utils/telegram-business-api.js";
-import { autoNotifyOrderAcceptedAfterRecipientWarmup } from "../utils/auto-notify.js";
+import {
+  autoNotifyOrderAcceptedAfterRecipientWarmup,
+  autoNotifyOrderCancelledByCustomer,
+} from "../utils/auto-notify.js";
 import {
   getDiscountBlockStatus,
   getDiscountBlockStatusById,
@@ -4100,6 +4103,10 @@ publicRouter.post(
 
       tx.immediate();
 
+      void autoNotifyOrderCancelledByCustomer({ orderId: id }).catch((notifyError) => {
+        console.error("[public] Cancel by customer auto-notify error:", notifyError);
+      });
+
       return res.json({
         success: true,
         order_id: id,
@@ -4706,6 +4713,10 @@ publicRouter.put(
       });
 
       tx.immediate();
+
+      void autoNotifyOrderCancelledByCustomer({ orderId: id }).catch((notifyError) => {
+        console.error("[public] Cancel by customer auto-notify error:", notifyError);
+      });
 
       return res.json({
         success: true,
