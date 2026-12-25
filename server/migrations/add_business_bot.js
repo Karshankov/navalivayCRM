@@ -209,6 +209,12 @@ export function migrateBusinessBot() {
         'Итоговая цена со скидкой: {final_amount} BYN',
     },
     {
+      event: 'order_no_change',
+      title: 'Нет сдачи (доп. сообщение после сборки)',
+      body:
+        '⚠️ Сейчас на кассе нет сдачи — пожалуйста, по возможности подготовьте оплату без сдачи.',
+    },
+    {
       event: 'referral_invite_share',
       title: 'Приглашение друга (сообщение с реф. ссылкой)',
       body:

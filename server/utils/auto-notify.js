@@ -62,6 +62,7 @@ function isNotificationContextCurrent(orderId, event, assignmentId = null) {
     order_issued: new Set(['completed', 'delivered']),
     order_cancelled: new Set(['cancelled']),
     order_cashback_disabled: new Set(['new', 'in_progress']),
+    order_no_change: new Set(['in_progress']),
   };
   if (!allowedStatuses[event]?.has(order.status)) return false;
   if (!assignmentId) {
@@ -201,6 +202,17 @@ function releaseOrderAcceptedClaim(orderId) {
         AND json_extract(meta, '$.auto') = 1
         AND json_extract(meta, '$.outcome') = 'claim'`,
   ).run(ORDER_ACCEPTED_EVENT, String(orderId));
+}
+
+function isNoChangeEnabled() {
+  try {
+    const row = db
+      .prepare("SELECT value FROM settings WHERE key = 'orders_no_change_enabled'")
+      .get();
+    return String(row?.value || '0') === '1';
+  } catch {
+    return false;
+  }
 }
 
 function buildRetryScheduledResult({ event, reason = 'userbot_unavailable' }) {
@@ -392,6 +404,13 @@ export async function executeAutoNotify({ orderId, event, fromRetry = false } = 
         chatId: prepared.chatId,
         orderId,
       });
+    }
+    if (event === 'order_assembled' && isNoChangeEnabled()) {
+      try {
+        await executeAutoNotify({ orderId, event: 'order_no_change' });
+      } catch (noChangeErr) {
+        console.warn('[auto-notify] order_no_change send failed:', noChangeErr?.message || noChangeErr);
+      }
     }
     return {
       sent: true,

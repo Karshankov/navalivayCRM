@@ -509,6 +509,39 @@ function buildAdminOrderItemsWithLoyalty({
 // ORDERS (Заказы)
 // =========================
 crmOperationsRouter.get(
+  "/api/admin/crm/no-change",
+  authMiddleware,
+  (_req, res) => {
+    try {
+      const row = db
+        .prepare("SELECT value FROM settings WHERE key = 'orders_no_change_enabled'")
+        .get();
+      res.json({ enabled: String(row?.value || "0") === "1" });
+    } catch (error) {
+      console.error("[crm] Get no-change setting error:", error);
+      res.status(500).json({ error: "failed", message: error.message });
+    }
+  },
+);
+
+crmOperationsRouter.put(
+  "/api/admin/crm/no-change",
+  authMiddleware,
+  (req, res) => {
+    try {
+      const enabled = Boolean(req.body?.enabled);
+      db.prepare(
+        `INSERT INTO settings (key, value) VALUES ('orders_no_change_enabled', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      ).run(enabled ? "1" : "0");
+      res.json({ enabled });
+    } catch (error) {
+      console.error("[crm] Update no-change setting error:", error);
+      res.status(500).json({ error: "failed", message: error.message });
+    }
+  },
+);
+crmOperationsRouter.get(
   "/api/admin/crm/pickup-cells/settings",
   authMiddleware,
   (_req, res) => {
