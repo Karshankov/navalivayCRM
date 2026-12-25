@@ -388,9 +388,15 @@ const orderLots = computed(() => {
     }
     bucket.totalPrice += Number(item.total_price || 0);
     if (!bucket.image && item.image) bucket.image = item.image;
+    const rawTitle = String(item.base_product_title || item.product_title || "").trim();
+    const rawGroup = String(item.group_name || "").trim();
+    const fullTitle =
+      rawGroup && !rawTitle.toLowerCase().startsWith(rawGroup.toLowerCase())
+        ? `${rawGroup} — ${rawTitle}`
+        : rawTitle;
     bucket.parts.push({
       stepLabel: item.lot_step_label || item.group_name || "",
-      title: item.base_product_title || item.product_title,
+      title: fullTitle,
       variantName: item.variant_name || null,
       quantity: Number(item.quantity || 1),
       isGift: Boolean(item.lot_is_gift),

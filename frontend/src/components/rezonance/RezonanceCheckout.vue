@@ -204,7 +204,7 @@
                 <div class="rz-lot-part-copy">
                   <small v-if="sel.stepLabel">{{ sel.stepLabel }}</small>
                   <b>
-                    {{ sel.productTitle }}<template v-if="sel.quantity > 1"> ×{{ sel.quantity }}</template>
+                    {{ formatLotPartTitle(sel.groupName, sel.productTitle) }}<template v-if="sel.quantity > 1"> ×{{ sel.quantity }}</template>
                   </b>
                   <span v-if="sel.variantName" class="rz-lot-part-variant">{{ sel.variantName }}</span>
                 </div>
@@ -393,6 +393,14 @@ const emit = defineEmits<{
 const sheet = ref<"items" | "conditions" | "card" | "details" | null>(null);
 const expandedLotIds = ref<Record<string, boolean>>({});
 const confirmDeleteLot = ref<CartLot | null>(null);
+
+function formatLotPartTitle(groupName: string | null | undefined, title: string): string {
+  const cleanTitle = String(title || "").trim();
+  const cleanGroup = String(groupName || "").trim();
+  if (!cleanGroup) return cleanTitle;
+  if (cleanTitle.toLowerCase().startsWith(cleanGroup.toLowerCase())) return cleanTitle;
+  return `${cleanGroup} — ${cleanTitle}`;
+}
 
 function lotThumb(lot: CartLot): string | null {
   return lot.image || lot.selections[0]?.image || null;
