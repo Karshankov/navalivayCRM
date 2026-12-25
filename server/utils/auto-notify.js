@@ -66,6 +66,7 @@ function isNotificationContextCurrent(orderId, event, assignmentId = null) {
     order_no_change: new Set(['in_progress']),
   };
   if (!allowedStatuses[event]?.has(order.status)) return false;
+  if (event === 'order_no_change' && !isPickupCashOrder(orderId)) return false;
   if (!assignmentId) {
     return ![ORDER_ACCEPTED_EVENT, 'order_assembled'].includes(event);
   }
@@ -211,6 +212,20 @@ function isNoChangeEnabled() {
       .prepare("SELECT value FROM settings WHERE key = 'orders_no_change_enabled'")
       .get();
     return String(row?.value || '0') === '1';
+  } catch {
+    return false;
+  }
+}
+
+function isPickupCashOrder(orderId) {
+  try {
+    const row = db
+      .prepare('SELECT delivery_type, payment_type FROM orders WHERE id = ?')
+      .get(String(orderId));
+    if (!row) return false;
+    const deliveryType = String(row.delivery_type || 'pickup').trim().toLowerCase();
+    const paymentType = String(row.payment_type || 'cash').trim().toLowerCase();
+    return deliveryType === 'pickup' && paymentType === 'cash';
   } catch {
     return false;
   }
@@ -406,7 +421,7 @@ export async function executeAutoNotify({ orderId, event, fromRetry = false } = 
         orderId,
       });
     }
-    if (event === 'order_assembled' && isNoChangeEnabled()) {
+    if (event === 'order_assembled' && isNoChangeEnabled() && isPickupCashOrder(orderId)) {
       try {
         await executeAutoNotify({ orderId, event: 'order_no_change' });
       } catch (noChangeErr) {
