@@ -229,7 +229,7 @@
             class="crm-no-change-toggle"
             :class="{ 'crm-no-change-toggle--active': noChangeEnabled, 'crm-no-change-toggle--loading': noChangeLoading }"
             data-test="orders-no-change-toggle"
-            title="Если включено, сразу после «Заказ собран» клиенту отдельным сообщением уйдёт предупреждение (текст настраивается в Настройках → Сообщения клиентам)"
+            title="Если включено, сразу после «Заказ собран» клиентам с самовывозом и оплатой наличными отдельным сообщением уйдёт предупреждение (текст настраивается в Настройках → Сообщения клиентам)"
           >
             <input
               type="checkbox"
