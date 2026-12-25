@@ -3,6 +3,7 @@ import { waitForStartupAccess } from "@/utils/startupAccess";
 import { useAdminStore } from "@/stores/admin";
 import { useCartStore } from "@/stores/cart";
 import { useActiveOrderStore } from "@/stores/activeOrder";
+import { useLotsStore } from "@/stores/lots";
 
 const requireAdminAuth = (to: any, from: any, next: any) => {
   const adminStore = useAdminStore();
@@ -269,8 +270,21 @@ router.onError((error, to) => {
   console.error("[router] Navigation error", error);
 });
 
-router.afterEach(() => {
+router.afterEach((to) => {
   clearDynamicImportReloadGuard();
+  // Если пользователь покинул каталог (например, свайпом назад на главную или в корзину/профиль),
+  // незавершённая сборка лота должна сбрасываться, чтобы повторный вход в «Наш ассортимент»
+  // открывал обычный каталог, а не застрявший конструктор лота.
+  if (to.name !== "category") {
+    try {
+      const lotsStore = useLotsStore();
+      if (lotsStore.isAssembling) {
+        lotsStore.resetAssembly();
+      }
+    } catch {
+      /* Pinia may be mocked in isolated router tests */
+    }
+  }
 });
 
 if (visitLogger) {

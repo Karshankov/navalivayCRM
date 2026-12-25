@@ -492,6 +492,9 @@ function genitivePositions(value: number) {
  *  умолчанию (slug реальной категории каталога); переключение
  *  категорий внутри — быстрая навигация. */
 function openAssortment() {
+  if (lotsStore.isAssembling) {
+    lotsStore.resetAssembly();
+  }
   router.push({ name: "category", params: { slug: "zhidkosti" } });
 }
 
@@ -572,6 +575,9 @@ onMounted(async () => {
 });
 
 onPageActivated(() => {
+  if (lotsStore.isAssembling) {
+    lotsStore.resetAssembly();
+  }
   setHomeScrollLock(true);
   if (!cartStore.editingOrderId) {
     void activeOrderStore.refresh({ maxAgeMs: 15_000 }).catch(() => {});
