@@ -164,6 +164,7 @@ export function enrichOrdersWithRelations(db, orders) {
   const blockedMap = new Map();
   const referralMap = new Map();
   const accessMap = new Map();
+  const cashbackBalanceMap = new Map();
   if (customerIds.length > 0) {
     const cidPlaceholders2 = customerIds.map(() => '?').join(',');
     const blockedRows = db
@@ -205,6 +206,21 @@ export function enrichOrdersWithRelations(db, orders) {
       FROM customers WHERE id IN (${cidPlaceholders2})
     `).all(...customerIds);
     for (const row of accessRows) accessMap.set(row.customer_id, row);
+
+    try {
+      const cashbackRows = db
+        .prepare(
+          `SELECT customer_id, balance_minor
+           FROM cashback_balances
+           WHERE customer_id IN (${cidPlaceholders2})`,
+        )
+        .all(...customerIds);
+      for (const row of cashbackRows) {
+        cashbackBalanceMap.set(row.customer_id, Math.max(0, Number(row.balance_minor || 0)));
+      }
+    } catch {
+      /* table may not exist in minimal unit-test fixtures */
+    }
   }
 
   return orders.map((order) => {
@@ -213,6 +229,9 @@ export function enrichOrdersWithRelations(db, orders) {
       typeof rawCustomerNotes === 'string' && rawCustomerNotes.trim()
         ? rawCustomerNotes.trim()
         : null;
+    const customerCashbackBalanceMinor = cashbackBalanceMap.has(order.customer_id)
+      ? cashbackBalanceMap.get(order.customer_id)
+      : Math.max(0, Number(order.customer_cashback_balance_minor || 0));
     return {
       ...order,
       pickup_cell_number: cellByOrder.get(order.id)?.pickup_cell_number ?? null,
@@ -233,6 +252,7 @@ export function enrichOrdersWithRelations(db, orders) {
         : null,
       has_userbot_access: order.has_userbot_access === 1,
       customer_notes: customerNotes,
+      customer_cashback_balance_minor: customerCashbackBalanceMinor,
     };
   });
 }
