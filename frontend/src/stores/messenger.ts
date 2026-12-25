@@ -82,6 +82,7 @@ export interface MessengerMessage {
   is_deleted: boolean;
   sent_by_employee_id: string | null;
   created_at: string;
+  local_preview_url?: string;
   send_state?: 'sending' | 'error';
   retry_payload?: { text: string; replyToMsgId: number | null; parseMode: 'plain' | 'html' };
 }
@@ -895,14 +896,53 @@ export const useMessengerStore = defineStore('messenger', () => {
 
   async function sendPhotoMessage(imageBase64: string, filename: string, caption = '', replyToMsgId: number | null = null) {
     if (!activeAccountId.value || !activePeerId.value) return;
-    const data = await apiFetch<{ ok: boolean; message?: MessengerMessage }>(
-      `/messages/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(activePeerId.value)}/photo`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ image_base64: imageBase64, filename, caption, reply_to_msg_id: replyToMsgId }),
-      },
-    );
-    if (data.message) appendOrUpdateMessage(activeAccountId.value, activePeerId.value, data.message);
+    const accId = activeAccountId.value;
+    const peerId = activePeerId.value;
+    const key = chatKey(accId, peerId);
+    const tempId = -(Date.now() + tempMsgSeq++);
+    const optimistic: MessengerMessage = {
+      account_id: accId,
+      peer_id: peerId,
+      telegram_msg_id: tempId,
+      direction: 'out',
+      sender_id: null,
+      text: caption.trim(),
+      entities: [],
+      reply_to_msg_id: replyToMsgId,
+      media_type: 'photo',
+      media_meta: null,
+      reactions: [],
+      is_edited: false,
+      is_deleted: false,
+      sent_by_employee_id: null,
+      created_at: new Date().toISOString().replace('T', ' ').slice(0, 19),
+      local_preview_url: imageBase64,
+      send_state: 'sending',
+    };
+    appendOrUpdateMessage(accId, peerId, optimistic);
+    try {
+      const data = await apiFetch<{ ok: boolean; message?: MessengerMessage }>(
+        `/messages/${encodeURIComponent(accId)}/${encodeURIComponent(peerId)}/photo`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ image_base64: imageBase64, filename, caption, reply_to_msg_id: replyToMsgId }),
+        },
+      );
+      const list = messagesByChat.value[key] || [];
+      messagesByChat.value[key] = list.filter((m) => m.telegram_msg_id !== tempId);
+      if (data.message) {
+        appendOrUpdateMessage(accId, peerId, {
+          ...data.message,
+          media_type: data.message.media_type || 'photo',
+          local_preview_url: imageBase64,
+        });
+      }
+    } catch (err) {
+      const list = messagesByChat.value[key] || [];
+      const found = list.find((m) => m.telegram_msg_id === tempId);
+      if (found) found.send_state = 'error';
+      throw err;
+    }
   }
 
   async function sendFileMessage(
@@ -1256,7 +1296,11 @@ export const useMessengerStore = defineStore('messenger', () => {
     const idx = list.findIndex((m) => m.telegram_msg_id === msg.telegram_msg_id);
     if (idx >= 0) {
       const next = [...list];
-      next[idx] = { ...next[idx], ...msg };
+      next[idx] = {
+        ...next[idx],
+        ...msg,
+        local_preview_url: msg.local_preview_url ?? next[idx].local_preview_url,
+      };
       messagesByChat.value[key] = next;
     } else {
       messagesByChat.value[key] = [...list, msg].sort((a, b) => {

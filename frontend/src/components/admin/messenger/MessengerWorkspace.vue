@@ -820,15 +820,54 @@
                       {{ replyPreview(entry.msg.reply_to_msg_id) }}
                     </button>
 
-                    <!-- Медиа: Фото -->
-                    <img
+                    <!-- Медиа: Фото (с резервом пропорций, размытым превью Telegram, спиннером и авто-доскроллом) -->
+                    <div
                       v-if="entry.msg.media_type === 'photo'"
-                      :src="mediaUrl(entry.msg)"
-                      alt="Фото"
-                      class="tg-msg-photo"
-                      loading="lazy"
-                      @click="openLightboxForMsg(entry.msg)"
-                    />
+                      class="tg-photo-frame"
+                      :class="{
+                        'tg-photo-frame--loaded': isPhotoLoaded(entry.msg),
+                        'tg-photo-frame--error': Boolean(failedPhotos[photoKey(entry.msg)]),
+                      }"
+                      :style="photoFrameStyle(entry.msg)"
+                      @click="!failedPhotos[photoKey(entry.msg)] && openLightboxForMsg(entry.msg)"
+                    >
+                      <img
+                        v-if="entry.msg.media_meta?.thumb && !isPhotoLoaded(entry.msg)"
+                        :src="entry.msg.media_meta.thumb"
+                        alt=""
+                        aria-hidden="true"
+                        class="tg-photo-thumb"
+                      />
+                      <img
+                        v-if="!failedPhotos[photoKey(entry.msg)]"
+                        :src="photoSrc(entry.msg)"
+                        alt="Фото"
+                        class="tg-msg-photo"
+                        :class="{ loaded: isPhotoLoaded(entry.msg) }"
+                        :loading="isRecentMessage(entry.msg) ? 'eager' : 'lazy'"
+                        @load="onPhotoLoaded(entry.msg)"
+                        @error="onPhotoError(entry.msg)"
+                      />
+                      <div
+                        v-if="!isPhotoLoaded(entry.msg) && !failedPhotos[photoKey(entry.msg)]"
+                        class="tg-photo-loader"
+                        aria-label="Загрузка фото"
+                      >
+                        <span class="tg-photo-spinner" />
+                      </div>
+                      <div v-else-if="entry.msg.send_state === 'sending'" class="tg-photo-loader" aria-label="Отправка фото">
+                        <span class="tg-photo-spinner" />
+                      </div>
+                      <button
+                        v-if="failedPhotos[photoKey(entry.msg)]"
+                        type="button"
+                        class="tg-photo-retry"
+                        @click.stop="retryPhotoLoad(entry.msg)"
+                      >
+                        <span>↻ Не удалось загрузить</span>
+                        <small>Нажмите, чтобы повторить</small>
+                      </button>
+                    </div>
 
                     <!-- Медиа: Голосовое -->
                     <VoiceMessagePlayer
@@ -1881,6 +1920,9 @@ const pendingAttachment = ref<{ dataUrl: string; name: string; mimeType: string;
 const formatBarOpen = ref(false);
 const failedAvatars = ref<Record<string, boolean>>({});
 const failedThumbs = ref<Record<string, boolean>>({});
+const loadedPhotos = ref<Record<string, boolean>>({});
+const failedPhotos = ref<Record<string, boolean>>({});
+const photoRetries = ref<Record<string, number>>({});
 const isDraggingFile = ref(false);
 const lightboxSrc = ref('');
 const lightboxMsgId = ref<number | null>(null);
@@ -1905,7 +1947,7 @@ const lightboxCaption = computed(() => {
 
 function openLightboxForMsg(msg: MessengerMessage) {
   lightboxMsgId.value = msg.telegram_msg_id;
-  lightboxSrc.value = mediaUrl(msg);
+  lightboxSrc.value = photoSrc(msg);
 }
 
 function stepLightbox(delta: number) {
@@ -1914,7 +1956,7 @@ function stepLightbox(delta: number) {
   const cur = lightboxIndex.value < 0 ? 0 : lightboxIndex.value;
   const next = (cur + delta + photos.length) % photos.length;
   lightboxMsgId.value = photos[next].telegram_msg_id;
-  lightboxSrc.value = mediaUrl(photos[next]);
+  lightboxSrc.value = photoSrc(photos[next]);
 }
 
 function closeLightbox() {
@@ -2209,6 +2251,78 @@ function formatShortTime(iso?: string | null) {
 function mediaUrl(msg: MessengerMessage) {
   const token = adminStore.token || '';
   return `/api/admin/crm/messenger/media/${encodeURIComponent(msg.account_id)}/${encodeURIComponent(msg.peer_id)}/${msg.telegram_msg_id}?token=${encodeURIComponent(token)}`;
+}
+
+function photoKey(msg: MessengerMessage) {
+  return `${msg.account_id}:${msg.peer_id}:${msg.telegram_msg_id}`;
+}
+
+function photoSrc(msg: MessengerMessage) {
+  if (msg.local_preview_url) return msg.local_preview_url;
+  const base = mediaUrl(msg);
+  const retry = photoRetries.value[photoKey(msg)] || 0;
+  return retry > 0 ? `${base}&r=${retry}` : base;
+}
+
+function isPhotoLoaded(msg: MessengerMessage) {
+  return Boolean(msg.local_preview_url || loadedPhotos.value[photoKey(msg)]);
+}
+
+function isRecentMessage(msg: MessengerMessage) {
+  const msgs = store.activeMessages;
+  if (!msgs.length) return true;
+  const idx = msgs.findIndex((m) => m.telegram_msg_id === msg.telegram_msg_id);
+  return idx < 0 || idx >= msgs.length - 8;
+}
+
+function photoFrameStyle(msg: MessengerMessage) {
+  const w = Number(msg.media_meta?.width || 0);
+  const h = Number(msg.media_meta?.height || 0);
+  if (w > 0 && h > 0) {
+    const maxW = 320;
+    const maxH = 340;
+    const scale = Math.min(maxW / w, maxH / h, 1);
+    const renderW = Math.max(140, Math.round(w * scale));
+    const renderH = Math.max(72, Math.round(h * scale));
+    return {
+      width: `${renderW}px`,
+      height: `${renderH}px`,
+    };
+  }
+  return {
+    width: '260px',
+    minHeight: '170px',
+  };
+}
+
+function onPhotoLoaded(msg: MessengerMessage) {
+  const k = photoKey(msg);
+  loadedPhotos.value[k] = true;
+  if (failedPhotos.value[k]) delete failedPhotos.value[k];
+  if (!showScrollDownBtn.value) {
+    scrollToBottom();
+  }
+}
+
+function onPhotoError(msg: MessengerMessage) {
+  if (msg.local_preview_url) return;
+  const k = photoKey(msg);
+  // Одна тихая авто-попытка через 1.2с на случай краткого таймаута скачивания из Telegram
+  const retries = photoRetries.value[k] || 0;
+  if (retries < 1) {
+    setTimeout(() => {
+      photoRetries.value[k] = retries + 1;
+    }, 1200);
+    return;
+  }
+  failedPhotos.value[k] = true;
+}
+
+function retryPhotoLoad(msg: MessengerMessage) {
+  const k = photoKey(msg);
+  delete failedPhotos.value[k];
+  delete loadedPhotos.value[k];
+  photoRetries.value[k] = (photoRetries.value[k] || 0) + 1;
 }
 
 function replyPreview(replyId: number) {
@@ -2560,15 +2674,28 @@ async function submitMessage() {
 
   const replyId = replyingTo.value?.telegram_msg_id || null;
   if (pendingAttachment.value) {
+    const att = pendingAttachment.value;
+    if (att.isImage) {
+      // Мгновенно переносим фото в ленту как оптимистичное сообщение (0ms отклик)
+      pendingAttachment.value = null;
+      draftText.value = '';
+      if (accId && peerId) store.clearDraft(accId, peerId);
+      replyingTo.value = null;
+      pickerOpen.value = false;
+      void nextTick(() => {
+        autoResizeInput();
+        inputEl.value?.focus();
+      });
+      scrollToBottom(true);
+      void store.sendPhotoMessage(att.dataUrl, att.name, text, replyId).catch(() => {
+        showToast('Не удалось отправить фото');
+      });
+      return;
+    }
     if (sending.value) return;
     sending.value = true;
     try {
-      const att = pendingAttachment.value;
-      if (att.isImage) {
-        await store.sendPhotoMessage(att.dataUrl, att.name, text, replyId);
-      } else {
-        await store.sendFileMessage(att.dataUrl, att.name, att.mimeType, text, replyId);
-      }
+      await store.sendFileMessage(att.dataUrl, att.name, att.mimeType, text, replyId);
       pendingAttachment.value = null;
       draftText.value = '';
       if (accId && peerId) store.clearDraft(accId, peerId);
@@ -2576,6 +2703,8 @@ async function submitMessage() {
       pickerOpen.value = false;
       void nextTick(autoResizeInput);
       scrollToBottom();
+    } catch {
+      showToast('Не удалось отправить файл');
     } finally {
       sending.value = false;
     }
@@ -3897,13 +4026,89 @@ onBeforeUnmount(() => {
   background: rgba(79, 174, 78, 0.12);
 }
 
-.tg-msg-photo {
-  display: block;
+.tg-photo-frame {
+  position: relative;
   max-width: 100%;
   max-height: 340px;
-  border-radius: 10px;
+  border-radius: 12px;
+  overflow: hidden;
   margin-bottom: 4px;
   cursor: zoom-in;
+  background: linear-gradient(90deg, var(--tg-shimmer-base) 25%, var(--tg-shimmer-hi) 50%, var(--tg-shimmer-base) 75%);
+  background-size: 220% 100%;
+  animation: tg-shimmer 1.4s infinite linear;
+}
+.tg-photo-frame--loaded,
+.tg-photo-frame--error {
+  animation: none;
+  background: rgba(0, 0, 0, 0.14);
+}
+.tg-photo-frame--error {
+  cursor: pointer;
+}
+.tg-photo-thumb {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(14px) scale(1.08);
+  pointer-events: none;
+}
+.tg-msg-photo {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 340px;
+  object-fit: cover;
+  border-radius: 12px;
+  opacity: 0;
+  transition: opacity 220ms ease;
+}
+.tg-msg-photo.loaded {
+  opacity: 1;
+}
+.tg-photo-loader {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(10, 12, 20, 0.24);
+  pointer-events: none;
+}
+.tg-photo-spinner {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.28);
+  border-top-color: #ffffff;
+  background: rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(6px);
+  animation: tg-spin 0.78s linear infinite;
+}
+.tg-photo-retry {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: rgba(15, 18, 28, 0.72);
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+}
+.tg-photo-retry small {
+  font-size: 11.5px;
+  font-weight: 400;
+  opacity: 0.78;
 }
 .tg-msg-sticker { max-width: 160px; max-height: 160px; display: block; }
 .tg-msg-gif { max-width: 240px; max-height: 240px; border-radius: 12px; display: block; margin-bottom: 4px; }

@@ -12,6 +12,7 @@ import express from 'express';
 import { Api } from 'telegram';
 import { CustomFile } from 'telegram/client/uploads.js';
 import { NewMessage } from 'telegram/events/index.js';
+import { strippedPhotoToJpg } from 'telegram/Utils.js';
 import { db } from '../db.js';
 import { redactSecrets } from './client.js';
 import { buildUserbotSendOptions } from './message-format.js';
@@ -48,6 +49,26 @@ function ensureOutgoingAllowedOrThrow(peerId, context = 'messenger') {
 // ---------------------------------------------------------------------------
 // Helpers: сериализация GramJS Message -> формат tg_messages
 // ---------------------------------------------------------------------------
+function extractStrippedThumbDataUrl(sizes) {
+  if (!Array.isArray(sizes)) return null;
+  try {
+    const stripped = sizes.find((s) => s?.className === 'PhotoStrippedSize' && s?.bytes?.length);
+    if (stripped) {
+      const jpg = strippedPhotoToJpg(Buffer.from(stripped.bytes));
+      if (jpg && jpg.length) {
+        return `data:image/jpeg;base64,${jpg.toString('base64')}`;
+      }
+    }
+    const cached = sizes.find((s) => s?.className === 'PhotoCachedSize' && s?.bytes?.length);
+    if (cached) {
+      return `data:image/jpeg;base64,${Buffer.from(cached.bytes).toString('base64')}`;
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
 function detectMediaInfo(msg) {
   const media = msg?.media;
   if (!media) return { mediaType: null, mediaMeta: null };
@@ -55,12 +76,15 @@ function detectMediaInfo(msg) {
 
   if (cls === 'MessageMediaPhoto') {
     const sizes = media.photo?.sizes || [];
-    const largest = sizes[sizes.length - 1];
+    const sized = sizes.filter((s) => Number(s?.w || 0) > 0 && Number(s?.h || 0) > 0);
+    const largest = sized.length ? sized[sized.length - 1] : sizes[sizes.length - 1];
+    const thumb = extractStrippedThumbDataUrl(sizes);
     return {
       mediaType: 'photo',
       mediaMeta: {
         width: Number(largest?.w || 0) || null,
         height: Number(largest?.h || 0) || null,
+        ...(thumb ? { thumb } : {}),
       },
     };
   }
@@ -329,6 +353,81 @@ function upsertGramJsMessage(accountId, peerId, msg, employeeId = null) {
   };
 }
 
+const inFlightMediaDownloads = new Map(); // "accountId:peerId:msgId" -> Promise<{ file_path, media_type }>
+
+function saveLocalMediaCache(accountId, peerId, msgId, buf, ext = 'jpg') {
+  try {
+    if (!buf || !buf.length || !msgId) return null;
+    const dir = path.join(MEDIA_ROOT, String(accountId));
+    fs.mkdirSync(dir, { recursive: true });
+    const safeExt = String(ext || 'jpg').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'jpg';
+    const filePath = path.join(dir, `msg_${peerId}_${msgId}.${safeExt}`);
+    fs.writeFileSync(filePath, buf);
+    db.prepare(`UPDATE tg_messages SET media_local_path = ? WHERE account_id = ? AND peer_id = ? AND telegram_msg_id = ?`)
+      .run(filePath, String(accountId), String(peerId), Number(msgId));
+    return filePath;
+  } catch {
+    return null;
+  }
+}
+
+async function downloadAndCacheMedia(accountEntry, peerId, msgId, preloadedMsg = null) {
+  const accId = accountEntry.id;
+  const key = `${accId}:${peerId}:${msgId}`;
+  const cachedRow = db
+    .prepare(`SELECT media_local_path, media_type FROM tg_messages WHERE account_id = ? AND peer_id = ? AND telegram_msg_id = ?`)
+    .get(accId, String(peerId), Number(msgId));
+  if (cachedRow?.media_local_path && fs.existsSync(cachedRow.media_local_path)) {
+    return { file_path: cachedRow.media_local_path, media_type: cachedRow.media_type };
+  }
+
+  const existingPromise = inFlightMediaDownloads.get(key);
+  if (existingPromise) return existingPromise;
+
+  const task = (async () => {
+    let msg = preloadedMsg;
+    if (!msg?.media) {
+      const peer = resolvePeer(accountEntry, peerId);
+      const msgs = await accountEntry.client.getMessages(peer, { ids: [Number(msgId)] });
+      msg = msgs?.[0];
+    }
+    if (!msg?.media) {
+      const err = new Error('media_not_found');
+      err.status = 404;
+      throw err;
+    }
+
+    const buf = await accountEntry.client.downloadMedia(msg, {});
+    if (!buf || !buf.length) {
+      const err = new Error('media_empty');
+      err.status = 404;
+      throw err;
+    }
+
+    const { mediaType, mediaMeta } = detectMediaInfo(msg);
+    const docExt = mediaMeta?.fileName && /\.[a-z0-9]{1,8}$/i.test(mediaMeta.fileName)
+      ? mediaMeta.fileName.split('.').pop().toLowerCase()
+      : 'bin';
+    const ext = mediaType === 'voice' ? 'ogg'
+      : mediaType === 'sticker' ? (mediaMeta?.mimeType === 'video/webm' ? 'webm' : 'webp')
+      : mediaType === 'gif' || mediaType === 'video_note' || mediaType === 'video' ? 'mp4'
+      : mediaType === 'document' ? docExt
+      : 'jpg';
+    const filePath = saveLocalMediaCache(accId, peerId, msgId, buf, ext);
+    if (!filePath) {
+      const err = new Error('media_cache_write_failed');
+      err.status = 500;
+      throw err;
+    }
+    return { file_path: filePath, media_type: mediaType };
+  })().finally(() => {
+    inFlightMediaDownloads.delete(key);
+  });
+
+  inFlightMediaDownloads.set(key, task);
+  return task;
+}
+
 // ---------------------------------------------------------------------------
 // Резолв InputPeerUser по accountId + peerId
 // ---------------------------------------------------------------------------
@@ -511,6 +610,12 @@ export function attachMessengerListeners(accountEntry) {
       );
 
       pushEventToApi('message:new', { accountId, peerId, message: saved, unreadCount: nextUnread });
+
+      // Проактивно скачиваем входящее фото/голосовое/стикер сразу в фоне, чтобы к моменту
+      // запроса из браузера файл уже качался или лежал на диске (без лишнего getMessages)
+      if (saved.media_type === 'photo' || saved.media_type === 'voice' || saved.media_type === 'sticker') {
+        void downloadAndCacheMedia(accountEntry, peerId, saved.telegram_msg_id, msg).catch(() => {});
+      }
 
       // Если это новый диалог и entity не было в памяти GramJS (например UpdateShortMessage),
       // дозагружаем профиль собеседника асинхронно, чтобы сразу обновить имя, username и access_hash.
@@ -954,6 +1059,15 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
       });
       const saved = upsertGramJsMessage(acc.id, String(peer_id), sent, employee_id || null);
       if (saved) {
+        // Сразу кэшируем отправленное фото на диск — браузер получит его за <1мс без перекачивания из Telegram
+        const extMatch = String(filename || '').match(/\.([a-z0-9]{2,5})$/i);
+        const photoExt = extMatch && /^(jpg|jpeg|png|webp|gif)$/i.test(extMatch[1]) ? extMatch[1].toLowerCase() : 'jpg';
+        saveLocalMediaCache(acc.id, String(peer_id), saved.telegram_msg_id, buf, photoExt);
+        if (!saved.media_type) {
+          saved.media_type = 'photo';
+          db.prepare(`UPDATE tg_messages SET media_type = 'photo' WHERE account_id = ? AND peer_id = ? AND telegram_msg_id = ?`)
+            .run(acc.id, String(peer_id), saved.telegram_msg_id);
+        }
         db.prepare(`UPDATE tg_dialogs SET last_message_id = ?, last_message_text = ?, last_message_media_type = ?, last_message_out = 1, last_message_at = ?, unread_count = 0, updated_at = DATETIME('now') WHERE account_id = ? AND peer_id = ?`)
           .run(saved.telegram_msg_id, saved.text || '', saved.media_type || 'photo', saved.created_at, acc.id, String(peer_id));
         pushEventToApi('message:new', { accountId: acc.id, peerId: String(peer_id), message: saved, unreadCount: 0 });
@@ -994,6 +1108,8 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
       });
       const saved = upsertGramJsMessage(acc.id, String(peer_id), sent, employee_id || null);
       if (saved) {
+        const extMatch = safeName.match(/\.([a-z0-9]{1,8})$/i);
+        saveLocalMediaCache(acc.id, String(peer_id), saved.telegram_msg_id, buf, extMatch ? extMatch[1] : 'bin');
         db.prepare(`UPDATE tg_dialogs SET last_message_id = ?, last_message_text = ?, last_message_media_type = ?, last_message_out = 1, last_message_at = ?, unread_count = 0, updated_at = DATETIME('now') WHERE account_id = ? AND peer_id = ?`)
           .run(saved.telegram_msg_id, saved.text || '', saved.media_type || 'document', saved.created_at, acc.id, String(peer_id));
         pushEventToApi('message:new', { accountId: acc.id, peerId: String(peer_id), message: saved, unreadCount: 0 });
@@ -1028,6 +1144,7 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
       });
       const saved = upsertGramJsMessage(acc.id, String(peer_id), sent, employee_id || null);
       if (saved) {
+        saveLocalMediaCache(acc.id, String(peer_id), saved.telegram_msg_id, buf, 'ogg');
         db.prepare(`UPDATE tg_dialogs SET last_message_id = ?, last_message_text = '', last_message_media_type = 'voice', last_message_out = 1, last_message_at = ?, unread_count = 0, updated_at = DATETIME('now') WHERE account_id = ? AND peer_id = ?`)
           .run(saved.telegram_msg_id, saved.created_at, acc.id, String(peer_id));
         pushEventToApi('message:new', { accountId: acc.id, peerId: String(peer_id), message: saved, unreadCount: 0 });
@@ -1507,45 +1624,16 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
     }
   });
 
-  // --- Скачивание медиа и аватарок с кэшем на диск ---
+  // --- Скачивание медиа и аватарок с кэшем на диск и дедупликацией in-flight ---
   app.post('/messenger/media/download', checkSecret, async (req, res) => {
     const acc = requireAcc(req, res);
     if (!acc) return;
     const { peer_id, msg_id } = req.body || {};
     try {
-      const dir = path.join(MEDIA_ROOT, acc.id);
-      fs.mkdirSync(dir, { recursive: true });
-      const cachedRow = db
-        .prepare(`SELECT media_local_path, media_type, media_meta_json FROM tg_messages WHERE account_id = ? AND peer_id = ? AND telegram_msg_id = ?`)
-        .get(acc.id, String(peer_id), Number(msg_id));
-      if (cachedRow?.media_local_path && fs.existsSync(cachedRow.media_local_path)) {
-        return res.json({ ok: true, file_path: cachedRow.media_local_path, media_type: cachedRow.media_type });
-      }
-
-      const peer = resolvePeer(acc, peer_id);
-      const msgs = await acc.client.getMessages(peer, { ids: [Number(msg_id)] });
-      const msg = msgs?.[0];
-      if (!msg?.media) return res.status(404).json({ ok: false, error: 'media_not_found' });
-
-      const buf = await acc.client.downloadMedia(msg, {});
-      if (!buf || !buf.length) return res.status(404).json({ ok: false, error: 'media_empty' });
-
-      const { mediaType, mediaMeta } = detectMediaInfo(msg);
-      const docExt = mediaMeta?.fileName && /\.[a-z0-9]{1,8}$/i.test(mediaMeta.fileName)
-        ? mediaMeta.fileName.split('.').pop().toLowerCase()
-        : 'bin';
-      const ext = mediaType === 'voice' ? 'ogg'
-        : mediaType === 'sticker' ? (mediaMeta?.mimeType === 'video/webm' ? 'webm' : 'webp')
-        : mediaType === 'gif' || mediaType === 'video_note' || mediaType === 'video' ? 'mp4'
-        : mediaType === 'document' ? docExt
-        : 'jpg';
-      const filePath = path.join(dir, `msg_${peer_id}_${msg_id}.${ext}`);
-      fs.writeFileSync(filePath, buf);
-      db.prepare(`UPDATE tg_messages SET media_local_path = ? WHERE account_id = ? AND peer_id = ? AND telegram_msg_id = ?`)
-        .run(filePath, acc.id, String(peer_id), Number(msg_id));
-      res.json({ ok: true, file_path: filePath, media_type: mediaType });
+      const result = await downloadAndCacheMedia(acc, String(peer_id), Number(msg_id));
+      res.json({ ok: true, file_path: result.file_path, media_type: result.media_type });
     } catch (err) {
-      res.status(500).json({ ok: false, error: redactSecrets(err?.message || err) });
+      res.status(err.status || 500).json({ ok: false, error: redactSecrets(err?.message || err) });
     }
   });
 
