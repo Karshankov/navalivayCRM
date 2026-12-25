@@ -392,8 +392,8 @@
 
               <div class="tg-dialog-row2">
                 <span class="tg-dialog-preview">
-                  <template v-if="isPeerTyping(dlg.account_id, dlg.peer_id)">
-                    <em class="tg-typing-text">печатает…</em>
+                  <template v-if="peerTypingLabel(dlg.account_id, dlg.peer_id)">
+                    <em class="tg-typing-text">{{ peerTypingLabel(dlg.account_id, dlg.peer_id) }}</em>
                   </template>
                   <template v-else>
                     {{ previewText(dlg) }}
@@ -495,7 +495,7 @@
                     <span class="tg-status-blocked">заблокирован</span>
                   </template>
                   <template v-else-if="store.activePeerTyping">
-                    <em class="tg-typing-text">{{ store.activePeerTyping.includes('Audio') ? 'записывает голосовое…' : 'печатает…' }}</em>
+                    <em class="tg-typing-text">{{ formatPeerTypingAction(store.activePeerTyping) }}</em>
                   </template>
                   <template v-else-if="store.activeDialog?.online_status === 'online'">
                     <span class="tg-status-online">в сети</span>
@@ -825,6 +825,14 @@
                   </div>
                 </div>
               </template>
+
+              <!-- Индикатор набора текста собеседником внизу ленты -->
+              <div v-if="store.activePeerTyping" class="tg-msg-row tg-msg-row--in tg-typing-row">
+                <div class="tg-bubble tg-bubble--in tg-typing-bubble">
+                  <span class="tg-typing-dots" aria-hidden="true"><i /><i /><i /></span>
+                  <span class="tg-typing-bubble-label">{{ formatPeerTypingAction(store.activePeerTyping) }}</span>
+                </div>
+              </div>
             </div>
 
             <!-- Плавающая кнопка «Вниз ↓» как в Telegram Web -->
@@ -1391,6 +1399,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
+  formatPeerTypingAction,
   getDialogWaitMinutes,
   renderCrmQuickReply,
   useMessengerStore,
@@ -1914,9 +1923,10 @@ function previewText(dlg: MessengerDialog) {
   return (dlg.last_message_media_type && map[dlg.last_message_media_type]) || 'Нет сообщений';
 }
 
-function isPeerTyping(accountId: string, peerId: string) {
+function peerTypingLabel(accountId: string, peerId: string) {
   const entry = store.typingByChat?.[`${accountId}:${peerId}`];
-  return Boolean(entry && entry.expiresAt > Date.now());
+  if (!entry || entry.expiresAt <= Date.now()) return '';
+  return formatPeerTypingAction(entry.action);
 }
 
 function formatClock(iso?: string | null) {
@@ -2430,6 +2440,10 @@ function handleHubAction(action: string, context: { customerId?: string | null; 
 
 watch(() => store.activeMessages.length, (next, prev) => {
   if (next > prev) scrollToBottom();
+});
+
+watch(() => store.activePeerTyping, (val) => {
+  if (val && !showScrollDownBtn.value) scrollToBottom(true);
 });
 
 onBeforeUnmount(() => {
@@ -2981,6 +2995,49 @@ onBeforeUnmount(() => {
   color: var(--tg-accent);
   font-style: normal;
   font-weight: 500;
+}
+.tg-typing-row {
+  margin-top: 4px;
+}
+.tg-typing-bubble {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px !important;
+  min-height: 32px;
+}
+.tg-typing-bubble-label {
+  font-size: 13px;
+  color: var(--tg-ink-secondary);
+}
+.tg-typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.tg-typing-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tg-accent);
+  display: block;
+  animation: tgTypingBounce 1.15s infinite ease-in-out;
+}
+.tg-typing-dots i:nth-child(2) {
+  animation-delay: 0.16s;
+}
+.tg-typing-dots i:nth-child(3) {
+  animation-delay: 0.32s;
+}
+@keyframes tgTypingBounce {
+  0%, 80%, 100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  40% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
 }
 .tg-pin-ico {
   font-size: 12px;

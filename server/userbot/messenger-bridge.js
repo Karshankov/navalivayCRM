@@ -190,6 +190,14 @@ function toIsoFromUnix(sec) {
   return new Date(Number(sec) * 1000).toISOString().replace('T', ' ').slice(0, 19);
 }
 
+let lastPushErrorLogAt = 0;
+function logPushErrorThrottled(eventType, detail) {
+  const now = Date.now();
+  if (now - lastPushErrorLogAt < 15_000) return;
+  lastPushErrorLogAt = now;
+  console.warn(`[messenger] pushEventToApi(${eventType}) failed:`, redactSecrets(detail));
+}
+
 function pushEventToApi(eventType, payload) {
   const headers = { 'Content-Type': 'application/json' };
   if (SHARED_SECRET) headers['X-Userbot-Secret'] = SHARED_SECRET;
@@ -198,9 +206,15 @@ function pushEventToApi(eventType, payload) {
     headers,
     body: JSON.stringify({ event: eventType, payload }),
     signal: AbortSignal.timeout(3000),
-  }).catch(() => {
-    /* API может быть временно недоступен при рестарте */
-  });
+  })
+    .then((resp) => {
+      if (!resp.ok) {
+        logPushErrorThrottled(eventType, `HTTP ${resp.status} ${API_INTERNAL_URL}`);
+      }
+    })
+    .catch((err) => {
+      logPushErrorThrottled(eventType, err?.message || err);
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -484,6 +498,42 @@ export function attachMessengerListeners(accountEntry) {
 
       pushEventToApi('message:new', { accountId, peerId, message: saved, unreadCount: nextUnread });
 
+      // Если это новый диалог и entity не было в памяти GramJS (например UpdateShortMessage),
+      // дозагружаем профиль собеседника асинхронно, чтобы сразу обновить имя, username и access_hash.
+      if (!userEntity && !existing) {
+        void (async () => {
+          try {
+            const resolved = msg.out
+              ? (await msg.getChat?.().catch(() => null)) || (await client.getEntity(BigInt(peerId)).catch(() => null))
+              : (await msg.getSender?.().catch(() => null)) || (await client.getEntity(BigInt(peerId)).catch(() => null));
+            if (resolved && resolved.className === 'User') {
+              const resolvedTitle = [resolved.firstName, resolved.lastName].filter(Boolean).join(' ')
+                || (resolved.username ? `@${resolved.username}` : `ID ${peerId}`);
+              db.prepare(`
+                UPDATE tg_dialogs
+                SET access_hash = COALESCE(?, access_hash),
+                    title = CASE WHEN ? != '' THEN ? ELSE title END,
+                    username = COALESCE(?, username),
+                    phone = COALESCE(?, phone),
+                    updated_at = DATETIME('now')
+                WHERE account_id = ? AND peer_id = ?
+              `).run(
+                resolved.accessHash ? String(resolved.accessHash) : null,
+                resolvedTitle,
+                resolvedTitle,
+                resolved.username || null,
+                resolved.phone || null,
+                accountId,
+                peerId,
+              );
+              pushEventToApi('dialogs:synced', { accountId, peerId });
+            }
+          } catch {
+            /* ignore */
+          }
+        })();
+      }
+
       // Запуск автоматизаций CRM на входящее сообщение (нерабочее время, авто-теги, ключевые слова)
       if (!msg.out && saved.text) {
         void evaluateIncomingAutomations({
@@ -520,6 +570,7 @@ export function attachMessengerListeners(accountEntry) {
 
       if (cls === 'UpdatePeerBlocked' && update.peerId?.userId) {
         const peerId = String(update.peerId.userId);
+        if (isBetaEnv() && !isBetaTesterAllowed(peerId, { db })) return;
         const blocked = Boolean(update.blocked);
         db.prepare(`UPDATE tg_dialogs SET is_tg_blocked = ?, updated_at = DATETIME('now') WHERE account_id = ? AND peer_id = ?`)
           .run(blocked ? 1 : 0, accountId, peerId);
@@ -532,6 +583,7 @@ export function attachMessengerListeners(accountEntry) {
 
       if (cls === 'UpdateEditMessage' && update.message?.peerId?.userId) {
         const peerId = String(update.message.peerId.userId);
+        if (isBetaEnv() && !isBetaTesterAllowed(peerId, { db })) return;
         const saved = upsertGramJsMessage(accountId, peerId, update.message);
         if (saved) pushEventToApi('message:edit', { accountId, peerId, message: saved });
         return;
@@ -547,6 +599,7 @@ export function attachMessengerListeners(accountEntry) {
         db.prepare(`UPDATE tg_messages SET is_deleted = 1 WHERE account_id = ? AND telegram_msg_id IN (${ph})`)
           .run(accountId, ...ids);
         for (const row of affected) {
+          if (isBetaEnv() && !isBetaTesterAllowed(row.peer_id, { db })) continue;
           pushEventToApi('message:delete', { accountId, peerId: row.peer_id, messageIds: ids });
         }
         return;
@@ -554,6 +607,7 @@ export function attachMessengerListeners(accountEntry) {
 
       if (cls === 'UpdateReadHistoryOutbox' && update.peer?.userId) {
         const peerId = String(update.peer.userId);
+        if (isBetaEnv() && !isBetaTesterAllowed(peerId, { db })) return;
         const maxId = Number(update.maxId || 0);
         db.prepare(`UPDATE tg_dialogs SET last_read_outbox_max_id = MAX(last_read_outbox_max_id, ?) WHERE account_id = ? AND peer_id = ?`)
           .run(maxId, accountId, peerId);
@@ -563,6 +617,7 @@ export function attachMessengerListeners(accountEntry) {
 
       if (cls === 'UpdateReadHistoryInbox' && update.peer?.userId) {
         const peerId = String(update.peer.userId);
+        if (isBetaEnv() && !isBetaTesterAllowed(peerId, { db })) return;
         const maxId = Number(update.maxId || 0);
         const stillUnread = Number(update.stillUnreadCount || 0);
         db.prepare(`UPDATE tg_dialogs SET last_read_inbox_max_id = MAX(last_read_inbox_max_id, ?), unread_count = ? WHERE account_id = ? AND peer_id = ?`)
@@ -573,6 +628,7 @@ export function attachMessengerListeners(accountEntry) {
 
       if (cls === 'UpdateUserTyping' && update.userId) {
         const peerId = String(update.userId);
+        if (isBetaEnv() && !isBetaTesterAllowed(peerId, { db })) return;
         const action = update.action?.className || 'SendMessageTypingAction';
         pushEventToApi('peer:typing', { accountId, peerId, action });
         return;
@@ -580,6 +636,7 @@ export function attachMessengerListeners(accountEntry) {
 
       if (cls === 'UpdateUserStatus' && update.userId) {
         const peerId = String(update.userId);
+        if (isBetaEnv() && !isBetaTesterAllowed(peerId, { db })) return;
         const { onlineStatus, lastSeenAt } = formatUserStatus(update.status);
         db.prepare(`UPDATE tg_dialogs SET online_status = ?, last_seen_at = COALESCE(?, last_seen_at) WHERE account_id = ? AND peer_id = ?`)
           .run(onlineStatus, lastSeenAt, accountId, peerId);
@@ -589,6 +646,7 @@ export function attachMessengerListeners(accountEntry) {
 
       if (cls === 'UpdateMessageReactions' && update.peer?.userId && update.msgId) {
         const peerId = String(update.peer.userId);
+        if (isBetaEnv() && !isBetaTesterAllowed(peerId, { db })) return;
         const msgId = Number(update.msgId);
         const reactionsJson = serializeReactions(update.reactions);
         db.prepare(`UPDATE tg_messages SET reactions_json = ? WHERE account_id = ? AND peer_id = ? AND telegram_msg_id = ?`)
