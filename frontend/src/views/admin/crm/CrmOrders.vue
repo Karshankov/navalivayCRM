@@ -773,8 +773,17 @@
                           orderId: order.id,
                         })"
                       >{{ order.customer_name || 'Без имени' }}</button>
-                      <span v-if="order.customer_card_payment_enabled" class="order-card-card-access" data-test="order-card-card-access" role="img" aria-label="Клиенту разрешена оплата картой" title="Клиенту разрешена оплата картой">
-                        <span class="order-card-card-access-icon" aria-hidden="true"></span>
+                      <span
+                        class="order-card-cashback-badge"
+                        :class="getCustomerCashbackBalance(order) > 0 ? 'order-card-cashback-badge--positive' : 'order-card-cashback-badge--zero'"
+                        data-test="order-card-cashback-balance"
+                        :title="`Баланс кэшбэка клиента: ${formatCustomerCashbackBalance(order)}`"
+                      >
+                        <svg class="order-card-cashback-badge-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                          <circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.5" />
+                          <path d="M8 4.6v6.8M10.1 6.2c0-.8-.9-1.3-2.1-1.3s-2 .5-2 1.3c0 .9.9 1.2 2 1.4 1.2.2 2.2.5 2.2 1.5s-1 1.4-2.2 1.4-2.1-.5-2.1-1.4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" />
+                        </svg>
+                        <span>{{ formatCustomerCashbackBalance(order) }}</span>
                       </span>
                     </div>
                   </div>
@@ -2784,6 +2793,20 @@ function getOrderCashbackRedeemed(order: Order) {
   return Number(order.cashback_redeemed_minor || 0) / 100;
 }
 
+/** Текущий баланс кэшбэка на счету клиента (BYN). */
+function getCustomerCashbackBalance(order: Order) {
+  return Math.max(0, Number(order.customer_cashback_balance_minor || 0)) / 100;
+}
+
+function formatCustomerCashbackBalance(order: Order) {
+  const amount = getCustomerCashbackBalance(order);
+  const formatted = new Intl.NumberFormat("ru-RU", {
+    minimumFractionDigits: amount % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(amount);
+  return `${formatted} BYN`;
+}
+
 function handleNewOrders(newOrders: Order[]) {
   if (!newOrders.length) return;
   newOrderHighlight.value = true;
@@ -4331,9 +4354,11 @@ async function confirmCancelOrder() {
 .order-card-customer, .order-card-finance { min-width: 0; overflow-wrap: anywhere; }
 .order-card-customer { color: #081b4b; }
 .order-card-client-flags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
-.order-card-client-identity { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
-.order-card-card-access { display: inline-grid; place-items: center; flex: 0 0 24px; width: 24px; height: 24px; box-sizing: border-box; border: 0; border-radius: 7px; background: linear-gradient(135deg, rgba(52, 211, 153, 0.95), rgba(5, 150, 105, 0.9)); box-shadow: 0 4px 10px rgba(16, 185, 129, 0.22); }
-.order-card-card-access-icon { display: block; width: 18px; height: 18px; background: url('@/assets/icons/flaticon-credit-card.svg') center / contain no-repeat; }
+.order-card-client-identity { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.order-card-cashback-badge { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; height: 24px; padding: 0 8px; box-sizing: border-box; border-radius: 7px; font-size: 11px; font-weight: 700; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.order-card-cashback-badge--positive { border: 1px solid #cfe2ff; background: #edf5ff; color: #1759ed; }
+.order-card-cashback-badge--zero { border: 1px solid #e2e8f0; background: #f1f5f9; color: #64748b; }
+.order-card-cashback-badge-icon { display: block; flex: 0 0 13px; width: 13px; height: 13px; }
 .crm-orders-icon-credit { margin: 20px 0 0; color: #66799e; font-size: 10px; line-height: 1.4; }
 .crm-orders-icon-credit a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .order-card-customer [data-inviter-menu] { min-height: 0; font-size: 12px; line-height: normal; }

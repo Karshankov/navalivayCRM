@@ -291,30 +291,27 @@ describe('CrmOrders: redesign preserves order-card behavior', () => {
   });
 
   it.each([
-    ['new', true], ['new', false], ['new', undefined],
-    ['in_progress', true], ['in_progress', false], ['in_progress', undefined],
-  ] as const)('shows the compact card-access icon only when allowed (%s, %s)', async (status, enabled) => {
-    const { wrapper } = await setup(makeOrder({ status, customer_card_payment_enabled: enabled, payment_type: 'cash' }));
+    ['new', 700, '7 BYN', true],
+    ['new', 1250, '12,50 BYN', true],
+    ['new', 0, '0 BYN', false],
+    ['in_progress', 500, '5 BYN', true],
+    ['in_progress', undefined, '0 BYN', false],
+  ] as const)('shows customer cashback balance pill instead of card-access icon (%s, %s)', async (status, balanceMinor, expectedText, isPositive) => {
+    const { wrapper } = await setup(makeOrder({ status, customer_card_payment_enabled: true, customer_cashback_balance_minor: balanceMinor, payment_type: 'cash' }));
     const identity = wrapper.get('.order-card-client-identity');
-    const badge = identity.find('[data-test="order-card-card-access"]');
-    expect(badge.exists()).toBe(enabled === true);
+    expect(identity.find('[data-test="order-card-card-access"]').exists()).toBe(false);
+    const badge = identity.get('[data-test="order-card-cashback-balance"]');
     expect(identity.get('[data-test="order-customer-name"]').text()).toBe('Дима');
-    if (enabled) {
-      expect(badge.element.tagName).toBe('SPAN');
-      expect(badge.text()).toBe('');
-      expect(badge.attributes('role')).toBe('img');
-      expect(badge.attributes('aria-label')).toBe('Клиенту разрешена оплата картой');
-      expect(badge.attributes('title')).toBe('Клиенту разрешена оплата картой');
-      expect(badge.get('.order-card-card-access-icon').attributes('aria-hidden')).toBe('true');
-      expect(badge.find('button').exists()).toBe(false);
-    }
+    expect(badge.element.tagName).toBe('SPAN');
+    expect(badge.text()).toBe(expectedText);
+    expect(badge.classes()).toContain(isPositive ? 'order-card-cashback-badge--positive' : 'order-card-cashback-badge--zero');
     expect(wrapper.find('.order-card-client-flags').exists()).toBe(false);
     expect(wrapper.get('.order-card-payment').text()).toMatch(/налич/i);
   });
 
-  it('keeps blocking visible separately from the card-access icon', async () => {
-    const { wrapper } = await setup(makeOrder({ customer_card_payment_enabled: true, is_blocked: true }));
-    expect(wrapper.get('.order-card-client-identity [data-test="order-card-card-access"]').exists()).toBe(true);
+  it('keeps blocking visible separately from the cashback balance pill', async () => {
+    const { wrapper } = await setup(makeOrder({ customer_cashback_balance_minor: 300, is_blocked: true }));
+    expect(wrapper.get('.order-card-client-identity [data-test="order-card-cashback-balance"]').text()).toBe('3 BYN');
     expect(wrapper.get('.order-card-client-flags').text()).toContain('Заблокирован');
     expect(wrapper.find('.order-card-first').exists()).toBe(false);
   });
