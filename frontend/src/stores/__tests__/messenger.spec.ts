@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { mount } from '@vue/test-utils';
-import { getDialogWaitMinutes, isWithinReminderHours, renderCrmQuickReply, useMessengerStore } from '@/stores/messenger';
+import { formatPeerTypingAction, getDialogWaitMinutes, isWithinReminderHours, renderCrmQuickReply, useMessengerStore } from '@/stores/messenger';
 import { prepareOutgoingFormattedText, renderTelegramEntitiesHtml } from '@/utils/telegramFormat';
 import CrmMessages from '@/views/admin/crm/CrmMessages.vue';
 
@@ -151,5 +151,78 @@ describe('useMessengerStore & CRM quick reply interpolation', () => {
     expect(getDialogWaitMinutes({
       is_archived: true, is_muted: false, unread_count: 1, last_message_out: false, last_message_at: '2026-12-22 12:00:00',
     }, nowMs)).toBe(0);
+  });
+
+  it('formats Telegram typing actions and clears typing on cancel or incoming message', async () => {
+    expect(formatPeerTypingAction('SendMessageTypingAction')).toBe('печатает…');
+    expect(formatPeerTypingAction('SendMessageRecordAudioAction')).toBe('записывает голосовое…');
+    expect(formatPeerTypingAction('SendMessageUploadPhotoAction')).toBe('отправляет фото…');
+    expect(formatPeerTypingAction('SendMessageCancelAction')).toBe('');
+
+    const listeners = new Map<string, (ev: MessageEvent) => void>();
+    class FakeEventSource {
+      onerror: (() => void) | null = null;
+      addEventListener(type: string, cb: (ev: MessageEvent) => void) {
+        listeners.set(type, cb);
+      }
+      close() {}
+    }
+    vi.stubGlobal('EventSource', FakeEventSource as any);
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ ok: true, ticket: 'test_ticket', accounts: [], dialogs: [], folders: [], total_unread: 0 }),
+    })));
+
+    const store = useMessengerStore();
+    store.activeAccountId = 'acc_default';
+    store.activePeerId = '5000670859';
+    await store.connectSse();
+
+    listeners.get('connected')?.({ data: JSON.stringify({ ok: true, presence: {} }) } as MessageEvent);
+    expect(store.sseConnected).toBe(true);
+
+    listeners.get('peer:typing')?.({
+      data: JSON.stringify({ accountId: 'acc_default', peerId: '5000670859', action: 'SendMessageTypingAction' }),
+    } as MessageEvent);
+    expect(store.activePeerTyping).toBe('SendMessageTypingAction');
+
+    listeners.get('peer:typing')?.({
+      data: JSON.stringify({ accountId: 'acc_default', peerId: '5000670859', action: 'SendMessageCancelAction' }),
+    } as MessageEvent);
+    expect(store.activePeerTyping).toBeNull();
+
+    listeners.get('peer:typing')?.({
+      data: JSON.stringify({ accountId: 'acc_default', peerId: '5000670859', action: 'SendMessageTypingAction' }),
+    } as MessageEvent);
+    expect(store.activePeerTyping).toBe('SendMessageTypingAction');
+
+    listeners.get('message:new')?.({
+      data: JSON.stringify({
+        accountId: 'acc_default',
+        peerId: '5000670859',
+        unreadCount: 1,
+        message: {
+          account_id: 'acc_default',
+          peer_id: '5000670859',
+          telegram_msg_id: 201,
+          direction: 'in',
+          sender_id: '5000670859',
+          text: 'Привет в реальном времени!',
+          entities: [],
+          reply_to_msg_id: null,
+          media_type: null,
+          media_meta: null,
+          reactions: [],
+          is_edited: false,
+          is_deleted: false,
+          sent_by_employee_id: null,
+          created_at: '2026-12-25 10:30:00',
+        },
+      }),
+    } as MessageEvent);
+
+    expect(store.activePeerTyping).toBeNull();
+    expect(store.activeMessages.some((m) => m.telegram_msg_id === 201 && m.text === 'Привет в реальном времени!')).toBe(true);
+    store.disconnectSse();
   });
 });

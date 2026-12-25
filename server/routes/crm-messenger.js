@@ -57,14 +57,28 @@ export function interpolateCrmTemplate(body, context = {}) {
     .replace(/\{баланс\}/gi, balance);
 }
 
+function safeEqualSecret(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const ab = Buffer.from(a, 'utf8');
+  const bb = Buffer.from(b, 'utf8');
+  if (ab.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ab, bb);
+}
+
 // ---------------------------------------------------------------------------
 // 1. Внутренний webhook от userbot-процесса → ретрансляция в SSE
 // ---------------------------------------------------------------------------
 crmMessengerRouter.post('/api/internal/messenger-event', express.json({ limit: '1mb' }), (req, res) => {
   if (SHARED_SECRET) {
     const got = req.header('X-Userbot-Secret') || '';
-    if (got !== SHARED_SECRET) {
+    if (!safeEqualSecret(got, SHARED_SECRET)) {
       return res.status(401).json({ ok: false, error: 'unauthorized' });
+    }
+  } else {
+    const ip = String(req.socket?.remoteAddress || req.ip || '');
+    const isLoopback = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+    if (!isLoopback) {
+      return res.status(403).json({ ok: false, error: 'loopback_only' });
     }
   }
   const { event, payload } = req.body || {};

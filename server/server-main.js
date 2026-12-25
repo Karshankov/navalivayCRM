@@ -267,7 +267,8 @@ if (isBetaEnv()) {
       p === '/api/system/env' ||
       p === '/api/admin/login' ||
       p === '/api/admin/pos/session' ||
-      p === '/api/beta/auth-check'
+      p === '/api/beta/auth-check' ||
+      p === '/api/internal/messenger-event'
     ) {
       return next();
     }

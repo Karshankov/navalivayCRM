@@ -259,6 +259,19 @@ export function playChatMessageSound() {
   }
 }
 
+export function formatPeerTypingAction(action: string | null | undefined): string {
+  if (!action || action === 'SendMessageCancelAction') return '';
+  if (action.includes('RecordAudio')) return 'записывает голосовое…';
+  if (action.includes('UploadAudio')) return 'отправляет голосовое…';
+  if (action.includes('RecordRound')) return 'записывает видеосообщение…';
+  if (action.includes('UploadRound')) return 'отправляет видеосообщение…';
+  if (action.includes('UploadPhoto')) return 'отправляет фото…';
+  if (action.includes('UploadVideo')) return 'отправляет видео…';
+  if (action.includes('UploadDocument')) return 'отправляет файл…';
+  if (action.includes('ChooseSticker')) return 'выбирает стикер…';
+  return 'печатает…';
+}
+
 export function renderCrmQuickReply(body: string, ctx: MessengerCustomerContext | null): string {
   const name = ctx?.customer?.first_name || ctx?.peer?.title || 'клиент';
   const activeOrder = ctx?.active_orders?.[0];
@@ -415,6 +428,7 @@ export const useMessengerStore = defineStore('messenger', () => {
   const myStaffKey = ref(`staff_${Math.random().toString(36).slice(2, 8)}`);
 
   let eventSource: EventSource | null = null;
+  let hasConnectedSseOnce = false;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let presenceTimer: ReturnType<typeof setInterval> | null = null;
   let typingCleanupTimer: ReturnType<typeof setInterval> | null = null;
@@ -1100,7 +1114,13 @@ export const useMessengerStore = defineStore('messenger', () => {
       next[idx] = { ...next[idx], ...msg };
       messagesByChat.value[key] = next;
     } else {
-      messagesByChat.value[key] = [...list, msg].sort((a, b) => a.telegram_msg_id - b.telegram_msg_id);
+      messagesByChat.value[key] = [...list, msg].sort((a, b) => {
+        const aTemp = a.telegram_msg_id < 0;
+        const bTemp = b.telegram_msg_id < 0;
+        if (aTemp !== bTemp) return aTemp ? 1 : -1;
+        if (aTemp && bTemp) return b.telegram_msg_id - a.telegram_msg_id;
+        return a.telegram_msg_id - b.telegram_msg_id;
+      });
     }
   }
 
@@ -1118,11 +1138,25 @@ export const useMessengerStore = defineStore('messenger', () => {
           const parsed = JSON.parse(ev.data);
           if (parsed.presence) presenceByChat.value = parsed.presence;
         } catch { /* ignore */ }
+        if (hasConnectedSseOnce) {
+          // Подтягиваем сообщения/диалоги, которые могли прийти во время краткого обрыва SSE
+          if (activeAccountId.value) {
+            void fetchDialogs().catch(() => {});
+            if (activePeerId.value) {
+              void fetchMessages(activeAccountId.value, activePeerId.value, { sync: false }).catch(() => {});
+            }
+          }
+        }
+        hasConnectedSseOnce = true;
       });
 
       es.addEventListener('message:new', (ev: MessageEvent) => {
         try {
           const { accountId, peerId, message, unreadCount } = JSON.parse(ev.data);
+          const key = chatKey(accountId, peerId);
+          if (message?.direction === 'in' && typingByChat.value[key]) {
+            delete typingByChat.value[key];
+          }
           appendOrUpdateMessage(accountId, peerId, message);
           const isCurrentOpen = accountId === activeAccountId.value
             && peerId === activePeerId.value
@@ -1135,6 +1169,13 @@ export const useMessengerStore = defineStore('messenger', () => {
           }
           if (message.direction === 'in' && !isCurrentOpen && !isMutedChat) {
             maybeShowBrowserNotification(dlgForNotif?.title || 'Telegram', message.text || '', peerId);
+          }
+          // Если чат сейчас открыт и вкладка активна — отмечаем входящее прочитанным и в Telegram/БД
+          if (isCurrentOpen && message.direction === 'in' && Number(message.telegram_msg_id) > 0) {
+            void apiFetch(`/dialogs/${encodeURIComponent(accountId)}/${encodeURIComponent(peerId)}/read`, {
+              method: 'POST',
+              body: JSON.stringify({ max_id: Number(message.telegram_msg_id) }),
+            }).catch(() => {});
           }
           // Обновляем список диалогов и счётчик
           const dlg = dialogs.value.find((d) => d.account_id === accountId && d.peer_id === peerId);
@@ -1193,7 +1234,12 @@ export const useMessengerStore = defineStore('messenger', () => {
       es.addEventListener('peer:typing', (ev: MessageEvent) => {
         try {
           const { accountId, peerId, action } = JSON.parse(ev.data);
-          typingByChat.value[chatKey(accountId, peerId)] = { action, expiresAt: Date.now() + 6000 };
+          const key = chatKey(accountId, peerId);
+          if (!action || action === 'SendMessageCancelAction') {
+            delete typingByChat.value[key];
+          } else {
+            typingByChat.value[key] = { action, expiresAt: Date.now() + 6000 };
+          }
         } catch { /* ignore */ }
       });
 
@@ -1291,7 +1337,7 @@ export const useMessengerStore = defineStore('messenger', () => {
         for (const [k, v] of Object.entries(typingByChat.value)) {
           if (v.expiresAt <= now) delete typingByChat.value[k];
         }
-      }, 2000);
+      }, 1000);
     }
     if (!reminderTimer) {
       reminderTimer = setInterval(checkAndSendUnreadReminders, 30_000);

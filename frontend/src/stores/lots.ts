@@ -627,13 +627,17 @@ export const useLotsStore = defineStore('lots', () => {
     completionOrigin.value = null
   }
 
-  async function cancelAssembly(router: Router) {
-    const wasEditing = Boolean(editingCartInstance.value)
+  function resetAssembly() {
     activeLot.value = null
     editingCartInstance.value = null
     selectionsByStep.value = {}
     currentStepIndex.value = 0
     completionOrigin.value = null
+  }
+
+  async function cancelAssembly(router: Router) {
+    const wasEditing = Boolean(editingCartInstance.value)
+    resetAssembly()
     if (wasEditing) {
       await router.push({ name: 'checkout' })
     }
@@ -673,5 +677,6 @@ export const useLotsStore = defineStore('lots', () => {
     nextOrComplete,
     completeAssembly,
     cancelAssembly,
+    resetAssembly,
   }
 })
