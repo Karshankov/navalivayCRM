@@ -1394,7 +1394,7 @@ function handleSubmit() {
 
 .lw-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 360px;
+  grid-template-columns: minmax(0, 1fr) 390px;
   gap: 18px;
   align-items: start;
 }
@@ -1915,10 +1915,8 @@ function handleSubmit() {
 
 .lw-preview-wrap {
   width: 100%;
-  max-width: 390px;
-  margin: 0 auto;
-  padding: 0 16px;
-  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
 }
 
 .lw-error {
