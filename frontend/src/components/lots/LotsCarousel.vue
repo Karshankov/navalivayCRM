@@ -277,7 +277,7 @@ function formatPrice(val: number): string {
   margin: 0 -16px 8px;
   padding: 2px 0 4px;
   overflow: hidden;
-  --lot-card-width: min(calc(100% - 32px), 368px);
+  --lot-card-width: min(100%, 368px);
   --lot-edge: 16px;
   --lot-pad: 15px;
 }
@@ -298,7 +298,7 @@ function formatPrice(val: number): string {
   -webkit-overflow-scrolling: touch;
   touch-action: pan-x pan-y;
   scrollbar-width: none;
-  padding: 2px max(var(--lot-edge), calc(100% - var(--lot-card-width) - var(--lot-edge))) 0 var(--lot-edge);
+  padding: 2px var(--lot-edge) 0 var(--lot-edge);
   scroll-padding-left: var(--lot-edge);
   scroll-behavior: smooth;
 }
@@ -508,6 +508,7 @@ function formatPrice(val: number): string {
   margin: 0;
   font-size: 10.5px;
   line-height: 1.36;
+  letter-spacing: -0.1px;
   font-weight: 600;
   color: #6b7280;
   white-space: pre-line;
@@ -700,7 +701,7 @@ function formatPrice(val: number): string {
 
 @media (max-width: 380px) {
   .lots-promo-section {
-    --lot-card-width: calc(100% - 24px);
+    --lot-card-width: min(100%, 368px);
     --lot-edge: 12px;
     --lot-pad: 13px;
   }
