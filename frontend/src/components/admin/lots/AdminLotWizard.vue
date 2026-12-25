@@ -1914,7 +1914,11 @@ function handleSubmit() {
 }
 
 .lw-preview-wrap {
-  margin: 0 -10px;
+  width: 100%;
+  max-width: 390px;
+  margin: 0 auto;
+  padding: 0 16px;
+  box-sizing: border-box;
 }
 
 .lw-error {
