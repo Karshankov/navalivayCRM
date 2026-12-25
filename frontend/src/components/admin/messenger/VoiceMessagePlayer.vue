@@ -137,17 +137,26 @@ onBeforeUnmount(() => {
   padding: 2px 0;
 }
 .tg-voice__play {
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   border-radius: 999px;
   border: 0;
-  background: var(--tg-primary-solid);
+  background: var(--tg-accent-gradient, var(--tg-primary-solid));
   color: #fff;
   font-size: 12px;
   display: grid;
   place-items: center;
   cursor: pointer;
   flex-shrink: 0;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18);
+  transition: transform 120ms ease, filter 120ms ease;
+}
+.tg-voice__play:hover {
+  transform: scale(1.06);
+  filter: brightness(1.06);
+}
+.tg-voice__play:active {
+  transform: scale(0.95);
 }
 .tg-voice--out .tg-voice__play {
   background: rgba(255, 255, 255, 0.24);
@@ -201,6 +210,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   opacity: 0.85;
 }
 .tg-voice__speed {

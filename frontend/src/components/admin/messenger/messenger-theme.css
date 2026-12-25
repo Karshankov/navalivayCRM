@@ -1,66 +1,92 @@
-/* Дизайн-токены 1-в-1 Telegram Web (Dark по умолчанию + Light по переключателю) */
+/* Премиальная дизайн-система встроенного Telegram-клиента CRM (Obsidian Dark + Airy Light) */
 
 .tg-crm {
-  /* Telegram Web Dark (как на web.telegram.org) */
-  --tg-bg: #0f0f0f;
-  --tg-surface: #212121;
-  --tg-surface-elevated: #2c2c2c;
-  --tg-surface-muted: #181818;
-  --tg-surface-hover: #2c2c2c;
-  --tg-border: rgba(255, 255, 255, 0.08);
+  /* Obsidian Glass Dark */
+  --tg-bg: #0b0d13;
+  --tg-surface: #141721;
+  --tg-surface-glass: rgba(20, 23, 33, 0.82);
+  --tg-surface-elevated: #1c202e;
+  --tg-surface-muted: #181c28;
+  --tg-surface-hover: rgba(255, 255, 255, 0.06);
+  --tg-border: rgba(255, 255, 255, 0.075);
   --tg-border-strong: rgba(255, 255, 255, 0.14);
-  --tg-ink: #ffffff;
-  --tg-ink-secondary: #aaaaaa;
-  --tg-ink-muted: #707579;
-  --tg-accent: #8774e1;
-  --tg-accent-hover: #7b66dd;
-  --tg-accent-soft: rgba(135, 116, 225, 0.16);
-  --tg-primary: #8774e1;
-  --tg-primary-solid: #8774e1;
-  --tg-primary-soft: rgba(135, 116, 225, 0.18);
-  --tg-danger-solid: #e53935;
-  --tg-success: #4dcd5e;
-  --tg-bubble-in: #212121;
-  --tg-bubble-in-border: transparent;
-  --tg-bubble-out: #8774e1;
+  --tg-ink: #f4f6fb;
+  --tg-ink-secondary: #9aa3b8;
+  --tg-ink-muted: #697288;
+  --tg-accent: #8270f4;
+  --tg-accent-hover: #715ee9;
+  --tg-accent-gradient: linear-gradient(135deg, #8675f7 0%, #6653df 100%);
+  --tg-accent-soft: rgba(130, 112, 244, 0.16);
+  --tg-accent-glow: 0 8px 24px rgba(114, 96, 236, 0.32);
+  --tg-primary: #8270f4;
+  --tg-primary-solid: #8270f4;
+  --tg-primary-soft: rgba(130, 112, 244, 0.16);
+  --tg-danger-solid: #ef4444;
+  --tg-draft-color: #f87171;
+  --tg-success: #34d399;
+  --tg-check-read: #93c5fd;
+  --tg-bubble-in: #1b202e;
+  --tg-bubble-in-border: rgba(255, 255, 255, 0.065);
+  --tg-bubble-in-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
+  --tg-bubble-out: #7765ec;
+  --tg-bubble-out-bg: linear-gradient(135deg, #8372f5 0%, #6552dd 100%);
+  --tg-bubble-out-border: rgba(255, 255, 255, 0.14);
+  --tg-bubble-out-shadow: 0 4px 16px rgba(98, 80, 220, 0.28);
   --tg-bubble-out-text: #ffffff;
-  --tg-date-pill-bg: rgba(0, 0, 0, 0.42);
-  --tg-date-pill-text: #ffffff;
-  --tg-pattern-color: rgba(135, 116, 225, 0.14);
-  --tg-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+  --tg-date-pill-bg: rgba(15, 18, 28, 0.62);
+  --tg-date-pill-border: rgba(255, 255, 255, 0.08);
+  --tg-date-pill-text: #e2e8f0;
+  --tg-pattern-color: rgba(134, 117, 247, 0.12);
+  --tg-shadow: 0 16px 44px rgba(0, 0, 0, 0.52);
+  --tg-shimmer-base: rgba(255, 255, 255, 0.05);
+  --tg-shimmer-hi: rgba(255, 255, 255, 0.12);
   color: var(--tg-ink);
-  font-family: "Roboto", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
 .tg-crm[data-theme="light"] {
-  /* Telegram Web Light */
-  --tg-bg: #d7e5cf;
+  /* Airy Telegram Light */
+  --tg-bg: #dbe9d6;
   --tg-surface: #ffffff;
-  --tg-surface-elevated: #f4f4f5;
-  --tg-surface-muted: #f4f4f5;
-  --tg-surface-hover: #f4f4f5;
-  --tg-border: #e6e6e6;
-  --tg-border-strong: #d4d4d8;
-  --tg-ink: #000000;
-  --tg-ink-secondary: #707579;
-  --tg-ink-muted: #8e9297;
-  --tg-accent: #3390ec;
-  --tg-accent-hover: #2b82d9;
-  --tg-accent-soft: rgba(51, 144, 236, 0.12);
-  --tg-primary: #3390ec;
-  --tg-primary-solid: #3390ec;
-  --tg-primary-soft: rgba(51, 144, 236, 0.14);
-  --tg-danger-solid: #e53935;
-  --tg-success: #4dcd5e;
+  --tg-surface-glass: rgba(255, 255, 255, 0.84);
+  --tg-surface-elevated: #f8fafc;
+  --tg-surface-muted: #f1f4f9;
+  --tg-surface-hover: rgba(15, 23, 42, 0.05);
+  --tg-border: rgba(15, 23, 42, 0.08);
+  --tg-border-strong: rgba(15, 23, 42, 0.14);
+  --tg-ink: #0f172a;
+  --tg-ink-secondary: #5c667a;
+  --tg-ink-muted: #8b95a7;
+  --tg-accent: #2b8be6;
+  --tg-accent-hover: #1f7ad1;
+  --tg-accent-gradient: linear-gradient(135deg, #3799f4 0%, #247cd8 100%);
+  --tg-accent-soft: rgba(43, 139, 230, 0.12);
+  --tg-accent-glow: 0 6px 18px rgba(43, 139, 230, 0.24);
+  --tg-primary: #2b8be6;
+  --tg-primary-solid: #2b8be6;
+  --tg-primary-soft: rgba(43, 139, 230, 0.12);
+  --tg-danger-solid: #dc2626;
+  --tg-draft-color: #dc2626;
+  --tg-success: #22c55e;
+  --tg-check-read: #3fa648;
   --tg-bubble-in: #ffffff;
-  --tg-bubble-in-border: rgba(0, 0, 0, 0.04);
-  --tg-bubble-out: #eeffde;
-  --tg-bubble-out-text: #000000;
-  --tg-date-pill-bg: rgba(74, 142, 58, 0.35);
+  --tg-bubble-in-border: rgba(15, 23, 42, 0.05);
+  --tg-bubble-in-shadow: 0 1px 3px rgba(15, 23, 42, 0.07), 0 4px 12px rgba(15, 23, 42, 0.04);
+  --tg-bubble-out: #e6fcd9;
+  --tg-bubble-out-bg: linear-gradient(135deg, #ecffe0 0%, #dff8cf 100%);
+  --tg-bubble-out-border: rgba(63, 166, 72, 0.16);
+  --tg-bubble-out-shadow: 0 1px 3px rgba(34, 97, 40, 0.08), 0 4px 12px rgba(34, 97, 40, 0.04);
+  --tg-bubble-out-text: #0f172a;
+  --tg-date-pill-bg: rgba(43, 98, 52, 0.42);
+  --tg-date-pill-border: rgba(255, 255, 255, 0.22);
   --tg-date-pill-text: #ffffff;
-  --tg-pattern-color: rgba(74, 142, 58, 0.12);
-  --tg-shadow: 0 8px 28px rgba(0, 0, 0, 0.1);
+  --tg-pattern-color: rgba(62, 130, 56, 0.12);
+  --tg-shadow: 0 12px 34px rgba(15, 23, 42, 0.12);
+  --tg-shimmer-base: rgba(15, 23, 42, 0.05);
+  --tg-shimmer-hi: rgba(15, 23, 42, 0.11);
 }
 
 .tg-crm-shell {
@@ -73,13 +99,13 @@
   overflow: hidden;
 }
 
-/* Тонкие нативные скроллбары Telegram Web */
+/* Тонкие нативные скроллбары */
 .tg-crm * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
 }
 .tg-crm[data-theme="light"] * {
-  scrollbar-color: rgba(0, 0, 0, 0.16) transparent;
+  scrollbar-color: rgba(15, 23, 42, 0.16) transparent;
 }
 .tg-crm *::-webkit-scrollbar {
   width: 6px;
@@ -89,17 +115,17 @@
   background: transparent;
 }
 .tg-crm *::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.14);
   border-radius: 999px;
 }
 .tg-crm *::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.28);
 }
 .tg-crm[data-theme="light"] *::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.16);
+  background: rgba(15, 23, 42, 0.15);
 }
 .tg-crm[data-theme="light"] *::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.28);
+  background: rgba(15, 23, 42, 0.28);
 }
 
 @keyframes tg-pop {
@@ -108,8 +134,8 @@
 }
 
 @keyframes tg-msg-in {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; transform: translateY(7px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 @keyframes tg-toast-in {
@@ -117,35 +143,51 @@
   to { opacity: 1; transform: translate(-50%, 0) scale(1); }
 }
 
+@keyframes tg-shimmer {
+  0% { background-position: -220% 0; }
+  100% { background-position: 220% 0; }
+}
+
+@keyframes tg-live-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.55); }
+  65% { box-shadow: 0 0 0 5px rgba(52, 211, 153, 0); }
+}
+
 .tg-crm-body {
   display: grid;
-  grid-template-columns: 384px minmax(0, 1fr) 356px;
+  grid-template-columns: 364px minmax(0, 1fr) 348px;
   flex: 1;
   min-height: 0;
   overflow: hidden;
 }
 
 .tg-crm-body--no-right {
-  grid-template-columns: 384px minmax(0, 1fr);
+  grid-template-columns: 364px minmax(0, 1fr);
 }
 
 .tg-crm-body--compact {
   grid-template-columns: 280px minmax(0, 1fr);
 }
 
-/* Фирменный паттерн-обои Telegram на фоне переписки */
+/* Атмосферный фон-обои Telegram (Dark Aurora + Airy Sage Light) */
 .tg-wallpaper {
   background-color: var(--tg-bg);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cg fill='none' stroke='%238774e1' stroke-opacity='0.14' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 28l18-7-6 18-4-7-8-4z'/%3E%3Ccircle cx='84' cy='26' r='10'/%3E%3Cpath d='M80 24h.01M88 24h.01M80 30c2 2 6 2 8 0'/%3E%3Cpath d='M140 20c5-5 13 0 10 7-2 5-10 10-10 10s-8-5-10-10c-3-7 5-12 10-7z'/%3E%3Crect x='20' y='78' width='22' height='16' rx='4'/%3E%3Cpath d='M25 86h12M25 90h7'/%3E%3Cpath d='M92 74l3 7 8 1-6 5 2 8-7-4-7 4 2-8-6-5 8-1z'/%3E%3Cpath d='M148 76a10 10 0 1 0 10 10 8 8 0 0 1-10-10z'/%3E%3Cpath d='M26 140a11 11 0 0 1 20-6 9 9 0 0 1 2 18H26a8 8 0 0 1 0-12z'/%3E%3Cpath d='M86 130v16m0-16l12-3v14'/%3E%3Ccircle cx='83' cy='146' r='3'/%3E%3Ccircle cx='95' cy='141' r='3'/%3E%3Cpath d='M138 134h20v14h-12l-5 4v-4h-3z'/%3E%3C/g%3E%3C/svg%3E");
-  background-size: 180px 180px;
+  background-image:
+    radial-gradient(ellipse 68% 54% at 18% 12%, rgba(124, 107, 240, 0.15), transparent 62%),
+    radial-gradient(ellipse 62% 52% at 84% 86%, rgba(56, 189, 248, 0.1), transparent 60%),
+    radial-gradient(ellipse 50% 42% at 52% 48%, rgba(139, 92, 246, 0.06), transparent 68%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cg fill='none' stroke='%238774e1' stroke-opacity='0.1' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 28l18-7-6 18-4-7-8-4z'/%3E%3Ccircle cx='84' cy='26' r='10'/%3E%3Cpath d='M80 24h.01M88 24h.01M80 30c2 2 6 2 8 0'/%3E%3Cpath d='M140 20c5-5 13 0 10 7-2 5-10 10-10 10s-8-5-10-10c-3-7 5-12 10-7z'/%3E%3Crect x='20' y='78' width='22' height='16' rx='4'/%3E%3Cpath d='M25 86h12M25 90h7'/%3E%3Cpath d='M92 74l3 7 8 1-6 5 2 8-7-4-7 4 2-8-6-5 8-1z'/%3E%3Cpath d='M148 76a10 10 0 1 0 10 10 8 8 0 0 1-10-10z'/%3E%3Cpath d='M26 140a11 11 0 0 1 20-6 9 9 0 0 1 2 18H26a8 8 0 0 1 0-12z'/%3E%3Cpath d='M86 130v16m0-16l12-3v14'/%3E%3Ccircle cx='83' cy='146' r='3'/%3E%3Ccircle cx='95' cy='141' r='3'/%3E%3Cpath d='M138 134h20v14h-12l-5 4v-4h-3z'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 100% 100%, 100% 100%, 100% 100%, 180px 180px;
 }
 
 .tg-crm[data-theme="light"] .tg-wallpaper {
-  background-color: #d6e4cc;
+  background-color: #d7e8d2;
   background-image:
-    radial-gradient(ellipse at 25% 20%, rgba(255, 255, 255, 0.35), transparent 55%),
-    radial-gradient(ellipse at 80% 80%, rgba(169, 206, 152, 0.45), transparent 55%),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cg fill='none' stroke='%234a8e3a' stroke-opacity='0.14' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 28l18-7-6 18-4-7-8-4z'/%3E%3Ccircle cx='84' cy='26' r='10'/%3E%3Cpath d='M80 24h.01M88 24h.01M80 30c2 2 6 2 8 0'/%3E%3Cpath d='M140 20c5-5 13 0 10 7-2 5-10 10-10 10s-8-5-10-10c-3-7 5-12 10-7z'/%3E%3Crect x='20' y='78' width='22' height='16' rx='4'/%3E%3Cpath d='M25 86h12M25 90h7'/%3E%3Cpath d='M92 74l3 7 8 1-6 5 2 8-7-4-7 4 2-8-6-5 8-1z'/%3E%3Cpath d='M148 76a10 10 0 1 0 10 10 8 8 0 0 1-10-10z'/%3E%3Cpath d='M26 140a11 11 0 0 1 20-6 9 9 0 0 1 2 18H26a8 8 0 0 1 0-12z'/%3E%3Cpath d='M86 130v16m0-16l12-3v14'/%3E%3Ccircle cx='83' cy='146' r='3'/%3E%3Ccircle cx='95' cy='141' r='3'/%3E%3Cpath d='M138 134h20v14h-12l-5 4v-4h-3z'/%3E%3C/g%3E%3C/svg%3E");
+    radial-gradient(ellipse 68% 58% at 22% 16%, rgba(255, 255, 255, 0.55), transparent 60%),
+    radial-gradient(ellipse 60% 56% at 84% 82%, rgba(134, 197, 130, 0.45), transparent 60%),
+    radial-gradient(ellipse 52% 48% at 74% 18%, rgba(186, 224, 245, 0.35), transparent 58%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cg fill='none' stroke='%233d7d34' stroke-opacity='0.11' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 28l18-7-6 18-4-7-8-4z'/%3E%3Ccircle cx='84' cy='26' r='10'/%3E%3Cpath d='M80 24h.01M88 24h.01M80 30c2 2 6 2 8 0'/%3E%3Cpath d='M140 20c5-5 13 0 10 7-2 5-10 10-10 10s-8-5-10-10c-3-7 5-12 10-7z'/%3E%3Crect x='20' y='78' width='22' height='16' rx='4'/%3E%3Cpath d='M25 86h12M25 90h7'/%3E%3Cpath d='M92 74l3 7 8 1-6 5 2 8-7-4-7 4 2-8-6-5 8-1z'/%3E%3Cpath d='M148 76a10 10 0 1 0 10 10 8 8 0 0 1-10-10z'/%3E%3Cpath d='M26 140a11 11 0 0 1 20-6 9 9 0 0 1 2 18H26a8 8 0 0 1 0-12z'/%3E%3Cpath d='M86 130v16m0-16l12-3v14'/%3E%3Ccircle cx='83' cy='146' r='3'/%3E%3Ccircle cx='95' cy='141' r='3'/%3E%3Cpath d='M138 134h20v14h-12l-5 4v-4h-3z'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 100% 100%, 100% 100%, 100% 100%, 180px 180px;
 }
 
 @media (max-width: 1200px) {

@@ -25,11 +25,25 @@ import { createBlock, getActiveBlockForCustomerId, getPendingBanForUsername } fr
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const MEDIA_ROOT = path.resolve(__dirname, '../data/messenger-media');
+const MEDIA_ROOT = process.env.MESSENGER_MEDIA_DIR
+  ? path.resolve(process.env.MESSENGER_MEDIA_DIR)
+  : path.join(
+      path.dirname(path.resolve(process.env.DATABASE_FILE || path.resolve(__dirname, '../data/navalivay.db'))),
+      'messenger-media',
+    );
 const API_INTERNAL_URL = `http://127.0.0.1:${process.env.PORT || 8082}/api/internal/messenger-event`;
 const SHARED_SECRET = (process.env.USERBOT_SECRET || '').trim();
 
 fs.mkdirSync(MEDIA_ROOT, { recursive: true });
+
+function ensureOutgoingAllowedOrThrow(peerId, context = 'messenger') {
+  const guard = assertOutgoingRecipientAllowed(String(peerId), { db, channel: 'messenger', context });
+  if (!guard.allowed) {
+    const err = new Error(guard.reason || 'outgoing_blocked_by_beta_guard');
+    err.status = 403;
+    throw err;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Helpers: сериализация GramJS Message -> формат tg_messages
@@ -904,7 +918,7 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
     if (!acc) return;
     const { peer_id, text, reply_to_msg_id, parse_mode, employee_id } = req.body || {};
     try {
-      assertOutgoingRecipientAllowed(String(peer_id), { db });
+      ensureOutgoingAllowedOrThrow(peer_id, 'messenger');
       await acc.rateLimitedDelay();
       const peer = resolvePeer(acc, peer_id);
       const sendOpts = buildUserbotSendOptions(String(text || ''), parse_mode === 'html' ? 'html' : null);
@@ -927,7 +941,7 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
     if (!acc) return;
     const { peer_id, image_base64, filename = 'photo.jpg', caption = '', reply_to_msg_id, employee_id } = req.body || {};
     try {
-      assertOutgoingRecipientAllowed(String(peer_id), { db });
+      ensureOutgoingAllowedOrThrow(peer_id, 'messenger');
       await acc.rateLimitedDelay();
       const buf = Buffer.from(String(image_base64 || '').replace(/^data:[^;]+;base64,/, ''), 'base64');
       if (!buf.length) return res.status(400).json({ ok: false, error: 'empty_photo' });
@@ -964,7 +978,7 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
       employee_id,
     } = req.body || {};
     try {
-      assertOutgoingRecipientAllowed(String(peer_id), { db });
+      ensureOutgoingAllowedOrThrow(peer_id, 'messenger');
       await acc.rateLimitedDelay();
       const buf = Buffer.from(String(file_base64 || '').replace(/^data:[^;]+;base64,/, ''), 'base64');
       if (!buf.length) return res.status(400).json({ ok: false, error: 'empty_file' });
@@ -995,7 +1009,7 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
     if (!acc) return;
     const { peer_id, audio_base64, duration = 1, reply_to_msg_id, employee_id } = req.body || {};
     try {
-      assertOutgoingRecipientAllowed(String(peer_id), { db });
+      ensureOutgoingAllowedOrThrow(peer_id, 'messenger');
       await acc.rateLimitedDelay();
       const buf = Buffer.from(String(audio_base64 || '').replace(/^data:[^;]+;base64,/, ''), 'base64');
       if (!buf.length) return res.status(400).json({ ok: false, error: 'empty_voice' });
@@ -1014,6 +1028,8 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
       });
       const saved = upsertGramJsMessage(acc.id, String(peer_id), sent, employee_id || null);
       if (saved) {
+        db.prepare(`UPDATE tg_dialogs SET last_message_id = ?, last_message_text = '', last_message_media_type = 'voice', last_message_out = 1, last_message_at = ?, unread_count = 0, updated_at = DATETIME('now') WHERE account_id = ? AND peer_id = ?`)
+          .run(saved.telegram_msg_id, saved.created_at, acc.id, String(peer_id));
         pushEventToApi('message:new', { accountId: acc.id, peerId: String(peer_id), message: saved, unreadCount: 0 });
       }
       res.json({ ok: true, message: saved });
@@ -1027,7 +1043,7 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
     if (!acc) return;
     const { peer_id, document_id, access_hash, file_reference_b64, reply_to_msg_id, employee_id } = req.body || {};
     try {
-      assertOutgoingRecipientAllowed(String(peer_id), { db });
+      ensureOutgoingAllowedOrThrow(peer_id, 'messenger');
       await acc.rateLimitedDelay();
       const peer = resolvePeer(acc, peer_id);
       const inputDoc = new Api.InputDocument({
@@ -1041,6 +1057,8 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
       });
       const saved = upsertGramJsMessage(acc.id, String(peer_id), sent, employee_id || null);
       if (saved) {
+        db.prepare(`UPDATE tg_dialogs SET last_message_id = ?, last_message_text = ?, last_message_media_type = ?, last_message_out = 1, last_message_at = ?, unread_count = 0, updated_at = DATETIME('now') WHERE account_id = ? AND peer_id = ?`)
+          .run(saved.telegram_msg_id, saved.text || '', saved.media_type || 'document', saved.created_at, acc.id, String(peer_id));
         pushEventToApi('message:new', { accountId: acc.id, peerId: String(peer_id), message: saved, unreadCount: 0 });
       }
       res.json({ ok: true, message: saved });
@@ -1075,7 +1093,7 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
     if (!acc) return;
     const { from_peer_id, to_peer_id, msg_ids } = req.body || {};
     try {
-      assertOutgoingRecipientAllowed(String(to_peer_id), { db });
+      ensureOutgoingAllowedOrThrow(to_peer_id, 'forward');
       const ids = (Array.isArray(msg_ids) ? msg_ids : [msg_ids]).map(Number).filter(Boolean);
       if (!ids.length) return res.status(400).json({ ok: false, error: 'msg_ids_required' });
       await acc.rateLimitedDelay();
@@ -1349,14 +1367,24 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
     try {
       const peer = resolvePeer(acc, peer_id);
       const reaction = emoticon ? [new Api.ReactionEmoji({ emoticon: String(emoticon) })] : [];
-      await acc.client.invoke(
+      const resUpdates = await acc.client.invoke(
         new Api.messages.SendReaction({
           peer,
           msgId: Number(msg_id),
           reaction,
         }),
       );
-      res.json({ ok: true });
+      const updatesList = Array.isArray(resUpdates?.updates) ? resUpdates.updates : [];
+      const reactionUpd = updatesList.find((u) => u?.className === 'UpdateMessageReactions');
+      let reactions = null;
+      if (reactionUpd?.reactions) {
+        const reactionsJson = serializeReactions(reactionUpd.reactions);
+        db.prepare(`UPDATE tg_messages SET reactions_json = ? WHERE account_id = ? AND peer_id = ? AND telegram_msg_id = ?`)
+          .run(reactionsJson, acc.id, String(peer_id), Number(msg_id));
+        reactions = JSON.parse(reactionsJson);
+        pushEventToApi('message:reactions', { accountId: acc.id, peerId: String(peer_id), msgId: Number(msg_id), reactions });
+      }
+      res.json({ ok: true, reactions });
     } catch (err) {
       res.status(500).json({ ok: false, error: redactSecrets(err?.errorMessage || err?.message || err) });
     }
@@ -1407,7 +1435,7 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
     if (!acc) return;
     const { peer_id, shortcut_id, shortcut_count = 1 } = req.body || {};
     try {
-      assertOutgoingRecipientAllowed(String(peer_id), { db });
+      ensureOutgoingAllowedOrThrow(peer_id, 'messenger');
       await acc.rateLimitedDelay();
       const peer = resolvePeer(acc, peer_id);
       const result = await sendQuickReply({

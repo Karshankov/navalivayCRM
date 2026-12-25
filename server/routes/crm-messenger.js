@@ -3,6 +3,8 @@
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { db } from '../db.js';
 import { authMiddleware } from '../auth.js';
@@ -20,6 +22,15 @@ import {
 } from '../utils/crm-messenger-hub.js';
 
 export const crmMessengerRouter = express.Router();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const MEDIA_ROOT = process.env.MESSENGER_MEDIA_DIR
+  ? path.resolve(process.env.MESSENGER_MEDIA_DIR)
+  : path.join(
+      path.dirname(path.resolve(process.env.DATABASE_FILE || path.resolve(__dirname, '../data/navalivay.db'))),
+      'messenger-media',
+    );
 
 const USERBOT_BASE = `http://127.0.0.1:${process.env.USERBOT_HTTP_PORT || 8083}`;
 const SHARED_SECRET = (process.env.USERBOT_SECRET || '').trim();
@@ -747,18 +758,28 @@ function queryTokenToHeader(req, _res, next) {
   next();
 }
 
-// Медиа и аватарки (отдаём напрямую с диска после скачивания через userbot)
+// Медиа и аватарки (мгновенно отдаём с диска при cache-hit, без лишнего HTTP-вызова в userbot)
 crmMessengerRouter.get('/api/admin/crm/messenger/media/:accountId/:peerId/:msgId', queryTokenToHeader, authMiddleware, async (req, res) => {
   try {
+    const accountId = String(req.params.accountId || '').trim();
+    const peerId = String(req.params.peerId || '').trim();
+    const msgId = Number(req.params.msgId);
+    const cached = db
+      .prepare(`SELECT media_local_path FROM tg_messages WHERE account_id = ? AND peer_id = ? AND telegram_msg_id = ?`)
+      .get(accountId, peerId, msgId);
+    if (cached?.media_local_path && fs.existsSync(cached.media_local_path)) {
+      res.setHeader('Cache-Control', 'private, max-age=604800, immutable');
+      return res.sendFile(cached.media_local_path);
+    }
     const data = await callUserbot('/messenger/media/download', {
       method: 'POST',
-      body: { account_id: req.params.accountId, peer_id: req.params.peerId, msg_id: Number(req.params.msgId) },
+      body: { account_id: accountId, peer_id: peerId, msg_id: msgId },
       timeoutMs: 30_000,
     });
     if (!data?.file_path || !fs.existsSync(data.file_path)) {
       return res.status(404).end();
     }
-    res.setHeader('Cache-Control', 'private, max-age=86400');
+    res.setHeader('Cache-Control', 'private, max-age=604800, immutable');
     return res.sendFile(data.file_path);
   } catch {
     return res.status(404).end();
@@ -767,6 +788,13 @@ crmMessengerRouter.get('/api/admin/crm/messenger/media/:accountId/:peerId/:msgId
 
 crmMessengerRouter.get('/api/admin/crm/messenger/avatar/:accountId/:peerId', queryTokenToHeader, authMiddleware, async (req, res) => {
   try {
+    const accountId = String(req.params.accountId || '').replace(/[^0-9a-z_-]/gi, '');
+    const peerId = String(req.params.peerId || '').replace(/[^0-9a-z_-]/gi, '');
+    const directPath = path.join(MEDIA_ROOT, accountId, 'avatars', `${peerId}.jpg`);
+    if (fs.existsSync(directPath)) {
+      res.setHeader('Cache-Control', 'private, max-age=86400');
+      return res.sendFile(directPath);
+    }
     const data = await callUserbot('/messenger/avatar/download', {
       method: 'POST',
       body: { account_id: req.params.accountId, peer_id: req.params.peerId },
@@ -784,6 +812,15 @@ crmMessengerRouter.get('/api/admin/crm/messenger/avatar/:accountId/:peerId', que
 
 crmMessengerRouter.get('/api/admin/crm/messenger/doc-thumb/:accountId/:docId', queryTokenToHeader, authMiddleware, async (req, res) => {
   try {
+    const accountId = String(req.params.accountId || '').replace(/[^0-9a-z_-]/gi, '');
+    const safeId = String(req.params.docId || '').replace(/[^0-9]/g, '');
+    const mime = String(req.query.mime || 'image/webp');
+    const ext = mime === 'video/webm' ? 'webm' : mime === 'video/mp4' ? 'mp4' : 'webp';
+    const directPath = path.join(MEDIA_ROOT, accountId, 'thumbs', `${safeId}.${ext}`);
+    if (safeId && fs.existsSync(directPath)) {
+      res.setHeader('Cache-Control', 'private, max-age=604800, immutable');
+      return res.sendFile(directPath);
+    }
     const data = await callUserbot('/messenger/doc-thumb/download', {
       method: 'POST',
       body: {
@@ -791,14 +828,14 @@ crmMessengerRouter.get('/api/admin/crm/messenger/doc-thumb/:accountId/:docId', q
         document_id: req.params.docId,
         access_hash: String(req.query.accessHash || ''),
         file_reference_b64: String(req.query.fileRef || ''),
-        mime_type: String(req.query.mime || 'image/webp'),
+        mime_type: mime,
       },
       timeoutMs: 15_000,
     });
     if (!data?.file_path || !fs.existsSync(data.file_path)) {
       return res.status(404).end();
     }
-    res.setHeader('Cache-Control', 'private, max-age=604800');
+    res.setHeader('Cache-Control', 'private, max-age=604800, immutable');
     return res.sendFile(data.file_path);
   } catch {
     return res.status(404).end();
@@ -818,6 +855,17 @@ crmMessengerRouter.get('/api/admin/crm/messenger/custom-emoji-sets/:accountId', 
 
 crmMessengerRouter.get('/api/admin/crm/messenger/custom-emoji/:accountId/:docId', queryTokenToHeader, authMiddleware, async (req, res) => {
   try {
+    const accountId = String(req.params.accountId || '').replace(/[^0-9a-z_-]/gi, '');
+    const safeId = String(req.params.docId || '').replace(/[^0-9]/g, '');
+    if (safeId) {
+      for (const ext of ['webp', 'webm']) {
+        const directPath = path.join(MEDIA_ROOT, accountId, 'custom-emoji', `${safeId}.${ext}`);
+        if (fs.existsSync(directPath)) {
+          res.setHeader('Cache-Control', 'private, max-age=604800, immutable');
+          return res.sendFile(directPath);
+        }
+      }
+    }
     const data = await callUserbot('/messenger/custom-emoji/download', {
       method: 'POST',
       body: {
@@ -829,7 +877,7 @@ crmMessengerRouter.get('/api/admin/crm/messenger/custom-emoji/:accountId/:docId'
     if (!data?.file_path || !fs.existsSync(data.file_path)) {
       return res.status(404).end();
     }
-    res.setHeader('Cache-Control', 'private, max-age=604800');
+    res.setHeader('Cache-Control', 'private, max-age=604800, immutable');
     return res.sendFile(data.file_path);
   } catch {
     return res.status(404).end();

@@ -194,16 +194,16 @@ async function createTemplate() {
 
 <style scoped>
 .tg-qr-bar {
-  border-radius: 16px;
-  background: rgba(33, 33, 33, 0.9);
-  backdrop-filter: blur(14px);
-  border: 1px solid var(--tg-border);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
-  padding: 8px 12px 10px;
+  border-radius: 18px;
+  background: var(--tg-surface-glass);
+  backdrop-filter: blur(20px) saturate(165%);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  border: 1px solid var(--tg-border-strong);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.28);
+  padding: 9px 12px 10px;
 }
 :global(.tg-crm[data-theme="light"]) .tg-qr-bar {
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.08);
 }
 .tg-qr-bar__label {
   display: inline-flex;
@@ -297,6 +297,11 @@ async function createTemplate() {
 .tg-qr-card:hover {
   border-color: var(--tg-primary-solid);
   background: var(--tg-primary-soft);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
+}
+.tg-qr-card:active {
+  transform: translateY(0) scale(0.99);
 }
 .tg-qr-card__top {
   width: 100%;

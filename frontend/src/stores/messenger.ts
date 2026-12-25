@@ -168,6 +168,19 @@ const SOUND_STORAGE_KEY = 'navalivay_messenger_sound';
 const QUICK_SEND_MODE_KEY = 'navalivay_messenger_quick_send_mode';
 const DND_STORAGE_KEY = 'navalivay_messenger_dnd_until';
 const REMINDER_STORAGE_KEY = 'navalivay_messenger_unread_reminder';
+const DRAFTS_STORAGE_KEY = 'navalivay_messenger_drafts';
+
+function loadSavedDrafts(): Record<string, string> {
+  if (typeof localStorage === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(DRAFTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
 
 export const REMINDER_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -301,6 +314,43 @@ export const useMessengerStore = defineStore('messenger', () => {
   const quickRepliesByAccount = ref<Record<string, { telegram_business: TelegramQuickReply[]; crm_templates: CrmQuickReply[] }>>({});
   const typingByChat = ref<Record<string, { action: string; expiresAt: number }>>({});
   const presenceByChat = ref<Record<string, ChatViewer[]>>({});
+  const draftsByChat = ref<Record<string, string>>(loadSavedDrafts());
+  const syncingActiveChat = ref(false);
+
+  function persistDrafts() {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(draftsByChat.value));
+    } catch { /* ignore */ }
+  }
+
+  function getDraft(accountId: string, peerId: string): string {
+    if (!accountId || !peerId) return '';
+    return draftsByChat.value[chatKey(accountId, peerId)] || '';
+  }
+
+  function setDraft(accountId: string, peerId: string, text: string) {
+    if (!accountId || !peerId) return;
+    const key = chatKey(accountId, peerId);
+    if (text && text.trim().length > 0) {
+      draftsByChat.value[key] = text;
+    } else if (key in draftsByChat.value) {
+      delete draftsByChat.value[key];
+    }
+    persistDrafts();
+  }
+
+  function clearDraft(accountId: string, peerId: string) {
+    setDraft(accountId, peerId, '');
+  }
+
+  function recomputeAccountUnread(accountId: string) {
+    const acc = accounts.value.find((a) => a.id === accountId);
+    if (!acc) return;
+    acc.unread_total = dialogs.value
+      .filter((d) => d.account_id === accountId && !d.is_archived)
+      .reduce((sum, d) => sum + Number(d.unread_count || 0), 0);
+  }
 
   const filter = ref<'all' | 'unread' | 'active_order' | 'delivery' | 'waiting_reply' | 'archived'>('all');
   const activeFolderId = ref<number | null>(null);
@@ -622,9 +672,13 @@ export const useMessengerStore = defineStore('messenger', () => {
     } catch { /* ignore */ }
   }
 
-  async function fetchMessages(accountId: string, peerId: string, { beforeId = 0, sync = true } = {}) {
+  async function fetchMessages(
+    accountId: string,
+    peerId: string,
+    { beforeId = 0, sync = true, silent = false } = {},
+  ) {
     const key = chatKey(accountId, peerId);
-    loadingMessages.value = true;
+    if (!silent) loadingMessages.value = true;
     try {
       const qs = new URLSearchParams({ limit: '40' });
       if (beforeId > 0) qs.set('beforeId', String(beforeId));
@@ -632,17 +686,49 @@ export const useMessengerStore = defineStore('messenger', () => {
       const data = await apiFetch<{ ok: boolean; messages: MessengerMessage[]; has_more: boolean }>(
         `/messages/${encodeURIComponent(accountId)}/${encodeURIComponent(peerId)}?${qs.toString()}`,
       );
+      const incoming = data.messages || [];
       if (beforeId > 0) {
         const existing = messagesByChat.value[key] || [];
         const existingIds = new Set(existing.map((m) => m.telegram_msg_id));
-        const prepended = (data.messages || []).filter((m) => !existingIds.has(m.telegram_msg_id));
+        const prepended = incoming.filter((m) => !existingIds.has(m.telegram_msg_id));
         messagesByChat.value[key] = [...prepended, ...existing];
       } else {
-        messagesByChat.value[key] = data.messages || [];
+        // Сохраняем любые незавершённые оптимистичные сообщения (id < 0) в конце списка
+        const existing = messagesByChat.value[key] || [];
+        const pendingOptimistic = existing.filter((m) => m.telegram_msg_id < 0);
+        // Если уже были загружены более ранние сообщения (больше 40), мягко мерджим без потери прокрученной истории
+        if (existing.length > incoming.length && incoming.length > 0) {
+          const byId = new Map<number, MessengerMessage>();
+          for (const m of existing) {
+            if (m.telegram_msg_id > 0) byId.set(m.telegram_msg_id, m);
+          }
+          for (const m of incoming) {
+            byId.set(m.telegram_msg_id, m);
+          }
+          const merged = [...byId.values()].sort((a, b) => a.telegram_msg_id - b.telegram_msg_id);
+          messagesByChat.value[key] = pendingOptimistic.length ? [...merged, ...pendingOptimistic] : merged;
+        } else {
+          messagesByChat.value[key] = pendingOptimistic.length ? [...incoming, ...pendingOptimistic] : incoming;
+        }
       }
       hasMoreByChat.value[key] = Boolean(data.has_more);
     } finally {
-      loadingMessages.value = false;
+      if (!silent) loadingMessages.value = false;
+    }
+  }
+
+  const prefetchedChats = new Set<string>();
+  function prefetchChat(peerId: string) {
+    if (!activeAccountId.value || !peerId) return;
+    const accId = activeAccountId.value;
+    const key = chatKey(accId, peerId);
+    if (prefetchedChats.has(key) || (messagesByChat.value[key]?.length ?? 0) > 0) return;
+    prefetchedChats.add(key);
+    void fetchMessages(accId, peerId, { sync: false, silent: true }).catch(() => {
+      prefetchedChats.delete(key);
+    });
+    if (!customerContextByChat.value[key]) {
+      void fetchCustomerContext(accId, peerId).catch(() => {});
     }
   }
 
@@ -655,28 +741,51 @@ export const useMessengerStore = defineStore('messenger', () => {
     return data.messages || [];
   }
 
+  let selectChatSeq = 0;
   async function selectChat(peerId: string) {
     if (!activeAccountId.value) return;
+    const seq = ++selectChatSeq;
     activePeerId.value = peerId;
     const accId = activeAccountId.value;
+    const key = chatKey(accId, peerId);
+    const hasCachedMsgs = (messagesByChat.value[key]?.length ?? 0) > 0;
     sendPresenceHeartbeat(false);
-    await Promise.all([
-      fetchMessages(accId, peerId, { sync: true }),
-      fetchCustomerContext(accId, peerId),
-    ]);
-    // Отмечаем прочитанным в Telegram при открытии чата
-    const dlg = dialogs.value.find((d) => d.account_id === accId && d.peer_id === peerId);
-    const msgs = messagesByChat.value[chatKey(accId, peerId)] || [];
-    const maxId = msgs.length ? msgs[msgs.length - 1].telegram_msg_id : (dlg?.last_message_id || 0);
-    if (dlg && dlg.unread_count > 0 && maxId > 0) {
-      dlg.unread_count = 0;
-      const acc = accounts.value.find((a) => a.id === accId);
-      if (acc) acc.unread_total = dialogs.value.reduce((s, d) => s + (d.is_archived ? 0 : d.unread_count), 0);
-      void apiFetch(`/dialogs/${encodeURIComponent(accId)}/${encodeURIComponent(peerId)}/read`, {
-        method: 'POST',
-        body: JSON.stringify({ max_id: maxId }),
-      }).catch(() => {});
+
+    // 1. Мгновенный рендер: если сообщений ещё нет в RAM — сначала читаем из SQLite (~5 мс)
+    const fastTasks: Promise<unknown>[] = [fetchCustomerContext(accId, peerId)];
+    if (!hasCachedMsgs) {
+      fastTasks.unshift(fetchMessages(accId, peerId, { sync: false, silent: false }));
     }
+    await Promise.all(fastTasks);
+    if (seq !== selectChatSeq) return;
+
+    // Отмечаем прочитанным сразу после открытия
+    const markReadIfNeeded = () => {
+      const dlg = dialogs.value.find((d) => d.account_id === accId && d.peer_id === peerId);
+      const msgs = messagesByChat.value[key] || [];
+      const realMsgs = msgs.filter((m) => m.telegram_msg_id > 0);
+      const maxId = realMsgs.length ? realMsgs[realMsgs.length - 1].telegram_msg_id : (dlg?.last_message_id || 0);
+      if (dlg && dlg.unread_count > 0 && maxId > 0) {
+        dlg.unread_count = 0;
+        recomputeAccountUnread(accId);
+        void apiFetch(`/dialogs/${encodeURIComponent(accId)}/${encodeURIComponent(peerId)}/read`, {
+          method: 'POST',
+          body: JSON.stringify({ max_id: maxId }),
+        }).catch(() => {});
+      }
+    };
+    markReadIfNeeded();
+
+    // 2. Тихая фоновая досинхронизация свежих сообщений с Telegram без блокировки UI
+    syncingActiveChat.value = true;
+    void fetchMessages(accId, peerId, { sync: true, silent: true })
+      .then(() => {
+        if (seq === selectChatSeq) markReadIfNeeded();
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (seq === selectChatSeq) syncingActiveChat.value = false;
+      });
   }
 
   async function markActiveChatRead() {
@@ -912,10 +1021,46 @@ export const useMessengerStore = defineStore('messenger', () => {
 
   async function reactToMessage(msgId: number, emoticon: string) {
     if (!activeAccountId.value || !activePeerId.value) return;
-    await apiFetch(
-      `/messages/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(activePeerId.value)}/${msgId}/react`,
+    const accId = activeAccountId.value;
+    const peerId = activePeerId.value;
+    const key = chatKey(accId, peerId);
+    const list = messagesByChat.value[key];
+    // Оптимистичное обновление реакций (0ms отклик)
+    if (list) {
+      const idx = list.findIndex((m) => m.telegram_msg_id === msgId);
+      if (idx >= 0) {
+        const msg = list[idx];
+        const prev = Array.isArray(msg.reactions) ? msg.reactions.map((r) => ({ ...r })) : [];
+        let nextReactions = prev
+          .map((r) => (r.chosen ? { ...r, chosen: false, count: Math.max(0, r.count - 1) } : r))
+          .filter((r) => r.count > 0);
+        if (emoticon) {
+          const existing = nextReactions.find((r) => r.emoticon === emoticon);
+          if (existing) {
+            existing.chosen = true;
+            existing.count += 1;
+          } else {
+            nextReactions.push({ emoticon, documentId: null, count: 1, chosen: true });
+          }
+        }
+        const nextList = [...list];
+        nextList[idx] = { ...msg, reactions: nextReactions };
+        messagesByChat.value[key] = nextList;
+      }
+    }
+    const data = await apiFetch<{ ok: boolean; reactions?: MessengerMessage['reactions'] | null }>(
+      `/messages/${encodeURIComponent(accId)}/${encodeURIComponent(peerId)}/${msgId}/react`,
       { method: 'POST', body: JSON.stringify({ emoticon }) },
     );
+    if (Array.isArray(data?.reactions) && messagesByChat.value[key]) {
+      const cur = messagesByChat.value[key];
+      const idx = cur.findIndex((m) => m.telegram_msg_id === msgId);
+      if (idx >= 0) {
+        const next = [...cur];
+        next[idx] = { ...next[idx], reactions: data.reactions };
+        messagesByChat.value[key] = next;
+      }
+    }
   }
 
   async function forwardMessages(toPeerId: string, msgIds: number[]) {
@@ -1190,10 +1335,12 @@ export const useMessengerStore = defineStore('messenger', () => {
               if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
               return String(b.last_message_at || '').localeCompare(String(a.last_message_at || ''));
             });
+            recomputeAccountUnread(accountId);
           } else if (accountId === activeAccountId.value) {
             void fetchDialogs();
+          } else {
+            void fetchAccounts();
           }
-          void fetchAccounts();
         } catch { /* ignore */ }
       });
 
@@ -1227,7 +1374,10 @@ export const useMessengerStore = defineStore('messenger', () => {
         try {
           const { accountId, peerId, unreadCount } = JSON.parse(ev.data);
           const dlg = dialogs.value.find((d) => d.account_id === accountId && d.peer_id === peerId);
-          if (dlg) dlg.unread_count = Number(unreadCount || 0);
+          if (dlg) {
+            dlg.unread_count = Number(unreadCount || 0);
+            recomputeAccountUnread(accountId);
+          }
         } catch { /* ignore */ }
       });
 
@@ -1384,8 +1534,14 @@ export const useMessengerStore = defineStore('messenger', () => {
     activePeerTyping,
     typingByChat,
     presenceByChat,
+    draftsByChat,
+    syncingActiveChat,
     messagesByChat,
     hasMoreByChat,
+    getDraft,
+    setDraft,
+    clearDraft,
+    prefetchChat,
     filter,
     activeFolderId,
     activeTagId,
