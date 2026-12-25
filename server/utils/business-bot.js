@@ -54,6 +54,7 @@ export const BOT_STATUS_EVENTS = Object.freeze([
   'referral_rewarded',
   'referral_invite_share',
   'order_cashback_disabled',
+  'order_no_change',
 ]);
 
 /** TTL верификационного кода — 30 дней. После истечения клиент должен снова

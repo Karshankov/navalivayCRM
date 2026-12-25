@@ -225,6 +225,21 @@
               <span v-else class="crm-card-limit-track crm-card-limit-track--unknown" aria-hidden="true" />
             </span>
           </button>
+          <label
+            class="crm-no-change-toggle"
+            :class="{ 'crm-no-change-toggle--active': noChangeEnabled, 'crm-no-change-toggle--loading': noChangeLoading }"
+            data-test="orders-no-change-toggle"
+            title="Если включено, сразу после «Заказ собран» клиенту отдельным сообщением уйдёт предупреждение (текст настраивается в Настройках → Сообщения клиентам)"
+          >
+            <input
+              type="checkbox"
+              class="crm-no-change-checkbox"
+              :checked="noChangeEnabled"
+              :disabled="noChangeLoading"
+              @change="toggleNoChange"
+            />
+            <span>Нет сдачи</span>
+          </label>
         <span class="crm-orders-toolbar-spacer" aria-hidden="true" />
           <div class="crm-refresh-control">
           <span class="crm-sync-status" :class="{ 'crm-sync-status--warning': !syncHealthy }" role="status" aria-live="polite" data-test="orders-sync-status"><span class="crm-sync-status-dot" aria-hidden="true"></span>{{ syncStatus }}</span>
@@ -3817,9 +3832,56 @@ async function contactClient(orderId: string) {
   }
 }
 
+const noChangeEnabled = ref(false);
+const noChangeLoading = ref(false);
+
+async function loadNoChangeState() {
+  try {
+    const res = await fetch('/api/admin/crm/no-change', { credentials: 'include' });
+    if (!res.ok) return;
+    const data = await res.json();
+    noChangeEnabled.value = Boolean(data?.enabled);
+  } catch (err) {
+    console.warn('[CRM] Failed to load no-change state', err);
+  }
+}
+
+async function toggleNoChange(event: Event) {
+  const input = event.target as HTMLInputElement | null;
+  const nextValue = Boolean(input?.checked);
+  if (noChangeLoading.value) return;
+  noChangeLoading.value = true;
+  const prevValue = noChangeEnabled.value;
+  noChangeEnabled.value = nextValue;
+  try {
+    const res = await fetch('/api/admin/crm/no-change', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ enabled: nextValue }),
+    });
+    if (!res.ok) throw new Error('Не удалось сохранить настройку');
+    const data = await res.json();
+    noChangeEnabled.value = Boolean(data?.enabled);
+    showOrderToast({
+      kind: 'success',
+      message: noChangeEnabled.value
+        ? 'Галочка «Нет сдачи» включена: после сборки клиентам уйдёт доп. сообщение'
+        : 'Галочка «Нет сдачи» выключена',
+    });
+  } catch (err: any) {
+    noChangeEnabled.value = prevValue;
+    if (input) input.checked = prevValue;
+    showOrderToast({ kind: 'error', message: err?.message || 'Не удалось переключить «Нет сдачи»' });
+  } finally {
+    noChangeLoading.value = false;
+  }
+}
+
 onMounted(async () => {
   // Сканер штрихкода сразу готов к работе (USB-сканер «печатает» в поле).
   await nextTick(() => clientCodeInputRef.value?.focus());
+  void loadNoChangeState();
   void refreshToolbarCardLimit();
   cardLimitTimer = setInterval(() => { void refreshToolbarCardLimit(); }, 30_000);
   minskTodayTimer = setInterval(() => { minskTodayKey.value = computeMinskTodayKey(); }, 60_000);
@@ -4604,5 +4666,53 @@ async function confirmCancelOrder() {
 .order-card-button--delivery-paid:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+.crm-no-change-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid #dbe2ee;
+  background: #ffffff;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.crm-no-change-toggle:hover {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+
+.crm-no-change-toggle--active {
+  background: #fff7ed;
+  border-color: #fb923c;
+  color: #9a3412;
+  box-shadow: 0 2px 8px rgba(234, 88, 12, 0.14);
+}
+
+.crm-no-change-toggle--active:hover {
+  background: #ffedd5;
+  border-color: #f97316;
+}
+
+.crm-no-change-toggle--loading {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.crm-no-change-checkbox {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: #ea580c;
+  cursor: inherit;
 }
 </style>

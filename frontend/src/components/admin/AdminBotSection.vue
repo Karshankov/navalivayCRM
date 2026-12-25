@@ -649,6 +649,7 @@ const STATUS_EVENT_LABELS: Record<string, string> = {
   order_issued: "Заказ выдан",
   order_cancelled: "Заказ отменён",
   order_cashback_disabled: "Кэшбэк не начисляется (скидка)",
+  order_no_change: "Нет сдачи (доп. сообщение после сборки)",
   pickup_reminder_2045: "Напоминание о самовывозе (вечер)",
   pickup_postponed_tomorrow: "Заказ перенесён на завтра",
   pickup_postponed_cancelled: "Автоотмена перенесённого заказа",
