@@ -45,6 +45,40 @@
       >
         <Bars3Icon class="w-6 h-6" />
       </button>
+
+      <RouterLink
+        v-if="isOrdersReference"
+        to="/admin/crm/messages"
+        class="admin-focus-dock__switch"
+        data-test="focus-dock-chats"
+        aria-label="Перейти в чаты"
+      >
+        <ChatBubbleOvalLeftEllipsisIcon class="w-5 h-5 text-slate-800 shrink-0" />
+        <span>Чаты</span>
+        <span
+          v-if="messengerUnreadCount > 0"
+          class="admin-focus-dock__badge admin-focus-dock__badge--blue"
+        >
+          {{ messengerUnreadCount > 99 ? '99+' : messengerUnreadCount }}
+        </span>
+      </RouterLink>
+
+      <RouterLink
+        v-else-if="isMessengerPage"
+        to="/admin/crm/orders"
+        class="admin-focus-dock__switch"
+        data-test="focus-dock-orders"
+        aria-label="Перейти к заказам"
+      >
+        <ClipboardDocumentCheckIcon class="w-5 h-5 text-slate-800 shrink-0" />
+        <span>Заказы</span>
+        <span
+          v-if="newOrdersCount > 0"
+          class="admin-focus-dock__badge admin-focus-dock__badge--red"
+        >
+          {{ newOrdersCount > 99 ? '99+' : newOrdersCount }}
+        </span>
+      </RouterLink>
     </div>
 
     <!-- Мобильная кнопка меню для остальных разделов (где нет focus dock) -->
@@ -191,6 +225,8 @@
       </div>
     </div>
   </Teleport>
+
+  <MessengerDrawer />
 </template>
 
 <script setup lang="ts">
@@ -233,10 +269,9 @@ const { newOrdersCount, pendingReviewCount, lowStockHasAny, lowStockCount } = st
 const { incompleteGroupsHasAny, incompleteGroupsCount } = storeToRefs(adminStore)
 const { totalUnreadCount: messengerUnreadCount } = storeToRefs(messengerStore)
 
-// Временно отключено: блок TG API чатов скрыт до доработки
-// onMounted(() => {
-//   void messengerStore.init().catch(() => {})
-// })
+onMounted(() => {
+  void messengerStore.init().catch(() => {})
+})
 
 const innerValue = ref(props.modelValue)
 watch(() => props.modelValue, v => innerValue.value = v)
