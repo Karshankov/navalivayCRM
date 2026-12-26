@@ -20,7 +20,7 @@ import {
   Squares2X2Icon
 } from '@heroicons/vue/24/outline'
 
-export const adminTabOptions = ['dashboard', 'products', 'categories', 'banners', 'reminders', 'settings'] as const
+export const adminTabOptions = ['dashboard', 'catalog-v2', 'products', 'categories', 'banners', 'reminders', 'settings'] as const
 
 export type AdminTabId = typeof adminTabOptions[number]
 
@@ -41,6 +41,7 @@ export interface SidebarLink {
 
 export const adminTabs: AdminTab[] = [
   { id: 'dashboard', name: 'Обзор', icon: HomeIcon, description: 'Сводная статистика' },
+  { id: 'catalog-v2', name: 'Каталог 2.0', icon: Squares2X2Icon, description: 'Единый каталог и остатки' },
   { id: 'products', name: 'Товары', icon: CubeIcon, description: 'Каталог и остатки' },
   { id: 'categories', name: 'Категории', icon: TagIcon, description: 'Структура ассортимента' },
   { id: 'settings', name: 'Настройки', icon: Cog6ToothIcon, description: 'Параметры системы' }
@@ -81,13 +82,6 @@ export const crmLinks: SidebarLink[] = [
     description: 'Поставки товаров',
     icon: ArrowDownTrayIcon,
     to: '/admin/crm/procurements'
-  },
-  {
-    id: 'crm-procurements-v2',
-    name: 'Закупки 2.0',
-    description: 'Зоны остатков и поставки',
-    icon: Squares2X2Icon,
-    to: '/admin/crm/procurements-v2'
   },
   {
     id: 'crm-finances',

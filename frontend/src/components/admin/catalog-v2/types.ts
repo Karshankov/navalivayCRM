@@ -1,0 +1,165 @@
+import type { IncompleteGroupItem, PosPublication, SignificanceMark, WholesaleTier } from '@/stores/admin'
+
+export interface CatalogV2Category {
+  id: string
+  slug: string
+  name: string
+  order: number
+  hideEmpty: boolean
+  hasCoverImage: boolean
+  displayMode: 'default' | 'liquid' | 'visual'
+  storefrontFiltersProfile: 'none' | 'liquids' | 'snus_plates'
+  posPublication: PosPublication | null
+  crossSellCount: number
+  childGroupCount: number
+  ungroupedCount: number
+  ungroupedProductCount: number
+  ungroupedRetailStock: number
+  ungroupedWarehouseStock: number
+  ungroupedInStockCount: number
+  totalProductCount: number
+  totalPositionCount: number
+  totalRetailStock: number
+  totalWarehouseStock: number
+  totalStock: number
+  inStockCount: number
+}
+
+export interface CatalogV2Discount {
+  price: number
+  untilDate: string | null
+  active: boolean
+}
+
+export interface CatalogV2Group {
+  id: string
+  categoryId: string
+  slug: string
+  name: string
+  order: number
+  parentId: string | null
+  hasCoverImage: boolean
+  coverZoom: number | null
+  coverShift: number | null
+  coverOffsetY: number | null
+  coverManual: boolean | null
+  hideEmpty: boolean
+  metaLabel: string | null
+  metaValue: string | null
+  minStockThreshold: number | null
+  totalControl: boolean
+  isNew: boolean
+  newSince: string | null
+  newUntil: string | null
+  newDaysTotal: number | null
+  newDaysLeft: number | null
+  waiveDescription: boolean
+  waiveMinStock: boolean
+  waiveWholesale: boolean
+  waiveStrengthTier: boolean
+  strengthTier: string | null
+  significanceMarkId: string | null
+  posPublication: PosPublication | null
+  discount: CatalogV2Discount | null
+  wholesalePrices: Record<string, number | null>
+  averageCostAuto: number | null
+  productsWithCostCount: number
+  linePrice: number | null
+  directProductCount: number
+  directPositionCount: number
+  directRetailStock: number
+  directWarehouseStock: number
+  directInStockCount: number
+  totalProductCount: number
+  totalPositionCount: number
+  totalRetailStock: number
+  totalWarehouseStock: number
+  totalStock: number
+  inStockCount: number
+  childGroupCount: number
+  hasChildren: boolean
+}
+
+export interface CatalogV2TreeSummary {
+  categoriesCount: number
+  groupsCount: number
+  totalProductCount: number
+  totalPositionCount: number
+  totalRetailStock: number
+  totalWarehouseStock: number
+  totalStock: number
+  inStockCount: number
+}
+
+export interface CatalogV2TreeResponse {
+  categories: CatalogV2Category[]
+  groups: CatalogV2Group[]
+  summary: CatalogV2TreeSummary
+  incompleteGroups: IncompleteGroupItem[]
+  incompleteSummary: { hasAny: boolean; count: number }
+  wholesaleTiers: WholesaleTier[]
+  significanceMarks: SignificanceMark[]
+}
+
+export interface CatalogV2Item {
+  rowKey: string
+  productId: string
+  variantId: string | null
+  categoryId: string
+  categoryName: string
+  groupId: string | null
+  groupName: string | null
+  title: string
+  variantName: string | null
+  colorCode: string | null
+  hasVariants: boolean
+  retailStock: number
+  warehouseStock: number
+  totalStock: number
+  priceRub: number
+  costPrice: number
+  discount: CatalogV2Discount | null
+  groupDiscount: CatalogV2Discount | null
+}
+
+export interface CatalogV2MatchedNode {
+  nodeType: 'category' | 'group'
+  id: string
+  name: string
+  categoryId: string
+  parentId: string | null
+  hasCoverImage: boolean
+  totalStock: number
+  childGroupCount: number
+  totalProductCount: number
+  hasChildren: boolean
+}
+
+export interface CatalogV2ItemsStats {
+  totalStock: number
+  retailStock: number
+  warehouseStock: number
+  inStockCount: number
+  totalPositions: number
+}
+
+export interface CatalogV2ItemsResponse {
+  items: CatalogV2Item[]
+  stats: CatalogV2ItemsStats
+  matchedNodes: CatalogV2MatchedNode[]
+  pagination: {
+    page: number
+    limit: number
+    total: number
+    totalPages: number
+    hasMore: boolean
+  }
+}
+
+export type CatalogV2Target =
+  | { type: 'overview' }
+  | { type: 'category'; id: string }
+  | { type: 'group'; id: string }
+  | { type: 'ungrouped'; categoryId: string }
+
+export type CatalogV2BulkMode = 'transfer' | 'resort' | 'move' | 'price'

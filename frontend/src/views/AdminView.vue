@@ -948,6 +948,17 @@
             </div>
           </template>
 
+          <template v-else-if="activeTab === 'catalog-v2'">
+            <div v-if="!profitUnlocked">
+              <ProfitAccessGate
+                :verifying="verifyingProfit"
+                :error="profitError"
+                @submit="handleProfitGateSubmit"
+              />
+            </div>
+            <AdminCatalogV2 v-else />
+          </template>
+
           <template v-else-if="activeTab === 'categories'">
             <div v-if="!profitUnlocked">
               <ProfitAccessGate
@@ -1463,6 +1474,7 @@ const CrmDelivery = defineAsyncComponent(() => import('@/views/admin/crm/CrmDeli
 const CrmCashback = defineAsyncComponent(() => import('@/views/admin/crm/CrmCashback.vue'))
 const CrmBadWeather = defineAsyncComponent(() => import('@/views/admin/crm/CrmBadWeather.vue'))
 const CrmCustomersOverview = defineAsyncComponent(() => import('@/components/admin/crm/CrmCustomersOverview.vue'))
+const AdminCatalogV2 = defineAsyncComponent(() => import('@/components/admin/catalog-v2/AdminCatalogV2.vue'))
 import CashierLockScreen from '@/components/admin/CashierLockScreen.vue'
 import ProfitAccessGate from '@/components/admin/ProfitAccessGate.vue'
 import '@/styles/crm-reference-page.css'

@@ -10,10 +10,10 @@ import helmet from 'helmet';
 import { db, initDb } from './db.js';
 import { publicRouter } from './routes/public.js';
 import { adminRouter } from './routes/admin.js';
+import { adminCatalogV2Router } from './routes/admin-catalog-v2.js';
 import { uploadRouter } from './upload.js';
 import { crmRouter } from './routes/crm.js';
 import { crmOperationsRouter } from './routes/crm-operations.js';
-import { crmProcurementsV2Router } from './routes/crm-procurements-v2.js';
 import { crmMessengerRouter } from './routes/crm-messenger.js';
 import { crmFinanceRouter } from './routes/crm-finance.js';
 import { financialDayCloseRouter } from './routes/financial-day-close.js';
@@ -316,12 +316,12 @@ app.get('/api/health', (req, res) => {
 app.use(publicRouter);
 // Admin API
 app.use(adminRouter);
+app.use(adminCatalogV2Router);
 // Upload API
 app.use(uploadRouter);
 // CRM API
 app.use(crmRouter);
 app.use(crmOperationsRouter);
-app.use(crmProcurementsV2Router);
 app.use(crmMessengerRouter);
 app.use(crmFinanceRouter);
 app.use(financialDayCloseRouter);

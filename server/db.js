@@ -78,7 +78,6 @@ import { migrateCategoryGroupTotalControl } from './migrations/add_total_control
 import { migrateGroupNewBadge } from './migrations/add_group_new_badge.js';
 import { migrateCatalogDiscounts } from './migrations/add_catalog_discounts.js';
 import { migrateInventoryLocations } from './migrations/add_inventory_locations.js';
-import { migrateProcurementV2Fields } from './migrations/add_procurement_v2_fields.js';
 import { migrateReferralAuthorization } from './migrations/add_referral_authorization.js';
 import { migrateReferralWelcomeNotifications } from './migrations/add_referral_welcome_notifications.js';
 import { migrateReferralProgram } from './migrations/add_referral_program.js';
@@ -295,7 +294,6 @@ export function initDb() {
   migrateGroupNewBadge();
   migrateCatalogDiscounts();
   migrateInventoryLocations();
-  migrateProcurementV2Fields();
   migrateStaffManagement(db);
   migrateInternalNotifications(db);
   migrateReferralAuthorization();
