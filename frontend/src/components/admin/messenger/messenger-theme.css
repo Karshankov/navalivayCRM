@@ -201,6 +201,31 @@
   padding: 0;
 }
 
+.tg-crm-body--unified {
+  position: relative;
+  gap: 8px;
+  padding: 10px;
+}
+
+.tg-crm-body--collapsed {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  padding: 0;
+}
+
+.tg-crm-body--preview {
+  grid-template-columns: var(--tg-list-w, 240px) minmax(0, 1fr);
+}
+
+.tg-crm-body--expanded {
+  grid-template-columns: var(--tg-list-w, 260px) minmax(0, 1fr) var(--tg-client-w, 300px);
+}
+
+.tg-crm-body--expanded.tg-crm-body--no-right,
+.tg-crm-body--expanded.tg-crm-body--drawer-right {
+  grid-template-columns: var(--tg-list-w, 260px) minmax(0, 1fr);
+}
+
 /* Чистый архитектурный холст чата (без клипарт-паттернов) */
 .tg-wallpaper {
   background-color: var(--tg-bg);
@@ -221,6 +246,17 @@
 @media (max-width: 1220px) {
   .tg-crm-body {
     grid-template-columns: 312px minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tg-crm *,
+  .tg-crm *::before,
+  .tg-crm *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 

@@ -1,7 +1,10 @@
 <template>
   <div
     class="admin-reference-navigation flex min-h-screen bg-gray-50 md:h-full md:min-h-0 md:overflow-hidden"
-    :class="{ 'crm-orders-layout': isOrdersReference }"
+    :class="{
+      'crm-orders-layout': isOrdersChatsWorkspace,
+      'crm-unified-workspace': isOrdersChatsWorkspace,
+    }"
   >
     <AdminSidebar
       v-if="!isFocusMode"
@@ -19,13 +22,13 @@
       <main
         class="admin-layout-main flex-1 min-h-0 min-w-0 flex flex-col"
         :class="
-          isMessengerPage
+          isOrdersChatsWorkspace
             ? 'p-0 overflow-hidden'
             : isOrdersReference
               ? 'p-4 sm:p-6 lg:p-8 pb-24 md:pb-24 md:overflow-y-auto'
               : 'p-4 sm:p-6 lg:p-8 pb-16 md:pb-0 md:overflow-y-auto'
         "
-        :style="isMessengerPage ? undefined : 'scrollbar-gutter: stable'"
+        :style="isOrdersChatsWorkspace ? undefined : 'scrollbar-gutter: stable'"
       >
         <slot />
       </main>
@@ -34,7 +37,13 @@
 
   <Teleport to="body">
     <!-- Плавающая панель фокуса слева внизу на страницах «Заказы» и «Чаты» -->
-    <div v-if="isFocusMode" class="admin-focus-dock" role="navigation" aria-label="Быстрая навигация">
+    <div
+      v-if="isFocusMode"
+      class="admin-focus-dock"
+      data-focus-dock="true"
+      role="navigation"
+      aria-label="Быстрая навигация"
+    >
       <button
         type="button"
         class="admin-focus-dock__menu"
@@ -46,12 +55,13 @@
         <Bars3Icon class="w-6 h-6" />
       </button>
 
-      <RouterLink
-        v-if="isOrdersReference"
-        to="/admin/crm/messages"
-        class="admin-focus-dock__switch"
+      <button
+        v-if="isOrdersChatsWorkspace && workspaceStore.mode !== 'expanded'"
+        type="button"
+        class="admin-focus-dock__switch md:hidden"
         data-test="focus-dock-chats"
         aria-label="Перейти в чаты"
+        @click="workspaceStore.expandChats()"
       >
         <ChatBubbleOvalLeftEllipsisIcon class="w-5 h-5 text-slate-800 shrink-0" />
         <span>Чаты</span>
@@ -61,14 +71,15 @@
         >
           {{ messengerUnreadCount > 99 ? '99+' : messengerUnreadCount }}
         </span>
-      </RouterLink>
+      </button>
 
-      <RouterLink
-        v-else-if="isMessengerPage"
-        to="/admin/crm/orders"
+      <button
+        v-else-if="isOrdersChatsWorkspace && workspaceStore.mode === 'expanded'"
+        type="button"
         class="admin-focus-dock__switch"
         data-test="focus-dock-orders"
         aria-label="Перейти к заказам"
+        @click="workspaceStore.collapseToOrders({ suppressHover: true })"
       >
         <ClipboardDocumentCheckIcon class="w-5 h-5 text-slate-800 shrink-0" />
         <span>Заказы</span>
@@ -78,7 +89,7 @@
         >
           {{ newOrdersCount > 99 ? '99+' : newOrdersCount }}
         </span>
-      </RouterLink>
+      </button>
     </div>
 
     <!-- Мобильная кнопка меню для остальных разделов (где нет focus dock) -->
@@ -226,7 +237,7 @@
     </div>
   </Teleport>
 
-  <MessengerDrawer />
+  <MessengerDrawer v-if="!isOrdersChatsWorkspace" />
 </template>
 
 <script setup lang="ts">
@@ -247,6 +258,7 @@ import '@/styles/crm-orders-reference.css'
 import { useCrmStore } from '@/stores/crm'
 import { useAdminStore } from '@/stores/admin'
 import { useMessengerStore } from '@/stores/messenger'
+import { useOrdersChatsWorkspaceStore } from '@/stores/ordersChatsWorkspace'
 
 interface Tab { id: string; name: string; icon: any; description?: string }
 interface SidebarLink { id: string; name: string; description: string; icon: any; to: string }
@@ -265,6 +277,7 @@ const emit = defineEmits<{ (e: 'update:modelValue', v: string): void; (e: 'lock'
 const crmStore = useCrmStore()
 const adminStore = useAdminStore()
 const messengerStore = useMessengerStore()
+const workspaceStore = useOrdersChatsWorkspaceStore()
 const { newOrdersCount, pendingReviewCount, lowStockHasAny, lowStockCount } = storeToRefs(crmStore)
 const { incompleteGroupsHasAny, incompleteGroupsCount } = storeToRefs(adminStore)
 const { totalUnreadCount: messengerUnreadCount } = storeToRefs(messengerStore)
@@ -286,7 +299,8 @@ const router = useRouter()
 const isOnCrmPage = computed(() => route.path.includes('/crm'))
 const isOrdersReference = computed(() => route.path.replace(/\/$/, '') === '/admin/crm/orders')
 const isMessengerPage = computed(() => route.path.replace(/\/$/, '') === '/admin/crm/messages')
-const isFocusMode = computed(() => isOrdersReference.value || isMessengerPage.value)
+const isOrdersChatsWorkspace = computed(() => isOrdersReference.value || isMessengerPage.value)
+const isFocusMode = computed(() => isOrdersChatsWorkspace.value)
 const previousBodyOverflow = ref<string | null>(null)
 
 const restoreBodyOverflow = () => {

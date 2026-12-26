@@ -5,8 +5,12 @@
       <button v-if="closable" type="button" class="tg-client-panel__close" @click="$emit('close')">✕</button>
     </div>
 
-    <div v-if="!ctx" class="tg-client-panel__empty">
+    <div v-if="!store.activePeerId" class="tg-client-panel__empty">
       Выберите чат, чтобы увидеть данные клиента
+    </div>
+
+    <div v-else-if="!ctx" class="tg-client-panel__empty">
+      Загружаем данные клиента…
     </div>
 
     <template v-else>
@@ -504,6 +508,7 @@ import { useRouter } from 'vue-router';
 import { useMessengerStore } from '@/stores/messenger';
 import { useCrmStore } from '@/stores/crm';
 import { useAdminStore } from '@/stores/admin';
+import { useOrdersChatsWorkspaceStore } from '@/stores/ordersChatsWorkspace';
 
 defineProps<{ closable?: boolean }>();
 defineEmits<{
@@ -516,6 +521,7 @@ defineEmits<{
 const store = useMessengerStore();
 const crmStore = useCrmStore();
 const adminStore = useAdminStore();
+const workspaceStore = useOrdersChatsWorkspaceStore();
 const router = useRouter();
 
 const ctx = computed(() => store.activeCustomerContext);
@@ -524,13 +530,25 @@ const avatarSrc = computed(() => {
   if (!store.activeAccountId || !store.activePeerId) return '';
   return `/api/admin/crm/messenger/avatar/${encodeURIComponent(store.activeAccountId)}/${encodeURIComponent(store.activePeerId)}?token=${encodeURIComponent(adminStore.token || '')}`;
 });
+let mediaFetchSeq = 0;
+let notesFetchSeq = 0;
+
 watch(() => `${store.activeAccountId}:${store.activePeerId}`, () => {
+  mediaFetchSeq += 1;
+  notesFetchSeq += 1;
   avatarBroken.value = false;
-  panelTab.value = 'info';
   sharedMedia.value = { photos: [], files: [], links: [] };
   internalNotes.value = [];
+  historyExpanded.value = false;
+  expandedOrderId.value = null;
+  referralsExpanded.value = false;
+  cashbackFormOpen.value = false;
+  cashbackFeedback.value = '';
   if (store.activeAccountId && store.activePeerId) {
     void fetchNotes();
+    if (panelTab.value === 'media') {
+      void openMediaTab();
+    }
   }
 });
 
@@ -540,11 +558,16 @@ function mediaItemUrl(item: { account_id: string; peer_id: string; telegram_msg_
 
 async function openMediaTab() {
   panelTab.value = 'media';
-  if (!store.activeAccountId || !store.activePeerId) return;
+  const accountId = store.activeAccountId;
+  const peerId = store.activePeerId;
+  if (!accountId || !peerId) return;
+  const targetKey = `${accountId}:${peerId}`;
+  const seq = ++mediaFetchSeq;
   try {
     const data = await store.apiFetch<{ ok: boolean; photos: any[]; files: any[]; links: any[] }>(
-      `/shared-media/${encodeURIComponent(store.activeAccountId)}/${encodeURIComponent(store.activePeerId)}`,
+      `/shared-media/${encodeURIComponent(accountId)}/${encodeURIComponent(peerId)}`,
     );
+    if (seq !== mediaFetchSeq || `${store.activeAccountId}:${store.activePeerId}` !== targetKey) return;
     sharedMedia.value = {
       photos: data.photos || [],
       files: data.files || [],
@@ -554,11 +577,16 @@ async function openMediaTab() {
 }
 
 async function fetchNotes() {
-  if (!store.activeAccountId || !store.activePeerId) return;
+  const accountId = store.activeAccountId;
+  const peerId = store.activePeerId;
+  if (!accountId || !peerId) return;
+  const targetKey = `${accountId}:${peerId}`;
+  const seq = ++notesFetchSeq;
   try {
     const data = await store.apiFetch<{ ok: boolean; notes: any[] }>(
-      `/notes/${encodeURIComponent(store.activeAccountId)}/${encodeURIComponent(store.activePeerId)}`,
+      `/notes/${encodeURIComponent(accountId)}/${encodeURIComponent(peerId)}`,
     );
+    if (seq !== notesFetchSeq || `${store.activeAccountId}:${store.activePeerId}` !== targetKey) return;
     internalNotes.value = data.notes || [];
   } catch { /* ignore */ }
 }
@@ -803,11 +831,18 @@ async function markDelivered(orderId: string) {
 
 function openOrder(orderId: string) {
   store.closeDrawer();
+  if (workspaceStore.isWorkspaceMounted) {
+    workspaceStore.collapseToOrders({ suppressHover: true });
+  }
   void router.push(`/admin/crm/orders/${orderId}`);
 }
 
 function openOrdersList() {
   store.closeDrawer();
+  if (workspaceStore.isWorkspaceMounted) {
+    workspaceStore.collapseToOrders({ suppressHover: true });
+    return;
+  }
   void router.push('/admin/crm/orders');
 }
 

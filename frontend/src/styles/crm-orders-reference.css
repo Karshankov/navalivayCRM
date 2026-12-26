@@ -16,6 +16,8 @@
 .crm-orders-layout *, .crm-orders-page *, .crm-reference-sidebar *, .crm-reference-mobile-menu * { box-sizing: border-box; }
 .crm-orders-layout > div { background: transparent; }
 .crm-orders-layout .admin-layout-main { padding: 14px 28px 40px; }
+.crm-orders-layout.crm-unified-workspace .admin-layout-main { padding: 0; overflow: hidden; }
+.crm-unified-orders-inner { padding: 14px 28px 40px; }
 .crm-orders-page { min-width: 0; width: 100%; background: transparent; }
 .crm-orders-content { width: 100%; max-width: none; margin: 0; }
 .crm-orders-content > [role="status"] { margin-bottom: 10px; padding: 8px 14px; font-size: 12px; }
@@ -186,6 +188,8 @@
 @media (max-width: 1120px) {
   .admin-reference-navigation .crm-reference-sidebar { width: 206px; flex-basis: 206px; }
   .crm-orders-layout .admin-layout-main { padding: 17px; }
+  .crm-orders-layout.crm-unified-workspace .admin-layout-main { padding: 0; }
+  .crm-unified-orders-inner { padding: 17px; }
   /* Approved deviation: no hidden statuses; stack all columns on narrow screens. */
   .crm-orders-board { grid-template-columns: minmax(0, 1fr); }
   .crm-orders-column { min-height: auto; }
@@ -194,6 +198,8 @@
 @media (max-width: 700px) {
   .admin-reference-navigation .crm-reference-sidebar { display: none; }
   .crm-orders-layout .admin-layout-main { padding: 12px 12px 84px; }
+  .crm-orders-layout.crm-unified-workspace .admin-layout-main { padding: 0; }
+  .crm-unified-orders-inner { padding: 12px 12px 84px; }
   .crm-orders-heading { flex-wrap: wrap; align-items: center; gap: 10px; margin: 14px 0 12px; }
   .crm-orders-title { font-size: 26px; }
   .crm-orders-title-row { order: 1; margin-bottom: 0; }

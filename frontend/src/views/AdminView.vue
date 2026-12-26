@@ -17,7 +17,7 @@
           -->
           <RouterView v-if="isCrmRoute" v-slot="{ Component, route: crmRoute }">
             <Transition name="page-fade" mode="out-in">
-              <component :is="Component" :key="crmRoute.fullPath" />
+              <component :is="Component" :key="(crmRoute.meta?.workspaceKey as string) || crmRoute.fullPath" />
             </Transition>
           </RouterView>
           <template v-else>

@@ -134,7 +134,8 @@ const router = createRouter({
         {
           path: "crm/orders",
           name: "CrmOrders",
-          component: () => import("@/views/admin/crm/CrmOrders.vue"),
+          component: () => import("@/views/admin/crm/CrmOrdersChatsWorkspace.vue"),
+          meta: { workspaceKey: "crm-orders-chats", initialChatsMode: "collapsed" },
           beforeEnter: requireAdminAuth,
         },
         {
@@ -218,7 +219,8 @@ const router = createRouter({
         {
           path: "crm/messages",
           name: "CrmMessages",
-          component: () => import("@/views/admin/crm/CrmMessages.vue"),
+          component: () => import("@/views/admin/crm/CrmOrdersChatsWorkspace.vue"),
+          meta: { workspaceKey: "crm-orders-chats", initialChatsMode: "expanded" },
           beforeEnter: requireAdminAuth,
         },
       ],

@@ -1804,6 +1804,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
+
+const props = withDefaults(defineProps<{ inactive?: boolean }>(), { inactive: false });
 import { storeToRefs } from "pinia";
 import type { Order, OrderItem } from "@/stores/crm";
 import { useCrmStore } from "@/stores/crm";
@@ -2616,6 +2618,7 @@ function submitClientCodeLookup(code: string) {
 }
 
 function handleGlobalKeydown(event: KeyboardEvent) {
+  if (props.inactive) return;
   // Ignore if user is typing in an input, textarea, select, or contenteditable
   const target = event.target as HTMLElement | null;
   if (
@@ -3924,7 +3927,9 @@ async function toggleNoChange(event: Event) {
 
 onMounted(async () => {
   // Сканер штрихкода сразу готов к работе (USB-сканер «печатает» в поле).
-  await nextTick(() => clientCodeInputRef.value?.focus());
+  if (!props.inactive) {
+    await nextTick(() => clientCodeInputRef.value?.focus());
+  }
   void loadNoChangeState();
   void refreshToolbarCardLimit();
   cardLimitTimer = setInterval(() => { void refreshToolbarCardLimit(); }, 30_000);

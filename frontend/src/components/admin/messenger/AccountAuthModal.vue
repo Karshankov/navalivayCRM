@@ -1,5 +1,6 @@
 <template>
-  <div v-if="open" class="tg-auth-backdrop" @click.self="close">
+  <Teleport to="body">
+    <div v-if="open" class="tg-crm tg-auth-backdrop" :data-theme="store.theme" data-chats-portal="true" @click.self="close">
     <div class="tg-auth-modal">
       <header class="tg-auth-head">
         <div>
@@ -116,6 +117,7 @@
       </div>
     </div>
   </div>
+  </Teleport>
 </template>
 
 <script setup lang="ts">

@@ -1,5 +1,6 @@
 <template>
-  <div v-if="open" class="tg-am-backdrop" @click.self="$emit('close')">
+  <Teleport to="body">
+    <div v-if="open" class="tg-crm tg-am-backdrop" :data-theme="store.theme" data-chats-portal="true" @click.self="$emit('close')">
     <div class="tg-am-modal">
       <header class="tg-am-head">
         <div>
@@ -115,6 +116,7 @@
       </div>
     </div>
   </div>
+  </Teleport>
 </template>
 
 <script setup lang="ts">

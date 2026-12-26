@@ -361,8 +361,18 @@ export const useMessengerStore = defineStore('messenger', () => {
   const loadingAccounts = ref(false);
   const loadingDialogs = ref(false);
   const loadingMessages = ref(false);
+  const previewLoadingKey = ref('');
   const syncingDialogs = ref(false);
   const sseConnected = ref(false);
+  const isActiveChatVisible = ref(true);
+
+  function setActiveChatVisible(visible: boolean) {
+    const wasVisible = isActiveChatVisible.value;
+    isActiveChatVisible.value = visible;
+    if (wasVisible && !visible && activeAccountId.value && activePeerId.value) {
+      sendPresenceHeartbeat(false, true);
+    }
+  }
 
   const drawerOpen = ref(false);
   const theme = ref<'light' | 'dark'>(
@@ -676,7 +686,12 @@ export const useMessengerStore = defineStore('messenger', () => {
   async function fetchMessages(
     accountId: string,
     peerId: string,
-    { beforeId = 0, sync = true, silent = false } = {},
+    {
+      beforeId = 0,
+      sync = true,
+      silent = false,
+      signal,
+    }: { beforeId?: number; sync?: boolean; silent?: boolean; signal?: AbortSignal } = {},
   ) {
     const key = chatKey(accountId, peerId);
     if (!silent) loadingMessages.value = true;
@@ -686,7 +701,9 @@ export const useMessengerStore = defineStore('messenger', () => {
       if (sync) qs.set('sync', '1');
       const data = await apiFetch<{ ok: boolean; messages: MessengerMessage[]; has_more: boolean }>(
         `/messages/${encodeURIComponent(accountId)}/${encodeURIComponent(peerId)}?${qs.toString()}`,
+        signal ? { signal } : {},
       );
+      if (signal?.aborted) return;
       const incoming = data.messages || [];
       if (beforeId > 0) {
         const existing = messagesByChat.value[key] || [];
@@ -730,6 +747,50 @@ export const useMessengerStore = defineStore('messenger', () => {
     });
     if (!customerContextByChat.value[key]) {
       void fetchCustomerContext(accId, peerId).catch(() => {});
+    }
+  }
+
+  let previewFetchSeq = 0;
+  let previewAbortController: AbortController | null = null;
+
+  function cancelPreviewLoad() {
+    previewFetchSeq += 1;
+    if (previewAbortController) {
+      previewAbortController.abort();
+      previewAbortController = null;
+    }
+    previewLoadingKey.value = '';
+  }
+
+  async function loadPreviewMessages(accountId: string, peerId: string) {
+    if (!accountId || !peerId) return;
+    const key = chatKey(accountId, peerId);
+    if ((messagesByChat.value[key]?.length ?? 0) > 0) {
+      previewLoadingKey.value = '';
+      return;
+    }
+    if (previewAbortController) {
+      previewAbortController.abort();
+    }
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    previewAbortController = controller;
+    const seq = ++previewFetchSeq;
+    previewLoadingKey.value = key;
+    try {
+      await fetchMessages(accountId, peerId, { sync: false, silent: true, signal: controller?.signal });
+      if (seq !== previewFetchSeq || controller?.signal.aborted) return;
+      if ((messagesByChat.value[key]?.length ?? 0) === 0) {
+        await fetchMessages(accountId, peerId, { sync: true, silent: true, signal: controller?.signal });
+      }
+    } catch {
+      /* ignore cancelled or failed preview fetch */
+    } finally {
+      if (seq === previewFetchSeq) {
+        previewLoadingKey.value = '';
+      }
+      if (previewAbortController === controller) {
+        previewAbortController = null;
+      }
     }
   }
 
@@ -1347,7 +1408,8 @@ export const useMessengerStore = defineStore('messenger', () => {
             delete typingByChat.value[key];
           }
           appendOrUpdateMessage(accountId, peerId, message);
-          const isCurrentOpen = accountId === activeAccountId.value
+          const isCurrentOpen = isActiveChatVisible.value
+            && accountId === activeAccountId.value
             && peerId === activePeerId.value
             && typeof document !== 'undefined'
             && document.visibilityState === 'visible';
@@ -1520,7 +1582,7 @@ export const useMessengerStore = defineStore('messenger', () => {
     void connectSse();
     if (!presenceTimer) {
       presenceTimer = setInterval(() => {
-        if (activeAccountId.value && activePeerId.value) {
+        if (isActiveChatVisible.value && activeAccountId.value && activePeerId.value) {
           sendPresenceHeartbeat(false);
         }
       }, 15_000);
@@ -1538,18 +1600,48 @@ export const useMessengerStore = defineStore('messenger', () => {
     }
   }
 
+  function findDialogByTarget(opts: {
+    peerId?: string | null;
+    telegramId?: string | null;
+    customerId?: string | null;
+    username?: string | null;
+  } = {}): MessengerDialog | null {
+    const cleanUser = opts.username ? opts.username.replace(/^@/, '').toLowerCase() : '';
+    return (
+      dialogs.value.find(
+        (d) =>
+          (opts.peerId && d.peer_id === String(opts.peerId))
+          || (opts.telegramId && d.peer_id === String(opts.telegramId))
+          || (opts.customerId && d.customer_id === opts.customerId)
+          || (cleanUser && d.username && d.username.toLowerCase() === cleanUser),
+      ) || null
+    );
+  }
+
+  type UnifiedChatOpener = (opts: {
+    peerId?: string | null;
+    telegramId?: string | null;
+    customerId?: string | null;
+    username?: string | null;
+  }) => Promise<void> | void;
+  let unifiedChatOpener: UnifiedChatOpener | null = null;
+
+  function registerUnifiedChatOpener(handler: UnifiedChatOpener | null) {
+    unifiedChatOpener = handler;
+  }
+
   async function openChatInDrawer(opts: { telegramId?: string | null; customerId?: string | null; username?: string | null } = {}) {
+    if (unifiedChatOpener) {
+      await unifiedChatOpener(opts);
+      return;
+    }
     drawerOpen.value = true;
     if (!accounts.value.length) {
       await init();
     } else if (!dialogs.value.length && activeAccountId.value) {
       await fetchDialogs();
     }
-    const target = dialogs.value.find(
-      (d) => (opts.telegramId && d.peer_id === String(opts.telegramId))
-        || (opts.customerId && d.customer_id === opts.customerId)
-        || (opts.username && d.username && d.username.toLowerCase() === opts.username.replace(/^@/, '').toLowerCase()),
-    );
+    const target = findDialogByTarget(opts);
     if (target) {
       await selectChat(target.peer_id);
     } else if (opts.telegramId) {
@@ -1573,6 +1665,7 @@ export const useMessengerStore = defineStore('messenger', () => {
     activeDialog,
     activeMessages,
     activeCustomerContext,
+    customerContextByChat,
     activeQuickReplies,
     activePeerViewers,
     activePeerTyping,
@@ -1593,8 +1686,15 @@ export const useMessengerStore = defineStore('messenger', () => {
     loadingAccounts,
     loadingDialogs,
     loadingMessages,
+    previewLoadingKey,
     syncingDialogs,
     sseConnected,
+    isActiveChatVisible,
+    setActiveChatVisible,
+    loadPreviewMessages,
+    cancelPreviewLoad,
+    findDialogByTarget,
+    registerUnifiedChatOpener,
     totalUnreadCount,
     drawerOpen,
     theme,

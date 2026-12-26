@@ -1,0 +1,516 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
+import { createMemoryHistory, createRouter } from 'vue-router';
+import CrmOrdersChatsWorkspace from '@/views/admin/crm/CrmOrdersChatsWorkspace.vue';
+import ClientContextPanel from '@/components/admin/messenger/ClientContextPanel.vue';
+import { useMessengerStore } from '@/stores/messenger';
+import { useOrdersChatsWorkspaceStore } from '@/stores/ordersChatsWorkspace';
+import { HOVER_OPEN_DELAY_MS } from '@/config/ordersChatsWorkspace';
+
+let wrapper: VueWrapper | undefined;
+
+function mockMatchMedia(matchesFineHover = true) {
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes('hover: hover') ? matchesFineHover : false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  );
+}
+
+function seedMessengerStore(store: ReturnType<typeof useMessengerStore>) {
+  store.accounts = [
+    {
+      id: 'acc_1',
+      label: 'Main',
+      telegram_user_id: '1',
+      username: 'main_acc',
+      first_name: 'Main',
+      last_name: null,
+      phone: null,
+      avatar_path: null,
+      status: 'connected',
+      connected: true,
+      last_error: null,
+      is_default: true,
+      unread_total: 2,
+    },
+  ];
+  store.activeAccountId = 'acc_1';
+  store.dialogs = [
+    {
+      account_id: 'acc_1',
+      peer_id: 'peer_1',
+      customer_id: 'cust_1',
+      title: 'Мария',
+      username: 'mariya',
+      has_avatar: false,
+      unread_count: 2,
+      is_pinned: false,
+      is_archived: false,
+      folder_ids: [],
+      last_message_id: 11,
+      last_message_text: 'А заказ сегодня будет?',
+      last_message_media_type: null,
+      last_message_out: false,
+      last_message_at: '2026-12-26 14:27:00',
+      last_read_inbox_max_id: 9,
+      last_read_outbox_max_id: 9,
+      online_status: 'online',
+      last_seen_at: null,
+      active_orders_count: 1,
+      active_delivery_count: 0,
+      active_order_number: 21198,
+      customer_total_orders: 3,
+      tags: [],
+      viewers: [],
+    },
+    {
+      account_id: 'acc_1',
+      peer_id: 'peer_2',
+      customer_id: 'cust_2',
+      title: 'Артём',
+      username: 'artem',
+      has_avatar: false,
+      unread_count: 0,
+      is_pinned: false,
+      is_archived: false,
+      folder_ids: [],
+      last_message_id: 22,
+      last_message_text: 'Ок, принял, спасибо',
+      last_message_media_type: null,
+      last_message_out: true,
+      last_message_at: '2026-12-26 13:58:00',
+      last_read_inbox_max_id: 22,
+      last_read_outbox_max_id: 22,
+      online_status: 'recently',
+      last_seen_at: null,
+      active_orders_count: 0,
+      active_delivery_count: 0,
+      active_order_number: null,
+      customer_total_orders: 1,
+      tags: [],
+      viewers: [],
+    },
+  ];
+  store.messagesByChat['acc_1:peer_1'] = [
+    {
+      account_id: 'acc_1',
+      peer_id: 'peer_1',
+      telegram_msg_id: 11,
+      direction: 'in',
+      sender_id: 'peer_1',
+      text: 'А заказ сегодня будет?',
+      entities: [],
+      reply_to_msg_id: null,
+      media_type: null,
+      media_meta: null,
+      reactions: [],
+      is_edited: false,
+      is_deleted: false,
+      sent_by_employee_id: null,
+      created_at: '2026-12-26 14:27:00',
+    },
+  ];
+  store.messagesByChat['acc_1:peer_2'] = [
+    {
+      account_id: 'acc_1',
+      peer_id: 'peer_2',
+      telegram_msg_id: 22,
+      direction: 'out',
+      sender_id: null,
+      text: 'Ок, принял, спасибо',
+      entities: [],
+      reply_to_msg_id: null,
+      media_type: null,
+      media_meta: null,
+      reactions: [],
+      is_edited: false,
+      is_deleted: false,
+      sent_by_employee_id: null,
+      created_at: '2026-12-26 13:58:00',
+    },
+  ];
+}
+
+async function mountWorkspace(initialPath = '/admin/crm/orders') {
+  const fetchSpy = vi.fn(async (url: string) => {
+    if (String(url).includes('/accounts')) {
+      return { ok: true, json: async () => ({ ok: true, accounts: useMessengerStore().accounts }) };
+    }
+    if (String(url).includes('/dialogs')) {
+      return { ok: true, json: async () => ({ ok: true, dialogs: useMessengerStore().dialogs, folders: [], total_unread: 2 }) };
+    }
+    return { ok: true, json: async () => ({ ok: true, tags: [], messages: [], has_more: false }) };
+  });
+  vi.stubGlobal('fetch', fetchSpy);
+
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/admin/crm/orders', name: 'CrmOrders', component: CrmOrdersChatsWorkspace, meta: { workspaceKey: 'crm-orders-chats' } },
+      { path: '/admin/crm/messages', name: 'CrmMessages', component: CrmOrdersChatsWorkspace, meta: { workspaceKey: 'crm-orders-chats' } },
+      { path: '/admin/crm/orders/:id', name: 'CrmOrderDetail', component: { template: '<div />' } },
+    ],
+  });
+  await router.push(initialPath);
+  await router.isReady();
+
+  wrapper = mount(CrmOrdersChatsWorkspace, {
+    global: {
+      plugins: [router],
+      stubs: {
+        CrmOrders: {
+          name: 'CrmOrders',
+          props: { inactive: Boolean },
+          template: '<div data-test="stub-orders" :data-inactive="String(inactive)"><button data-test="order-action-btn" @click="$emit(\'orderClicked\')">Выдать</button></div>',
+        },
+        AccountAuthModal: true,
+        AccountManagerModal: true,
+        AnalyticsModal: true,
+        AutomationsModal: true,
+        CustomerHubModal: true,
+        OrderCreateModal: true,
+        CustomerCashbackModal: true,
+      },
+    },
+  });
+  seedMessengerStore(useMessengerStore());
+  await flushPromises();
+  return { router, fetchSpy };
+}
+
+describe('CrmOrdersChatsWorkspace integration', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.useFakeTimers();
+    mockMatchMedia(true);
+    Object.defineProperty(window, 'innerWidth', { value: 1440, writable: true, configurable: true });
+  });
+
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = undefined;
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('opens Orders in collapsed mode, keeps CrmOrders mounted across mode switches, and syncs URL via router.replace', async () => {
+    const { router } = await mountWorkspace('/admin/crm/orders');
+    const workspace = useOrdersChatsWorkspaceStore();
+    expect(workspace.mode).toBe('collapsed');
+    expect(wrapper!.find('.tg-crm-shell--collapsed').exists()).toBe(true);
+    expect(wrapper!.find('[data-test="stub-orders"]').attributes('data-inactive')).toBe('false');
+
+    await wrapper!.find('[data-peer-id="peer_1"]').trigger('click');
+    await flushPromises();
+
+    expect(workspace.mode).toBe('expanded');
+    expect(router.currentRoute.value.path).toBe('/admin/crm/messages');
+    expect(wrapper!.find('[data-test="stub-orders"]').attributes('data-inactive')).toBe('true');
+
+    await wrapper!.get('[data-test="orders-dismiss-shield"]').trigger('pointerdown');
+    await wrapper!.get('[data-test="orders-dismiss-shield"]').trigger('click');
+    await flushPromises();
+
+    expect(workspace.mode).toBe('collapsed');
+    expect(router.currentRoute.value.path).toBe('/admin/crm/orders');
+  });
+
+  it('shows real message history in hover preview without mutating activePeerId, drafts, URL, or marking read, then commits on click', async () => {
+    const { router, fetchSpy } = await mountWorkspace('/admin/crm/orders');
+    const messenger = useMessengerStore();
+    const workspace = useOrdersChatsWorkspaceStore();
+
+    messenger.activePeerId = 'peer_1';
+    messenger.setDraft('acc_1', 'peer_1', 'Черновик для Марии');
+
+    await wrapper!.find('[data-peer-id="peer_2"]').trigger('mouseenter');
+    vi.advanceTimersByTime(HOVER_OPEN_DELAY_MS);
+    await flushPromises();
+
+    expect(workspace.mode).toBe('preview');
+    expect(workspace.previewPeerId).toBe('peer_2');
+    expect(messenger.activePeerId).toBe('peer_1');
+    expect(messenger.getDraft('acc_1', 'peer_1')).toBe('Черновик для Марии');
+    expect(router.currentRoute.value.path).toBe('/admin/crm/orders');
+    expect(wrapper!.text()).toContain('Ок, принял, спасибо');
+    expect(wrapper!.find('[data-test="preview-open-hint"]').exists()).toBe(true);
+    expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('/read'))).toBe(false);
+
+    // Click inside preview feed commits previewPeerId ('peer_2') into expanded
+    await wrapper!.find('.tg-center--preview').trigger('click');
+    await flushPromises();
+
+    expect(workspace.mode).toBe('expanded');
+    expect(messenger.activePeerId).toBe('peer_2');
+    expect(router.currentRoute.value.path).toBe('/admin/crm/messages');
+  });
+
+  it('does not auto-mark SSE incoming message read while chats are collapsed', async () => {
+    await mountWorkspace('/admin/crm/orders');
+    const messenger = useMessengerStore();
+    const listeners = new Map<string, (ev: MessageEvent) => void>();
+    class FakeEventSource {
+      onerror: (() => void) | null = null;
+      addEventListener(type: string, cb: (ev: MessageEvent) => void) { listeners.set(type, cb); }
+      close() {}
+    }
+    vi.stubGlobal('EventSource', FakeEventSource as any);
+    messenger.activePeerId = 'peer_1';
+    messenger.setActiveChatVisible(false);
+    await messenger.connectSse();
+
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockClear();
+
+    listeners.get('message:new')?.({
+      data: JSON.stringify({
+        accountId: 'acc_1',
+        peerId: 'peer_1',
+        unreadCount: 3,
+        message: {
+          account_id: 'acc_1',
+          peer_id: 'peer_1',
+          telegram_msg_id: 99,
+          direction: 'in',
+          sender_id: 'peer_1',
+          text: 'Новое сообщение пока вы в заказах',
+          entities: [],
+          reply_to_msg_id: null,
+          media_type: null,
+          media_meta: null,
+          reactions: [],
+          is_edited: false,
+          is_deleted: false,
+          sent_by_employee_id: null,
+          created_at: '2026-12-26 14:35:00',
+        },
+      }),
+    } as MessageEvent);
+    await flushPromises();
+
+    expect(messenger.dialogs[0].unread_count).toBe(3);
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/read'))).toBe(false);
+    messenger.disconnectSse();
+  });
+
+  it('routes openChatInDrawer calls into the unified left panel instead of opening MessengerDrawer', async () => {
+    await mountWorkspace('/admin/crm/orders');
+    const messenger = useMessengerStore();
+    const workspace = useOrdersChatsWorkspaceStore();
+
+    await messenger.openChatInDrawer({ customerId: 'cust_2' });
+    await flushPromises();
+
+    expect(messenger.drawerOpen).toBe(false);
+    expect(workspace.mode).toBe('expanded');
+    expect(messenger.activePeerId).toBe('peer_2');
+  });
+
+  it('handles Escape priority: closes narrow client drawer before collapsing expanded chats', async () => {
+    Object.defineProperty(window, 'innerWidth', { value: 1024, writable: true, configurable: true });
+    await mountWorkspace('/admin/crm/messages');
+    const workspace = useOrdersChatsWorkspaceStore();
+    workspace.narrowClientDrawerOpen = true;
+    await flushPromises();
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await flushPromises();
+    expect(workspace.narrowClientDrawerOpen).toBe(false);
+    expect(workspace.mode).toBe('expanded');
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await flushPromises();
+    expect(workspace.mode).toBe('collapsed');
+  });
+
+  it('commits previewPeerId when clicking empty area in .tg-left during preview', async () => {
+    await mountWorkspace('/admin/crm/orders');
+    const messenger = useMessengerStore();
+    const workspace = useOrdersChatsWorkspaceStore();
+
+    await wrapper!.find('[data-peer-id="peer_2"]').trigger('mouseenter');
+    vi.advanceTimersByTime(HOVER_OPEN_DELAY_MS);
+    await flushPromises();
+    expect(workspace.mode).toBe('preview');
+    expect(workspace.previewPeerId).toBe('peer_2');
+
+    await wrapper!.find('.tg-dialog-list').trigger('click');
+    await flushPromises();
+    expect(workspace.mode).toBe('expanded');
+    expect(messenger.activePeerId).toBe('peer_2');
+  });
+
+  it('cancels pending hover open when pointer leaves chats panel onto focus-dock', async () => {
+    await mountWorkspace('/admin/crm/orders');
+    const workspace = useOrdersChatsWorkspaceStore();
+
+    const dock = document.createElement('div');
+    dock.setAttribute('data-focus-dock', 'true');
+    document.body.appendChild(dock);
+
+    await wrapper!.find('[data-peer-id="peer_1"]').trigger('mouseenter');
+    await wrapper!.find('.crm-unified-chats-panel').trigger('pointerleave', { relatedTarget: dock });
+    vi.advanceTimersByTime(HOVER_OPEN_DELAY_MS + 50);
+    await flushPromises();
+
+    expect(workspace.mode).toBe('collapsed');
+    dock.remove();
+  });
+});
+
+describe('ClientContextPanel race safety & openOrder', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+  });
+
+  it('ignores stale /notes response when switching clients quickly and collapses workspace on openOrder', async () => {
+    let resolveFirstNotes!: (val: any) => void;
+    const firstNotesPromise = new Promise((r) => { resolveFirstNotes = r; });
+
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/notes/acc_1/peer_1')) {
+        return firstNotesPromise;
+      }
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({
+          ok: true,
+          notes: [{ id: 'n2', author_name: 'Admin', body: 'Заметка peer_2', created_at: '2026-12-26 12:00:00' }],
+        }),
+      });
+    }));
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/admin/crm/orders', component: { template: '<div />' } },
+        { path: '/admin/crm/orders/:id', component: { template: '<div />' } },
+      ],
+    });
+    await router.push('/admin/crm/orders');
+    await router.isReady();
+
+    const messenger = useMessengerStore();
+    const workspace = useOrdersChatsWorkspaceStore();
+    workspace.isWorkspaceMounted = true;
+    workspace.expandChats();
+    messenger.activeAccountId = 'acc_1';
+    messenger.activePeerId = 'peer_1';
+    messenger.customerContextByChat['acc_1:peer_1'] = {
+      matched: true,
+      customer: {
+        id: 'c1', first_name: 'Мария', last_name: null, telegram_id: 'peer_1', telegram_username: 'mariya',
+        phone: null, client_number: 1, orders_count: 1, total_spent_byn: 50, discount_blocked_until: null,
+      },
+      active_orders: [{
+        id: 'ord_77', order_number: 77, status: 'new', delivery_type: 'pickup',
+        delivery_address: null, final_amount: 50, payment_type: null, created_at: '2026-12-26',
+      }],
+      tags: [],
+    };
+    messenger.customerContextByChat['acc_1:peer_2'] = {
+      matched: true,
+      customer: {
+        id: 'c2', first_name: 'Артём', last_name: null, telegram_id: 'peer_2', telegram_username: 'artem',
+        phone: null, client_number: 2, orders_count: 0, total_spent_byn: 0, discount_blocked_until: null,
+      },
+      tags: [],
+    };
+
+    const panel = mount(ClientContextPanel, {
+      props: { closable: true },
+      global: { plugins: [router] },
+    });
+
+    // Trigger notes for peer_1, then switch to peer_2 before peer_1 resolves
+    await panel.findAll('.tg-cp-tabs button')[2]!.trigger('click');
+    messenger.activePeerId = 'peer_2';
+    await flushPromises();
+
+    resolveFirstNotes({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        notes: [{ id: 'n1', author_name: 'Admin', body: 'Устаревшая заметка peer_1', created_at: '2026-12-26 11:00:00' }],
+      }),
+    });
+    await flushPromises();
+
+    expect(panel.text()).toContain('Заметка peer_2');
+    expect(panel.text()).not.toContain('Устаревшая заметка peer_1');
+
+    // Switch back to peer_1 and open active order
+    messenger.activePeerId = 'peer_1';
+    await flushPromises();
+    await panel.findAll('.tg-cp-tabs button')[0]!.trigger('click');
+    await flushPromises();
+    const openBtn = panel.findAll('button').find((b) => b.text().includes('Открыть'));
+    await openBtn!.trigger('click');
+    await flushPromises();
+
+    expect(workspace.mode).toBe('collapsed');
+    expect(router.currentRoute.value.path).toBe('/admin/crm/orders/ord_77');
+    panel.unmount();
+  });
+
+  it('reloads /shared-media for the new client when switching activePeerId while on Media tab', async () => {
+    const fetchSpy = vi.fn(async (url: string) => {
+      if (String(url).includes('/shared-media/acc_1/peer_2')) {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            photos: [],
+            files: [],
+            links: [{ telegram_msg_id: 55, url: 'https://navalivay.by/order', created_at: '2026-12-26' }],
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({ ok: true, photos: [], files: [], links: [], notes: [] }),
+      };
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }],
+    });
+    await router.push('/admin/crm/messages');
+    await router.isReady();
+
+    const messenger = useMessengerStore();
+    messenger.activeAccountId = 'acc_1';
+    messenger.activePeerId = 'peer_1';
+    messenger.customerContextByChat['acc_1:peer_1'] = { matched: false, tags: [] };
+    messenger.customerContextByChat['acc_1:peer_2'] = { matched: false, tags: [] };
+
+    const panel = mount(ClientContextPanel, {
+      props: { closable: true },
+      global: { plugins: [router] },
+    });
+
+    await panel.findAll('.tg-cp-tabs button')[1]!.trigger('click');
+    await flushPromises();
+    expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('/shared-media/acc_1/peer_1'))).toBe(true);
+
+    messenger.activePeerId = 'peer_2';
+    await flushPromises();
+    expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('/shared-media/acc_1/peer_2'))).toBe(true);
+    expect(panel.text()).not.toContain('https://navalivay.by/order');
+    await panel.findAll('.tg-cp-subtabs button')[2]!.trigger('click');
+    expect(panel.text()).toContain('https://navalivay.by/order');
+    panel.unmount();
+  });
+});

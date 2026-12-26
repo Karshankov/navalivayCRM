@@ -1,6 +1,11 @@
 <template>
   <div
     class="tg-crm tg-crm-shell"
+    :class="{
+      'tg-crm-shell--collapsed': isCollapsed,
+      'tg-crm-shell--preview': isPreview,
+      'tg-crm-shell--expanded': isExpanded,
+    }"
     :data-theme="store.theme"
     @click="closeAllPopovers"
   >
@@ -8,9 +13,15 @@
     <div
       class="tg-crm-body"
       :class="{
-        'tg-crm-body--no-right': !showRightPanel || compact,
+        'tg-crm-body--unified': isUnified,
+        'tg-crm-body--collapsed': isCollapsed,
+        'tg-crm-body--preview': isPreview,
+        'tg-crm-body--expanded': isExpanded,
+        'tg-crm-body--drawer-right': isExpanded && clientCardMode === 'drawer',
+        'tg-crm-body--no-right': !effectiveClientPanelOpen || compact || isPreview || isCollapsed || clientCardMode === 'hidden',
         'tg-crm-body--compact': compact,
       }"
+      :style="listWidthPx ? { '--tg-list-w': `${listWidthPx}px` } : undefined"
     >
       <!-- ЛЕВАЯ КОЛОНКА: список чатов в стилистике NAVALIVAY CRM -->
       <aside class="tg-left" :class="{ 'tg-mobile-hidden': mobileView !== 'list' }">
@@ -19,11 +30,12 @@
           <div class="tg-left-top__main">
             <div class="tg-menu-wrap" @click.stop>
               <button
+                ref="menuBtnEl"
                 type="button"
                 class="tg-tool-btn"
                 :class="{ active: menuOpen }"
                 title="Меню, аккаунты и настройки"
-                @click="menuOpen = !menuOpen"
+                @click="toggleMenuDropdown"
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                   <line x1="3" y1="6" x2="21" y2="6" />
@@ -32,8 +44,16 @@
                 </svg>
               </button>
 
-              <!-- Выпадающее меню настроек и аккаунтов -->
-              <div v-if="menuOpen" class="tg-dropdown">
+              <!-- Выпадающее меню настроек и аккаунтов (телепортируется в body с темой) -->
+              <Teleport to="body">
+                <div
+                  v-if="menuOpen"
+                  class="tg-crm tg-dropdown tg-dropdown--portal"
+                  :data-theme="store.theme"
+                  data-chats-portal="true"
+                  :style="menuDropdownStyle"
+                  @click.stop
+                >
                 <div class="tg-dropdown__section">Тема оформления</div>
                 <div class="tg-theme-seg">
                   <button
@@ -196,17 +216,18 @@
                   <i class="tg-conn-dot" :class="{ ok: store.activeAccount?.connected && store.sseConnected }" />
                   {{ store.activeAccount?.connected ? 'Telegram подключён' : 'Нет подключения' }}
                 </div>
-              </div>
+                </div>
+              </Teleport>
             </div>
 
             <div class="tg-left-heading">
               <strong class="tg-left-title">Чаты</strong>
               <button
-                v-if="store.activeAccount"
+                v-if="!isCollapsed && store.activeAccount"
                 type="button"
                 class="tg-account-chip"
                 :title="`${store.activeAccount.label || store.activeAccount.username || 'Telegram'} · ${store.activeAccount.connected && store.sseConnected ? 'онлайн' : 'переподключение'}`"
-                @click.stop="menuOpen = !menuOpen"
+                @click.stop="toggleMenuDropdown"
               >
                 <i class="tg-account-chip__dot" :class="{ ok: store.activeAccount.connected && store.sseConnected }" />
                 <span>{{ store.activeAccount.username ? `@${store.activeAccount.username}` : (store.activeAccount.label || 'Telegram') }}</span>
@@ -217,6 +238,7 @@
           <div class="tg-left-top__actions">
             <!-- Кнопка переключения темы (Белая / Тёмная) прямо в шапке -->
             <button
+              v-if="!isCollapsed"
               type="button"
               class="tg-theme-toggle"
               data-test="messenger-theme-toggle"
@@ -238,7 +260,7 @@
               type="button"
               class="tg-new-chat-btn"
               title="Новый чат по @username или телефону"
-              @click="newChatModalOpen = true; newChatQuery = ''; newChatError = ''"
+              @click.stop="openNewChatModal"
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <line x1="12" y1="5" x2="12" y2="19" />
@@ -250,7 +272,21 @@
 
         <!-- Строка поиска в стилистике «Заказов» -->
         <div class="tg-left-search">
-          <div class="tg-search-pill">
+          <button
+            v-if="isCollapsed"
+            type="button"
+            class="tg-collapsed-search-btn"
+            data-test="collapsed-search-trigger"
+            title="Поиск чата или сообщения (Ctrl+K)"
+            @click.stop="emit('requestExpand', { focusSearch: true })"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <circle cx="11" cy="11" r="7" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <span>{{ store.searchQuery.trim() || 'Поиск…' }}</span>
+          </button>
+          <div v-else class="tg-search-pill">
             <svg class="tg-search-pill__ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
               <circle cx="11" cy="11" r="7" />
               <line x1="21" y1="21" x2="16.65" y2="16.65" />
@@ -284,14 +320,14 @@
         </div>
 
         <!-- Компактная плашка переподключения (показывается только при обрыве связи) -->
-        <div v-if="store.accounts.length && (!store.sseConnected || !store.activeAccount?.connected)" class="tg-conn-banner">
+        <div v-if="!isCollapsed && store.accounts.length && (!store.sseConnected || !store.activeAccount?.connected)" class="tg-conn-banner">
           <span class="tg-conn-banner__dot" />
           <span>{{ !store.activeAccount?.connected ? 'Telegram не подключён' : 'Переподключаем live-поток…' }}</span>
           <button type="button" @click="reconnectAll">Обновить</button>
         </div>
 
         <!-- Вкладки папок и CRM-фильтров с подчёркиванием (как All / папки в Telegram Web) -->
-        <div class="tg-tabs">
+        <div v-if="!isCollapsed" class="tg-tabs">
           <button
             v-for="f in smartFilters"
             :key="f.id"
@@ -322,11 +358,11 @@
         </div>
 
         <!-- Умный баннер напоминаний о непрочитанных (10:00–21:00) -->
-        <div v-if="store.waitingDialogs.length && store.reminderEnabled" class="tg-wait-banner">
+        <div v-if="!isCollapsed && store.waitingDialogs.length && store.reminderEnabled" class="tg-wait-banner">
           <button
             type="button"
             class="tg-wait-banner__open"
-            @click="openDialog(store.waitingDialogs[0].dlg.peer_id)"
+            @click="onDialogRowClick(store.waitingDialogs[0].dlg.peer_id)"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15 14" /></svg>
             <span>Ждут ответа: <strong>{{ store.waitingDialogs.length }}</strong> · до {{ store.waitingDialogs[0].waitMin }} мин</span>
@@ -342,7 +378,7 @@
         </div>
 
         <!-- Компактная строка CRM-тегов (если есть) -->
-        <div v-if="store.tags.length" class="tg-tag-strip">
+        <div v-if="!isCollapsed && store.tags.length" class="tg-tag-strip">
           <button
             v-for="tag in store.tags"
             :key="tag.id"
@@ -358,7 +394,7 @@
         </div>
 
         <!-- Поисковые результаты по всем сообщениям -->
-        <div v-if="store.searchQuery.trim().length >= 2 && globalResults.length" class="tg-global-results">
+        <div v-if="!isCollapsed && store.searchQuery.trim().length >= 2 && globalResults.length" class="tg-global-results">
           <div class="tg-global-results__head">Сообщения ({{ globalResults.length }})</div>
           <button
             v-for="res in globalResults"
@@ -379,7 +415,7 @@
         <div class="tg-dialog-list">
           <!-- Кнопка возврата из архива -->
           <button
-            v-if="store.filter === 'archived'"
+            v-if="!isCollapsed && store.filter === 'archived'"
             type="button"
             class="tg-archive-row tg-archive-row--back"
             @click="selectSmartFilter('all')"
@@ -390,7 +426,7 @@
 
           <!-- Свернутая строка «Архив» как в Telegram Web -->
           <button
-            v-else-if="store.filter === 'all' && !store.searchQuery && store.archivedCount > 0"
+            v-else-if="!isCollapsed && store.filter === 'all' && !store.searchQuery && store.archivedCount > 0"
             type="button"
             class="tg-archive-row"
             @click="selectSmartFilter('archived')"
@@ -428,9 +464,15 @@
             v-for="dlg in store.dialogs"
             :key="`${dlg.account_id}:${dlg.peer_id}`"
             class="tg-dialog-item"
-            :class="{ active: dlg.peer_id === store.activePeerId && dlg.account_id === store.activeAccountId }"
-            @mouseenter="store.prefetchChat(dlg.peer_id)"
-            @click="openDialog(dlg.peer_id)"
+            :class="{
+              active: dlg.peer_id === store.activePeerId && dlg.account_id === store.activeAccountId,
+              'preview-active': isPreview && dlg.peer_id === displayedPeerId && dlg.account_id === store.activeAccountId,
+            }"
+            :data-peer-id="dlg.peer_id"
+            :title="isCollapsed ? dlg.title : undefined"
+            @mouseenter="onDialogRowMouseEnter(dlg)"
+            @mouseleave="onDialogRowMouseLeave(dlg)"
+            @click.stop="onDialogRowClick(dlg.peer_id)"
             @contextmenu.prevent="openDialogContextMenu($event, dlg)"
           >
             <div class="tg-avatar" :style="{ background: avatarBg(dlg.peer_id) }">
@@ -450,14 +492,17 @@
               <div class="tg-dialog-row1">
                 <strong class="tg-dialog-title">
                   {{ dlg.title }}
-                  <svg v-if="dlg.is_muted" class="tg-muted-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" title="Звук отключён">
+                  <svg v-if="!isCollapsed && dlg.is_muted" class="tg-muted-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" title="Звук отключён">
                     <path d="M13.73 21a2 2 0 0 1-3.46 0" />
                     <path d="M18.63 13A17.89 17.89 0 0 1 18 8" />
                     <path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14" />
                     <line x1="1" y1="1" x2="23" y2="23" />
                   </svg>
                 </strong>
-                <div class="tg-dialog-right1">
+                <div v-if="isCollapsed && dlg.unread_count > 0" class="tg-dialog-right1">
+                  <span class="tg-unread-pill">{{ dlg.unread_count > 99 ? '99+' : dlg.unread_count }}</span>
+                </div>
+                <div v-else-if="!isCollapsed" class="tg-dialog-right1">
                   <span
                     v-if="dlg.last_message_out && !dialogDraftText(dlg)"
                     class="tg-check-inline"
@@ -470,7 +515,7 @@
                 </div>
               </div>
 
-              <div class="tg-dialog-row2">
+              <div v-if="!isCollapsed" class="tg-dialog-row2">
                 <span class="tg-dialog-preview">
                   <template v-if="peerTypingLabel(dlg.account_id, dlg.peer_id)">
                     <em class="tg-typing-text tg-typing-inline">
@@ -493,7 +538,7 @@
                 </div>
               </div>
 
-              <div v-if="dlg.active_order_number || dlg.tags.length || dlg.viewers?.length || dialogWaitMin(dlg) >= 5" class="tg-dialog-meta">
+              <div v-if="!isCollapsed && (dlg.active_order_number || dlg.tags.length || dlg.viewers?.length || dialogWaitMin(dlg) >= 5)" class="tg-dialog-meta">
                 <span
                   v-if="dialogWaitMin(dlg) >= 5"
                   class="tg-mini-pill"
@@ -525,19 +570,26 @@
       <!-- ЦЕНТРАЛЬНАЯ КОЛОНКА: переписка -->
       <section
         class="tg-center tg-wallpaper"
-        :class="{ 'tg-mobile-hidden': mobileView !== 'chat', 'tg-center--drop': isDraggingFile }"
-        @dragover.prevent="isDraggingFile = true"
+        :class="{
+          'tg-mobile-hidden': mobileView !== 'chat',
+          'tg-center--drop': isDraggingFile && !isPreview && !isCollapsed,
+          'tg-center--preview': isPreview,
+        }"
+        :inert="isCollapsed"
+        :aria-hidden="isCollapsed || undefined"
+        @click="onCenterAreaClick"
+        @dragover.prevent="!isPreview && !isCollapsed && (isDraggingFile = true)"
         @dragleave.self="isDraggingFile = false"
-        @drop.prevent="onDropFile"
+        @drop.prevent="!isPreview && !isCollapsed && onDropFile($event)"
       >
-        <div v-if="isDraggingFile && store.activePeerId" class="tg-drop-overlay">
+        <div v-if="isDraggingFile && displayedPeerId && !isPreview" class="tg-drop-overlay">
           <div class="tg-drop-card">
             <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" /></svg>
             <strong>Отпустите файл, чтобы отправить</strong>
             <span>Фото, видео или документ (до 18 МБ)</span>
           </div>
         </div>
-        <div v-if="!store.activePeerId" class="tg-center-empty">
+        <div v-if="!displayedPeerId" class="tg-center-empty">
           <div class="tg-empty-card">
             <div class="tg-empty-card__icon">
               <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -553,11 +605,11 @@
                 · {{ store.activeAccount.connected && store.sseConnected ? 'В реальном времени' : 'Подключаемся…' }}
               </span>
             </p>
-            <div class="tg-empty-card__actions">
+            <div v-if="!isPreview" class="tg-empty-card__actions">
               <button
                 type="button"
                 class="tg-btn-primary"
-                @click="newChatModalOpen = true; newChatQuery = ''; newChatError = ''"
+                @click="openNewChatModal"
               >
                 Новый чат
               </button>
@@ -565,12 +617,12 @@
                 v-if="store.dialogs.length"
                 type="button"
                 class="tg-btn-ghost"
-                @click="openDialog(store.dialogs[0].peer_id)"
+                @click="onDialogRowClick(store.dialogs[0].peer_id)"
               >
                 Открыть последний
               </button>
             </div>
-            <div class="tg-empty-shortcuts">
+            <div v-if="!isPreview" class="tg-empty-shortcuts">
               <span><kbd>Ctrl+K</kbd> Поиск</span>
               <span><kbd>Alt+↑↓</kbd> Чаты</span>
               <span><kbd>↑</kbd> Правка</span>
@@ -582,56 +634,57 @@
           <!-- Шапка чата -->
           <header class="tg-chat-header">
             <div class="tg-chat-header__left">
-              <button type="button" class="tg-mobile-back tg-tool-btn" @click="mobileView = 'list'">
+              <button v-if="!isPreview" type="button" class="tg-mobile-back tg-tool-btn" @click="mobileView = 'list'">
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="15 18 9 12 15 6" />
                 </svg>
               </button>
-              <div class="tg-avatar tg-avatar--sm" :style="{ background: avatarBg(store.activePeerId) }" @click="toggleClientPanel">
+              <div class="tg-avatar tg-avatar--sm" :style="{ background: avatarBg(displayedPeerId) }" @click="!isPreview && toggleClientPanel()">
                 <img
-                  v-if="store.activeAccountId && !failedAvatars[`${store.activeAccountId}:${store.activePeerId}`]"
-                  :src="avatarUrl(store.activeAccountId, store.activePeerId)"
-                  :alt="store.activeDialog?.title || ''"
+                  v-if="store.activeAccountId && !failedAvatars[`${store.activeAccountId}:${displayedPeerId}`]"
+                  :src="avatarUrl(store.activeAccountId, displayedPeerId)"
+                  :alt="displayedDialog?.title || ''"
                   class="tg-avatar__img"
-                  @error="markAvatarFailed(store.activeAccountId, store.activePeerId)"
+                  @error="markAvatarFailed(store.activeAccountId, displayedPeerId)"
                 />
-                <span v-else>{{ initials(store.activeDialog?.title || store.activePeerId) }}</span>
-                <i v-if="store.activeDialog?.online_status === 'online'" class="tg-online-dot" />
+                <span v-else>{{ initials(displayedDialog?.title || displayedPeerId) }}</span>
+                <i v-if="displayedDialog?.online_status === 'online'" class="tg-online-dot" />
               </div>
-              <div class="tg-chat-header__info" @click="toggleClientPanel">
-                <strong>{{ store.activeDialog?.title || `ID ${store.activePeerId}` }}</strong>
+              <div class="tg-chat-header__info" @click="!isPreview && toggleClientPanel()">
+                <strong>{{ displayedDialog?.title || `ID ${displayedPeerId}` }}</strong>
                 <span class="tg-chat-status">
-                  <template v-if="isActivePeerBlocked">
+                  <template v-if="isDisplayedPeerBlocked">
                     <span class="tg-status-blocked">заблокирован</span>
                   </template>
-                  <template v-else-if="store.activePeerTyping">
-                    <em class="tg-typing-text">{{ formatPeerTypingAction(store.activePeerTyping) }}</em>
+                  <template v-else-if="displayedPeerTyping">
+                    <em class="tg-typing-text">{{ formatPeerTypingAction(displayedPeerTyping) }}</em>
                   </template>
-                  <template v-else-if="store.activeDialog?.online_status === 'online'">
+                  <template v-else-if="displayedDialog?.online_status === 'online'">
                     <span class="tg-status-online">в сети</span>
                   </template>
-                  <template v-else-if="store.activeDialog?.online_status === 'recently'">
+                  <template v-else-if="displayedDialog?.online_status === 'recently'">
                     был(а) недавно
                   </template>
-                  <template v-else-if="store.activeDialog?.last_seen_at">
-                    был(а) {{ formatShortTime(store.activeDialog.last_seen_at) }}
+                  <template v-else-if="displayedDialog?.last_seen_at">
+                    был(а) {{ formatShortTime(displayedDialog.last_seen_at) }}
                   </template>
                   <template v-else>
-                    {{ store.activeDialog?.username ? `@${store.activeDialog.username}` : `ID ${store.activePeerId}` }}
+                    {{ displayedDialog?.username ? `@${displayedDialog.username}` : `ID ${displayedPeerId}` }}
                   </template>
                 </span>
               </div>
             </div>
 
             <div class="tg-chat-header__right">
-              <span v-if="store.syncingActiveChat" class="tg-sync-pill" title="Синхронизация с Telegram">
+              <span v-if="!isPreview && store.syncingActiveChat" class="tg-sync-pill" title="Синхронизация с Telegram">
                 <span class="tg-sync-spinner" />
               </span>
-              <span v-if="store.activePeerViewers.length" class="tg-presence-pill" title="Коллега сейчас просматривает этот чат">
+              <span v-if="!isPreview && displayedPeerViewers.length" class="tg-presence-pill" title="Коллега сейчас просматривает этот чат">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z" /><circle cx="12" cy="12" r="3" /></svg>
-                {{ store.activePeerViewers.map((v) => v.name).join(', ') }}
+                {{ displayedPeerViewers.map((v) => v.name).join(', ') }}
               </span>
               <button
+                v-if="!isPreview"
                 type="button"
                 class="tg-tool-btn"
                 :class="{ active: inChatSearchOpen }"
@@ -644,11 +697,12 @@
                 </svg>
               </button>
               <button
-                v-if="!compact"
+                v-if="!compact && !isPreview && clientCardMode !== 'hidden'"
                 type="button"
                 class="tg-tool-btn"
-                :class="{ active: showRightPanel }"
+                :class="{ active: effectiveClientPanelOpen }"
                 title="Карточка клиента"
+                data-test="toggle-client-panel"
                 @click="toggleClientPanel"
               >
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -660,19 +714,20 @@
           </header>
 
           <!-- Закреплённое сообщение в шапке чата (как в Telegram Web) -->
-          <div v-if="store.activeDialog?.pinned_msg_id" class="tg-pinned-bar">
+          <div v-if="displayedDialog?.pinned_msg_id" class="tg-pinned-bar">
             <button
               type="button"
               class="tg-pinned-bar__main"
-              @click="scrollToMessage(store.activeDialog.pinned_msg_id!)"
+              @click="!isPreview && scrollToMessage(displayedDialog.pinned_msg_id!)"
             >
               <span class="tg-pinned-bar__line" />
               <span class="tg-pinned-bar__body">
                 <strong>Закреплённое сообщение</strong>
-                <small>{{ store.activeDialog.pinned_msg_text || `Сообщение #${store.activeDialog.pinned_msg_id}` }}</small>
+                <small>{{ displayedDialog.pinned_msg_text || `Сообщение #${displayedDialog.pinned_msg_id}` }}</small>
               </span>
             </button>
             <button
+              v-if="!isPreview"
               type="button"
               class="tg-pinned-bar__unpin"
               title="Открепить сообщение"
@@ -683,7 +738,7 @@
           </div>
 
           <!-- Поиск внутри чата -->
-          <div v-if="inChatSearchOpen" class="tg-inchat-search">
+          <div v-if="!isPreview && inChatSearchOpen" class="tg-inchat-search">
             <input
               v-model="inChatQuery"
               type="search"
@@ -717,7 +772,7 @@
           <div ref="feedEl" class="tg-feed" @scroll="onFeedScroll">
             <div class="tg-feed-inner">
               <!-- Скелетон-лента при первом открытии некэшированного чата -->
-              <div v-if="store.loadingMessages && !store.activeMessages.length" class="tg-skeleton-feed" aria-label="Загрузка сообщений">
+              <div v-if="isDisplayedLoading && !displayedMessages.length" class="tg-skeleton-feed" aria-label="Загрузка сообщений">
                 <div class="tg-skel-bubble tg-skel-bubble--in" style="width: 54%" />
                 <div class="tg-skel-bubble tg-skel-bubble--in" style="width: 38%" />
                 <div class="tg-skel-bubble tg-skel-bubble--out" style="width: 48%" />
@@ -725,7 +780,7 @@
                 <div class="tg-skel-bubble tg-skel-bubble--out" style="width: 34%" />
               </div>
 
-              <div v-if="canLoadOlder" class="tg-load-older">
+              <div v-if="!isPreview && canLoadOlderDisplayed" class="tg-load-older">
                 <button type="button" :disabled="store.loadingMessages" @click="loadOlderMessages">
                   {{ store.loadingMessages ? 'Загружаем…' : '↑ Загрузить ранние сообщения' }}
                 </button>
@@ -758,7 +813,7 @@
                         alt="Фото"
                         class="tg-album-img"
                         loading="lazy"
-                        @click="openLightboxForMsg(p)"
+                        @click="!isPreview && openLightboxForMsg(p)"
                       />
                     </div>
                     <div v-if="entry.msgs[entry.msgs.length - 1]?.text" class="tg-msg-text-wrap tg-album-caption">
@@ -767,7 +822,7 @@
                     <div class="tg-msg-foot">
                       <span>{{ formatClock(entry.msgs[entry.msgs.length - 1].created_at) }}</span>
                       <span v-if="entry.direction === 'out'" class="tg-check">
-                        {{ entry.msgs[entry.msgs.length - 1].telegram_msg_id <= (store.activeDialog?.last_read_outbox_max_id || 0) ? '✓✓' : '✓' }}
+                        {{ entry.msgs[entry.msgs.length - 1].telegram_msg_id <= (displayedDialog?.last_read_outbox_max_id || 0) ? '✓✓' : '✓' }}
                       </span>
                     </div>
                   </div>
@@ -803,12 +858,12 @@
                       entry.isLastInGroup ? 'tg-bubble--tail' : '',
                       entry.msg.media_type === 'sticker' ? 'tg-bubble--sticker' : '',
                     ]"
-                    @dblclick="startReply(entry.msg)"
-                    @contextmenu.prevent="openMsgContextMenu($event, entry.msg)"
+                    @dblclick="!isPreview && startReply(entry.msg)"
+                    @contextmenu="!isPreview && ($event.preventDefault(), openMsgContextMenu($event, entry.msg))"
                   >
                     <!-- Быстрая hover-панель действий над сообщением (как в Telegram Desktop) -->
                     <div
-                      v-if="!selectMode && entry.msg.telegram_msg_id > 0"
+                      v-if="!isPreview && !selectMode && entry.msg.telegram_msg_id > 0"
                       class="tg-msg-actions"
                       @click.stop
                     >
@@ -851,7 +906,7 @@
                         'tg-photo-frame--error': Boolean(failedPhotos[photoKey(entry.msg)]),
                       }"
                       :style="photoFrameStyle(entry.msg)"
-                      @click="!failedPhotos[photoKey(entry.msg)] && openLightboxForMsg(entry.msg)"
+                      @click="!isPreview && !failedPhotos[photoKey(entry.msg)] && openLightboxForMsg(entry.msg)"
                     >
                       <img
                         v-if="entry.msg.media_meta?.thumb && !isPhotoLoaded(entry.msg)"
@@ -971,10 +1026,10 @@
                           <span
                             v-else-if="entry.msg.telegram_msg_id > 0"
                             class="tg-check"
-                            :class="{ read: entry.msg.telegram_msg_id <= (store.activeDialog?.last_read_outbox_max_id || 0) }"
-                            :title="entry.msg.telegram_msg_id <= (store.activeDialog?.last_read_outbox_max_id || 0) ? 'Прочитано' : 'Отправлено'"
+                            :class="{ read: entry.msg.telegram_msg_id <= (displayedDialog?.last_read_outbox_max_id || 0) }"
+                            :title="entry.msg.telegram_msg_id <= (displayedDialog?.last_read_outbox_max_id || 0) ? 'Прочитано' : 'Отправлено'"
                           >
-                            <svg v-if="entry.msg.telegram_msg_id <= (store.activeDialog?.last_read_outbox_max_id || 0)" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 12 6 17 16 7" /><polyline points="9 12 14 17 23 7" /></svg>
+                            <svg v-if="entry.msg.telegram_msg_id <= (displayedDialog?.last_read_outbox_max_id || 0)" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 12 6 17 16 7" /><polyline points="9 12 14 17 23 7" /></svg>
                             <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
                           </span>
                         </template>
@@ -999,10 +1054,10 @@
                         <span
                           v-else-if="entry.msg.telegram_msg_id > 0"
                           class="tg-check"
-                          :class="{ read: entry.msg.telegram_msg_id <= (store.activeDialog?.last_read_outbox_max_id || 0) }"
-                          :title="entry.msg.telegram_msg_id <= (store.activeDialog?.last_read_outbox_max_id || 0) ? 'Прочитано' : 'Отправлено'"
+                          :class="{ read: entry.msg.telegram_msg_id <= (displayedDialog?.last_read_outbox_max_id || 0) }"
+                          :title="entry.msg.telegram_msg_id <= (displayedDialog?.last_read_outbox_max_id || 0) ? 'Прочитано' : 'Отправлено'"
                         >
-                          <svg v-if="entry.msg.telegram_msg_id <= (store.activeDialog?.last_read_outbox_max_id || 0)" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 12 6 17 16 7" /><polyline points="9 12 14 17 23 7" /></svg>
+                          <svg v-if="entry.msg.telegram_msg_id <= (displayedDialog?.last_read_outbox_max_id || 0)" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 12 6 17 16 7" /><polyline points="9 12 14 17 23 7" /></svg>
                           <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
                         </span>
                       </template>
@@ -1016,7 +1071,7 @@
                         type="button"
                         class="tg-reaction-pill"
                         :class="{ chosen: r.chosen }"
-                        @click="store.reactToMessage(entry.msg.telegram_msg_id, r.chosen ? '' : (r.emoticon || '👍'))"
+                        @click="!isPreview && store.reactToMessage(entry.msg.telegram_msg_id, r.chosen ? '' : (r.emoticon || '👍'))"
                       >
                         {{ r.emoticon || '✨' }} <span>{{ r.count }}</span>
                       </button>
@@ -1026,17 +1081,17 @@
               </template>
 
               <!-- Индикатор набора текста собеседником внизу ленты -->
-              <div v-if="store.activePeerTyping" class="tg-msg-row tg-msg-row--in tg-typing-row">
+              <div v-if="displayedPeerTyping" class="tg-msg-row tg-msg-row--in tg-typing-row">
                 <div class="tg-bubble tg-bubble--in tg-typing-bubble">
                   <span class="tg-typing-dots" aria-hidden="true"><i /><i /><i /></span>
-                  <span class="tg-typing-bubble-label">{{ formatPeerTypingAction(store.activePeerTyping) }}</span>
+                  <span class="tg-typing-bubble-label">{{ formatPeerTypingAction(displayedPeerTyping) }}</span>
                 </div>
               </div>
             </div>
 
             <!-- Плавающая кнопка «Вниз ↓» с бейджем новых сообщений -->
             <button
-              v-if="showScrollDownBtn"
+              v-if="showScrollDownBtn && !isPreview"
               type="button"
               class="tg-scroll-down-btn"
               title="Вниз к новым сообщениям"
@@ -1051,8 +1106,13 @@
             </button>
           </div>
 
+          <!-- В режиме preview (hover) — компактная неразрушающая подсказка вместо ввода -->
+          <div v-if="isPreview" class="tg-preview-hint-bar" data-test="preview-open-hint">
+            <span>Просмотр переписки · Кликните, чтобы открыть чат и карточку клиента</span>
+          </div>
+
           <!-- Нижний плавающий блок ввода (капсула + круглая кнопка микрофона/отправки, как в Telegram Web) -->
-          <div class="tg-bottom-wrap">
+          <div v-else class="tg-bottom-wrap">
             <div class="tg-bottom-inner">
               <!-- Автодополнение по /команде (с навигацией ↑↓ / Enter / Tab) -->
               <div v-if="slashSuggestions.length" class="tg-slash-menu">
@@ -1369,12 +1429,30 @@
             </div>
           </div>
         </template>
+
+        <div
+          v-if="isExpanded && !compact && clientCardMode === 'drawer' && effectiveClientPanelOpen"
+          class="tg-client-drawer-backdrop"
+          data-test="client-card-drawer-backdrop"
+          @click.self="closeClientPanel"
+        >
+          <div class="tg-client-drawer-wrap" data-test="client-card-drawer" @click.stop>
+            <ClientContextPanel
+              :closable="true"
+              @close="closeClientPanel"
+              @open-profile="openFullCustomerHub"
+              @create-order="openNativeCreateOrder"
+              @open-cashback="openNativeCashbackModal"
+            />
+          </div>
+        </div>
       </section>
 
-      <!-- ПРАВАЯ КОЛОНКА: Карточка клиента -->
+      <!-- ПРАВАЯ КОЛОНКА: Карточка клиента (inline на широком экране) -->
       <ClientContextPanel
-        v-if="showRightPanel && !compact"
+        v-if="!isCollapsed && !isPreview && !compact && effectiveClientPanelOpen && clientCardMode === 'inline'"
         :class="{ 'tg-mobile-hidden': mobileView !== 'client' }"
+        :inert="isCollapsed || undefined"
         :closable="true"
         @close="closeClientPanel"
         @open-profile="openFullCustomerHub"
@@ -1383,13 +1461,15 @@
       />
     </div>
 
-    <!-- Нативное контекстное меню сообщения (правый клик) -->
-    <div
-      v-if="msgCtxMenu"
-      class="tg-ctx-menu"
-      :style="{ left: `${msgCtxMenu.x}px`, top: `${msgCtxMenu.y}px` }"
-      @click.stop
-    >
+    <Teleport to="body">
+      <div class="tg-crm" :data-theme="store.theme" data-chats-portal="true">
+        <!-- Нативное контекстное меню сообщения (правый клик) -->
+        <div
+          v-if="msgCtxMenu"
+          class="tg-ctx-menu"
+          :style="{ left: `${msgCtxMenu.x}px`, top: `${msgCtxMenu.y}px` }"
+          @click.stop
+        >
       <div class="tg-ctx-reactions">
         <button
           v-for="emo in ['👍', '❤️', '🔥', '😂', '😮', '😢', '🙏']"
@@ -1597,6 +1677,8 @@
         </div>
       </div>
     </div>
+      </div>
+    </Teleport>
 
     <!-- Модалка добавления аккаунта (QR / SMS / 2FA / Proxy) -->
     <AccountAuthModal :open="authModalOpen" @close="authModalOpen = false" />
@@ -1666,10 +1748,118 @@ import CustomerCashbackModal from '@/components/admin/CustomerCashbackModal.vue'
 import type { Order } from '@/stores/crm';
 import './messenger-theme.css';
 
-defineProps<{ compact?: boolean }>();
+const props = withDefaults(defineProps<{
+  compact?: boolean;
+  workspaceMode?: 'standalone' | 'collapsed' | 'preview' | 'expanded';
+  previewPeerId?: string;
+  listWidthPx?: number;
+  clientCardMode?: 'inline' | 'drawer' | 'hidden';
+  clientPanelOpen?: boolean;
+}>(), {
+  compact: false,
+  workspaceMode: 'standalone',
+  previewPeerId: '',
+  listWidthPx: undefined,
+  clientCardMode: 'inline',
+  clientPanelOpen: undefined,
+});
+
+const emit = defineEmits<{
+  dialogHover: [peerId: string];
+  dialogHoverLeave: [peerId: string];
+  dialogClick: [peerId: string];
+  previewChatClick: [payload: { peerId: string; scrollTop: number | null }];
+  requestExpand: [opts?: { focusSearch?: boolean }];
+  requestCollapse: [];
+  'update:clientPanelOpen': [open: boolean];
+  overlayOpenChange: [open: boolean];
+}>();
 
 const store = useMessengerStore();
 const adminStore = useAdminStore();
+
+const isUnified = computed(() => props.workspaceMode !== 'standalone');
+const isCollapsed = computed(() => props.workspaceMode === 'collapsed');
+const isPreview = computed(() => props.workspaceMode === 'preview');
+const isExpanded = computed(() => props.workspaceMode === 'expanded');
+const effectiveClientPanelOpen = computed(() =>
+  props.clientPanelOpen !== undefined ? props.clientPanelOpen : showRightPanel.value,
+);
+
+const displayedPeerId = computed(() => {
+  if (isPreview.value) {
+    return props.previewPeerId || store.activePeerId || store.dialogs[0]?.peer_id || '';
+  }
+  return store.activePeerId;
+});
+
+const displayedDialog = computed(() => {
+  if (!store.activeAccountId || !displayedPeerId.value) return null;
+  return (
+    store.dialogs.find(
+      (d) => d.account_id === store.activeAccountId && d.peer_id === displayedPeerId.value,
+    ) || null
+  );
+});
+
+const displayedMessages = computed(() => {
+  if (!store.activeAccountId || !displayedPeerId.value) return [];
+  return store.messagesByChat[`${store.activeAccountId}:${displayedPeerId.value}`] || [];
+});
+
+const isDisplayedPeerBlocked = computed(() => {
+  if (displayedPeerId.value && displayedPeerId.value === store.activePeerId) {
+    return Boolean(displayedDialog.value?.is_tg_blocked || store.activeCustomerContext?.is_tg_blocked);
+  }
+  return Boolean(displayedDialog.value?.is_tg_blocked);
+});
+
+const displayedPeerTyping = computed(() => {
+  if (!store.activeAccountId || !displayedPeerId.value) return null;
+  const entry = store.typingByChat[`${store.activeAccountId}:${displayedPeerId.value}`];
+  if (!entry || entry.expiresAt <= Date.now()) return null;
+  return entry.action;
+});
+
+const displayedPeerViewers = computed(() => {
+  if (!store.activeAccountId || !displayedPeerId.value) return [];
+  if (displayedPeerId.value === store.activePeerId) return store.activePeerViewers;
+  return [];
+});
+
+const isDisplayedLoading = computed(() => {
+  if (isPreview.value) {
+    const key = store.activeAccountId && displayedPeerId.value
+      ? `${store.activeAccountId}:${displayedPeerId.value}`
+      : '';
+    return Boolean(key && store.previewLoadingKey === key);
+  }
+  return store.loadingMessages;
+});
+
+const menuBtnEl = ref<HTMLElement | null>(null);
+const menuDropdownStyle = ref<Record<string, string>>({});
+
+function updateMenuDropdownPosition() {
+  if (typeof window === 'undefined' || !menuBtnEl.value) return;
+  const rect = menuBtnEl.value.getBoundingClientRect();
+  const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - 294));
+  const top = Math.min(rect.bottom + 6, Math.max(12, window.innerHeight - 280));
+  menuDropdownStyle.value = { left: `${left}px`, top: `${top}px` };
+}
+
+function toggleMenuDropdown() {
+  const next = !menuOpen.value;
+  if (next) updateMenuDropdownPosition();
+  menuOpen.value = next;
+}
+
+function openNewChatModal() {
+  menuOpen.value = false;
+  newChatModalOpen.value = true;
+  newChatQuery.value = '';
+  newChatError.value = '';
+}
 
 const menuOpen = ref(false);
 const authModalOpen = ref(false);
@@ -1914,10 +2104,22 @@ function onComposerKeydown(ev: KeyboardEvent) {
   }
 }
 
+function hasExternalModalOpen() {
+  if (typeof document === 'undefined') return false;
+  return Boolean(
+    document.querySelector('#headlessui-portal-root [role="dialog"], .crm-reference-mobile-menu'),
+  );
+}
+
 function onGlobalKeydown(ev: KeyboardEvent) {
+  if (hasExternalModalOpen()) return;
   // Ctrl+K / Cmd+K — мгновенный фокус в поиск чатов
   if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k') {
     ev.preventDefault();
+    if (isUnified.value && !isExpanded.value) {
+      emit('requestExpand', { focusSearch: true });
+      return;
+    }
     searchInputEl.value?.focus();
     searchInputEl.value?.select();
     return;
@@ -1928,8 +2130,13 @@ function onGlobalKeydown(ev: KeyboardEvent) {
     if (ev.key === 'ArrowRight') { ev.preventDefault(); stepLightbox(1); return; }
     if (ev.key === 'Escape') { closeLightbox(); return; }
   }
-  // Alt + ↑ / ↓ — быстрое переключение между диалогами
-  if (ev.altKey && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') && store.dialogs.length) {
+  // Alt + ↑ / ↓ — быстрое переключение между диалогами (только в активных чатах)
+  if (
+    (props.workspaceMode === 'standalone' || isExpanded.value)
+    && ev.altKey
+    && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown')
+    && store.dialogs.length
+  ) {
     ev.preventDefault();
     const idx = store.dialogs.findIndex((d) => d.peer_id === store.activePeerId);
     const nextIdx = idx < 0
@@ -1941,11 +2148,25 @@ function onGlobalKeydown(ev: KeyboardEvent) {
     return;
   }
   if (ev.key !== 'Escape') return;
+  if (authModalOpen.value) { authModalOpen.value = false; return; }
+  if (accountManagerOpen.value) { accountManagerOpen.value = false; return; }
+  if (analyticsModalOpen.value) { analyticsModalOpen.value = false; return; }
+  if (automationsModalOpen.value) { automationsModalOpen.value = false; return; }
+  if (deletingDialog.value) { deletingDialog.value = null; return; }
+  if (newChatModalOpen.value) { newChatModalOpen.value = false; return; }
   if (msgCtxMenu.value || dialogCtxMenu.value || menuOpen.value) { closeAllPopovers(); return; }
   if (forwardingMsg.value) { forwardingMsg.value = null; return; }
   if (pickerOpen.value) { pickerOpen.value = false; return; }
   if (inChatSearchOpen.value) { closeInChatSearch(); return; }
-  if (replyingTo.value || editingMsg.value) { cancelReplyOrEdit(); }
+  if (selectMode.value) { exitSelectMode(); return; }
+  if (replyingTo.value || editingMsg.value) { cancelReplyOrEdit(); return; }
+  if (isExpanded.value && props.clientCardMode === 'drawer' && effectiveClientPanelOpen.value) {
+    closeClientPanel();
+    return;
+  }
+  if (isExpanded.value || isPreview.value) {
+    emit('requestCollapse');
+  }
 }
 
 onMounted(() => window.addEventListener('keydown', onGlobalKeydown));
@@ -1972,7 +2193,7 @@ const lightboxMsgId = ref<number | null>(null);
 const hubCustomerId = ref<string | null>(null);
 
 const chatPhotos = computed(() =>
-  store.activeMessages.filter((m) => m.media_type === 'photo' && m.telegram_msg_id > 0),
+  displayedMessages.value.filter((m) => m.media_type === 'photo' && m.telegram_msg_id > 0),
 );
 const chatPhotoUrls = computed(() => chatPhotos.value.map((m) => mediaUrl(m)));
 const lightboxIndex = computed(() => {
@@ -2087,9 +2308,9 @@ function avatarBg(seed: string) {
   return AVATAR_GRADIENTS[Math.abs(hash) % AVATAR_GRADIENTS.length];
 }
 
-const canLoadOlder = computed(() => {
-  if (!store.activeAccountId || !store.activePeerId) return false;
-  return Boolean(store.hasMoreByChat[`${store.activeAccountId}:${store.activePeerId}`]);
+const canLoadOlderDisplayed = computed(() => {
+  if (!store.activeAccountId || !displayedPeerId.value) return false;
+  return Boolean(store.hasMoreByChat[`${store.activeAccountId}:${displayedPeerId.value}`]);
 });
 
 function parseIso(iso?: string | null): Date | null {
@@ -2113,7 +2334,7 @@ function formatDateLabel(d: Date): string {
 
 // Лента с автоматическими разделителями дат, группировкой альбомов и сообщений
 const feedItems = computed(() => {
-  const msgs = store.activeMessages;
+  const msgs = displayedMessages.value;
   const out: Array<
     | { type: 'date'; key: string; label: string }
     | { type: 'unread'; key: string }
@@ -2125,7 +2346,7 @@ const feedItems = computed(() => {
 
   for (let i = 0; i < msgs.length; i++) {
     const msg = msgs[i];
-    if (!insertedUnread && unreadDividerMsgId.value && msg.telegram_msg_id === unreadDividerMsgId.value) {
+    if (!isPreview.value && !insertedUnread && unreadDividerMsgId.value && msg.telegram_msg_id === unreadDividerMsgId.value) {
       insertedUnread = true;
       out.push({ type: 'unread', key: 'unread-sep' });
     }
@@ -2312,7 +2533,7 @@ function isPhotoLoaded(msg: MessengerMessage) {
 }
 
 function isRecentMessage(msg: MessengerMessage) {
-  const msgs = store.activeMessages;
+  const msgs = displayedMessages.value;
   if (!msgs.length) return true;
   const idx = msgs.findIndex((m) => m.telegram_msg_id === msg.telegram_msg_id);
   return idx < 0 || idx >= msgs.length - 8;
@@ -2369,7 +2590,7 @@ function retryPhotoLoad(msg: MessengerMessage) {
 }
 
 function replyPreview(replyId: number) {
-  const found = store.activeMessages.find((m) => m.telegram_msg_id === replyId);
+  const found = displayedMessages.value.find((m) => m.telegram_msg_id === replyId);
   return found ? (found.text || `[${found.media_type || 'Сообщение'}]`) : `Сообщение #${replyId}`;
 }
 
@@ -2430,10 +2651,56 @@ function jumpToDate() {
   }
 }
 
-async function openDialog(peerId: string) {
-  // Сохраняем текущий черновик перед переключением чата
+const scrollStateByChat = new Map<string, { top: number; atBottom: boolean }>();
+
+function onDialogRowMouseEnter(dlg: MessengerDialog) {
+  if (isUnified.value) {
+    emit('dialogHover', dlg.peer_id);
+    if (isExpanded.value) {
+      store.prefetchChat(dlg.peer_id);
+    }
+    return;
+  }
+  store.prefetchChat(dlg.peer_id);
+}
+
+function onDialogRowMouseLeave(dlg: MessengerDialog) {
+  if (isUnified.value) {
+    emit('dialogHoverLeave', dlg.peer_id);
+  }
+}
+
+function onDialogRowClick(peerId: string) {
+  if (isUnified.value) {
+    emit('dialogClick', peerId);
+    return;
+  }
+  void openDialog(peerId);
+}
+
+function onCenterAreaClick(ev: MouseEvent) {
+  if (!isPreview.value) return;
+  const sel = typeof window !== 'undefined' ? window.getSelection()?.toString() : '';
+  if (sel && sel.length > 0) return;
+  const target = ev.target as HTMLElement | null;
+  if (target?.closest('button, a, input, textarea, [data-chats-portal]')) return;
+  emit('previewChatClick', {
+    peerId: displayedPeerId.value,
+    scrollTop: feedEl.value ? feedEl.value.scrollTop : null,
+  });
+}
+
+async function openDialog(peerId: string, opts: { preserveScrollTop?: number | null } = {}) {
+  // Сохраняем текущий черновик и scroll перед переключением чата
   if (store.activeAccountId && store.activePeerId && !editingMsg.value) {
     store.setDraft(store.activeAccountId, store.activePeerId, draftText.value);
+  }
+  if (store.activeAccountId && store.activePeerId && feedEl.value && !isPreview.value && !isCollapsed.value) {
+    const dist = feedEl.value.scrollHeight - feedEl.value.scrollTop - feedEl.value.clientHeight;
+    scrollStateByChat.set(`${store.activeAccountId}:${store.activePeerId}`, {
+      top: feedEl.value.scrollTop,
+      atBottom: dist < 40,
+    });
   }
   mobileView.value = 'chat';
   inChatSearchOpen.value = false;
@@ -2453,10 +2720,20 @@ async function openDialog(peerId: string) {
     const idx = Math.max(0, incoming.length - unreadCount);
     unreadDividerMsgId.value = incoming[idx]?.telegram_msg_id || null;
   }
-  scrollToBottom();
+  if (opts.preserveScrollTop != null) {
+    void nextTick(() => {
+      if (feedEl.value) {
+        feedEl.value.scrollTop = opts.preserveScrollTop!;
+        const dist = feedEl.value.scrollHeight - feedEl.value.scrollTop - feedEl.value.clientHeight;
+        showScrollDownBtn.value = dist > 180;
+      }
+    });
+  } else {
+    scrollToBottom();
+  }
   void nextTick(() => {
     autoResizeInput();
-    if (window.innerWidth > 768) inputEl.value?.focus();
+    if (window.innerWidth > 768 && !isCollapsed.value && !isPreview.value) inputEl.value?.focus();
   });
 }
 
@@ -2578,13 +2855,20 @@ function onFeedScroll() {
   if (!feedEl.value) return;
   const distFromBottom = feedEl.value.scrollHeight - feedEl.value.scrollTop - feedEl.value.clientHeight;
   showScrollDownBtn.value = distFromBottom > 180;
+  if (isPreview.value) return;
+  if (store.activeAccountId && store.activePeerId && !isCollapsed.value) {
+    scrollStateByChat.set(`${store.activeAccountId}:${store.activePeerId}`, {
+      top: feedEl.value.scrollTop,
+      atBottom: distFromBottom < 40,
+    });
+  }
   if (distFromBottom < 40) {
     pendingScrollUnread.value = 0;
     if ((store.activeDialog?.unread_count || 0) > 0) {
       void store.markActiveChatRead();
     }
   }
-  if (!store.loadingMessages && canLoadOlder.value && feedEl.value.scrollTop < 40) {
+  if (!store.loadingMessages && canLoadOlderDisplayed.value && feedEl.value.scrollTop < 40) {
     void loadOlderMessages();
   }
 }
@@ -2869,6 +3153,8 @@ function cancelVoiceRecording() {
 function toggleClientPanel() {
   if (window.innerWidth <= 768) {
     mobileView.value = mobileView.value === 'client' ? 'chat' : 'client';
+  } else if (props.clientPanelOpen !== undefined) {
+    emit('update:clientPanelOpen', !props.clientPanelOpen);
   } else {
     showRightPanel.value = !showRightPanel.value;
   }
@@ -2876,6 +3162,7 @@ function toggleClientPanel() {
 
 function closeClientPanel() {
   if (window.innerWidth <= 768) mobileView.value = 'chat';
+  else if (props.clientPanelOpen !== undefined) emit('update:clientPanelOpen', false);
   else showRightPanel.value = false;
 }
 
@@ -2923,12 +3210,16 @@ function handleHubAction(action: string, context: { customerId?: string | null; 
 
 watch(
   () => {
-    const msgs = store.activeMessages;
+    const msgs = displayedMessages.value;
     return msgs.length ? msgs[msgs.length - 1] : null;
   },
   (lastMsg, prevLastMsg) => {
-    if (!lastMsg) return;
+    if (!lastMsg || isCollapsed.value) return;
     if (prevLastMsg && lastMsg.telegram_msg_id === prevLastMsg.telegram_msg_id) return;
+    if (isPreview.value) {
+      scrollToBottom(false);
+      return;
+    }
     if (lastMsg.direction === 'out' || !showScrollDownBtn.value) {
       scrollToBottom(Boolean(prevLastMsg));
     } else if (lastMsg.direction === 'in') {
@@ -2937,8 +3228,87 @@ watch(
   },
 );
 
-watch(() => store.activePeerTyping, (val) => {
-  if (val && !showScrollDownBtn.value) scrollToBottom(true);
+watch(() => displayedPeerTyping.value, (val) => {
+  if (val && !showScrollDownBtn.value && !isCollapsed.value) scrollToBottom(true);
+});
+
+watch(
+  () => props.workspaceMode,
+  (nextMode, prevMode) => {
+    if (prevMode === 'expanded' && store.activeAccountId && store.activePeerId && feedEl.value) {
+      const dist = feedEl.value.scrollHeight - feedEl.value.scrollTop - feedEl.value.clientHeight;
+      scrollStateByChat.set(`${store.activeAccountId}:${store.activePeerId}`, {
+        top: feedEl.value.scrollTop,
+        atBottom: dist < 40,
+      });
+    }
+    if (nextMode === 'preview') {
+      void nextTick(() => {
+        if (feedEl.value) feedEl.value.scrollTop = feedEl.value.scrollHeight;
+      });
+    } else if (nextMode === 'expanded') {
+      void nextTick(() => {
+        if (!feedEl.value || !store.activeAccountId || !store.activePeerId) return;
+        const saved = scrollStateByChat.get(`${store.activeAccountId}:${store.activePeerId}`);
+        if (!saved || saved.atBottom) {
+          feedEl.value.scrollTop = feedEl.value.scrollHeight;
+          showScrollDownBtn.value = false;
+          if ((store.activeDialog?.unread_count || 0) > 0) {
+            void store.markActiveChatRead();
+          }
+        } else {
+          feedEl.value.scrollTop = saved.top;
+          const dist = feedEl.value.scrollHeight - feedEl.value.scrollTop - feedEl.value.clientHeight;
+          showScrollDownBtn.value = dist > 180;
+        }
+      });
+    }
+  },
+);
+
+watch(
+  () => props.previewPeerId,
+  (nextPeer) => {
+    if (isPreview.value && nextPeer) {
+      void nextTick(() => {
+        if (feedEl.value) feedEl.value.scrollTop = feedEl.value.scrollHeight;
+      });
+    }
+  },
+);
+
+const hasAnyOverlay = computed(() => Boolean(
+  menuOpen.value
+  || msgCtxMenu.value
+  || dialogCtxMenu.value
+  || authModalOpen.value
+  || accountManagerOpen.value
+  || analyticsModalOpen.value
+  || automationsModalOpen.value
+  || deletingDialog.value
+  || newChatModalOpen.value
+  || forwardingMsg.value
+  || lightboxSrc.value
+  || hubCustomerId.value
+  || orderCreateOpen.value
+  || cashbackModalTarget.value,
+));
+
+watch(hasAnyOverlay, (val) => {
+  emit('overlayOpenChange', val);
+});
+
+function focusSearch() {
+  void nextTick(() => {
+    searchInputEl.value?.focus();
+    searchInputEl.value?.select();
+  });
+}
+
+defineExpose({
+  openDialog,
+  focusSearch,
+  closeAllPopovers,
 });
 
 onBeforeUnmount(() => {
@@ -3645,7 +4015,7 @@ onBeforeUnmount(() => {
 .tg-dialog-list {
   flex: 1;
   overflow-y: auto;
-  padding: 6px 8px 80px;
+  padding: 6px 8px 84px;
 }
 .tg-empty-left {
   margin: 12px 6px;
@@ -5749,6 +6119,131 @@ onBeforeUnmount(() => {
   line-height: 1.45;
   text-align: center;
   backdrop-filter: blur(14px);
+}
+
+/* Режим единого рабочего пространства: collapsed (200px), preview (~50%), expanded (80%), drawer карточки */
+.tg-crm-shell--collapsed .tg-left {
+  border-radius: 0;
+  border: 0;
+  border-right: 1px solid var(--tg-border);
+  box-shadow: none;
+}
+.tg-crm-shell--collapsed .tg-center {
+  display: none;
+}
+.tg-crm-shell--collapsed .tg-left-top {
+  padding: 10px 10px 6px;
+  gap: 6px;
+}
+.tg-crm-shell--collapsed .tg-left-top__main {
+  gap: 7px;
+}
+.tg-crm-shell--collapsed .tg-left-title {
+  font-size: 16px;
+}
+.tg-crm-shell--collapsed .tg-tool-btn,
+.tg-crm-shell--collapsed .tg-new-chat-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+}
+.tg-crm-shell--collapsed .tg-left-search {
+  padding: 0 10px 6px;
+}
+.tg-collapsed-search-btn {
+  width: 100%;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--tg-border-strong);
+  background: var(--tg-surface-elevated);
+  color: var(--tg-ink-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+.tg-collapsed-search-btn:hover {
+  border-color: var(--tg-accent);
+  color: var(--tg-ink);
+}
+.tg-collapsed-search-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tg-crm-shell--collapsed .tg-dialog-list {
+  padding: 4px 6px 84px;
+}
+.tg-crm-shell--collapsed .tg-dialog-item {
+  padding: 6px 7px;
+  gap: 8px;
+  border-radius: 11px;
+}
+.tg-crm-shell--collapsed .tg-avatar {
+  width: 36px;
+  height: 36px;
+  font-size: 14px;
+}
+.tg-crm-shell--collapsed .tg-online-dot {
+  width: 10px;
+  height: 10px;
+}
+.tg-crm-shell--collapsed .tg-dialog-title {
+  font-size: 13px;
+}
+.tg-crm-shell--collapsed .tg-unread-pill {
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  font-size: 10.5px;
+}
+
+.tg-dialog-item.preview-active {
+  background: var(--tg-surface-hover);
+  border-color: var(--tg-border-strong);
+}
+
+.tg-center--preview {
+  cursor: pointer;
+}
+.tg-preview-hint-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 14px;
+  border-top: 1px solid var(--tg-border);
+  background: var(--tg-surface);
+  color: var(--tg-ink-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.tg-client-drawer-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  background: rgba(8, 27, 75, 0.28);
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px;
+}
+.tg-client-drawer-wrap {
+  width: min(320px, calc(100% - 16px));
+  height: 100%;
+  min-height: 0;
+}
+
+:global(.tg-dropdown--portal) {
+  position: fixed !important;
+  z-index: 155 !important;
+  max-height: min(76dvh, 520px);
+  overflow-y: auto;
 }
 
 @media (max-width: 768px) {
