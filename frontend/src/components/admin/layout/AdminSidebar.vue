@@ -80,7 +80,7 @@
                     </span>
                     <!-- Indicator for low-stock product lines (Закупки) -->
                     <span
-                      v-if="link.id === 'crm-procurements' && lowStockHasAny"
+                      v-if="(link.id === 'crm-procurements' || link.id === 'crm-procurements-v2') && lowStockHasAny"
                       class="absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-[11px] font-bold text-white shadow-lg"
                       :title="`Заканчивающихся линеек: ${lowStockCount}`"
                       aria-label="Есть заканчивающиеся линейки"

@@ -16,7 +16,8 @@ import {
   StarIcon,
   IdentificationIcon,
   BellIcon,
-  ChatBubbleLeftRightIcon
+  ChatBubbleLeftRightIcon,
+  Squares2X2Icon
 } from '@heroicons/vue/24/outline'
 
 export const adminTabOptions = ['dashboard', 'products', 'categories', 'banners', 'reminders', 'settings'] as const
@@ -80,6 +81,13 @@ export const crmLinks: SidebarLink[] = [
     description: 'Поставки товаров',
     icon: ArrowDownTrayIcon,
     to: '/admin/crm/procurements'
+  },
+  {
+    id: 'crm-procurements-v2',
+    name: 'Закупки 2.0',
+    description: 'Зоны остатков и поставки',
+    icon: Squares2X2Icon,
+    to: '/admin/crm/procurements-v2'
   },
   {
     id: 'crm-finances',

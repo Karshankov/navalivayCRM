@@ -152,6 +152,7 @@ function selectGroupStockAggregates() {
          FROM category_groups g
          LEFT JOIN categories c ON c.id = g.categoryId
          LEFT JOIN products p ON p.groupId = g.id
+         WHERE COALESCE(g.supply_status, 'active') != 'discontinued'
          GROUP BY g.id, g.min_stock_threshold, g.name, g.slug,
                   g.cover_image, g.categoryId, c.name
        )
@@ -320,6 +321,7 @@ export function getLowStockSummary() {
            ), 0) AS total_stock
          FROM category_groups g
          LEFT JOIN products p ON p.groupId = g.id
+         WHERE COALESCE(g.supply_status, 'active') != 'discontinued'
          GROUP BY g.id, g.min_stock_threshold
        )
        SELECT COUNT(*) AS n FROM per_group pg

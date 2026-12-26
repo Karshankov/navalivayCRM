@@ -1248,6 +1248,174 @@ export interface LowStockPauseConfig {
   days: number;
 }
 
+export type ProcurementV2Zone = "red" | "yellow" | "green";
+export type ProcurementV2ZoneMode = "combined" | "velocity" | "thresholds";
+
+export interface ProcurementV2Settings {
+  redDays: number;
+  yellowDays: number;
+  salesWindowDays: number;
+  zoneMode: ProcurementV2ZoneMode;
+  deadStockDays: number;
+}
+
+export interface ProcurementV2PreviewItem {
+  id: string;
+  productId: string;
+  variantId: string | null;
+  label: string;
+  retailStock: number;
+  warehouseStock: number;
+  totalStock: number;
+  soldInWindow: number;
+  dailySales: number;
+  daysLeft: number | null;
+  isDeadStock: boolean;
+}
+
+export interface ProcurementV2AtRiskHit {
+  id: string;
+  label: string;
+  daysLeft: number;
+  retailStock: number;
+  warehouseStock: number;
+}
+
+export interface ProcurementV2Group {
+  id: string;
+  name: string;
+  categoryId: string | null;
+  categoryName: string | null;
+  parentGroupId: string | null;
+  parentGroupName: string | null;
+  hasCoverImage: boolean;
+  isSynthetic: boolean;
+  totalControl: boolean;
+  redThreshold: number | null;
+  yellowThreshold: number | null;
+  effectiveYellowThreshold: number | null;
+  recommendedRedThreshold: number | null;
+  recommendedYellowThreshold: number | null;
+  isDormantZero: boolean;
+  supplyStatus: "active" | "discontinued";
+  supplyStatusNote: string | null;
+  defaultSupplier: string | null;
+  lastSupplierName: string | null;
+  effectiveSupplier: string | null;
+  isPaused: boolean;
+  pauseInfo: { pausedUntil: string; reason: string; pausedBy: string | null } | null;
+  retailStock: number;
+  warehouseStock: number;
+  totalStock: number;
+  retailCostValue: number;
+  warehouseCostValue: number;
+  soldInWindow: number;
+  soldInDeadWindow: number;
+  dailySales: number;
+  daysLeft: number | null;
+  zone: ProcurementV2Zone;
+  thresholdZone: ProcurementV2Zone | null;
+  velocityZone: ProcurementV2Zone | null;
+  zoneReasons: string[];
+  unconfigured: boolean;
+  needsWarehouseTransfer: boolean;
+  itemCount: number;
+  inStockRetailCount: number;
+  onlyWarehouseCount: number;
+  zeroRetailWarehouseUnits: number;
+  zeroTotalCount: number;
+  deadStockCount: number;
+  deadStockValue: number;
+  atRiskHits: ProcurementV2AtRiskHit[];
+  pendingProcurementQty: number;
+  pendingProcurementNumbers: number[];
+  pendingTransferQty: number;
+  pendingTransferNumbers: number[];
+  previewItems: ProcurementV2PreviewItem[];
+}
+
+export interface ProcurementV2Item {
+  id: string;
+  key: string;
+  productId: string;
+  variantId: string | null;
+  isVariant: boolean;
+  title: string;
+  variantName: string | null;
+  label: string;
+  categoryId: string | null;
+  categoryName: string | null;
+  subGroupId: string | null;
+  subGroupName: string | null;
+  groupName: string | null;
+  retailStock: number;
+  warehouseStock: number;
+  totalStock: number;
+  companyStock: number;
+  priceRub: number;
+  costPrice: number;
+  lastProcurementCost: number;
+  soldInWindow: number;
+  soldInDeadWindow: number;
+  dailySales: number;
+  daysLeft: number | null;
+  speedTag: "hit" | "normal" | "dead";
+  needsWarehouseTransfer: boolean;
+  pendingProcurementQty: number;
+  pendingProcurementNumbers: number[];
+  pendingTransferQty: number;
+  pendingTransferNumbers: number[];
+  image: string | null;
+}
+
+export interface ProcurementV2Overview {
+  settings: ProcurementV2Settings;
+  summary: {
+    activeCount: number;
+    redCount: number;
+    redLiveCount: number;
+    redDormantZeroCount: number;
+    yellowCount: number;
+    greenCount: number;
+    totalControlCount: number;
+    needsTransferCount: number;
+    missingRetailFlavorsCount: number;
+    missingRetailWarehouseUnits: number;
+    deadStockGroupsCount: number;
+    deadStockTotalValue: number;
+    pausedCount: number;
+    discontinuedCount: number;
+    draftProcurementsCount: number;
+    draftTransfersCount: number;
+    totalRetailUnits: number;
+    totalWarehouseUnits: number;
+    totalRetailCostValue: number;
+    totalWarehouseCostValue: number;
+    pendingItemKeysCount: number;
+  };
+  cashBudget: {
+    totalLiquidBalance: number;
+    accounts: Array<{ id: string; name: string; balance: number }>;
+  };
+  suppliers: string[];
+  categories: Array<{ id: string; name: string }>;
+  totalControl: ProcurementV2Group[];
+  groups: ProcurementV2Group[];
+}
+
+export interface ProcurementV2RestockCandidate {
+  productId: string;
+  variantId: string | null;
+  title: string;
+  categoryName: string | null;
+  groupId: string | null;
+  groupName: string | null;
+  image: string | null;
+  available: number;
+  quantity: number;
+  inDraftTransferNumbers: number[];
+}
+
 /**
  * Результат авто-отправки уведомления при смене статуса заказа.
  * Возвращается из PATCH /api/admin/crm/orders/:id рядом с обновлённым заказом.
@@ -5986,6 +6154,95 @@ export const useCrmStore = defineStore("crm", () => {
     await fetchLowStockGroups();
   }
 
+  // Закупки 2.0
+  const procurementV2Overview = ref<ProcurementV2Overview | null>(null);
+  const procurementV2Loading = ref(false);
+
+  async function fetchProcurementV2Overview() {
+    procurementV2Loading.value = true;
+    try {
+      const data = await fetchAPI<ProcurementV2Overview>(
+        `${API_BASE}/procurements-v2/overview`,
+      );
+      procurementV2Overview.value = data;
+      return data;
+    } finally {
+      procurementV2Loading.value = false;
+    }
+  }
+
+  async function fetchProcurementV2GroupItems(groupId: string) {
+    if (!groupId) throw new Error("group_id_required");
+    const data = await fetchAPI<{ items: ProcurementV2Item[] }>(
+      `${API_BASE}/procurements-v2/groups/${encodeURIComponent(groupId)}/items`,
+    );
+    return Array.isArray(data?.items) ? data.items : [];
+  }
+
+  async function fetchProcurementV2RestockCandidates(
+    params: { groupIds?: string[]; targetRetail?: number } = {},
+  ) {
+    const query = new URLSearchParams();
+    if (params.groupIds?.length) {
+      query.set("groupIds", params.groupIds.join(","));
+    }
+    if (params.targetRetail !== undefined) {
+      query.set("targetRetail", String(params.targetRetail));
+    }
+    const qs = query.toString();
+    const data = await fetchAPI<{ items: ProcurementV2RestockCandidate[] }>(
+      `${API_BASE}/procurements-v2/restock-candidates${qs ? `?${qs}` : ""}`,
+    );
+    return Array.isArray(data?.items) ? data.items : [];
+  }
+
+  async function updateProcurementV2Group(
+    groupId: string,
+    payload: {
+      totalControl?: boolean;
+      redThreshold?: number | null;
+      yellowThreshold?: number | null;
+      supplyStatus?: "active" | "discontinued";
+      supplyStatusNote?: string | null;
+      defaultSupplier?: string | null;
+      pauseDays?: number | null;
+    },
+  ) {
+    return fetchAPI<{ ok: boolean; group: unknown }>(
+      `${API_BASE}/procurements-v2/groups/${encodeURIComponent(groupId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      },
+    );
+  }
+
+  async function bulkUpdateProcurementV2SupplyStatus(
+    groupIds: string[],
+    supplyStatus: "active" | "discontinued",
+    note?: string | null,
+  ) {
+    return fetchAPI<{ ok: boolean; updatedCount: number }>(
+      `${API_BASE}/procurements-v2/groups/bulk-status`,
+      {
+        method: "POST",
+        body: JSON.stringify({ groupIds, supplyStatus, note: note ?? null }),
+      },
+    );
+  }
+
+  async function updateProcurementV2Settings(
+    payload: Partial<ProcurementV2Settings>,
+  ) {
+    return fetchAPI<{ ok: boolean; settings: ProcurementV2Settings }>(
+      `${API_BASE}/procurements-v2/settings`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      },
+    );
+  }
+
   async function searchCrmProducts(
     params: { search?: string; offset?: number; limit?: number; groupId?: string } = {},
   ) {
@@ -6568,6 +6825,16 @@ export const useCrmStore = defineStore("crm", () => {
     fetchLowStockGroupFlavors,
     pauseLowStockGroup,
     resumeLowStockGroup,
+
+    // Закупки 2.0
+    procurementV2Overview,
+    procurementV2Loading,
+    fetchProcurementV2Overview,
+    fetchProcurementV2GroupItems,
+    fetchProcurementV2RestockCandidates,
+    updateProcurementV2Group,
+    bulkUpdateProcurementV2SupplyStatus,
+    updateProcurementV2Settings,
 
     // Пополнение полки со склада — значок «!» на экране заказов
 

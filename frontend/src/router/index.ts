@@ -162,6 +162,12 @@ const router = createRouter({
           beforeEnter: requireAdminAuth,
         },
         {
+          path: "crm/procurements-v2",
+          name: "CrmProcurementsV2",
+          component: () => import("@/views/admin/crm/CrmProcurementsV2.vue"),
+          beforeEnter: requireAdminAuth,
+        },
+        {
           path: "crm/finances",
           name: "CrmFinances",
           component: () => import("@/views/admin/crm/CrmFinances.vue"),
