@@ -21,6 +21,7 @@ process.env.ADMIN_CONFIG = adminConfigPath;
 const { initDb, db } = await import('../db.js');
 const { issueToken, authMiddleware } = await import('../auth.js');
 const { posRouter, savePosPublication } = await import('../routes/pos.js');
+const { cardBusinessDateKey, cardBusinessMonthKey } = await import('../utils/card-payment-limits.js');
 
 initDb();
 
@@ -122,12 +123,7 @@ function getSaleItems(saleId) {
 }
 
 function todayBusinessDate() {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Europe/Minsk',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date());
+  return cardBusinessDateKey();
 }
 
 function setDailyLimitOverride(amountMinor) {
@@ -147,7 +143,7 @@ function getDefaultAccount() {
 }
 
 function setMonthlyCardLimit(amountMinor) {
-  const month = new Date().toISOString().slice(0, 7);
+  const month = cardBusinessMonthKey();
   db.prepare(`
     INSERT INTO card_payment_months (month_key, limit_minor)
     VALUES (?, ?)

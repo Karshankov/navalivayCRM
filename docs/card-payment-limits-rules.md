@@ -9,7 +9,9 @@ not be treated as cash-register income.
 - Each month has its own independently configured card-payment limit.
 - The daily limit is derived from the monthly limit and the remaining monthly
   allowance, divided across the applicable remaining calendar days.
-- Daily limits and daily usage use the `Europe/Minsk` business date.
+- Daily limits and daily usage use the `Europe/Minsk` card-limit business day,
+  which rolls over at `21:05` `Europe/Minsk` (each limit day runs from `21:05`
+  to `21:05`, so from `21:05` onward the next calendar date's bucket is active).
 - A manager can increase the shared limit for the current day from the orders
   page. The increase applies only to that day; it does not change the monthly
   limit or later days' base calculation.

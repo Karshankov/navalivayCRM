@@ -17,6 +17,7 @@ process.env.NODE_ENV = "test";
 const { initDb, db } = await import("../db.js");
 const { crmOperationsRouter } = await import("../routes/crm-operations.js");
 const { issueToken } = await import("../auth.js");
+const { cardBusinessMonthKey } = await import("../utils/card-payment-limits.js");
 
 initDb();
 
@@ -98,7 +99,7 @@ try {
   db.prepare(`
     INSERT INTO card_payment_months (month_key, limit_minor)
     VALUES (?, 1000000)
-  `).run(new Date().toISOString().slice(0, 7));
+  `).run(cardBusinessMonthKey());
 
   // 1) Наличный заказ → карта: резерв ставится, поля обновляются.
   const cashOrderId = seedOrder({ paymentType: "cash", amount: 100 });

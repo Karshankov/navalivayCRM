@@ -1835,7 +1835,7 @@ import CrmBadWeatherToggle from "@/components/admin/crm/CrmBadWeatherToggle.vue"
 import CardPaymentsModal from "@/components/admin/crm/CardPaymentsModal.vue";
 import { groupCrmOrderItems } from "@/utils/crmLotGroups";
 import BarcodeCameraScannerModal from "@/components/admin/crm/BarcodeCameraScannerModal.vue";
-import { getBusinessDateParts } from "@/utils/businessTime";
+import { getCardLimitBusinessDateKey } from "@/utils/businessTime";
 import { BAD_WEATHER_FEATURE_ENABLED } from "../../../../../shared/feature-flags.js";
 
 /** Отдаёт клик браузеру сразу — меньше [Violation] 'click' handler took Nms */
@@ -2417,8 +2417,7 @@ let cardLimitTimer: ReturnType<typeof setInterval> | null = null;
 let cardLimitDisposed = false;
 
 function currentCardBusinessDate() {
-  const { year, month, day } = getBusinessDateParts();
-  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  return getCardLimitBusinessDateKey();
 }
 const cardLimitBusinessDate = ref(currentCardBusinessDate());
 // Считаем необработанные заявки, а не непросмотренные уведомления.

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  cardBusinessDateKey,
+  cardBusinessMonthKey,
   computeCardAvailability,
   computeCooldownUntil,
   computeDailyCardLimitMinor,
@@ -102,4 +104,26 @@ test("ten-day personal cooldown starts from issue time", () => {
     computeCooldownUntil("2026-10-07T12:00:00.000Z", 10),
     "2026-10-17T12:00:00.000Z",
   );
+});
+
+test("card limit business day rolls over at 21:05 Europe/Minsk instead of 00:00", () => {
+  // Europe/Minsk is UTC+3: 21:04:59 Minsk = 18:04:59Z, 21:05:00 Minsk = 18:05:00Z.
+  assert.equal(cardBusinessDateKey(new Date("2026-12-28T18:04:59.000Z")), "2026-12-28");
+  assert.equal(cardBusinessDateKey(new Date("2026-12-28T18:05:00.000Z")), "2026-12-29");
+  assert.equal(cardBusinessDateKey(new Date("2026-12-28T20:59:59.000Z")), "2026-12-29");
+  // Midnight Minsk (21:00:00Z) does not reset the day — still 2026-12-29 until 21:05 Minsk.
+  assert.equal(cardBusinessDateKey(new Date("2026-12-28T21:00:00.000Z")), "2026-12-29");
+  assert.equal(cardBusinessDateKey(new Date("2026-12-29T18:04:59.000Z")), "2026-12-29");
+  assert.equal(cardBusinessDateKey(new Date("2026-12-29T18:05:00.000Z")), "2026-12-30");
+
+  // Month and year boundaries roll over at 21:05 on the last calendar day.
+  assert.equal(cardBusinessDateKey(new Date("2026-10-31T18:04:59.000Z")), "2026-10-31");
+  assert.equal(cardBusinessMonthKey(new Date("2026-10-31T18:04:59.000Z")), "2026-10");
+  assert.equal(cardBusinessDateKey(new Date("2026-10-31T18:05:00.000Z")), "2026-11-01");
+  assert.equal(cardBusinessMonthKey(new Date("2026-10-31T18:05:00.000Z")), "2026-11");
+
+  assert.equal(cardBusinessDateKey(new Date("2026-12-31T18:04:59.000Z")), "2026-12-31");
+  assert.equal(cardBusinessMonthKey(new Date("2026-12-31T18:04:59.000Z")), "2026-12");
+  assert.equal(cardBusinessDateKey(new Date("2026-12-31T18:05:00.000Z")), "2027-01-01");
+  assert.equal(cardBusinessMonthKey(new Date("2026-12-31T18:05:00.000Z")), "2027-01");
 });
