@@ -16,6 +16,9 @@ const {
   getCardGlobalSettings,
   setCardGlobalSettings,
   getCardCustomerSnapshot,
+  getCardLimitSnapshot,
+  addManualCardOperation,
+  adjustCardDailyLimit,
   setCardMonthlyLimit,
   setCardAccount,
   checkCardOrder,
@@ -195,4 +198,40 @@ test('cooldownHours = 0 disables cooldown after issue', () => {
   });
   assert.equal(second.ok, true);
   setCardGlobalSettings({ cooldownHours: 6 });
+});
+
+test('shared daily limit resets at 21:05 Europe/Minsk and stays continuous across midnight', () => {
+  // Use a clean future month (2027-02, 28 days) so earlier tests do not affect totals.
+  setCardMonthlyLimit('2027-02', 280000); // 2800 BYN => 100 BYN/day base
+
+  const beforeReset = new Date('2027-02-10T18:04:00.000Z'); // 21:04 Minsk (day 2027-02-10)
+  const atReset = new Date('2027-02-10T18:05:00.000Z');     // 21:05 Minsk (day 2027-02-11)
+  const afterMidnight = new Date('2027-02-10T21:30:00.000Z'); // 00:30 Minsk on Feb 11 (still day 2027-02-11)
+  const nextReset = new Date('2027-02-11T18:05:00.000Z');   // 21:05 Minsk on Feb 11 (day 2027-02-12)
+
+  // Spend 40 BYN and adjust daily limit +20 BYN before 21:05 on Feb 10.
+  addManualCardOperation({ amountMinor: 4000, note: 'before 21:05', actorUsername: 'admin', referenceDate: beforeReset });
+  adjustCardDailyLimit(2000, 'admin', beforeReset);
+
+  const snapBefore = getCardLimitSnapshot(beforeReset);
+  assert.equal(snapBefore.business_date, '2027-02-10');
+  assert.equal(snapBefore.spent_today_minor, 4000);
+  assert.equal(snapBefore.daily_increase_minor, 2000);
+
+  // At 21:05 Minsk on Feb 10, day rolls over to 2027-02-11: spent_today resets to 0, override expires.
+  const snapAtReset = getCardLimitSnapshot(atReset);
+  assert.equal(snapAtReset.business_date, '2027-02-11');
+  assert.equal(snapAtReset.spent_today_minor, 0);
+  assert.equal(snapAtReset.daily_increase_minor, 0);
+
+  // Spend 30 BYN at 21:05 (after rollover); across midnight (00:30 Minsk) it MUST still count in today's spent.
+  addManualCardOperation({ amountMinor: 3000, note: 'after 21:05', actorUsername: 'admin', referenceDate: atReset });
+  const snapAfterMidnight = getCardLimitSnapshot(afterMidnight);
+  assert.equal(snapAfterMidnight.business_date, '2027-02-11');
+  assert.equal(snapAfterMidnight.spent_today_minor, 3000);
+
+  // At 21:05 Minsk on Feb 11, day rolls over to 2027-02-12: spent_today resets to 0 again.
+  const snapNextReset = getCardLimitSnapshot(nextReset);
+  assert.equal(snapNextReset.business_date, '2027-02-12');
+  assert.equal(snapNextReset.spent_today_minor, 0);
 });

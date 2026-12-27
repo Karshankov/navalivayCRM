@@ -6,6 +6,7 @@ import {
   formatBusinessPeriodTitle,
   getBusinessMonthValue,
   getBusinessYear,
+  getCardLimitBusinessDateKey,
 } from "@/utils/businessTime";
 
 describe("businessTime", () => {
@@ -44,5 +45,14 @@ describe("businessTime", () => {
     expect(businessDateTimeInputToIso("2026-07-23T21:15")).toBe(
       "2026-07-23T18:15:00.000Z",
     );
+  });
+
+  it("rolls over the card limit business day at 21:05 Europe/Minsk instead of midnight", () => {
+    expect(getCardLimitBusinessDateKey(new Date("2026-12-28T18:04:59.000Z"))).toBe("2026-12-28");
+    expect(getCardLimitBusinessDateKey(new Date("2026-12-28T18:05:00.000Z"))).toBe("2026-12-29");
+    expect(getCardLimitBusinessDateKey(new Date("2026-12-28T21:00:00.000Z"))).toBe("2026-12-29");
+    expect(getCardLimitBusinessDateKey(new Date("2026-12-29T18:04:59.000Z"))).toBe("2026-12-29");
+    expect(getCardLimitBusinessDateKey(new Date("2026-12-31T18:04:59.000Z"))).toBe("2026-12-31");
+    expect(getCardLimitBusinessDateKey(new Date("2026-12-31T18:05:00.000Z"))).toBe("2027-01-01");
   });
 });

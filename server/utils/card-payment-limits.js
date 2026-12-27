@@ -1,7 +1,11 @@
 import {
   BUSINESS_TIME_ZONE,
   getTimeZoneDateParts,
+  shiftBusinessCalendarDate,
 } from "./business-time.js";
+
+export const CARD_BUSINESS_DAY_RESET_HOUR = 21;
+export const CARD_BUSINESS_DAY_RESET_MINUTE = 5;
 
 function integerMinor(value, name = "invalid_amount") {
   const parsed = Number(value);
@@ -13,7 +17,11 @@ function integerMinor(value, name = "invalid_amount") {
 
 export function cardBusinessDateKey(referenceDate = new Date(), timeZone = BUSINESS_TIME_ZONE) {
   const parts = getTimeZoneDateParts(referenceDate, timeZone);
-  return `${String(parts.year).padStart(4, "0")}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
+  const rolledOver =
+    parts.hour > CARD_BUSINESS_DAY_RESET_HOUR
+    || (parts.hour === CARD_BUSINESS_DAY_RESET_HOUR && parts.minute >= CARD_BUSINESS_DAY_RESET_MINUTE);
+  const target = rolledOver ? shiftBusinessCalendarDate(parts, 1) : parts;
+  return `${String(target.year).padStart(4, "0")}-${String(target.month).padStart(2, "0")}-${String(target.day).padStart(2, "0")}`;
 }
 
 export function cardBusinessMonthKey(referenceDate = new Date(), timeZone = BUSINESS_TIME_ZONE) {

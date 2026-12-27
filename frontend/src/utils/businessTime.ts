@@ -1,4 +1,6 @@
 export const BUSINESS_TIME_ZONE = "Europe/Minsk";
+export const CARD_BUSINESS_DAY_RESET_HOUR = 21;
+export const CARD_BUSINESS_DAY_RESET_MINUTE = 5;
 
 export type BusinessDateParts = {
   year: number;
@@ -9,7 +11,28 @@ export type BusinessDateParts = {
 export type BusinessPeriod = "today" | "week" | "month" | "year" | "custom";
 
 const datePartsFormatterCache = new Map<string, Intl.DateTimeFormat>();
+const dateTimePartsFormatterCache = new Map<string, Intl.DateTimeFormat>();
 const displayFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function getDateTimePartsFormatter(timeZone = BUSINESS_TIME_ZONE) {
+  if (!dateTimePartsFormatterCache.has(timeZone)) {
+    dateTimePartsFormatterCache.set(
+      timeZone,
+      new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+        hourCycle: "h23",
+      }),
+    );
+  }
+
+  return dateTimePartsFormatterCache.get(timeZone)!;
+}
 
 function getDatePartsFormatter(timeZone = BUSINESS_TIME_ZONE) {
   if (!datePartsFormatterCache.has(timeZone)) {
@@ -71,6 +94,38 @@ export function getBusinessMonthValue(
 ) {
   const { year, month } = getBusinessDateParts(referenceDate, timeZone);
   return `${year}-${String(month).padStart(2, "0")}`;
+}
+
+export function getCardLimitBusinessDateKey(
+  referenceDate = new Date(),
+  timeZone = BUSINESS_TIME_ZONE,
+): string {
+  const parts = getDateTimePartsFormatter(timeZone).formatToParts(referenceDate);
+  const values: Record<string, string> = {};
+
+  for (const part of parts) {
+    if (part.type !== "literal") {
+      values[part.type] = part.value;
+    }
+  }
+
+  const rawHour = Number(values.hour);
+  const hour = rawHour === 24 ? 0 : rawHour;
+  const minute = Number(values.minute);
+  const year = Number(values.year);
+  const month = Number(values.month);
+  const day = Number(values.day);
+  const rolledOver =
+    hour > CARD_BUSINESS_DAY_RESET_HOUR ||
+    (hour === CARD_BUSINESS_DAY_RESET_HOUR &&
+      minute >= CARD_BUSINESS_DAY_RESET_MINUTE);
+
+  if (!rolledOver) {
+    return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  }
+
+  const next = new Date(Date.UTC(year, month - 1, day + 1, 12, 0, 0));
+  return `${String(next.getUTCFullYear()).padStart(4, "0")}-${String(next.getUTCMonth() + 1).padStart(2, "0")}-${String(next.getUTCDate()).padStart(2, "0")}`;
 }
 
 export function formatBusinessDateTimeInput(

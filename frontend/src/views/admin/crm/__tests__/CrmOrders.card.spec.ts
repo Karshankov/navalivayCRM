@@ -122,9 +122,8 @@ describe('CrmOrders: toolbar layout', () => {
 
 describe('CrmOrders: redesign preserves order-card behavior', () => {
   async function setupCardLimit(remaining = 5500, daily = 10000) {
-    const { getBusinessDateParts } = await import('@/utils/businessTime');
-    const { year, month, day } = getBusinessDateParts();
-    const business_date = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    const { getCardLimitBusinessDateKey } = await import('@/utils/businessTime');
+    const business_date = getCardLimitBusinessDateKey();
     const store = useCrmStore();
     store.cardPaymentAdminSnapshot = {
       limits: { business_date, daily_limit_minor: daily, remaining_today_minor: remaining },

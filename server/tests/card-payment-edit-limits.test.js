@@ -19,6 +19,7 @@ process.env.TEST_PUBLIC_MINIAPP_MUTATION_RATE_LIMIT_MAX = "1000";
 
 const { initDb, db } = await import("../db.js");
 const { publicRouter } = await import("../routes/public.js");
+const { cardBusinessDateKey, cardBusinessMonthKey } = await import("../utils/card-payment-limits.js");
 
 initDb();
 
@@ -40,7 +41,7 @@ async function requestJson(url, options = {}) {
 const TELEGRAM_ID = "90001";
 const USERNAME = "card_edit_user";
 const identity = { telegram_id: TELEGRAM_ID, telegram_username: USERNAME };
-const monthKey = new Date().toISOString().slice(0, 7);
+const monthKey = cardBusinessMonthKey();
 
 function seedProduct(priceRub = 10) {
   db.prepare(
@@ -126,7 +127,6 @@ try {
   ).run(monthKey);
 
   // Fix the daily allowance independently of the day of the month.
-  const { cardBusinessDateKey } = await import('../utils/card-payment-limits.js');
   const businessDay = cardBusinessDateKey();
   db.prepare('INSERT INTO card_payment_day_adjustments (business_date, limit_override_minor) VALUES (?, ?)').run(businessDay, 200000);
 
