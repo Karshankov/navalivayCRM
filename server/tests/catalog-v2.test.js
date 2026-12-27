@@ -22,19 +22,19 @@ const {
 try {
   // Seed categories, 3-level groups, variant products, and ungrouped product
   db.prepare(`
-    INSERT INTO categories (id, slug, name, [order], hide_empty)
+    INSERT INTO categories (id, slug, name, [order], hide_empty, cover_image)
     VALUES
-      ('cat_liq', 'liquids', 'Жидкости', 0, 0),
-      ('cat_dev', 'devices', 'Устройства', 1, 0)
+      ('cat_liq', 'liquids', 'Жидкости', 0, 0, 'https://example.com/liq.webp'),
+      ('cat_dev', 'devices', 'Устройства', 1, 0, NULL)
   `).run();
 
   db.prepare(`
-    INSERT INTO category_groups (id, categoryId, slug, name, [order], hide_empty, parent_group_id, min_stock_threshold, total_control)
+    INSERT INTO category_groups (id, categoryId, slug, name, [order], hide_empty, parent_group_id, min_stock_threshold, total_control, cover_image)
     VALUES
-      ('grp_root', 'cat_liq', 'podonki', 'PODONKI', 0, 1, NULL, NULL, 0),
-      ('grp_mid', 'cat_liq', 'podonki-mal', 'PODONKI MALASIAN', 0, 1, 'grp_root', NULL, 0),
-      ('grp_leaf', 'cat_liq', 'podonki-mal-v2', 'PODONKI MALASIAN V2', 0, 1, 'grp_mid', 10, 1),
-      ('grp_dev', 'cat_dev', 'xros', 'XROS 6 MINI', 0, 1, NULL, 5, 0)
+      ('grp_root', 'cat_liq', 'podonki', 'PODONKI', 0, 1, NULL, NULL, 0, 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='),
+      ('grp_mid', 'cat_liq', 'podonki-mal', 'PODONKI MALASIAN', 0, 1, 'grp_root', NULL, 0, NULL),
+      ('grp_leaf', 'cat_liq', 'podonki-mal-v2', 'PODONKI MALASIAN V2', 0, 1, 'grp_mid', 10, 1, NULL),
+      ('grp_dev', 'cat_dev', 'xros', 'XROS 6 MINI', 0, 1, NULL, 5, 0, NULL)
   `).run();
 
   db.prepare(`
@@ -59,6 +59,8 @@ try {
 
   const liq = tree.categories.find((c) => c.id === 'cat_liq');
   assert.ok(liq);
+  assert.equal(liq.coverUrl, 'https://example.com/liq.webp');
+  assert.equal('rawCoverImage' in liq, false);
   assert.equal(liq.totalRetailStock, 104); // 4 + 0 + 100
   assert.equal(liq.totalWarehouseStock, 30); // 10 + 0 + 20
   assert.equal(liq.totalStock, 134);
@@ -68,6 +70,8 @@ try {
   const rootGrp = tree.groups.find((g) => g.id === 'grp_root');
   assert.ok(rootGrp);
   assert.equal(rootGrp.hasChildren, true);
+  assert.equal('rawCoverImage' in rootGrp, false);
+  assert.ok(typeof rootGrp.coverUrl === 'string' && rootGrp.coverUrl.includes('grp_root'));
   assert.equal(rootGrp.totalRetailStock, 4);
   assert.equal(rootGrp.totalWarehouseStock, 10);
   assert.equal(rootGrp.totalStock, 14);

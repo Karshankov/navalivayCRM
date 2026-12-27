@@ -12,7 +12,50 @@ import {
 } from './category-group-completeness.js';
 import { attachPosPublications } from '../routes/pos.js';
 import { syncProductSearchIndex } from '../services/product-search-service.js';
+import { getCachedCoverUrl, resolveCoverImage } from '../services/image-thumbnail-service.js';
 import { bumpCatalogRevision } from './catalog-revision.js';
+
+function resolveNodeCoverUrl(kind, id, coverImage, updatedAt) {
+  if (!coverImage) return null;
+  const raw = String(coverImage).trim();
+  if (!raw) return null;
+  if (/^https?:\/\//i.test(raw)) return raw;
+  const cached = getCachedCoverUrl(raw);
+  if (cached) return cached;
+  const v = updatedAt ? `?v=${encodeURIComponent(updatedAt)}` : '';
+  return `/api/admin/catalog-v2/cover/${kind}/${encodeURIComponent(id)}${v}`;
+}
+
+export async function resolveCatalogV2CoverRedirect(db, kind, id) {
+  if (kind !== 'category' && kind !== 'group') {
+    throw createCatalogV2Error(400, 'invalid_kind', 'Invalid cover kind');
+  }
+  const table = kind === 'category' ? 'categories' : 'category_groups';
+  const row = db.prepare(`SELECT id, cover_image FROM ${table} WHERE id = ?`).get(id);
+  if (!row || !row.cover_image) {
+    throw createCatalogV2Error(404, 'cover_not_found', 'Cover not found');
+  }
+  const raw = String(row.cover_image).trim();
+  if (/^https?:\/\//i.test(raw)) {
+    return { redirectUrl: raw };
+  }
+  const thumbUrl = await resolveCoverImage(raw, {
+    sourceType: kind === 'category' ? 'category' : 'category_group',
+    sourceId: id,
+    sourceField: 'cover_image',
+  });
+  if (thumbUrl && !thumbUrl.startsWith('data:')) {
+    return { redirectUrl: thumbUrl };
+  }
+  const match = raw.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (match) {
+    return {
+      buffer: Buffer.from(match[2], 'base64'),
+      contentType: match[1],
+    };
+  }
+  return { redirectUrl: raw };
+}
 
 function createCatalogV2Error(status, code, message) {
   return Object.assign(new Error(message || code), { status, code });
@@ -127,6 +170,7 @@ export function buildCatalogV2Tree(db) {
       c.name,
       c.[order] AS sortOrder,
       c.hide_empty AS hideEmpty,
+      c.cover_image AS rawCoverImage,
       CASE WHEN c.cover_image IS NOT NULL AND c.cover_image != '' THEN 1 ELSE 0 END AS hasCoverImage,
       c.display_mode AS displayMode,
       c.storefront_filters_profile AS storefrontFiltersProfile
@@ -151,6 +195,8 @@ export function buildCatalogV2Tree(db) {
       g.cover_shift AS coverShift,
       g.cover_offset_y AS coverOffsetY,
       g.cover_manual AS coverManual,
+      g.cover_image AS rawCoverImage,
+      g.updatedAt AS updatedAt,
       CASE WHEN g.cover_image IS NOT NULL AND g.cover_image != '' THEN 1 ELSE 0 END AS hasCoverImage,
       g.[order] AS sortOrder,
       g.hide_empty AS hideEmpty,
@@ -203,6 +249,7 @@ export function buildCatalogV2Tree(db) {
       order: toNumber(row.sortOrder),
       parentId: row.parentId ? String(row.parentId) : null,
       hasCoverImage: Boolean(row.hasCoverImage),
+      coverUrl: resolveNodeCoverUrl('group', id, row.rawCoverImage, row.updatedAt),
       coverZoom: row.coverZoom ?? null,
       coverShift: row.coverShift ?? null,
       coverOffsetY: row.coverOffsetY ?? null,
@@ -340,6 +387,7 @@ export function buildCatalogV2Tree(db) {
       order: toNumber(cat.sortOrder),
       hideEmpty: Boolean(cat.hideEmpty),
       hasCoverImage: Boolean(cat.hasCoverImage),
+      coverUrl: resolveNodeCoverUrl('category', id, cat.rawCoverImage, null),
       displayMode: cat.displayMode || 'default',
       storefrontFiltersProfile: cat.storefrontFiltersProfile || 'none',
       posPublication: cat.pos_publication ?? null,
@@ -428,7 +476,7 @@ export function queryCatalogV2Items(db, options = {}) {
   const includeChildren = options.includeChildren !== false && options.includeChildren !== 'false';
   const search = typeof options.search === 'string' ? options.search.trim().toLowerCase() : '';
   const page = Math.max(parseInt(options.page ?? '1', 10) || 1, 1);
-  const limit = Math.min(Math.max(parseInt(options.limit ?? '100', 10) || 100, 1), 200);
+  const limit = Math.min(Math.max(parseInt(options.limit ?? '100', 10) || 100, 1), 600);
 
   const tree = search || (scope === 'group' && includeChildren) ? buildCatalogV2Tree(db) : null;
 
@@ -593,6 +641,7 @@ export function queryCatalogV2Items(db, options = {}) {
         categoryId: c.id,
         parentId: null,
         hasCoverImage: c.hasCoverImage,
+        coverUrl: c.coverUrl,
         totalStock: c.totalStock,
         childGroupCount: c.childGroupCount,
         totalProductCount: c.totalPositionCount,
@@ -608,6 +657,7 @@ export function queryCatalogV2Items(db, options = {}) {
         categoryId: g.categoryId,
         parentId: g.parentId,
         hasCoverImage: g.hasCoverImage,
+        coverUrl: g.coverUrl,
         totalStock: g.totalStock,
         childGroupCount: g.childGroupCount,
         totalProductCount: g.totalPositionCount,

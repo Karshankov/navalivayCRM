@@ -71,14 +71,20 @@
         :categories="categories"
         :groups="groups"
         :target="target"
+        :expanded-keys="expandedKeys"
         :active-category-ids="activePath.categoryIds"
         :active-group-ids="activePath.groupIds"
-        :category-covers="categoryCovers"
         :incomplete-count="incompleteGroups.length"
+        :reordering-categories="reorderingCategories"
+        :saving-order="savingOrder"
         @select-category="goToCategory"
         @select-group="goToGroup"
+        @toggle-expand="toggleExpand"
         @select-overview="goToOverview(0)"
         @open-category-options="categoryOptionsOpen = true"
+        @open-photo="openPhotoModal"
+        @save-category-order="saveCategoryOrder"
+        @cancel-category-order="reorderingCategories = false"
       />
 
       <div class="min-w-0">
@@ -93,6 +99,7 @@
             :rows="searchNodeRows"
             @open="openRowItem"
             @menu="openRowMenu"
+            @open-photo="openRowPhoto"
           />
 
           <CatalogV2ProductsTable
@@ -156,14 +163,42 @@
             empty-text="Все линейки заполнены"
             @open="openRowItem"
             @menu="openRowMenu"
+            @open-photo="openRowPhoto"
           />
         </template>
 
         <!-- 3. Выбранная категория / родительская линейка / конечная линейка -->
         <template v-else>
           <div class="cv2-main-head">
+            <button
+              v-if="target.type === 'group' && currentGroup"
+              type="button"
+              class="cv2-photo-btn"
+              :aria-label="`${currentGroup.coverUrl ? 'Заменить' : 'Загрузить'} фото · ${currentGroup.name}`"
+              data-test="catalog-v2-header-photo"
+              @click="openPhotoModal(currentGroup.id)"
+            >
+              <img v-if="currentGroup.coverUrl" :src="currentGroup.coverUrl" alt="" />
+              <PhotoIcon v-else class="h-6 w-6" />
+              <span class="cv2-photo-veil">
+                <CameraIcon class="h-4 w-4" />
+                <span>{{ currentGroup.coverUrl ? 'Заменить' : 'Загрузить' }}</span>
+              </span>
+            </button>
+
             <h2>{{ currentTitle }}</h2>
+
             <div class="ml-auto flex items-center gap-2">
+              <button
+                v-if="canReorderCurrentChildren && !reorderingLineups"
+                type="button"
+                class="cv2-btn"
+                data-test="catalog-v2-inline-order-btn"
+                @click="startInlineLineupOrder"
+              >
+                <ArrowsUpDownIcon class="h-4 w-4" />
+                <span>Порядок линеек</span>
+              </button>
               <button
                 v-if="target.type !== 'ungrouped'"
                 type="button"
@@ -206,8 +241,62 @@
             </span>
           </div>
 
-          <!-- Категория или родительская линейка с детьми -->
-          <template v-if="hasChildRows">
+          <!-- Родительская линейка: вкладка 0 = Все вкусы (развёрнуто), вкладка 1 = Линейки + Порядок -->
+          <template v-if="target.type === 'group' && currentGroup?.hasChildren">
+            <div class="cv2-tabs">
+              <button
+                type="button"
+                class="cv2-tab"
+                :class="{ 'is-active': nodeTab === 0 }"
+                data-test="catalog-v2-parent-tab-flavors"
+                @click="switchNodeTab(0)"
+              >
+                Все вкусы
+              </button>
+              <button
+                type="button"
+                class="cv2-tab"
+                :class="{ 'is-active': nodeTab === 1 }"
+                data-test="catalog-v2-parent-tab-lines"
+                @click="switchNodeTab(1)"
+              >
+                Линейки ({{ childNodeRows.length }})
+              </button>
+            </div>
+
+            <CatalogV2GroupedProducts
+              v-if="nodeTab === 0"
+              :parent-group="currentGroup"
+              :all-groups="groups"
+              :items="itemsState.items"
+              :checked-keys="checkedKeys"
+              :loading="itemsLoading"
+              @toggle-row="toggleRow"
+              @toggle-all="toggleAll"
+              @clear-selection="clearSelection"
+              @edit-item="openProductModal"
+              @bulk="openBulkModal"
+              @open-group="goToGroup"
+              @open-photo="openPhotoModal"
+              @open-menu="openGroupMenuById"
+            />
+
+            <CatalogV2NodeRows
+              v-else
+              :rows="childNodeRows"
+              :reordering="reorderingLineups"
+              :saving-order="savingOrder"
+              empty-text="В этом разделе пока нет линеек"
+              @open="openRowItem"
+              @menu="openRowMenu"
+              @open-photo="openRowPhoto"
+              @save-order="saveLineupOrder"
+              @cancel-order="reorderingLineups = false"
+            />
+          </template>
+
+          <!-- Категория: вкладка 0 = Линейки + Порядок, вкладка 1 = Все товары -->
+          <template v-else-if="target.type === 'category'">
             <div class="cv2-tabs">
               <button
                 type="button"
@@ -232,9 +321,14 @@
             <CatalogV2NodeRows
               v-if="nodeTab === 0"
               :rows="childNodeRows"
+              :reordering="reorderingLineups"
+              :saving-order="savingOrder"
               empty-text="В этом разделе пока нет линеек"
               @open="openRowItem"
               @menu="openRowMenu"
+              @open-photo="openRowPhoto"
+              @save-order="saveLineupOrder"
+              @cancel-order="reorderingLineups = false"
             />
 
             <CatalogV2ProductsTable
@@ -318,9 +412,20 @@
           Добавить категорию
         </button>
         <button
+          v-if="canReorderCurrentCategoryLineups"
           type="button"
           class="cv2-btn w-full !justify-start"
-          @click="categoryOptionsOpen = false; openOrderForParent('root')"
+          data-test="catalog-v2-cat-menu-order-lineups"
+          @click="categoryOptionsOpen = false; startCurrentCategoryLineupOrder()"
+        >
+          Порядок линеек в «{{ currentCategory?.name }}»
+        </button>
+        <button
+          v-if="categories.length >= 2"
+          type="button"
+          class="cv2-btn w-full !justify-start"
+          data-test="catalog-v2-cat-menu-order-categories"
+          @click="categoryOptionsOpen = false; startCategoryOrder()"
         >
           Порядок категорий
         </button>
@@ -379,11 +484,21 @@
           Редактировать
         </button>
         <button
+          v-if="nodeMenuTarget.nodeType === 'group'"
           type="button"
           class="cv2-btn w-full !justify-start"
-          @click="nodeMenuOpen = false; openOrderForNode(nodeMenuTarget)"
+          @click="nodeMenuOpen = false; openPhotoModal(nodeMenuTarget.id)"
         >
-          Изменить порядок
+          Фото линейки
+        </button>
+        <button
+          v-if="canReorderMenuTarget"
+          type="button"
+          class="cv2-btn w-full !justify-start"
+          data-test="catalog-v2-menu-order-lineups"
+          @click="nodeMenuOpen = false; startInlineOrderFromMenu(nodeMenuTarget)"
+        >
+          Изменить порядок линеек
         </button>
         <button
           type="button"
@@ -414,6 +529,17 @@
       </div>
     </AdminModal>
 
+    <!-- Редактор фото линейки (из catalog-v4.html + CoverPreview) -->
+    <CatalogV2PhotoModal
+      :is-open="photoModalOpen"
+      :group="photoTargetGroup"
+      :category="photoTargetCategory"
+      :siblings="photoSiblings"
+      :all-groups="groups"
+      @close="photoModalOpen = false"
+      @saved="handlePhotoSaved"
+    />
+
     <!-- Редактор категории / линейки -->
     <CatalogV2NodeEditorModal
       :is-open="editorState.open"
@@ -429,6 +555,7 @@
       :path-label="editorPathLabel"
       @close="editorState.open = false"
       @saved="handleNodeSaved"
+      @open-photo="openPhotoModal"
     />
 
     <!-- Быстрый редактор товара -->
@@ -451,16 +578,6 @@
       :groups="groups"
       @close="bulkModalOpen = false"
       @done="handleBulkDone"
-    />
-
-    <!-- Порядок на витрине -->
-    <CatalogV2OrderModal
-      :is-open="orderState.open"
-      :subtitle="orderState.subtitle"
-      :items="orderState.items"
-      :saving="orderState.saving"
-      @close="orderState.open = false"
-      @save="handleOrderSave"
     />
 
     <!-- Вдруг пригодится -->
@@ -503,9 +620,12 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   AdjustmentsHorizontalIcon,
+  ArrowsUpDownIcon,
+  CameraIcon,
   ChevronRightIcon,
   EllipsisHorizontalIcon,
   MagnifyingGlassIcon,
+  PhotoIcon,
   PlusIcon,
   XMarkIcon,
 } from '@heroicons/vue/24/outline'
@@ -518,10 +638,11 @@ import './catalog-v2.css'
 import CatalogV2TreeNav from './CatalogV2TreeNav.vue'
 import CatalogV2NodeRows, { type CatalogV2RowItem } from './CatalogV2NodeRows.vue'
 import CatalogV2ProductsTable from './CatalogV2ProductsTable.vue'
+import CatalogV2GroupedProducts from './CatalogV2GroupedProducts.vue'
 import CatalogV2NodeEditorModal from './CatalogV2NodeEditorModal.vue'
+import CatalogV2PhotoModal from './CatalogV2PhotoModal.vue'
 import CatalogV2ProductModal from './CatalogV2ProductModal.vue'
 import CatalogV2BulkModal from './CatalogV2BulkModal.vue'
-import CatalogV2OrderModal, { type OrderableNode } from './CatalogV2OrderModal.vue'
 import CatalogV2CrossSellModal from './CatalogV2CrossSellModal.vue'
 import type {
   CatalogV2BulkMode,
@@ -538,11 +659,16 @@ const adminStore = useAdminStore()
 const tree = ref<CatalogV2TreeResponse | null>(null)
 const loadingTree = ref(false)
 const target = ref<CatalogV2Target>({ type: 'overview' })
+const expandedKeys = ref<Set<string>>(new Set())
 const overviewTab = ref<0 | 1>(0)
 const nodeTab = ref<0 | 1>(0)
 const searchQuery = ref('')
 const debouncedSearch = ref('')
 const checkedKeys = ref<Set<string>>(new Set())
+
+const reorderingCategories = ref(false)
+const reorderingLineups = ref(false)
+const savingOrder = ref(false)
 
 const itemsLoading = ref(false)
 const itemsState = reactive<CatalogV2ItemsResponse>({
@@ -552,15 +678,14 @@ const itemsState = reactive<CatalogV2ItemsResponse>({
   pagination: { page: 1, limit: 100, total: 0, totalPages: 1, hasMore: false },
 })
 
-const categoryCovers = reactive<Record<string, string>>({})
-const groupCovers = reactive<Record<string, string>>({})
-const loadingCovers = new Set<string>()
-
 const toolsModalOpen = ref(false)
 const categoryOptionsOpen = ref(false)
 const createKindOpen = ref(false)
 const nodeMenuOpen = ref(false)
-const nodeMenuTarget = ref<{ nodeType: 'category' | 'group'; id: string; name: string } | null>(null)
+const nodeMenuTarget = ref<{ nodeType: 'category' | 'group'; id: string; name: string; source: 'header' | 'row' } | null>(null)
+
+const photoModalOpen = ref(false)
+const photoTargetGroupId = ref<string | null>(null)
 
 const productModalOpen = ref(false)
 const editingItem = ref<CatalogV2Item | null>(null)
@@ -587,20 +712,6 @@ const editorState = reactive<{
   group: null,
   initialCategoryId: null,
   initialParentId: null,
-})
-
-const orderState = reactive<{
-  open: boolean
-  mode: 'categories' | 'groups'
-  subtitle: string
-  items: OrderableNode[]
-  saving: boolean
-}>({
-  open: false,
-  mode: 'categories',
-  subtitle: '',
-  items: [],
-  saving: false,
 })
 
 const toastText = ref('')
@@ -649,6 +760,22 @@ const currentCategory = computed(() => {
 const currentGroup = computed(() => (
   target.value.type === 'group' ? groupMap.value.get(target.value.id) || null : null
 ))
+
+const photoTargetGroup = computed(() => (
+  photoTargetGroupId.value ? groupMap.value.get(photoTargetGroupId.value) || null : null
+))
+
+const photoTargetCategory = computed(() => (
+  photoTargetGroup.value ? categoryMap.value.get(photoTargetGroup.value.categoryId) || null : null
+))
+
+const photoSiblings = computed(() => {
+  const grp = photoTargetGroup.value
+  if (!grp) return []
+  return groups.value
+    .filter((g) => g.categoryId === grp.categoryId && (g.parentId || null) === (grp.parentId || null))
+    .sort((a, b) => a.order - b.order)
+})
 
 const breadcrumbs = computed(() => {
   const list: Array<{ key: string; label: string; target: CatalogV2Target }> = [
@@ -737,7 +864,7 @@ const childNodeRows = computed<CatalogV2RowItem[]>(() => {
           : `Товаров · ${g.totalPositionCount}`,
         totalStock: g.totalStock,
         isParent: g.hasChildren,
-        coverUrl: groupCovers[g.id] || null,
+        coverUrl: g.coverUrl,
       }))
     if (cat && cat.ungroupedCount > 0) {
       rows.push({
@@ -770,16 +897,54 @@ const childNodeRows = computed<CatalogV2RowItem[]>(() => {
           : `Товаров · ${g.totalPositionCount}`,
         totalStock: g.totalStock,
         isParent: g.hasChildren,
-        coverUrl: groupCovers[g.id] || null,
+        coverUrl: g.coverUrl,
       }))
   }
 
   return []
 })
 
-const hasChildRows = computed(() => {
+type ReorderContainer = { kind: 'category' | 'group'; id: string }
+
+function getReorderContainerForMenu(info: {
+  nodeType: 'category' | 'group'
+  id: string
+  source: 'header' | 'row'
+}): ReorderContainer | null {
+  if (info.nodeType === 'category') {
+    return { kind: 'category', id: info.id }
+  }
+  const grp = groupMap.value.get(info.id)
+  if (!grp) return null
+  if (info.source === 'header' && grp.hasChildren) {
+    return { kind: 'group', id: grp.id }
+  }
+  return grp.parentId
+    ? { kind: 'group', id: grp.parentId }
+    : { kind: 'category', id: grp.categoryId }
+}
+
+function countSortableLineups(container: ReorderContainer | null): number {
+  if (!container) return 0
+  if (container.kind === 'category') {
+    return groups.value.filter((g) => g.categoryId === container.id && !g.parentId).length
+  }
+  return groups.value.filter((g) => g.parentId === container.id).length
+}
+
+const canReorderMenuTarget = computed(() => (
+  Boolean(nodeMenuTarget.value && countSortableLineups(getReorderContainerForMenu(nodeMenuTarget.value)) >= 2)
+))
+
+const canReorderCurrentCategoryLineups = computed(() => (
+  Boolean(currentCategory.value && countSortableLineups({ kind: 'category', id: currentCategory.value.id }) >= 2)
+))
+
+const canReorderCurrentChildren = computed(() => {
+  const sortableCount = childNodeRows.value.filter((r) => r.nodeType === 'group').length
+  if (sortableCount < 2) return false
   if (target.value.type === 'category') return true
-  if (target.value.type === 'group') return Boolean(currentGroup.value?.hasChildren)
+  if (target.value.type === 'group' && currentGroup.value?.hasChildren) return true
   return false
 })
 
@@ -797,7 +962,7 @@ const searchNodeRows = computed<CatalogV2RowItem[]>(() => (
         : `Товаров · ${n.totalProductCount}`,
     totalStock: n.totalStock,
     isParent: n.nodeType === 'category' || n.hasChildren,
-    coverUrl: n.nodeType === 'category' ? categoryCovers[n.id] : groupCovers[n.id],
+    coverUrl: n.coverUrl,
   }))
 ))
 
@@ -820,7 +985,7 @@ const incompleteRows = computed<CatalogV2RowItem[]>(() => (
       subtitle: inc.missingFields.map((f) => fieldLabels[f] || f).join(' · '),
       totalStock: grp?.totalStock ?? 0,
       isParent: Boolean(grp?.hasChildren),
-      coverUrl: groupCovers[inc.id] || null,
+      coverUrl: grp?.coverUrl || null,
     }
   })
 ))
@@ -847,6 +1012,11 @@ const editingItemPath = computed(() => {
   return parts.join(' / ')
 })
 
+function getAdminAuthHeaders(): Record<string, string> {
+  const tok = adminStore.token || (typeof window !== 'undefined' ? window.localStorage.getItem('admin_token') || '' : '')
+  return tok ? { Authorization: `Bearer ${tok}` } : {}
+}
+
 function showToast(text: string) {
   toastText.value = text
   if (toastTimer) clearTimeout(toastTimer)
@@ -855,9 +1025,28 @@ function showToast(text: string) {
   }, 2600)
 }
 
-function getAdminAuthHeaders(): Record<string, string> {
-  const tok = adminStore.token || (typeof window !== 'undefined' ? window.localStorage.getItem('admin_token') || '' : '')
-  return tok ? { Authorization: `Bearer ${tok}` } : {}
+function expandPathForCategory(catId: string) {
+  const next = new Set(expandedKeys.value)
+  next.add(`cat:${catId}`)
+  expandedKeys.value = next
+}
+
+function expandPathForGroup(groupId: string) {
+  const next = new Set(expandedKeys.value)
+  let cur: CatalogV2Group | undefined = groupMap.value.get(groupId)
+  while (cur) {
+    next.add(`cat:${cur.categoryId}`)
+    if (cur.hasChildren) next.add(`group:${cur.id}`)
+    cur = cur.parentId ? groupMap.value.get(cur.parentId) : undefined
+  }
+  expandedKeys.value = next
+}
+
+function toggleExpand(key: string) {
+  const next = new Set(expandedKeys.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  expandedKeys.value = next
 }
 
 async function fetchTree() {
@@ -870,12 +1059,13 @@ async function fetchTree() {
     if (!initialized) {
       initialized = true
       if (data.categories.length > 0) {
-        target.value = { type: 'category', id: data.categories[0].id }
+        const firstId = data.categories[0].id
+        target.value = { type: 'category', id: firstId }
+        expandPathForCategory(firstId)
       } else {
         target.value = { type: 'overview' }
       }
     }
-    void loadVisibleCovers()
   } finally {
     loadingTree.value = false
   }
@@ -883,18 +1073,20 @@ async function fetchTree() {
 
 async function fetchItems(page = 1, append = false) {
   const q = debouncedSearch.value
+  const isParent = target.value.type === 'group' && Boolean(currentGroup.value?.hasChildren)
   const shouldLoadItems =
     Boolean(q) ||
     (target.value.type === 'overview' && overviewTab.value === 0) ||
     target.value.type === 'ungrouped' ||
-    (target.value.type === 'group' && !hasChildRows.value) ||
-    (hasChildRows.value && nodeTab.value === 1)
+    (target.value.type === 'group' && !isParent) ||
+    (isParent && nodeTab.value === 0) ||
+    (target.value.type === 'category' && nodeTab.value === 1)
 
   if (!shouldLoadItems) return
 
   const params = new URLSearchParams()
   params.set('page', String(page))
-  params.set('limit', '100')
+  params.set('limit', target.value.type === 'group' && !q ? '500' : '100')
   if (q) {
     params.set('scope', 'all')
     params.set('search', q)
@@ -921,47 +1113,8 @@ async function fetchItems(page = 1, append = false) {
     itemsState.stats = res.stats
     itemsState.matchedNodes = res.matchedNodes || []
     itemsState.pagination = res.pagination
-    void loadMatchedNodeCovers()
   } finally {
     itemsLoading.value = false
-  }
-}
-
-async function loadVisibleCovers() {
-  for (const cat of categories.value) {
-    if (!cat.hasCoverImage || categoryCovers[cat.id] || loadingCovers.has(`cat:${cat.id}`)) continue
-    loadingCovers.add(`cat:${cat.id}`)
-    adminStore.fetchCategoryImage(cat.id).then((img) => {
-      if (img) categoryCovers[cat.id] = img
-    }).finally(() => {
-      loadingCovers.delete(`cat:${cat.id}`)
-    })
-  }
-  const visibleGroupIds = childNodeRows.value
-    .filter((r) => r.nodeType === 'group')
-    .map((r) => r.id)
-  for (const id of visibleGroupIds.slice(0, 30)) {
-    const grp = groupMap.value.get(id)
-    if (!grp?.hasCoverImage || groupCovers[id] || loadingCovers.has(`grp:${id}`)) continue
-    loadingCovers.add(`grp:${id}`)
-    adminStore.fetchCategoryGroupImage(id).then((img) => {
-      if (img) groupCovers[id] = img
-    }).finally(() => {
-      loadingCovers.delete(`grp:${id}`)
-    })
-  }
-}
-
-function loadMatchedNodeCovers() {
-  for (const n of itemsState.matchedNodes.slice(0, 20)) {
-    if (n.nodeType === 'group' && n.hasCoverImage && !groupCovers[n.id] && !loadingCovers.has(`grp:${n.id}`)) {
-      loadingCovers.add(`grp:${n.id}`)
-      adminStore.fetchCategoryGroupImage(n.id).then((img) => {
-        if (img) groupCovers[n.id] = img
-      }).finally(() => {
-        loadingCovers.delete(`grp:${n.id}`)
-      })
-    }
   }
 }
 
@@ -985,24 +1138,41 @@ function toggleAll(rowKeys: string[], checked: boolean) {
   checkedKeys.value = next
 }
 
+function resetSearchImmediate() {
+  if (searchTimer) {
+    clearTimeout(searchTimer)
+    searchTimer = null
+  }
+  searchQuery.value = ''
+  debouncedSearch.value = ''
+}
+
 function goToCategory(id: string) {
   target.value = { type: 'category', id }
+  expandPathForCategory(id)
   nodeTab.value = 0
-  searchQuery.value = ''
+  resetSearchImmediate()
+  reorderingLineups.value = false
+  reorderingCategories.value = false
   clearSelection()
 }
 
 function goToGroup(id: string) {
   target.value = { type: 'group', id }
+  expandPathForGroup(id)
   nodeTab.value = 0
-  searchQuery.value = ''
+  resetSearchImmediate()
+  reorderingLineups.value = false
+  reorderingCategories.value = false
   clearSelection()
 }
 
 function goToOverview(tab: 0 | 1) {
   target.value = { type: 'overview' }
   overviewTab.value = tab
-  searchQuery.value = ''
+  resetSearchImmediate()
+  reorderingLineups.value = false
+  reorderingCategories.value = false
   clearSelection()
 }
 
@@ -1015,6 +1185,8 @@ function navigateToTarget(nextTarget: CatalogV2Target) {
 
 function switchNodeTab(tab: 0 | 1) {
   nodeTab.value = tab
+  reorderingLineups.value = false
+  reorderingCategories.value = false
   clearSelection()
 }
 
@@ -1023,7 +1195,9 @@ function openRowItem(row: CatalogV2RowItem) {
     goToCategory(row.id)
   } else if (row.nodeType === 'ungrouped' && row.categoryId) {
     target.value = { type: 'ungrouped', categoryId: row.categoryId }
-    searchQuery.value = ''
+    resetSearchImmediate()
+    reorderingLineups.value = false
+    reorderingCategories.value = false
     clearSelection()
   } else {
     goToGroup(row.id)
@@ -1032,7 +1206,14 @@ function openRowItem(row: CatalogV2RowItem) {
 
 function openRowMenu(row: CatalogV2RowItem) {
   if (row.nodeType === 'ungrouped') return
-  nodeMenuTarget.value = { nodeType: row.nodeType, id: row.id, name: row.name }
+  nodeMenuTarget.value = { nodeType: row.nodeType, id: row.id, name: row.name, source: 'row' }
+  nodeMenuOpen.value = true
+}
+
+function openGroupMenuById(groupId: string) {
+  const grp = groupMap.value.get(groupId)
+  if (!grp) return
+  nodeMenuTarget.value = { nodeType: 'group', id: grp.id, name: grp.name, source: 'row' }
   nodeMenuOpen.value = true
 }
 
@@ -1042,6 +1223,7 @@ function openCurrentMenu() {
       nodeType: 'category',
       id: currentCategory.value.id,
       name: currentCategory.value.name,
+      source: 'header',
     }
     nodeMenuOpen.value = true
   } else if (target.value.type === 'group' && currentGroup.value) {
@@ -1049,8 +1231,77 @@ function openCurrentMenu() {
       nodeType: 'group',
       id: currentGroup.value.id,
       name: currentGroup.value.name,
+      source: 'header',
     }
     nodeMenuOpen.value = true
+  }
+}
+
+function openPhotoModal(groupId: string) {
+  photoTargetGroupId.value = groupId
+  photoModalOpen.value = true
+}
+
+function openRowPhoto(row: CatalogV2RowItem) {
+  if (row.nodeType !== 'group') return
+  openPhotoModal(row.id)
+}
+
+function startInlineLineupOrder() {
+  reorderingCategories.value = false
+  if (target.value.type === 'group' && currentGroup.value?.hasChildren) {
+    nodeTab.value = 1
+  } else if (target.value.type === 'category') {
+    nodeTab.value = 0
+  }
+  reorderingLineups.value = true
+}
+
+function startCurrentCategoryLineupOrder() {
+  if (!currentCategory.value) return
+  goToCategory(currentCategory.value.id)
+  reorderingCategories.value = false
+  reorderingLineups.value = true
+}
+
+function startCategoryOrder() {
+  reorderingLineups.value = false
+  reorderingCategories.value = true
+}
+
+function startInlineOrderFromMenu(info: { nodeType: 'category' | 'group'; id: string; source: 'header' | 'row' }) {
+  const container = getReorderContainerForMenu(info)
+  if (!container || countSortableLineups(container) < 2) return
+  reorderingCategories.value = false
+  if (container.kind === 'category') {
+    goToCategory(container.id)
+    nodeTab.value = 0
+  } else {
+    goToGroup(container.id)
+    nodeTab.value = 1
+  }
+  reorderingLineups.value = true
+}
+
+async function saveCategoryOrder(reordered: Array<{ id: string; order: number }>) {
+  savingOrder.value = true
+  try {
+    await adminStore.reorderCategories(reordered)
+    reorderingCategories.value = false
+    await handleDataMutated('Порядок категорий обновлён')
+  } finally {
+    savingOrder.value = false
+  }
+}
+
+async function saveLineupOrder(reordered: Array<{ id: string; order: number }>) {
+  savingOrder.value = true
+  try {
+    await adminStore.reorderCategoryGroups(reordered)
+    reorderingLineups.value = false
+    await handleDataMutated('Порядок линеек обновлён')
+  } finally {
+    savingOrder.value = false
   }
 }
 
@@ -1100,52 +1351,6 @@ function openNodeEditorByTarget(info: { nodeType: 'category' | 'group'; id: stri
     editorState.initialParentId = grp?.parentId || null
   }
   editorState.open = true
-}
-
-function openOrderForParent(parentKey: 'root' | { categoryId: string; parentId: string | null; label: string }) {
-  if (parentKey === 'root') {
-    orderState.mode = 'categories'
-    orderState.subtitle = 'Категории на витрине'
-    orderState.items = categories.value.map((c) => ({ id: c.id, name: c.name, order: c.order }))
-  } else {
-    orderState.mode = 'groups'
-    orderState.subtitle = parentKey.label
-    orderState.items = groups.value
-      .filter((g) => g.categoryId === parentKey.categoryId && (g.parentId || null) === parentKey.parentId)
-      .map((g) => ({ id: g.id, name: g.name, order: g.order }))
-  }
-  orderState.open = true
-}
-
-function openOrderForNode(info: { nodeType: 'category' | 'group'; id: string }) {
-  if (info.nodeType === 'category') {
-    openOrderForParent('root')
-    return
-  }
-  const grp = groupMap.value.get(info.id)
-  if (!grp) return
-  const cat = categoryMap.value.get(grp.categoryId)
-  const parent = grp.parentId ? groupMap.value.get(grp.parentId) : null
-  openOrderForParent({
-    categoryId: grp.categoryId,
-    parentId: grp.parentId,
-    label: parent ? `${cat?.name || ''} / ${parent.name}` : cat?.name || 'Линейки',
-  })
-}
-
-async function handleOrderSave(reordered: Array<{ id: string; order: number }>) {
-  orderState.saving = true
-  try {
-    if (orderState.mode === 'categories') {
-      await adminStore.reorderCategories(reordered)
-    } else {
-      await adminStore.reorderCategoryGroups(reordered)
-    }
-    orderState.open = false
-    await handleDataMutated('Порядок обновлён')
-  } finally {
-    orderState.saving = false
-  }
 }
 
 function copyNodePath(info: { nodeType: 'category' | 'group'; id: string }) {
@@ -1236,14 +1441,16 @@ function loadMoreItems() {
 }
 
 async function handleNodeSaved(payload: { nodeType: 'category' | 'parent' | 'line'; id: string }) {
-  delete categoryCovers[payload.id]
-  delete groupCovers[payload.id]
   if (payload.nodeType === 'category') {
-    target.value = { type: 'category', id: payload.id }
+    goToCategory(payload.id)
   } else {
-    target.value = { type: 'group', id: payload.id }
+    goToGroup(payload.id)
   }
   await handleDataMutated('Изменения сохранены')
+}
+
+async function handlePhotoSaved() {
+  await handleDataMutated('Фото обновлено')
 }
 
 async function handleBulkDone(message: string) {
@@ -1262,6 +1469,10 @@ async function handleDataMutated(message: string) {
 
 watch(searchQuery, (val) => {
   clearSelection()
+  if (val.trim().length > 0) {
+    reorderingLineups.value = false
+    reorderingCategories.value = false
+  }
   if (searchTimer) clearTimeout(searchTimer)
   searchTimer = setTimeout(() => {
     debouncedSearch.value = val.trim()
@@ -1272,7 +1483,6 @@ watch(
   [target, overviewTab, nodeTab, debouncedSearch],
   () => {
     void fetchItems(1, false)
-    void loadVisibleCovers()
   },
   { deep: true },
 )

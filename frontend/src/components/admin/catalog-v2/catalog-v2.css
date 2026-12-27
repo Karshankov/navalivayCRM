@@ -540,6 +540,192 @@
   box-shadow: 0 12px 30px rgba(16, 40, 80, 0.28);
 }
 
+/* Фото-кнопки линеек (как в catalog-v4.html: вписываем бутылку/коробку целиком) */
+.cv2-photo-btn {
+  width: 64px;
+  height: 66px;
+  padding: 3px;
+  border: 1px solid #e8edf6;
+  border-radius: 11px;
+  background: #f8faff;
+  color: #859db9;
+  display: grid;
+  place-items: center;
+  position: relative;
+  overflow: hidden;
+  flex: none;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.cv2-photo-btn:hover,
+.cv2-photo-btn:focus-visible {
+  border-color: #accfff;
+  box-shadow: 0 4px 12px rgba(18, 98, 237, 0.1);
+}
+
+.cv2-photo-btn.is-little {
+  width: 30px;
+  height: 34px;
+  padding: 2px;
+  border-radius: 7px;
+}
+
+.cv2-photo-btn.is-medium {
+  width: 42px;
+  height: 46px;
+  padding: 2px;
+  border-radius: 9px;
+}
+
+.cv2-photo-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+}
+
+.cv2-photo-veil {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  background: rgba(16, 37, 75, 0.84);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 600;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+  pointer-events: none;
+}
+
+.cv2-photo-btn:hover .cv2-photo-veil,
+.cv2-photo-btn:focus-visible .cv2-photo-veil {
+  opacity: 1;
+}
+
+.cv2-photo-btn.is-little .cv2-photo-veil span {
+  display: none;
+}
+
+/* Узел дерева с фото-кнопкой слева */
+.cv2-tree-node {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0;
+}
+
+.cv2-tree-node .cv2-nav-item {
+  padding: 7px 6px;
+  gap: 6px;
+}
+
+/* Зона drag-and-drop загрузки фото */
+.cv2-upload {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  border: 1.5px dashed #bfcee4;
+  padding: 10px 12px;
+  border-radius: 13px;
+  font-size: 13px;
+  color: #617496;
+  background: #ffffff;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.cv2-upload.is-dragover {
+  background: #edf6ff;
+  border-color: #247aff;
+}
+
+/* Inline drag-and-drop порядка */
+.cv2-reorder-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  background: #eaf3ff;
+  border: 1px solid #c6defe;
+  color: #12254b;
+  padding: 12px 16px;
+  border-radius: 14px;
+  margin-top: 16px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cv2-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 32px;
+  border: none;
+  background: transparent;
+  color: #7c8da8;
+  border-radius: 8px;
+  cursor: grab;
+  touch-action: none;
+  flex: none;
+  padding: 0;
+}
+
+.cv2-drag-handle:hover {
+  background: #eef5ff;
+  color: #1262ed;
+}
+
+.cv2-drag-handle:active {
+  cursor: grabbing;
+}
+
+.cv2-row.is-reordering {
+  cursor: grab;
+  user-select: none;
+}
+
+.cv2-row.is-reordering:hover {
+  background: #fafcff;
+  color: inherit;
+}
+
+.cv2-row.is-dragging,
+.cv2-nav-item.is-dragging {
+  opacity: 0.45;
+  background: #eef5ff;
+}
+
+.cv2-row.is-drop-before,
+.cv2-nav-item.is-drop-before {
+  box-shadow: inset 0 2px 0 0 #1262ed;
+}
+
+.cv2-row.is-drop-after,
+.cv2-nav-item.is-drop-after {
+  box-shadow: inset 0 -2px 0 0 #1262ed;
+}
+
+/* Шапка сгруппированной секции вкусов */
+.cv2-group-card-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  background: #f9fbff;
+  border-bottom: 1px solid #edf1f7;
+}
+
+.cv2-group-card-head.is-collapsed {
+  border-bottom: none;
+}
+
 @media (max-width: 1023px) {
   .cv2-layout {
     grid-template-columns: 1fr;

@@ -6,6 +6,7 @@ import {
   bulkMoveProductsToGroup,
   bulkUpdateCatalogPrices,
   queryCatalogV2Items,
+  resolveCatalogV2CoverRedirect,
 } from '../utils/catalog-v2.js';
 
 export const adminCatalogV2Router = express.Router();
@@ -23,6 +24,20 @@ adminCatalogV2Router.get('/api/admin/catalog-v2/tree', authMiddleware, (_req, re
     res.json(buildCatalogV2Tree(db));
   } catch (error) {
     handleError(res, error, '[catalog-v2] Tree error:');
+  }
+});
+
+adminCatalogV2Router.get('/api/admin/catalog-v2/cover/:kind/:id', authMiddleware, async (req, res) => {
+  try {
+    const result = await resolveCatalogV2CoverRedirect(db, req.params.kind, req.params.id);
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    if (result.redirectUrl) {
+      return res.redirect(302, result.redirectUrl);
+    }
+    res.setHeader('Content-Type', result.contentType || 'image/webp');
+    return res.send(result.buffer);
+  } catch (error) {
+    handleError(res, error, '[catalog-v2] Cover error:');
   }
 });
 

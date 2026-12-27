@@ -7,6 +7,7 @@ export interface CatalogV2Category {
   order: number
   hideEmpty: boolean
   hasCoverImage: boolean
+  coverUrl: string | null
   displayMode: 'default' | 'liquid' | 'visual'
   storefrontFiltersProfile: 'none' | 'liquids' | 'snus_plates'
   posPublication: PosPublication | null
@@ -39,6 +40,7 @@ export interface CatalogV2Group {
   order: number
   parentId: string | null
   hasCoverImage: boolean
+  coverUrl: string | null
   coverZoom: number | null
   coverShift: number | null
   coverOffsetY: number | null
@@ -129,6 +131,7 @@ export interface CatalogV2MatchedNode {
   categoryId: string
   parentId: string | null
   hasCoverImage: boolean
+  coverUrl: string | null
   totalStock: number
   childGroupCount: number
   totalProductCount: number

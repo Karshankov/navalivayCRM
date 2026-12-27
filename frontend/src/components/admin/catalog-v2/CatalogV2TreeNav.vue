@@ -1,8 +1,30 @@
 <template>
   <nav class="cv2-nav" aria-label="Дерево каталога">
     <div class="cv2-nav-head">
-      <b class="text-[14px] text-[#12254b]">Категории</b>
+      <b class="text-[14px] text-[#12254b]">
+        {{ reorderingCategories ? 'Порядок категорий' : 'Категории' }}
+      </b>
+      <div v-if="reorderingCategories" class="flex items-center gap-1">
+        <button
+          type="button"
+          class="cv2-btn cv2-btn--flat !px-2 !py-1 !text-xs"
+          :disabled="savingOrder"
+          @click="$emit('cancel-category-order')"
+        >
+          Отмена
+        </button>
+        <button
+          type="button"
+          class="cv2-btn cv2-btn--primary !px-2.5 !py-1 !text-xs"
+          :disabled="savingOrder"
+          data-test="catalog-v2-cat-order-save"
+          @click="saveCategoryOrder"
+        >
+          Готово
+        </button>
+      </div>
       <button
+        v-else
         type="button"
         class="cv2-btn cv2-btn--flat !p-1.5"
         title="Действия с категориями"
@@ -13,38 +35,154 @@
       </button>
     </div>
 
-    <div class="space-y-0.5">
-      <button
-        v-for="row in visibleNodes"
-        :key="`${row.nodeType}:${row.id}`"
-        type="button"
-        class="cv2-nav-item"
-        :class="[
-          row.depth === 0 ? 'is-category' : '',
-          isCurrent(row) ? 'is-current' : isBranch(row) ? 'is-branch' : '',
-        ]"
-        :style="row.depth > 0 ? { paddingLeft: `${12 + row.depth * 14}px`, fontSize: row.depth >= 2 ? '12px' : '13px', fontWeight: row.depth >= 2 ? 500 : 550 } : undefined"
-        :data-test="`catalog-v2-tree-${row.nodeType}-${row.id}`"
-        @click="selectNode(row)"
+    <!-- Режим inline drag-and-drop порядка категорий -->
+    <div
+      v-if="reorderingCategories"
+      ref="catListRef"
+      class="space-y-1"
+      data-test="catalog-v2-cat-reorder-list"
+    >
+      <div
+        v-for="(cat, idx) in localCategories"
+        :key="cat.id"
+        :data-cat-id="cat.id"
+        class="cv2-nav-item is-category select-none"
+        :class="{
+          'is-dragging': dragId === cat.id,
+          'is-drop-before': dropIndex === idx && dragId !== cat.id,
+          'is-drop-after': dropIndex === localCategories.length && idx === localCategories.length - 1 && dragId !== cat.id,
+        }"
+        @pointerdown="startCatDrag($event, cat.id)"
+        @pointermove="moveCatDrag"
+        @pointerup="endCatDrag"
+        @pointercancel="cancelCatDrag"
       >
-        <span v-if="row.depth === 0" class="cv2-mini" aria-hidden="true">
-          <img v-if="categoryCovers[row.id]" :src="categoryCovers[row.id]" alt="" />
-          <FolderIcon v-else class="h-4 w-4" />
+        <span class="cv2-drag-handle !w-5 !h-6" aria-hidden="true">
+          <svg viewBox="0 0 20 20" fill="currentColor" class="h-3.5 w-3.5">
+            <circle cx="7" cy="5" r="1.4" />
+            <circle cx="13" cy="5" r="1.4" />
+            <circle cx="7" cy="10" r="1.4" />
+            <circle cx="13" cy="10" r="1.4" />
+            <circle cx="7" cy="15" r="1.4" />
+            <circle cx="13" cy="15" r="1.4" />
+          </svg>
         </span>
-        <component
-          v-else
-          :is="row.hasChildren ? (isExpanded(row) ? ChevronDownIcon : ChevronRightIcon) : MinusIcon"
-          class="h-3.5 w-3.5 shrink-0 opacity-75"
-          aria-hidden="true"
-        />
-        <span class="cv2-nav-item-label">{{ row.name }}</span>
-        <component
+        <span class="cv2-mini !w-7 !h-7" aria-hidden="true">
+          <img v-if="cat.coverUrl" :src="cat.coverUrl" alt="" loading="lazy" />
+          <FolderIcon v-else class="h-3.5 w-3.5" />
+        </span>
+        <span class="cv2-nav-item-label">{{ cat.name }}</span>
+        <div class="ml-auto flex items-center gap-0.5" @pointerdown.stop>
+          <button
+            type="button"
+            class="cv2-btn cv2-btn--flat !px-1 !py-0.5 !text-xs"
+            :disabled="savingOrder || idx === 0"
+            aria-label="Выше"
+            @click.stop="moveCatStep(idx, -1)"
+          >
+            ↑
+          </button>
+          <button
+            type="button"
+            class="cv2-btn cv2-btn--flat !px-1 !py-0.5 !text-xs"
+            :disabled="savingOrder || idx === localCategories.length - 1"
+            aria-label="Ниже"
+            @click.stop="moveCatStep(idx, 1)"
+          >
+            ↓
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Обычное дерево -->
+    <div v-else class="space-y-0.5">
+      <template v-for="row in visibleNodes" :key="`${row.nodeType}:${row.id}`">
+        <!-- Категория (depth === 0) -->
+        <button
           v-if="row.depth === 0"
-          :is="isExpanded(row) ? ChevronDownIcon : ChevronRightIcon"
-          class="cv2-nav-arrow"
-          aria-hidden="true"
-        />
-      </button>
+          type="button"
+          class="cv2-nav-item is-category"
+          :class="[isCurrent(row) ? 'is-current' : isBranch(row) ? 'is-branch' : '']"
+          :data-test="`catalog-v2-tree-category-${row.id}`"
+          @click="onCategoryClick(row)"
+        >
+          <span class="cv2-mini" aria-hidden="true">
+            <img v-if="row.coverUrl" :src="row.coverUrl" alt="" loading="lazy" />
+            <FolderIcon v-else class="h-4 w-4" />
+          </span>
+          <span class="cv2-nav-item-label">{{ row.name }}</span>
+          <span
+            v-if="row.hasChildren"
+            role="button"
+            tabindex="0"
+            class="ml-auto inline-flex h-6 w-6 items-center justify-center rounded-md hover:bg-white/70"
+            :aria-label="isExpanded(row) ? `Свернуть ${row.name}` : `Развернуть ${row.name}`"
+            :data-test="`catalog-v2-tree-toggle-cat:${row.id}`"
+            @click.stop="emit('toggle-expand', `cat:${row.id}`)"
+            @keydown.enter.stop.prevent="emit('toggle-expand', `cat:${row.id}`)"
+            @keydown.space.stop.prevent="emit('toggle-expand', `cat:${row.id}`)"
+          >
+            <component
+              :is="isExpanded(row) ? ChevronDownIcon : ChevronRightIcon"
+              class="cv2-nav-arrow !ml-0"
+              aria-hidden="true"
+            />
+          </span>
+          <ChevronRightIcon v-else class="cv2-nav-arrow" aria-hidden="true" />
+        </button>
+
+        <!-- Линейка (depth >= 1) с мини-фотографией слева -->
+        <div
+          v-else
+          class="cv2-tree-node"
+          :style="{ paddingLeft: `${Math.min(row.depth, 3) * 10}px` }"
+        >
+          <button
+            type="button"
+            class="cv2-photo-btn is-little"
+            :title="row.coverUrl ? 'Изменить фото' : 'Загрузить фото'"
+            :aria-label="`Фото линейки ${row.name}`"
+            :data-test="`catalog-v2-tree-photo-${row.id}`"
+            @click.stop="$emit('open-photo', row.id)"
+          >
+            <img v-if="row.coverUrl" :src="row.coverUrl" alt="" loading="lazy" />
+            <PhotoIcon v-else class="h-4 w-4" />
+            <span class="cv2-photo-veil">
+              <CameraIcon class="h-3.5 w-3.5" />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            class="cv2-nav-item min-w-0 flex-1"
+            :class="[isCurrent(row) ? 'is-current' : isBranch(row) ? 'is-branch' : '']"
+            :style="{ fontSize: row.depth >= 2 ? '12px' : '13px', fontWeight: row.depth >= 2 ? 500 : 550 }"
+            :data-test="`catalog-v2-tree-group-${row.id}`"
+            @click="onGroupClick(row)"
+          >
+            <span
+              v-if="row.hasChildren"
+              role="button"
+              tabindex="0"
+              class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-white/70"
+              :aria-label="isExpanded(row) ? `Свернуть ${row.name}` : `Развернуть ${row.name}`"
+              :data-test="`catalog-v2-tree-toggle-group:${row.id}`"
+              @click.stop="emit('toggle-expand', `group:${row.id}`)"
+              @keydown.enter.stop.prevent="emit('toggle-expand', `group:${row.id}`)"
+              @keydown.space.stop.prevent="emit('toggle-expand', `group:${row.id}`)"
+            >
+              <component
+                :is="isExpanded(row) ? ChevronDownIcon : ChevronRightIcon"
+                class="h-3.5 w-3.5 opacity-80"
+                aria-hidden="true"
+              />
+            </span>
+            <MinusIcon v-else class="h-3.5 w-3.5 shrink-0 opacity-65" aria-hidden="true" />
+            <span class="cv2-nav-item-label">{{ row.name }}</span>
+          </button>
+        </div>
+      </template>
     </div>
 
     <div class="cv2-nav-footer">
@@ -70,14 +208,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
+  CameraIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   CubeIcon,
   EllipsisHorizontalIcon,
   FolderIcon,
   MinusIcon,
+  PhotoIcon,
 } from '@heroicons/vue/24/outline'
 import type { CatalogV2Category, CatalogV2Group, CatalogV2Target } from './types'
 
@@ -87,23 +227,30 @@ interface TreeRow {
   name: string
   depth: number
   hasChildren: boolean
+  coverUrl: string | null
 }
 
 const props = defineProps<{
   categories: CatalogV2Category[]
   groups: CatalogV2Group[]
   target: CatalogV2Target
+  expandedKeys: Set<string>
   activeCategoryIds: Set<string>
   activeGroupIds: Set<string>
-  categoryCovers: Record<string, string>
   incompleteCount: number
+  reorderingCategories?: boolean
+  savingOrder?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'select-category', id: string): void
   (e: 'select-group', id: string): void
+  (e: 'toggle-expand', key: string): void
   (e: 'select-overview'): void
   (e: 'open-category-options'): void
+  (e: 'open-photo', groupId: string): void
+  (e: 'save-category-order', reordered: Array<{ id: string; order: number }>): void
+  (e: 'cancel-category-order'): void
 }>()
 
 const groupsByParent = computed(() => {
@@ -130,8 +277,9 @@ const visibleNodes = computed<TreeRow[]>(() => {
         name: g.name,
         depth,
         hasChildren,
+        coverUrl: g.coverUrl,
       })
-      if (hasChildren && props.activeGroupIds.has(g.id)) {
+      if (hasChildren && props.expandedKeys.has(`group:${g.id}`)) {
         walkGroups(`group:${g.id}`, depth + 1)
       }
     }
@@ -145,8 +293,9 @@ const visibleNodes = computed<TreeRow[]>(() => {
       name: cat.name,
       depth: 0,
       hasChildren: children.length > 0,
+      coverUrl: cat.coverUrl,
     })
-    if (children.length > 0 && props.activeCategoryIds.has(cat.id)) {
+    if (children.length > 0 && props.expandedKeys.has(`cat:${cat.id}`)) {
       walkGroups(`cat:${cat.id}`, 1)
     }
   }
@@ -166,9 +315,7 @@ function isCurrent(row: TreeRow): boolean {
 
 function isExpanded(row: TreeRow): boolean {
   if (!row.hasChildren) return false
-  return row.nodeType === 'category'
-    ? props.activeCategoryIds.has(row.id)
-    : props.activeGroupIds.has(row.id)
+  return props.expandedKeys.has(`${row.nodeType === 'category' ? 'cat' : 'group'}:${row.id}`)
 }
 
 function isBranch(row: TreeRow): boolean {
@@ -178,11 +325,95 @@ function isBranch(row: TreeRow): boolean {
     : props.activeGroupIds.has(row.id)
 }
 
-function selectNode(row: TreeRow) {
-  if (row.nodeType === 'category') {
-    emit('select-category', row.id)
-  } else {
-    emit('select-group', row.id)
+function onCategoryClick(row: TreeRow) {
+  if (props.target.type === 'category' && props.target.id === row.id && row.hasChildren) {
+    emit('toggle-expand', `cat:${row.id}`)
+    return
   }
+  emit('select-category', row.id)
+}
+
+function onGroupClick(row: TreeRow) {
+  if (props.target.type === 'group' && props.target.id === row.id && row.hasChildren) {
+    emit('toggle-expand', `group:${row.id}`)
+    return
+  }
+  emit('select-group', row.id)
+}
+
+// Inline drag-and-drop категорий
+const localCategories = ref<CatalogV2Category[]>([])
+const catListRef = ref<HTMLElement | null>(null)
+const dragId = ref<string | null>(null)
+const dropIndex = ref<number | null>(null)
+
+watch(
+  () => [props.reorderingCategories, props.categories] as const,
+  ([active, cats]) => {
+    if (active) {
+      localCategories.value = [...cats].sort((a, b) => a.order - b.order)
+      dragId.value = null
+      dropIndex.value = null
+    }
+  },
+  { immediate: true },
+)
+
+function moveCatStep(index: number, delta: -1 | 1) {
+  const nextIdx = index + delta
+  if (nextIdx < 0 || nextIdx >= localCategories.value.length) return
+  const copy = [...localCategories.value]
+  const [item] = copy.splice(index, 1)
+  copy.splice(nextIdx, 0, item)
+  localCategories.value = copy
+}
+
+function startCatDrag(event: PointerEvent, id: string) {
+  if ((event.target as HTMLElement)?.closest('button')) return
+  dragId.value = id
+  dropIndex.value = localCategories.value.findIndex((c) => c.id === id)
+  ;(event.currentTarget as HTMLElement)?.setPointerCapture?.(event.pointerId)
+}
+
+function moveCatDrag(event: PointerEvent) {
+  if (!dragId.value || !catListRef.value) return
+  const rows = Array.from(catListRef.value.querySelectorAll<HTMLElement>('[data-cat-id]'))
+  let nextDrop = rows.length
+  for (let i = 0; i < rows.length; i++) {
+    const rect = rows[i].getBoundingClientRect()
+    if (event.clientY < rect.top + rect.height / 2) {
+      nextDrop = i
+      break
+    }
+  }
+  dropIndex.value = nextDrop
+}
+
+function endCatDrag(event: PointerEvent) {
+  if (!dragId.value) return
+  const fromIdx = localCategories.value.findIndex((c) => c.id === dragId.value)
+  let toIdx = dropIndex.value ?? fromIdx
+  if (fromIdx !== -1 && toIdx !== fromIdx) {
+    if (toIdx > fromIdx) toIdx -= 1
+    const copy = [...localCategories.value]
+    const [item] = copy.splice(fromIdx, 1)
+    copy.splice(Math.max(0, Math.min(copy.length, toIdx)), 0, item)
+    localCategories.value = copy
+  }
+  dragId.value = null
+  dropIndex.value = null
+  ;(event.currentTarget as HTMLElement)?.releasePointerCapture?.(event.pointerId)
+}
+
+function cancelCatDrag() {
+  dragId.value = null
+  dropIndex.value = null
+}
+
+function saveCategoryOrder() {
+  emit(
+    'save-category-order',
+    localCategories.value.map((cat, index) => ({ id: cat.id, order: index })),
+  )
 }
 </script>

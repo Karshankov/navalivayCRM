@@ -41,12 +41,13 @@ const mockTree = {
       name: 'Жидкости',
       order: 0,
       hideEmpty: false,
-      hasCoverImage: false,
+      hasCoverImage: true,
+      coverUrl: '/uploads/cat_liq.webp',
       displayMode: 'liquid',
       storefrontFiltersProfile: 'liquids',
       posPublication: null,
       crossSellCount: 1,
-      childGroupCount: 1,
+      childGroupCount: 2,
       ungroupedCount: 0,
       ungroupedProductCount: 0,
       ungroupedRetailStock: 0,
@@ -68,7 +69,8 @@ const mockTree = {
       name: 'PODONKI',
       order: 0,
       parentId: null,
-      hasCoverImage: false,
+      hasCoverImage: true,
+      coverUrl: '/uploads/podonki.webp',
       coverZoom: 100,
       coverShift: 0,
       coverOffsetY: 0,
@@ -106,8 +108,57 @@ const mockTree = {
       totalWarehouseStock: 12,
       totalStock: 17,
       inStockCount: 2,
-      childGroupCount: 1,
+      childGroupCount: 2,
       hasChildren: true,
+    },
+    {
+      id: 'grp_other',
+      categoryId: 'cat_liq',
+      slug: 'oggo',
+      name: 'OGGO',
+      order: 1,
+      parentId: null,
+      hasCoverImage: false,
+      coverUrl: null,
+      coverZoom: 100,
+      coverShift: 0,
+      coverOffsetY: 0,
+      coverManual: false,
+      hideEmpty: true,
+      metaLabel: null,
+      metaValue: null,
+      minStockThreshold: null,
+      totalControl: false,
+      isNew: false,
+      newSince: null,
+      newUntil: null,
+      newDaysTotal: null,
+      newDaysLeft: null,
+      waiveDescription: false,
+      waiveMinStock: false,
+      waiveWholesale: false,
+      waiveStrengthTier: false,
+      strengthTier: null,
+      significanceMarkId: null,
+      posPublication: null,
+      discount: null,
+      wholesalePrices: {},
+      averageCostAuto: null,
+      productsWithCostCount: 0,
+      linePrice: null,
+      directProductCount: 0,
+      directPositionCount: 0,
+      directRetailStock: 0,
+      directWarehouseStock: 0,
+      directInStockCount: 0,
+      totalProductCount: 0,
+      totalPositionCount: 0,
+      totalRetailStock: 0,
+      totalWarehouseStock: 0,
+      totalStock: 0,
+      inStockCount: 0,
+      childGroupCount: 0,
+      hasChildren: false,
     },
     {
       id: 'grp_leaf',
@@ -117,6 +168,7 @@ const mockTree = {
       order: 0,
       parentId: 'grp_parent',
       hasCoverImage: true,
+      coverUrl: '/uploads/podgon.webp',
       coverZoom: 100,
       coverShift: 0,
       coverOffsetY: 0,
@@ -157,10 +209,59 @@ const mockTree = {
       childGroupCount: 0,
       hasChildren: false,
     },
+    {
+      id: 'grp_leaf_2',
+      categoryId: 'cat_liq',
+      slug: 'podonki-blood',
+      name: 'PODONKI BLOOD',
+      order: 1,
+      parentId: 'grp_parent',
+      hasCoverImage: false,
+      coverUrl: null,
+      coverZoom: 100,
+      coverShift: 0,
+      coverOffsetY: 0,
+      coverManual: false,
+      hideEmpty: true,
+      metaLabel: null,
+      metaValue: null,
+      minStockThreshold: null,
+      totalControl: false,
+      isNew: false,
+      newSince: null,
+      newUntil: null,
+      newDaysTotal: null,
+      newDaysLeft: null,
+      waiveDescription: false,
+      waiveMinStock: false,
+      waiveWholesale: false,
+      waiveStrengthTier: false,
+      strengthTier: null,
+      significanceMarkId: null,
+      posPublication: null,
+      discount: null,
+      wholesalePrices: {},
+      averageCostAuto: null,
+      productsWithCostCount: 0,
+      linePrice: null,
+      directProductCount: 0,
+      directPositionCount: 0,
+      directRetailStock: 0,
+      directWarehouseStock: 0,
+      directInStockCount: 0,
+      totalProductCount: 0,
+      totalPositionCount: 0,
+      totalRetailStock: 0,
+      totalWarehouseStock: 0,
+      totalStock: 0,
+      inStockCount: 0,
+      childGroupCount: 0,
+      hasChildren: false,
+    },
   ],
   summary: {
     categoriesCount: 1,
-    groupsCount: 2,
+    groupsCount: 4,
     totalProductCount: 2,
     totalPositionCount: 2,
     totalRetailStock: 5,
@@ -168,23 +269,8 @@ const mockTree = {
     totalStock: 17,
     inStockCount: 2,
   },
-  incompleteGroups: [
-    {
-      id: 'grp_leaf',
-      name: 'PODONKI PODGON',
-      slug: 'podonki-podgon',
-      categoryId: 'cat_liq',
-      categoryName: 'Жидкости',
-      hasCoverImage: true,
-      productCount: 2,
-      missingFields: ['wholesale'],
-      missingWholesaleTiers: ['50'],
-      wholesaleFilledCount: 1,
-      wholesaleTotalCount: 2,
-      waivers: { description: false, min_stock: false, wholesale: false, strength_tier: false },
-    },
-  ],
-  incompleteSummary: { hasAny: true, count: 1 },
+  incompleteGroups: [],
+  incompleteSummary: { hasAny: false, count: 0 },
   wholesaleTiers: [
     { id: 't25', code: '25', label: '25+', minOrderAmount: 25, minQuantity: 25, sortOrder: 0 },
   ],
@@ -225,14 +311,11 @@ describe('AdminCatalogV2', () => {
         return Promise.resolve(mockTree)
       }
       if (url.startsWith('/api/admin/catalog-v2/items')) {
-        const isSearch = url.includes('search=')
         return Promise.resolve({
           items: mockItems,
           stats: { totalStock: 17, retailStock: 5, warehouseStock: 12, inStockCount: 1, totalPositions: 1 },
-          matchedNodes: isSearch
-            ? [{ nodeType: 'group', id: 'grp_leaf', name: 'PODONKI PODGON', categoryId: 'cat_liq', parentId: 'grp_parent', hasCoverImage: false, totalStock: 17, childGroupCount: 0, totalProductCount: 2, hasChildren: false }]
-            : [],
-          pagination: { page: 1, limit: 100, total: 1, totalPages: 1, hasMore: false },
+          matchedNodes: [],
+          pagination: { page: 1, limit: 500, total: 1, totalPages: 1, hasMore: false },
         })
       }
       if (url === '/api/admin/catalog-v2/bulk/price') {
@@ -242,30 +325,25 @@ describe('AdminCatalogV2', () => {
     })
   })
 
-  it('renders tree, breadcrumbs, stats, and navigates to leaf lineup with bulk price action', async () => {
+  it('opens parent lineup with expanded flavors immediately and allows bulk price update', async () => {
     const wrapper = mount(AdminCatalogV2, {
       global: { stubs: { Teleport: true } },
     })
     await flushPromises()
 
-    expect(wrapper.text()).toContain('Каталог 2.0')
-    expect(wrapper.find('[data-test="catalog-v2-stats"]').text()).toContain('17')
-    expect(wrapper.find('[data-test="catalog-v2-row-group:grp_parent"]').exists()).toBe(true)
+    // Left tree renders photo thumbnails for lineups
+    expect(wrapper.find('[data-test="catalog-v2-tree-photo-grp_parent"] img').attributes('src')).toBe('/uploads/podonki.webp')
 
-    // Drill down into parent -> leaf
+    // Clicking parent lineup PODONKI immediately shows expanded flavors grouped by child lineup
     await wrapper.find('[data-test="catalog-v2-row-group:grp_parent"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-test="catalog-v2-breadcrumbs"]').text()).toContain('PODONKI')
 
-    await wrapper.find('[data-test="catalog-v2-row-group:grp_leaf"]').trigger('click')
-    await flushPromises()
+    expect(wrapper.find('[data-test="catalog-v2-grouped-products"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-group-section-grp_leaf"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="catalog-v2-item-prod_1"]').exists()).toBe(true)
 
-    // Select item and run bulk price update
     const checkbox = wrapper.find('[data-test="catalog-v2-item-prod_1"] input[type="checkbox"]')
     await checkbox.setValue(true)
-    expect(wrapper.find('[data-test="catalog-v2-bulk-bar"]').exists()).toBe(true)
-
     await wrapper.find('[data-test="catalog-v2-bulk-price"]').trigger('click')
     await flushPromises()
     await wrapper.find('form').trigger('submit.prevent')
@@ -277,7 +355,122 @@ describe('AdminCatalogV2', () => {
     )
   })
 
-  it('does not overwrite existing coverImage when saving group settings without cover changes', async () => {
+  it('collapses and expands category in left tree on repeated click', async () => {
+    const wrapper = mount(AdminCatalogV2, {
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="catalog-v2-tree-group-grp_parent"]').exists()).toBe(true)
+
+    // Repeated click on active category collapses its children
+    await wrapper.find('[data-test="catalog-v2-tree-category-cat_liq"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="catalog-v2-tree-group-grp_parent"]').exists()).toBe(false)
+
+    // Click again expands it back
+    await wrapper.find('[data-test="catalog-v2-tree-category-cat_liq"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="catalog-v2-tree-group-grp_parent"]').exists()).toBe(true)
+  })
+
+  it('opens inline drag-and-drop reorder mode without a modal and saves order', async () => {
+    const adminStore = useAdminStore()
+    const reorderSpy = vi.spyOn(adminStore, 'reorderCategoryGroups').mockResolvedValue()
+
+    const wrapper = mount(AdminCatalogV2, {
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+
+    await wrapper.find('[data-test="catalog-v2-inline-order-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="catalog-v2-reorder-bar"]').exists()).toBe(true)
+    await wrapper.find('[data-test="catalog-v2-save-order"]').trigger('click')
+    await flushPromises()
+
+    expect(reorderSpy).toHaveBeenCalledWith([
+      { id: 'grp_parent', order: 0 },
+      { id: 'grp_other', order: 1 },
+    ])
+  })
+
+  it('starts lineup reorder (not category reorder) from category header menu', async () => {
+    const adminStore = useAdminStore()
+    const reorderSpy = vi.spyOn(adminStore, 'reorderCategoryGroups').mockResolvedValue()
+
+    const wrapper = mount(AdminCatalogV2, {
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+
+    await wrapper.find('button[aria-label="Меню раздела"]').trigger('click')
+    await flushPromises()
+
+    const menuOrderBtn = wrapper.find('[data-test="catalog-v2-menu-order-lineups"]')
+    expect(menuOrderBtn.exists()).toBe(true)
+    await menuOrderBtn.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="catalog-v2-reorder-bar"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-cat-reorder-list"]').exists()).toBe(false)
+
+    await wrapper.find('[data-test="catalog-v2-save-order"]').trigger('click')
+    await flushPromises()
+
+    expect(reorderSpy).toHaveBeenCalledWith([
+      { id: 'grp_parent', order: 0 },
+      { id: 'grp_other', order: 1 },
+    ])
+  })
+
+  it('starts child lineup reorder inside parent lineup from its header menu', async () => {
+    const adminStore = useAdminStore()
+    const reorderSpy = vi.spyOn(adminStore, 'reorderCategoryGroups').mockResolvedValue()
+
+    const wrapper = mount(AdminCatalogV2, {
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+
+    await wrapper.find('[data-test="catalog-v2-row-group:grp_parent"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.find('button[aria-label="Меню раздела"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.find('[data-test="catalog-v2-menu-order-lineups"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="catalog-v2-reorder-bar"]').exists()).toBe(true)
+    await wrapper.find('[data-test="catalog-v2-save-order"]').trigger('click')
+    await flushPromises()
+
+    expect(reorderSpy).toHaveBeenCalledWith([
+      { id: 'grp_leaf', order: 0 },
+      { id: 'grp_leaf_2', order: 1 },
+    ])
+  })
+
+  it('shows inline order button on category "All products" tab and switches to lineups reorder', async () => {
+    const wrapper = mount(AdminCatalogV2, {
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+
+    await wrapper.find('[data-test="catalog-v2-node-tab-products"]').trigger('click')
+    await flushPromises()
+
+    const orderBtn = wrapper.find('[data-test="catalog-v2-inline-order-btn"]')
+    expect(orderBtn.exists()).toBe(true)
+    await orderBtn.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="catalog-v2-reorder-bar"]').exists()).toBe(true)
+  })
+
+  it('opens PhotoModal from tree thumbnail and saves cover frame without wiping coverImage', async () => {
     const adminStore = useAdminStore()
     vi.spyOn(adminStore, 'fetchCategoryGroupImage').mockResolvedValue('data:image/png;base64,abc')
     const updateSpy = vi.spyOn(adminStore, 'updateCategoryGroup').mockResolvedValue({} as any)
@@ -287,16 +480,11 @@ describe('AdminCatalogV2', () => {
     })
     await flushPromises()
 
-    await wrapper.find('[data-test="catalog-v2-tree-group-grp_parent"]').trigger('click')
-    await flushPromises()
-    await wrapper.find('[data-test="catalog-v2-tree-group-grp_leaf"]').trigger('click')
+    await wrapper.find('[data-test="catalog-v2-tree-photo-grp_parent"]').trigger('click')
     await flushPromises()
 
-    await wrapper.find('[data-test="catalog-v2-node-settings-btn"]').trigger('click')
-    await flushPromises()
-
-    const forms = wrapper.findAll('form')
-    await forms[forms.length - 1].trigger('submit.prevent')
+    expect(wrapper.find('[data-test="cover-preview-stub"]').exists()).toBe(true)
+    await wrapper.find('[data-test="catalog-v2-photo-save"]').trigger('click')
     await flushPromises()
 
     expect(updateSpy).toHaveBeenCalledTimes(1)

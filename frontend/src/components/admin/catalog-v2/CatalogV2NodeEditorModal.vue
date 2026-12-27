@@ -16,7 +16,7 @@
           type="button"
           class="cv2-tab !py-2.5"
           :class="{ 'is-active': activeTab === tab.id }"
-          @click="activeTab = tab.id"
+          @click="selectTab(tab.id)"
         >
           {{ tab.label }}
         </button>
@@ -376,7 +376,18 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'saved', payload: { nodeType: 'category' | 'parent' | 'line'; id: string }): void
+  (e: 'open-photo', groupId: string): void
 }>()
+
+function selectTab(tabId: EditorTabId) {
+  if (tabId === 'cover' && props.nodeType !== 'category' && props.editingGroup) {
+    const id = props.editingGroup.id
+    emit('close')
+    emit('open-photo', id)
+    return
+  }
+  activeTab.value = tabId
+}
 
 const adminStore = useAdminStore()
 const activeTab = ref<EditorTabId>('main')
