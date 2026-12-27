@@ -183,9 +183,9 @@ export interface CatalogV2ItemsResponse {
 }
 
 export type CatalogV2Target =
+  | { type: 'overview' }
   | { type: 'control' }
   | { type: 'buying' }
-  | { type: 'incomplete' }
   | { type: 'category'; id: string }
   | { type: 'group'; id: string }
   | { type: 'ungrouped'; categoryId: string }

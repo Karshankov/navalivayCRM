@@ -615,15 +615,15 @@ describe('AdminCatalogV2', () => {
     expect('coverImage' in payload).toBe(false)
   })
 
-  it('removes "All products" sidebar button, shows Total Control badge & Buying route, and filters by onlyStock', async () => {
+  it('places "All products" in top routes above Total Control & Buying, shows badge, and filters by onlyStock', async () => {
     const wrapper = mount(AdminCatalogV2, {
       global: { stubs: { Teleport: true } },
     })
     await flushPromises()
 
-    // Sidebar "Все товары" button is completely removed
+    // Old bottom sidebar button is gone; top routes have Все товары, Тотальный контроль, Закупки
     expect(wrapper.find('[data-test="catalog-v2-tree-overview"]').exists()).toBe(false)
-    // Routes at top of nav: Total Control (with alert badge = 2) + Buying
+    expect(wrapper.find('[data-test="catalog-v2-route-overview"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="catalog-v2-route-control"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="catalog-v2-control-badge"]').text()).toBe('2')
     expect(wrapper.find('[data-test="catalog-v2-route-buying"]').exists()).toBe(true)
@@ -637,6 +637,12 @@ describe('AdminCatalogV2', () => {
     await checkbox.setValue(false)
     await flushPromises()
     expect(wrapper.find('[data-test="catalog-v2-row-group:grp_other"]').exists()).toBe(true)
+
+    // Clicking "Все товары" opens overview with "Все товары" / "Нужно дозаполнить" tabs
+    await wrapper.find('[data-test="catalog-v2-route-overview"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="catalog-v2-overview-tab-all"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-overview-tab-incomplete"]').exists()).toBe(true)
   })
 
   it('renders Total Control board with consumables and standard cards, opens Inspect modal, and toggles watch', async () => {

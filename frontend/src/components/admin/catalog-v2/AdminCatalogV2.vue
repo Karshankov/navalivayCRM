@@ -81,6 +81,7 @@
         @select-category="goToCategory"
         @select-group="goToGroup"
         @toggle-expand="toggleExpand"
+        @select-overview="goToOverview(0)"
         @select-control="goToControl"
         @select-buying="goToBuying"
         @update:only-stock="setOnlyStock"
@@ -144,13 +145,49 @@
           @copy-draft="copyBuyingDraft"
         />
 
-        <!-- 4. Нужно дозаполнить -->
-        <template v-else-if="target.type === 'incomplete'">
-          <div class="cv2-main-head">
-            <h2>Нужно дозаполнить ({{ incompleteGroups.length }})</h2>
+        <!-- 4. Все товары / Нужно дозаполнить -->
+        <template v-else-if="target.type === 'overview'">
+          <div class="cv2-tabs !mt-0">
+            <button
+              type="button"
+              class="cv2-tab"
+              :class="{ 'is-active': overviewTab === 0 }"
+              data-test="catalog-v2-overview-tab-all"
+              @click="goToOverview(0)"
+            >
+              Все товары
+            </button>
+            <button
+              type="button"
+              class="cv2-tab"
+              :class="{ 'is-active': overviewTab === 1 }"
+              data-test="catalog-v2-overview-tab-incomplete"
+              @click="goToOverview(1)"
+            >
+              Нужно дозаполнить ({{ incompleteGroups.length }})
+            </button>
           </div>
 
+          <CatalogV2ProductsTable
+            v-if="overviewTab === 0"
+            :items="itemsState.items"
+            :checked-keys="checkedKeys"
+            :show-lineup="true"
+            :loading="itemsLoading"
+            :has-more="itemsState.pagination.hasMore"
+            :total="itemsState.pagination.total"
+            :only-stock-empty="onlyStock"
+            @toggle-row="toggleRow"
+            @toggle-all="toggleAll"
+            @clear-selection="clearSelection"
+            @edit-item="openProductModal"
+            @bulk="openBulkModal"
+            @load-more="loadMoreItems"
+            @show-all-stock="setOnlyStock(false)"
+          />
+
           <CatalogV2NodeRows
+            v-else
             :rows="incompleteRows"
             empty-text="Все линейки заполнены"
             @open="openRowItem"
@@ -393,9 +430,9 @@
         <button
           type="button"
           class="cv2-btn w-full !justify-start"
-          @click="toolsModalOpen = false; goToIncomplete()"
+          @click="toolsModalOpen = false; goToOverview(0)"
         >
-          Нужно дозаполнить ({{ incompleteGroups.length }})
+          Массовые операции
         </button>
       </div>
     </AdminModal>
@@ -438,7 +475,7 @@
         <button
           type="button"
           class="cv2-btn w-full !justify-start"
-          @click="categoryOptionsOpen = false; goToIncomplete()"
+          @click="categoryOptionsOpen = false; goToOverview(1)"
         >
           Нужно дозаполнить ({{ incompleteGroups.length }})
         </button>
@@ -698,8 +735,9 @@ function loadInitialBuyingDraft(): Record<string, number> {
 
 const tree = ref<CatalogV2TreeResponse | null>(null)
 const loadingTree = ref(false)
-const target = ref<CatalogV2Target>({ type: 'control' })
+const target = ref<CatalogV2Target>({ type: 'overview' })
 const expandedKeys = ref<Set<string>>(new Set())
+const overviewTab = ref<0 | 1>(0)
 const nodeTab = ref<0 | 1>(0)
 const onlyStock = ref(true)
 const searchQuery = ref('')
@@ -839,6 +877,7 @@ const rootCatalogTarget = computed<CatalogV2Target>(() => (
 ))
 
 const breadcrumbs = computed(() => {
+  if (target.value.type === 'overview') return []
   const list: Array<{ key: string; label: string; target: CatalogV2Target }> = [
     { key: 'root', label: 'Каталог', target: rootCatalogTarget.value },
   ]
@@ -846,8 +885,6 @@ const breadcrumbs = computed(() => {
     list.push({ key: 'control', label: 'Тотальный контроль', target: { type: 'control' } })
   } else if (target.value.type === 'buying') {
     list.push({ key: 'buying', label: 'Закупки', target: { type: 'buying' } })
-  } else if (target.value.type === 'incomplete') {
-    list.push({ key: 'incomplete', label: 'Нужно дозаполнить', target: { type: 'incomplete' } })
   } else if (target.value.type === 'category') {
     const cat = categoryMap.value.get(target.value.id)
     if (cat) list.push({ key: cat.id, label: cat.name, target: { type: 'category', id: cat.id } })
@@ -879,7 +916,7 @@ const currentTitle = computed(() => {
   if (target.value.type === 'group') return currentGroup.value?.name || 'Линейка'
   if (target.value.type === 'control') return 'Тотальный контроль'
   if (target.value.type === 'buying') return 'Закупки'
-  return 'Нужно дозаполнить'
+  return 'Все товары'
 })
 
 const currentStats = computed(() => {
@@ -1163,6 +1200,7 @@ async function fetchItems(page = 1, append = false) {
   const isParent = target.value.type === 'group' && Boolean(currentGroup.value?.hasChildren)
   const shouldLoadItems =
     Boolean(q) ||
+    (target.value.type === 'overview' && overviewTab.value === 0) ||
     target.value.type === 'ungrouped' ||
     (target.value.type === 'group' && !isParent) ||
     (isParent && nodeTab.value === 0) ||
@@ -1179,6 +1217,8 @@ async function fetchItems(page = 1, append = false) {
   if (q) {
     params.set('scope', 'all')
     params.set('search', q)
+  } else if (target.value.type === 'overview') {
+    params.set('scope', 'all')
   } else if (target.value.type === 'category') {
     params.set('scope', 'category')
     params.set('categoryId', target.value.id)
@@ -1256,6 +1296,15 @@ function goToGroup(id: string) {
   clearSelection()
 }
 
+function goToOverview(tab: 0 | 1) {
+  target.value = { type: 'overview' }
+  overviewTab.value = tab
+  resetSearchImmediate()
+  reorderingLineups.value = false
+  reorderingCategories.value = false
+  clearSelection()
+}
+
 function goToControl() {
   target.value = { type: 'control' }
   resetSearchImmediate()
@@ -1272,23 +1321,15 @@ function goToBuying() {
   clearSelection()
 }
 
-function goToIncomplete() {
-  target.value = { type: 'incomplete' }
-  resetSearchImmediate()
-  reorderingLineups.value = false
-  reorderingCategories.value = false
-  clearSelection()
-}
-
 function setOnlyStock(value: boolean) {
   onlyStock.value = value
   clearSelection()
 }
 
 function navigateToTarget(nextTarget: CatalogV2Target) {
-  if (nextTarget.type === 'control') goToControl()
+  if (nextTarget.type === 'overview') goToOverview(0)
+  else if (nextTarget.type === 'control') goToControl()
   else if (nextTarget.type === 'buying') goToBuying()
-  else if (nextTarget.type === 'incomplete') goToIncomplete()
   else if (nextTarget.type === 'category') goToCategory(nextTarget.id)
   else if (nextTarget.type === 'group') goToGroup(nextTarget.id)
   else target.value = nextTarget
@@ -1670,7 +1711,7 @@ watch(searchQuery, (val) => {
 })
 
 watch(
-  [target, nodeTab, debouncedSearch, onlyStock],
+  [target, overviewTab, nodeTab, debouncedSearch, onlyStock],
   () => {
     void fetchItems(1, false)
   },

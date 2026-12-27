@@ -1,7 +1,18 @@
 <template>
   <nav class="cv2-nav" aria-label="Дерево каталога">
-    <!-- Разделы верхнего уровня (без «Все товары») -->
+    <!-- Разделы верхнего уровня -->
     <div v-if="!reorderingCategories" class="cv2-routes" data-test="catalog-v2-routes">
+      <button
+        type="button"
+        class="cv2-nav-item"
+        :class="target.type === 'overview' ? 'is-current' : ''"
+        data-test="catalog-v2-route-overview"
+        @click="$emit('select-overview')"
+      >
+        <CubeIcon class="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span class="cv2-nav-item-label">Все товары</span>
+      </button>
+
       <button
         type="button"
         class="cv2-nav-item"
@@ -249,6 +260,7 @@ import {
   CameraIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  CubeIcon,
   EllipsisHorizontalIcon,
   EyeIcon,
   FolderIcon,
@@ -284,6 +296,7 @@ const emit = defineEmits<{
   (e: 'select-category', id: string): void
   (e: 'select-group', id: string): void
   (e: 'toggle-expand', key: string): void
+  (e: 'select-overview'): void
   (e: 'select-control'): void
   (e: 'select-buying'): void
   (e: 'update:onlyStock', value: boolean): void
