@@ -70,19 +70,93 @@ function roundMoney(value) {
   return Math.round(toNumber(value, 0) * 100) / 100;
 }
 
-function computePositionCounts(db) {
+function isConsumableCategoryRow(cat) {
+  const slug = String(cat?.slug || '').trim().toLowerCase();
+  const name = String(cat?.name || '').trim().toLowerCase();
+  return slug === 'rashodniki' || slug === 'consumables' || name.includes('расходник');
+}
+
+function splitConsumablePositionLabel(title, variantName) {
+  const cleanTitle = String(title || '').trim() || 'Без названия';
+  const cleanVariant = String(variantName || '').trim();
+  if (cleanVariant) {
+    return { name: cleanTitle, spec: cleanVariant };
+  }
+  if (cleanTitle.includes(' · ')) {
+    const parts = cleanTitle.split(' · ');
+    return { name: parts[0].trim(), spec: parts.slice(1).join(' · ').trim() };
+  }
+  const parenMatch = cleanTitle.match(/^(.+?)\s*\(([^()]+)\)\s*$/);
+  if (parenMatch) {
+    return { name: parenMatch[1].trim(), spec: parenMatch[2].trim() };
+  }
+  return { name: cleanTitle, spec: '' };
+}
+
+function computeGroupSales7d(db) {
+  const salesByGroup = new Map();
+  const add = (groupId, qty) => {
+    if (!groupId) return;
+    const key = String(groupId);
+    salesByGroup.set(key, (salesByGroup.get(key) || 0) + toNumber(qty));
+  };
+
+  try {
+    const orderSales = db.prepare(`
+      SELECT
+        p.groupId AS groupId,
+        COALESCE(SUM(COALESCE(oi.quantity, 0)), 0) AS qty
+      FROM orders o
+      JOIN order_items oi ON oi.order_id = o.id
+      JOIN products p ON p.id = COALESCE(oi.base_product_id, oi.product_id)
+      WHERE o.status = 'delivered'
+        AND p.groupId IS NOT NULL
+        AND DATETIME(COALESCE(o.completed_at, o.issued_at, o.created_at)) >= DATETIME('now', '-7 days')
+      GROUP BY p.groupId
+    `).all();
+    for (const row of orderSales) {
+      add(row.groupId, row.qty);
+    }
+  } catch {
+    // Таблицы orders/order_items могут отсутствовать в минимальной тестовой БД
+  }
+
+  try {
+    const posSales = db.prepare(`
+      SELECT
+        p.groupId AS groupId,
+        COALESCE(SUM(COALESCE(psi.quantity, 0)), 0) AS qty
+      FROM pos_sales ps
+      JOIN pos_sale_items psi ON psi.sale_id = ps.id
+      JOIN products p ON p.id = psi.product_id
+      WHERE ps.status = 'completed'
+        AND psi.source = 'catalog'
+        AND p.groupId IS NOT NULL
+        AND DATETIME(COALESCE(ps.completed_at, ps.created_at)) >= DATETIME('now', '-7 days')
+      GROUP BY p.groupId
+    `).all();
+    for (const row of posSales) {
+      add(row.groupId, row.qty);
+    }
+  } catch {
+    // Таблицы pos_sales/pos_sale_items могут отсутствовать в минимальной тестовой БД
+  }
+
+  return salesByGroup;
+}
+
+function computePositionStats(db) {
   const simpleRows = db.prepare(`
     SELECT
+      p.id AS productId,
       p.categoryId,
       p.groupId,
-      COUNT(*) AS positionCount,
-      COUNT(*) AS directProductCount,
-      COALESCE(SUM(COALESCE(p.stock, 0)), 0) AS retailStock,
-      COALESCE(SUM(COALESCE(p.warehouse_stock, 0)), 0) AS warehouseStock,
-      COALESCE(SUM(CASE WHEN COALESCE(p.stock, 0) + COALESCE(p.warehouse_stock, 0) > 0 THEN 1 ELSE 0 END), 0) AS inStockCount
+      COALESCE(NULLIF(TRIM(p.title), ''), 'Без названия') AS title,
+      COALESCE(p.stock, 0) AS retailStock,
+      COALESCE(p.warehouse_stock, 0) AS warehouseStock
     FROM products p
     WHERE COALESCE(p.has_variants, 0) = 0
-    GROUP BY p.categoryId, p.groupId
+    ORDER BY p.title COLLATE NOCASE ASC
   `).all();
 
   const variantProductRows = db.prepare(`
@@ -90,73 +164,158 @@ function computePositionCounts(db) {
       p.id AS productId,
       p.categoryId,
       p.groupId,
-      COUNT(v.id) AS variantCount,
-      COALESCE(SUM(COALESCE(v.stock, 0)), 0) AS variantRetail,
-      COALESCE(SUM(COALESCE(v.warehouse_stock, 0)), 0) AS variantWarehouse,
-      COALESCE(SUM(CASE WHEN COALESCE(v.stock, 0) + COALESCE(v.warehouse_stock, 0) > 0 THEN 1 ELSE 0 END), 0) AS variantInStock,
+      COALESCE(NULLIF(TRIM(p.title), ''), 'Без названия') AS title,
       COALESCE(p.stock, 0) AS baseRetail,
-      COALESCE(p.warehouse_stock, 0) AS baseWarehouse
+      COALESCE(p.warehouse_stock, 0) AS baseWarehouse,
+      v.id AS variantId,
+      v.name AS variantName,
+      v.stock AS variantRetail,
+      v.warehouse_stock AS variantWarehouse
     FROM products p
     LEFT JOIN product_variants v ON v.product_id = p.id
     WHERE COALESCE(p.has_variants, 0) = 1
-    GROUP BY p.id
+    ORDER BY p.title COLLATE NOCASE ASC, v.position ASC, v.name COLLATE NOCASE ASC
   `).all();
 
   const bucketByGroup = new Map();
   const ungroupedByCategory = new Map();
 
-  function addToBucket(targetMap, key, delta) {
-    const cur = targetMap.get(key) || {
+  function createEmptyBucket() {
+    return {
       positionCount: 0,
       directProductCount: 0,
       retailStock: 0,
       warehouseStock: 0,
       inStockCount: 0,
+      emptyPositionCount: 0,
+      firstEmptyName: null,
+      movePositionCount: 0,
+      firstMoveName: null,
+      positions: [],
     };
-    cur.positionCount += delta.positionCount;
-    cur.directProductCount += delta.directProductCount;
-    cur.retailStock += delta.retailStock;
-    cur.warehouseStock += delta.warehouseStock;
-    cur.inStockCount += delta.inStockCount;
+  }
+
+  function addPositionToBucket(targetMap, key, pos, incrementDirectProduct) {
+    const cur = targetMap.get(key) || createEmptyBucket();
+    const retail = toNumber(pos.retailStock);
+    const warehouse = toNumber(pos.warehouseStock);
+    const total = retail + warehouse;
+    cur.positionCount += 1;
+    if (incrementDirectProduct) cur.directProductCount += 1;
+    cur.retailStock += retail;
+    cur.warehouseStock += warehouse;
+    if (total > 0) cur.inStockCount += 1;
+    const displayLabel = pos.variantName ? `${pos.title} — ${pos.variantName}` : pos.title;
+    if (retail <= 0 && warehouse <= 0) {
+      cur.emptyPositionCount += 1;
+      if (!cur.firstEmptyName) cur.firstEmptyName = displayLabel;
+    } else if (retail <= 1 && warehouse > 0) {
+      cur.movePositionCount += 1;
+      if (!cur.firstMoveName) cur.firstMoveName = displayLabel;
+    }
+    cur.positions.push({
+      id: pos.variantId ? `${pos.productId}:${pos.variantId}` : pos.productId,
+      productId: pos.productId,
+      variantId: pos.variantId || null,
+      title: pos.title,
+      variantName: pos.variantName || null,
+      retailStock: retail,
+      warehouseStock: warehouse,
+      totalStock: total,
+    });
     targetMap.set(key, cur);
   }
 
   for (const row of simpleRows) {
-    const delta = {
-      positionCount: toNumber(row.positionCount),
-      directProductCount: toNumber(row.directProductCount),
+    const pos = {
+      productId: String(row.productId),
+      variantId: null,
+      title: row.title,
+      variantName: null,
       retailStock: toNumber(row.retailStock),
       warehouseStock: toNumber(row.warehouseStock),
-      inStockCount: toNumber(row.inStockCount),
     };
     if (row.groupId) {
-      addToBucket(bucketByGroup, String(row.groupId), delta);
+      addPositionToBucket(bucketByGroup, String(row.groupId), pos, true);
     } else if (row.categoryId) {
-      addToBucket(ungroupedByCategory, String(row.categoryId), delta);
+      addPositionToBucket(ungroupedByCategory, String(row.categoryId), pos, true);
     }
   }
 
+  const seenVariantProducts = new Set();
   for (const row of variantProductRows) {
-    const hasVariants = toNumber(row.variantCount) > 0;
-    const retail = hasVariants ? toNumber(row.variantRetail) : toNumber(row.baseRetail);
-    const warehouse = hasVariants ? toNumber(row.variantWarehouse) : toNumber(row.baseWarehouse);
-    const delta = {
-      positionCount: hasVariants ? toNumber(row.variantCount) : 1,
-      directProductCount: 1,
-      retailStock: retail,
-      warehouseStock: warehouse,
-      inStockCount: hasVariants
-        ? toNumber(row.variantInStock)
-        : (retail + warehouse > 0 ? 1 : 0),
+    const pid = String(row.productId);
+    const isFirstForProduct = !seenVariantProducts.has(pid);
+    seenVariantProducts.add(pid);
+    const hasVariant = row.variantId != null;
+    const pos = {
+      productId: pid,
+      variantId: hasVariant ? String(row.variantId) : null,
+      title: row.title,
+      variantName: hasVariant ? String(row.variantName || '').trim() || null : null,
+      retailStock: hasVariant ? toNumber(row.variantRetail) : toNumber(row.baseRetail),
+      warehouseStock: hasVariant ? toNumber(row.variantWarehouse) : toNumber(row.baseWarehouse),
     };
     if (row.groupId) {
-      addToBucket(bucketByGroup, String(row.groupId), delta);
+      addPositionToBucket(bucketByGroup, String(row.groupId), pos, isFirstForProduct);
     } else if (row.categoryId) {
-      addToBucket(ungroupedByCategory, String(row.categoryId), delta);
+      addPositionToBucket(ungroupedByCategory, String(row.categoryId), pos, isFirstForProduct);
     }
   }
 
   return { bucketByGroup, ungroupedByCategory };
+}
+
+function buildGroupControlMetrics(node) {
+  const totalStock = node.totalStock;
+  const sales7d = node.sales7d;
+  const minThreshold = node.minStockThreshold != null && Number(node.minStockThreshold) > 0
+    ? Number(node.minStockThreshold)
+    : null;
+  const daysRaw = totalStock <= 0
+    ? 0
+    : sales7d > 0
+      ? (totalStock * 7) / sales7d
+      : null;
+  const daysLeft = daysRaw === null ? null : Math.round(daysRaw * 10) / 10;
+  const isLowStock = minThreshold !== null && totalStock < minThreshold;
+
+  let controlRank = 4;
+  if (totalStock <= 0) {
+    controlRank = 0;
+  } else if ((daysRaw !== null && daysRaw <= 4) || isLowStock) {
+    controlRank = 1;
+  } else if (node.emptyPositionCount > 0 || (daysRaw !== null && daysRaw <= 7)) {
+    controlRank = 2;
+  } else if (node.movePositionCount > 0) {
+    controlRank = 3;
+  }
+
+  let controlInfo;
+  if (totalStock <= 0) {
+    controlInfo = 'Нет в наличии';
+  } else if (isLowStock) {
+    controlInfo = `Ниже порога ${minThreshold}`;
+  } else if (node.emptyPositionCount > 0) {
+    const extra = node.emptyPositionCount > 1 ? ` +${node.emptyPositionCount - 1}` : '';
+    controlInfo = `Нет · ${node.firstEmptyName || 'позиция'}${extra}`;
+  } else if (node.movePositionCount > 0) {
+    const extra = node.movePositionCount > 1 ? ` +${node.movePositionCount - 1}` : '';
+    controlInfo = `Довезти · ${node.firstMoveName || 'позиция'}${extra}`;
+  } else if (daysRaw !== null && daysRaw <= 7) {
+    controlInfo = 'Скоро закончатся';
+  } else {
+    controlInfo = `В наличии · ${node.inStockCount} из ${node.totalPositionCount}`;
+  }
+
+  let daysWord = '—';
+  if (totalStock <= 0) {
+    daysWord = '0 дн.';
+  } else if (daysRaw !== null) {
+    daysWord = daysRaw < 1 ? '< 1 дня' : `${Math.floor(daysRaw)} дн.`;
+  }
+
+  return { daysLeft, daysWord, controlRank, controlInfo };
 }
 
 /**
@@ -179,6 +338,9 @@ export function buildCatalogV2Tree(db) {
   `).all();
 
   const categoriesWithPos = attachPosPublications('category', categoryRows);
+  const consumableCategoryIds = new Set(
+    categoriesWithPos.filter((cat) => isConsumableCategoryRow(cat)).map((cat) => String(cat.id)),
+  );
   const crossSellCounts = new Map(
     db.prepare('SELECT categoryId, COUNT(*) AS cnt FROM category_cross_sells GROUP BY categoryId')
       .all()
@@ -226,10 +388,12 @@ export function buildCatalogV2Tree(db) {
   const wholesaleMap = getBulkGroupWholesalePrices(groupIds);
   const avgCostMap = getBulkGroupAverageCostStats(groupIds);
   const linePriceMap = getBulkGroupLinePrices(groupIds);
-  const { bucketByGroup, ungroupedByCategory } = computePositionCounts(db);
+  const sales7dByGroup = computeGroupSales7d(db);
+  const { bucketByGroup, ungroupedByCategory } = computePositionStats(db);
 
   const nodesById = new Map();
   const childrenByParent = new Map();
+  const directPositionsByGroup = new Map();
 
   for (const row of groupsWithPos) {
     const id = String(row.id);
@@ -239,11 +403,20 @@ export function buildCatalogV2Tree(db) {
       retailStock: 0,
       warehouseStock: 0,
       inStockCount: 0,
+      emptyPositionCount: 0,
+      firstEmptyName: null,
+      movePositionCount: 0,
+      firstMoveName: null,
+      positions: [],
     };
+    directPositionsByGroup.set(id, direct.positions);
     const avgCost = avgCostMap.get(id);
+    const categoryId = String(row.categoryId);
+    const directSales7d = sales7dByGroup.get(id) || 0;
     const node = {
       id,
-      categoryId: String(row.categoryId),
+      categoryId,
+      isConsumableCategory: consumableCategoryIds.has(categoryId),
       slug: row.slug,
       name: row.name,
       order: toNumber(row.sortOrder),
@@ -287,6 +460,16 @@ export function buildCatalogV2Tree(db) {
       totalWarehouseStock: direct.warehouseStock,
       totalStock: direct.retailStock + direct.warehouseStock,
       inStockCount: direct.inStockCount,
+      sales7d: directSales7d,
+      emptyPositionCount: direct.emptyPositionCount,
+      firstEmptyName: direct.firstEmptyName,
+      movePositionCount: direct.movePositionCount,
+      firstMoveName: direct.firstMoveName,
+      daysLeft: null,
+      daysWord: '—',
+      controlRank: 4,
+      controlInfo: '',
+      previewPositions: [],
       childGroupCount: 0,
       hasChildren: false,
     };
@@ -308,6 +491,12 @@ export function buildCatalogV2Tree(db) {
         retailStock: 0,
         warehouseStock: 0,
         inStockCount: 0,
+        sales7d: 0,
+        emptyPositionCount: 0,
+        firstEmptyName: null,
+        movePositionCount: 0,
+        firstMoveName: null,
+        allPositions: [],
       };
     }
     visited.add(node.id);
@@ -319,6 +508,12 @@ export function buildCatalogV2Tree(db) {
     let retailStock = node.directRetailStock;
     let warehouseStock = node.directWarehouseStock;
     let inStockCount = node.directInStockCount;
+    let sales7d = node.sales7d;
+    let emptyPositionCount = node.emptyPositionCount;
+    let firstEmptyName = node.firstEmptyName;
+    let movePositionCount = node.movePositionCount;
+    let firstMoveName = node.firstMoveName;
+    const allPositions = [...(directPositionsByGroup.get(node.id) || [])];
 
     for (const child of children) {
       const sub = aggregateGroup(child, visited);
@@ -327,6 +522,14 @@ export function buildCatalogV2Tree(db) {
       retailStock += sub.retailStock;
       warehouseStock += sub.warehouseStock;
       inStockCount += sub.inStockCount;
+      sales7d += sub.sales7d;
+      emptyPositionCount += sub.emptyPositionCount;
+      if (!firstEmptyName && sub.firstEmptyName) firstEmptyName = sub.firstEmptyName;
+      movePositionCount += sub.movePositionCount;
+      if (!firstMoveName && sub.firstMoveName) firstMoveName = sub.firstMoveName;
+      if (node.isConsumableCategory && sub.allPositions.length > 0) {
+        allPositions.push(...sub.allPositions);
+      }
     }
 
     node.childGroupCount = children.length;
@@ -337,8 +540,57 @@ export function buildCatalogV2Tree(db) {
     node.totalWarehouseStock = warehouseStock;
     node.totalStock = retailStock + warehouseStock;
     node.inStockCount = inStockCount;
+    node.sales7d = sales7d;
+    node.emptyPositionCount = emptyPositionCount;
+    node.firstEmptyName = firstEmptyName;
+    node.movePositionCount = movePositionCount;
+    node.firstMoveName = firstMoveName;
 
-    return { productCount, positionCount, retailStock, warehouseStock, inStockCount };
+    const metrics = buildGroupControlMetrics(node);
+    node.daysLeft = metrics.daysLeft;
+    node.daysWord = metrics.daysWord;
+    node.controlRank = metrics.controlRank;
+    node.controlInfo = metrics.controlInfo;
+
+    if (node.totalControl && node.isConsumableCategory) {
+      node.previewPositions = allPositions
+        .slice()
+        .sort(
+          (a, b) =>
+            a.totalStock - b.totalStock ||
+            a.title.localeCompare(b.title, 'ru', { numeric: true, sensitivity: 'base' }),
+        )
+        .slice(0, 5)
+        .map((p) => {
+          const { name, spec } = splitConsumablePositionLabel(p.title, p.variantName);
+          return {
+            id: p.id,
+            productId: p.productId,
+            variantId: p.variantId,
+            name,
+            spec,
+            retailStock: p.retailStock,
+            warehouseStock: p.warehouseStock,
+            totalStock: p.totalStock,
+          };
+        });
+    } else {
+      node.previewPositions = [];
+    }
+
+    return {
+      productCount,
+      positionCount,
+      retailStock,
+      warehouseStock,
+      inStockCount,
+      sales7d,
+      emptyPositionCount,
+      firstEmptyName,
+      movePositionCount,
+      firstMoveName,
+      allPositions: node.isConsumableCategory ? allPositions : [],
+    };
   }
 
   const orderedGroups = [];
@@ -384,6 +636,7 @@ export function buildCatalogV2Tree(db) {
       id,
       slug: cat.slug,
       name: cat.name,
+      isConsumableCategory: consumableCategoryIds.has(id),
       order: toNumber(cat.sortOrder),
       hideEmpty: Boolean(cat.hideEmpty),
       hasCoverImage: Boolean(cat.hasCoverImage),
@@ -474,6 +727,7 @@ export function queryCatalogV2Items(db, options = {}) {
   const categoryId = options.categoryId ? String(options.categoryId) : null;
   const groupId = options.groupId ? String(options.groupId) : null;
   const includeChildren = options.includeChildren !== false && options.includeChildren !== 'false';
+  const onlyStock = options.onlyStock === true || options.onlyStock === 'true' || options.onlyStock === '1';
   const search = typeof options.search === 'string' ? options.search.trim().toLowerCase() : '';
   const page = Math.max(parseInt(options.page ?? '1', 10) || 1, 1);
   const limit = Math.min(Math.max(parseInt(options.limit ?? '100', 10) || 100, 1), 600);
@@ -649,7 +903,7 @@ export function queryCatalogV2Items(db, options = {}) {
       }));
 
     const groupMatches = tree.groups
-      .filter((g) => g.name.toLowerCase().includes(search))
+      .filter((g) => g.name.toLowerCase().includes(search) && (!onlyStock || g.totalStock > 0))
       .map((g) => ({
         nodeType: 'group',
         id: g.id,
@@ -665,6 +919,10 @@ export function queryCatalogV2Items(db, options = {}) {
       }));
 
     matchedNodes = [...catMatches, ...groupMatches];
+  }
+
+  if (onlyStock) {
+    filtered = filtered.filter((item) => item.totalStock > 0);
   }
 
   const stats = filtered.reduce(
@@ -815,5 +1073,30 @@ export function bulkUpdateCatalogPrices(db, { items, priceRub }) {
     ok: true,
     updatedCount,
     priceRub: normalizedPrice,
+  };
+}
+
+/**
+ * Быстрое включение/выключение «Тотального контроля» у линейки без перезаписи остальных полей.
+ */
+export function setCatalogV2GroupTotalControl(db, groupId, totalControl) {
+  const id = String(groupId || '').trim();
+  if (!id) {
+    throw createCatalogV2Error(400, 'group_id_required', 'Укажите линейку');
+  }
+  const existing = db.prepare('SELECT id FROM category_groups WHERE id = ?').get(id);
+  if (!existing) {
+    throw createCatalogV2Error(404, 'group_not_found', 'Линейка не найдена');
+  }
+  const nextVal = totalControl ? 1 : 0;
+  db.prepare("UPDATE category_groups SET total_control = ?, updatedAt = DATETIME('now') WHERE id = ?").run(
+    nextVal,
+    id,
+  );
+  bumpCatalogRevision(db, 'catalog-v2:total-control');
+  return {
+    ok: true,
+    id,
+    totalControl: Boolean(nextVal),
   };
 }

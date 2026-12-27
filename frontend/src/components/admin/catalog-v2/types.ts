@@ -1,9 +1,21 @@
 import type { IncompleteGroupItem, PosPublication, SignificanceMark, WholesaleTier } from '@/stores/admin'
 
+export interface CatalogV2ConsumablePosition {
+  id: string
+  productId: string
+  variantId: string | null
+  name: string
+  spec: string
+  retailStock: number
+  warehouseStock: number
+  totalStock: number
+}
+
 export interface CatalogV2Category {
   id: string
   slug: string
   name: string
+  isConsumableCategory?: boolean
   order: number
   hideEmpty: boolean
   hasCoverImage: boolean
@@ -35,6 +47,7 @@ export interface CatalogV2Discount {
 export interface CatalogV2Group {
   id: string
   categoryId: string
+  isConsumableCategory?: boolean
   slug: string
   name: string
   order: number
@@ -78,6 +91,16 @@ export interface CatalogV2Group {
   totalWarehouseStock: number
   totalStock: number
   inStockCount: number
+  sales7d?: number
+  emptyPositionCount?: number
+  firstEmptyName?: string | null
+  movePositionCount?: number
+  firstMoveName?: string | null
+  daysLeft?: number | null
+  daysWord?: string
+  controlRank?: 0 | 1 | 2 | 3 | 4
+  controlInfo?: string
+  previewPositions?: CatalogV2ConsumablePosition[]
   childGroupCount: number
   hasChildren: boolean
 }
@@ -160,7 +183,9 @@ export interface CatalogV2ItemsResponse {
 }
 
 export type CatalogV2Target =
-  | { type: 'overview' }
+  | { type: 'control' }
+  | { type: 'buying' }
+  | { type: 'incomplete' }
   | { type: 'category'; id: string }
   | { type: 'group'; id: string }
   | { type: 'ungrouped'; categoryId: string }

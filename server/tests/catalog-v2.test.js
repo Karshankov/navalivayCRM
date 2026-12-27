@@ -17,6 +17,7 @@ const {
   queryCatalogV2Items,
   bulkMoveProductsToGroup,
   bulkUpdateCatalogPrices,
+  setCatalogV2GroupTotalControl,
 } = await import('../utils/catalog-v2.js');
 
 try {
@@ -25,7 +26,8 @@ try {
     INSERT INTO categories (id, slug, name, [order], hide_empty, cover_image)
     VALUES
       ('cat_liq', 'liquids', 'Жидкости', 0, 0, 'https://example.com/liq.webp'),
-      ('cat_dev', 'devices', 'Устройства', 1, 0, NULL)
+      ('cat_dev', 'devices', 'Устройства', 1, 0, NULL),
+      ('cat_parts', 'rashodniki', 'Расходники', 2, 0, NULL)
   `).run();
 
   db.prepare(`
@@ -34,7 +36,8 @@ try {
       ('grp_root', 'cat_liq', 'podonki', 'PODONKI', 0, 1, NULL, NULL, 0, 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='),
       ('grp_mid', 'cat_liq', 'podonki-mal', 'PODONKI MALASIAN', 0, 1, 'grp_root', NULL, 0, NULL),
       ('grp_leaf', 'cat_liq', 'podonki-mal-v2', 'PODONKI MALASIAN V2', 0, 1, 'grp_mid', 10, 1, NULL),
-      ('grp_dev', 'cat_dev', 'xros', 'XROS 6 MINI', 0, 1, NULL, 5, 0, NULL)
+      ('grp_dev', 'cat_dev', 'xros', 'XROS 6 MINI', 0, 1, NULL, 5, 0, NULL),
+      ('grp_parts', 'cat_parts', 'xros-cart', 'Картриджи для XROS', 0, 1, NULL, 50, 1, NULL)
   `).run();
 
   db.prepare(`
@@ -43,7 +46,9 @@ try {
       ('prod_1', 'cat_liq', 'grp_leaf', 'Вишня Лайм', 15, 5.5, 4, 10, 0, datetime('now')),
       ('prod_2', 'cat_liq', 'grp_leaf', 'Манго Лёд', 15, 5.5, 0, 0, 0, datetime('now')),
       ('prod_ungrouped', 'cat_liq', NULL, 'Никобустер', 5, 1.5, 100, 20, 0, datetime('now')),
-      ('prod_var', 'cat_dev', 'grp_dev', 'XROS 6 MINI', 65, 35, 0, 0, 1, datetime('now'))
+      ('prod_var', 'cat_dev', 'grp_dev', 'XROS 6 MINI', 65, 35, 0, 0, 1, datetime('now')),
+      ('prod_part_1', 'cat_parts', 'grp_parts', 'Xros 0.7 Ω (3ML - боковая заправка)', 10, 5, 0, 0, 0, datetime('now')),
+      ('prod_part_2', 'cat_parts', 'grp_parts', 'Xros 0.8 Ω', 10, 5, 28, 0, 0, datetime('now'))
   `).run();
 
   db.prepare(`
@@ -123,13 +128,47 @@ try {
   assert.equal(movedRow.categoryId, 'cat_dev');
   assert.equal(movedRow.groupId, 'grp_dev');
 
-  // 6. Validation errors
+  // 6. Control analytics, consumables previewPositions, onlyStock filter & totalControl toggle
+  const leafGrp = tree.groups.find((g) => g.id === 'grp_leaf');
+  assert.ok(leafGrp);
+  assert.equal(leafGrp.emptyPositionCount, 1);
+  assert.equal(leafGrp.firstEmptyName, 'Манго Лёд');
+  assert.equal(leafGrp.controlRank, 2);
+  assert.equal(leafGrp.controlInfo, 'Нет · Манго Лёд');
+
+  const partsGrp = tree.groups.find((g) => g.id === 'grp_parts');
+  assert.ok(partsGrp);
+  assert.equal(partsGrp.isConsumableCategory, true);
+  assert.equal(partsGrp.controlRank, 1); // 28 < 50 threshold
+  assert.equal(partsGrp.controlInfo, 'Ниже порога 50');
+  assert.equal(partsGrp.previewPositions.length, 2);
+  assert.equal(partsGrp.previewPositions[0].name, 'Xros 0.7 Ω');
+  assert.equal(partsGrp.previewPositions[0].spec, '3ML - боковая заправка');
+  assert.equal(partsGrp.previewPositions[0].totalStock, 0);
+
+  const devGrpTree = tree.groups.find((g) => g.id === 'grp_dev');
+  assert.equal(devGrpTree.movePositionCount, 1); // var_blue: retail 0, warehouse 2
+  assert.equal(devGrpTree.controlRank, 3);
+
+  const onlyStockItems = queryCatalogV2Items(db, { scope: 'group', groupId: 'grp_parts', onlyStock: true });
+  assert.equal(onlyStockItems.items.length, 1);
+  assert.equal(onlyStockItems.items[0].productId, 'prod_part_2');
+
+  const toggleRes = setCatalogV2GroupTotalControl(db, 'grp_dev', true);
+  assert.equal(toggleRes.totalControl, true);
+  assert.equal(db.prepare('SELECT total_control FROM category_groups WHERE id = ?').get('grp_dev').total_control, 1);
+
+  // 7. Validation errors
   assert.throws(
     () => bulkUpdateCatalogPrices(db, { items: [{ productId: 'prod_1' }], priceRub: -1 }),
     (err) => err.status === 400 && err.code === 'invalid_price',
   );
   assert.throws(
     () => bulkMoveProductsToGroup(db, { productIds: ['prod_1'], targetGroupId: 'missing' }),
+    (err) => err.status === 404 && err.code === 'group_not_found',
+  );
+  assert.throws(
+    () => setCatalogV2GroupTotalControl(db, 'missing', true),
     (err) => err.status === 404 && err.code === 'group_not_found',
   );
 

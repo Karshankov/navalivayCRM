@@ -130,6 +130,19 @@
           </div>
 
           <button
+            v-if="row.nodeType === 'group' && !row.hideWatch"
+            type="button"
+            class="cv2-pin"
+            :class="{ 'is-pinned': row.totalControl }"
+            :title="row.totalControl ? 'Снять с контроля' : 'В тотальный контроль'"
+            :aria-label="row.totalControl ? `Снять с контроля ${row.name}` : `В тотальный контроль ${row.name}`"
+            :data-test="`catalog-v2-row-watch-${row.id}`"
+            @click.stop="$emit('toggle-watch', row)"
+          >
+            <EyeIcon class="h-4 w-4" />
+          </button>
+
+          <button
             v-if="!row.hideMenu"
             type="button"
             class="cv2-btn cv2-btn--flat !p-1.5"
@@ -144,7 +157,20 @@
         </div>
 
         <div v-if="!rows.length" class="cv2-empty-box">
-          {{ emptyText || 'Разделы не найдены' }}
+          <template v-if="onlyStockEmpty">
+            Нет линеек в наличии.
+            <button
+              type="button"
+              class="cv2-btn cv2-btn--flat ml-1 !inline-flex !px-2 !py-1 !text-[#1262ed]"
+              data-test="catalog-v2-show-all-stock"
+              @click="$emit('show-all-stock')"
+            >
+              Показать все
+            </button>
+          </template>
+          <template v-else>
+            {{ emptyText || 'Разделы не найдены' }}
+          </template>
         </div>
       </template>
     </section>
@@ -157,6 +183,7 @@ import {
   CameraIcon,
   ChevronRightIcon,
   EllipsisHorizontalIcon,
+  EyeIcon,
   FolderIcon,
   PhotoIcon,
   Square3Stack3DIcon,
@@ -172,12 +199,15 @@ export interface CatalogV2RowItem {
   totalStock: number
   isParent: boolean
   coverUrl?: string | null
+  totalControl?: boolean
+  hideWatch?: boolean
   hideMenu?: boolean
 }
 
 const props = defineProps<{
   rows: CatalogV2RowItem[]
   emptyText?: string
+  onlyStockEmpty?: boolean
   reordering?: boolean
   savingOrder?: boolean
 }>()
@@ -186,6 +216,8 @@ const emit = defineEmits<{
   (e: 'open', row: CatalogV2RowItem): void
   (e: 'menu', row: CatalogV2RowItem): void
   (e: 'open-photo', row: CatalogV2RowItem): void
+  (e: 'toggle-watch', row: CatalogV2RowItem): void
+  (e: 'show-all-stock'): void
   (e: 'save-order', reordered: Array<{ id: string; order: number }>): void
   (e: 'cancel-order'): void
 }>()

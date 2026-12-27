@@ -120,7 +120,19 @@
       </template>
 
       <div v-else class="cv2-empty-box">
-        Нет товаров
+        <template v-if="onlyStockEmpty">
+          Нет товаров в наличии.
+          <button
+            type="button"
+            class="cv2-btn cv2-btn--flat ml-1 !inline-flex !px-2 !py-1 !text-[#1262ed]"
+            @click="$emit('show-all-stock')"
+          >
+            Показать все
+          </button>
+        </template>
+        <template v-else>
+          Нет товаров
+        </template>
       </div>
     </section>
   </div>
@@ -138,6 +150,7 @@ const props = defineProps<{
   loading?: boolean
   hasMore?: boolean
   total?: number
+  onlyStockEmpty?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -147,6 +160,7 @@ const emit = defineEmits<{
   (e: 'edit-item', item: CatalogV2Item): void
   (e: 'bulk', mode: CatalogV2BulkMode): void
   (e: 'load-more'): void
+  (e: 'show-all-stock'): void
 }>()
 
 const allVisibleChecked = computed(() => (

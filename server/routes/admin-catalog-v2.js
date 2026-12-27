@@ -7,6 +7,7 @@ import {
   bulkUpdateCatalogPrices,
   queryCatalogV2Items,
   resolveCatalogV2CoverRedirect,
+  setCatalogV2GroupTotalControl,
 } from '../utils/catalog-v2.js';
 
 export const adminCatalogV2Router = express.Router();
@@ -48,6 +49,7 @@ adminCatalogV2Router.get('/api/admin/catalog-v2/items', authMiddleware, (req, re
       categoryId: typeof req.query.categoryId === 'string' ? req.query.categoryId : null,
       groupId: typeof req.query.groupId === 'string' ? req.query.groupId : null,
       includeChildren: req.query.includeChildren !== 'false',
+      onlyStock: req.query.onlyStock === 'true' || req.query.onlyStock === '1',
       search: typeof req.query.search === 'string' ? req.query.search : '',
       page: req.query.page,
       limit: req.query.limit,
@@ -73,5 +75,14 @@ adminCatalogV2Router.post('/api/admin/catalog-v2/bulk/price', authMiddleware, (r
     res.json(result);
   } catch (error) {
     handleError(res, error, '[catalog-v2] Bulk price error:');
+  }
+});
+
+adminCatalogV2Router.patch('/api/admin/catalog-v2/groups/:id/total-control', authMiddleware, (req, res) => {
+  try {
+    const result = setCatalogV2GroupTotalControl(db, req.params.id, Boolean(req.body?.totalControl));
+    res.json(result);
+  } catch (error) {
+    handleError(res, error, '[catalog-v2] Total control toggle error:');
   }
 });

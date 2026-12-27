@@ -726,6 +726,405 @@
   border-bottom: none;
 }
 
+/* Верхние разделы левого меню (Тотальный контроль, Закупки) */
+.cv2-routes {
+  padding-bottom: 10px;
+  border-bottom: 1px solid #e8edf5;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cv2-routes .cv2-nav-item {
+  font-size: 12.5px;
+  gap: 7px;
+  padding: 10px 8px;
+}
+
+.cv2-route-badge {
+  margin-left: auto;
+  font-style: normal;
+  background: linear-gradient(130deg, #ff5957, #ed0036);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 800;
+  min-width: 21px;
+  height: 21px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0 6px;
+  border-radius: 20px;
+  box-shadow: 0 3px 8px rgba(245, 28, 65, 0.22);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Фильтр «Только в наличии» с тултипом */
+.cv2-stockfilter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  position: relative;
+  margin: 0 2px 9px;
+  padding: 7px 8px;
+  color: #516584;
+  font-size: 12px;
+  font-weight: 550;
+  border-radius: 9px;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.cv2-stockfilter:hover {
+  background: #f5f9ff;
+}
+
+.cv2-stockfilter.is-checked {
+  color: #1261df;
+}
+
+.cv2-stockfilter input[type="checkbox"] {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+  accent-color: #156efa;
+  flex: none;
+}
+
+.cv2-stockfilter-tip {
+  display: none;
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  margin-top: 4px;
+  background: #162c50;
+  color: #ffffff;
+  line-height: 1.5;
+  font-size: 11.5px;
+  font-weight: 450;
+  border-radius: 10px;
+  padding: 10px 12px;
+  box-shadow: 0 8px 20px rgba(23, 47, 86, 0.2);
+  z-index: 25;
+  pointer-events: none;
+}
+
+.cv2-stockfilter:hover .cv2-stockfilter-tip,
+.cv2-stockfilter:focus-within .cv2-stockfilter-tip {
+  display: block;
+}
+
+/* Кнопка-глаз «Тотальный контроль» на строках линеек */
+.cv2-pin {
+  color: #a7b6c9;
+  padding: 6px;
+  border-radius: 9px;
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: 0.15s ease;
+  flex: none;
+}
+
+.cv2-pin:hover {
+  background: #eaf3ff;
+  color: #176bff;
+}
+
+.cv2-pin.is-pinned {
+  background: #edf5ff;
+  color: #176bff;
+}
+
+/* Тотальный контроль: карточки расходников (.cv2-parts) и обычные (.cv2-cards) */
+.cv2-parts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.cv2-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.cv2-watch {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  width: 100%;
+  padding: 18px;
+  border-radius: 16px;
+  border: 1px solid #e3eaf5;
+  background: #ffffff;
+  box-shadow: 0 3px 10px rgba(9, 38, 86, 0.03);
+  --tone: #13936e;
+  cursor: pointer;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.cv2-watch:hover {
+  transform: translateY(-2px);
+  border-color: #c2dafd;
+  box-shadow: 0 6px 18px rgba(32, 74, 139, 0.09);
+}
+
+.cv2-watch.is-r0,
+.cv2-watch.is-r1 {
+  --tone: #df3646;
+}
+
+.cv2-watch.is-r2,
+.cv2-watch.is-r3 {
+  --tone: #cb7b05;
+}
+
+.cv2-watch.is-r4 {
+  --tone: #13936e;
+}
+
+.cv2-watch.is-part {
+  padding: 13px 19px 11px;
+  gap: 0;
+}
+
+.cv2-parthead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  letter-spacing: -0.02em;
+  width: 100%;
+}
+
+.cv2-parthead-pic {
+  width: 32px;
+  height: 46px;
+  border-radius: 8px;
+  background: #f5f8fc;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  flex: none;
+  color: #7c8da8;
+}
+
+.cv2-parthead-pic img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.cv2-qty {
+  margin-left: auto;
+  font-size: 23px;
+  font-weight: 800;
+  white-space: nowrap;
+  letter-spacing: -0.03em;
+  color: #1561e5;
+  font-variant-numeric: tabular-nums;
+}
+
+.cv2-qty small {
+  display: inline;
+  margin-left: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #71819d;
+}
+
+.cv2-variants7 {
+  display: grid;
+  gap: 3px;
+  border-top: 1px solid #ecf0f7;
+  margin-top: 9px;
+  padding: 8px 0;
+  flex: 1;
+  align-content: start;
+}
+
+.cv2-variant7 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  border-radius: 7px;
+  min-height: 27px;
+  padding: 4px 8px;
+  color: #12254b;
+}
+
+.cv2-variant7.is-out {
+  background: #fff1f3;
+  color: #d92743;
+  font-weight: 600;
+}
+
+.cv2-out {
+  color: #d92743;
+  font-weight: 600;
+}
+
+.cv2-res {
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.cv2-spec {
+  font-size: 12px;
+  color: #67758c;
+  font-weight: 450;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cv2-variant7.is-out .cv2-spec {
+  color: #a5495b;
+}
+
+.cv2-foot7 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1668ea;
+  border-top: 1px solid #edf1f8;
+  padding-top: 9px;
+}
+
+.cv2-titlepic {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  font-weight: 700;
+  font-size: 13.5px;
+  color: #12254b;
+}
+
+.cv2-titlepic-thumb {
+  width: 26px;
+  height: 38px;
+  border-radius: 6px;
+  background: #f5f8fc;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  flex: none;
+  color: #7c8da8;
+}
+
+.cv2-titlepic-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.cv2-reading {
+  display: flex;
+  align-items: baseline;
+  margin: 10px 0 8px;
+  font-weight: 500;
+  font-size: 12px;
+  color: #708198;
+  font-variant-numeric: tabular-nums;
+}
+
+.cv2-reading strong {
+  font-size: 21px;
+  font-weight: 800;
+  color: #12254b;
+}
+
+.cv2-reading b {
+  margin-left: auto;
+  font-size: 16px;
+  font-weight: 750;
+  color: var(--tone);
+}
+
+.cv2-track {
+  display: block;
+  background: #edf1f7;
+  height: 4px;
+  border-radius: 9px;
+  overflow: hidden;
+}
+
+.cv2-track i {
+  display: block;
+  height: 100%;
+  background: var(--tone);
+  border-radius: 8px;
+  transition: width 0.2s ease;
+}
+
+.cv2-cause {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #526780;
+  font-size: 12px;
+  font-weight: 500;
+  margin-top: 10px;
+}
+
+.cv2-watch.is-r0 .cv2-cause,
+.cv2-watch.is-r1 .cv2-cause {
+  color: var(--tone);
+}
+
+/* Модалка инспектора линейки */
+.cv2-vrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 70px 70px 135px;
+  align-items: center;
+  text-align: center;
+  border-bottom: 1px solid #eef2f8;
+  min-height: 46px;
+  font-size: 13px;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cv2-vrow > :first-child {
+  text-align: left;
+  min-width: 0;
+}
+
+.cv2-link-move {
+  color: #1466df;
+  font-weight: 600;
+  font-size: 13px;
+  border: none;
+  background: transparent;
+  padding: 5px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.cv2-link-move:hover {
+  background: #eaf3ff;
+}
+
+@media (max-width: 1200px) {
+  .cv2-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 1023px) {
   .cv2-layout {
     grid-template-columns: 1fr;
@@ -734,15 +1133,28 @@
 
   .cv2-nav {
     position: static;
-    max-height: 290px;
+    max-height: 340px;
   }
 
   .cv2-title {
     font-size: 26px;
   }
+
+  .cv2-parts {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 640px) {
+  .cv2-cards {
+    grid-template-columns: 1fr;
+  }
+
+  .cv2-vrow {
+    grid-template-columns: minmax(0, 1fr) 50px 50px 105px;
+    font-size: 12px;
+  }
+
   .cv2-line {
     grid-template-columns: 28px minmax(110px, 1fr) 54px 54px 54px 68px 30px;
     padding: 12px 12px;

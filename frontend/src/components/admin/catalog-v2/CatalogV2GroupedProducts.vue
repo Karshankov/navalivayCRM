@@ -32,7 +32,21 @@
     </div>
 
     <div v-else-if="!sections.length" class="cv2-section">
-      <div class="cv2-empty-box">В этом разделе пока нет товаров</div>
+      <div class="cv2-empty-box">
+        <template v-if="onlyStock">
+          Нет товаров в наличии.
+          <button
+            type="button"
+            class="cv2-btn cv2-btn--flat ml-1 !inline-flex !px-2 !py-1 !text-[#1262ed]"
+            @click="$emit('show-all-stock')"
+          >
+            Показать все
+          </button>
+        </template>
+        <template v-else>
+          В этом разделе пока нет товаров
+        </template>
+      </div>
     </div>
 
     <section
@@ -71,6 +85,17 @@
             {{ sec.items.length }} поз. · розница {{ sec.retailSum }} · склад {{ sec.warehouseSum }} · всего <b>{{ sec.totalSum }}</b> шт.
           </small>
         </div>
+
+        <button
+          type="button"
+          class="cv2-pin"
+          :class="{ 'is-pinned': sec.group.totalControl }"
+          :title="sec.group.totalControl ? 'Снять с контроля' : 'В тотальный контроль'"
+          :aria-label="sec.group.totalControl ? `Снять с контроля ${sec.group.name}` : `В тотальный контроль ${sec.group.name}`"
+          @click.stop="$emit('toggle-watch', sec.group.id)"
+        >
+          <EyeIcon class="h-4 w-4" />
+        </button>
 
         <button
           type="button"
@@ -176,6 +201,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   EllipsisHorizontalIcon,
+  EyeIcon,
   PencilIcon,
   PhotoIcon,
 } from '@heroicons/vue/24/outline'
@@ -187,6 +213,7 @@ const props = defineProps<{
   items: CatalogV2Item[]
   checkedKeys: Set<string>
   loading?: boolean
+  onlyStock?: boolean
 }>()
 
 defineEmits<{
@@ -198,6 +225,8 @@ defineEmits<{
   (e: 'open-group', groupId: string): void
   (e: 'open-photo', groupId: string): void
   (e: 'open-menu', groupId: string): void
+  (e: 'toggle-watch', groupId: string): void
+  (e: 'show-all-stock'): void
 }>()
 
 const collapsedIds = ref<Set<string>>(new Set())
@@ -248,16 +277,21 @@ const sections = computed<GroupSection[]>(() => {
       .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'ru'))
     for (const child of children) {
       const childItems = itemsByGroup.get(child.id) || []
+      if (props.onlyStock && child.totalStock <= 0 && childItems.length === 0) {
+        continue
+      }
       if (!child.hasChildren || childItems.length > 0) {
-        result.push({
-          id: child.id,
-          group: child,
-          prefix: prefixParts.join(' / '),
-          items: childItems,
-          retailSum: childItems.reduce((s, i) => s + i.retailStock, 0),
-          warehouseSum: childItems.reduce((s, i) => s + i.warehouseStock, 0),
-          totalSum: childItems.reduce((s, i) => s + i.totalStock, 0),
-        })
+        if (!props.onlyStock || childItems.length > 0) {
+          result.push({
+            id: child.id,
+            group: child,
+            prefix: prefixParts.join(' / '),
+            items: childItems,
+            retailSum: childItems.reduce((s, i) => s + i.retailStock, 0),
+            warehouseSum: childItems.reduce((s, i) => s + i.warehouseStock, 0),
+            totalSum: childItems.reduce((s, i) => s + i.totalStock, 0),
+          })
+        }
       }
       if (child.hasChildren) {
         walkDescendants(child.id, [...prefixParts, child.name])

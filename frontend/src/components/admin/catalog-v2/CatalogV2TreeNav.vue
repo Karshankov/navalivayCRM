@@ -1,5 +1,37 @@
 <template>
   <nav class="cv2-nav" aria-label="Дерево каталога">
+    <!-- Разделы верхнего уровня (без «Все товары») -->
+    <div v-if="!reorderingCategories" class="cv2-routes" data-test="catalog-v2-routes">
+      <button
+        type="button"
+        class="cv2-nav-item"
+        :class="target.type === 'control' ? 'is-current' : ''"
+        data-test="catalog-v2-route-control"
+        @click="$emit('select-control')"
+      >
+        <EyeIcon class="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span class="cv2-nav-item-label">Тотальный контроль</span>
+        <em
+          v-if="controlAlertCount > 0"
+          class="cv2-route-badge"
+          data-test="catalog-v2-control-badge"
+        >
+          {{ controlAlertCount }}
+        </em>
+      </button>
+
+      <button
+        type="button"
+        class="cv2-nav-item"
+        :class="target.type === 'buying' ? 'is-current' : ''"
+        data-test="catalog-v2-route-buying"
+        @click="$emit('select-buying')"
+      >
+        <TruckIcon class="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span class="cv2-nav-item-label">Закупки</span>
+      </button>
+    </div>
+
     <div class="cv2-nav-head">
       <b class="text-[14px] text-[#12254b]">
         {{ reorderingCategories ? 'Порядок категорий' : 'Категории' }}
@@ -96,7 +128,30 @@
     </div>
 
     <!-- Обычное дерево -->
-    <div v-else class="space-y-0.5">
+    <template v-else>
+      <label
+        class="cv2-stockfilter"
+        :class="{ 'is-checked': onlyStock }"
+        data-test="catalog-v2-only-stock"
+      >
+        <input
+          type="checkbox"
+          :checked="onlyStock"
+          data-test="catalog-v2-only-stock-input"
+          @change="$emit('update:onlyStock', ($event.target as HTMLInputElement).checked)"
+        />
+        <span>Только в наличии</span>
+        <span class="cv2-stockfilter-tip" role="tooltip">
+          {{
+            onlyStock
+              ? 'В каталоге видны товары и линейки с остатком в рознице или на складе.'
+              : 'В каталоге видны и нулевые остатки.'
+          }}
+          На контроль и закупки фильтр не влияет.
+        </span>
+      </label>
+
+      <div class="space-y-0.5">
       <template v-for="row in visibleNodes" :key="`${row.nodeType}:${row.id}`">
         <!-- Категория (depth === 0) -->
         <button
@@ -183,27 +238,8 @@
           </button>
         </div>
       </template>
-    </div>
-
-    <div class="cv2-nav-footer">
-      <button
-        type="button"
-        class="cv2-nav-item"
-        :class="target.type === 'overview' ? 'is-current' : ''"
-        data-test="catalog-v2-tree-overview"
-        @click="$emit('select-overview')"
-      >
-        <CubeIcon class="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span class="cv2-nav-item-label">Все товары</span>
-        <span
-          v-if="incompleteCount > 0"
-          class="ml-auto rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white"
-          :title="`Нужно дозаполнить: ${incompleteCount}`"
-        >
-          {{ incompleteCount }}
-        </span>
-      </button>
-    </div>
+      </div>
+    </template>
   </nav>
 </template>
 
@@ -213,11 +249,12 @@ import {
   CameraIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  CubeIcon,
   EllipsisHorizontalIcon,
+  EyeIcon,
   FolderIcon,
   MinusIcon,
   PhotoIcon,
+  TruckIcon,
 } from '@heroicons/vue/24/outline'
 import type { CatalogV2Category, CatalogV2Group, CatalogV2Target } from './types'
 
@@ -237,7 +274,8 @@ const props = defineProps<{
   expandedKeys: Set<string>
   activeCategoryIds: Set<string>
   activeGroupIds: Set<string>
-  incompleteCount: number
+  controlAlertCount: number
+  onlyStock: boolean
   reorderingCategories?: boolean
   savingOrder?: boolean
 }>()
@@ -246,7 +284,9 @@ const emit = defineEmits<{
   (e: 'select-category', id: string): void
   (e: 'select-group', id: string): void
   (e: 'toggle-expand', key: string): void
-  (e: 'select-overview'): void
+  (e: 'select-control'): void
+  (e: 'select-buying'): void
+  (e: 'update:onlyStock', value: boolean): void
   (e: 'open-category-options'): void
   (e: 'open-photo', groupId: string): void
   (e: 'save-category-order', reordered: Array<{ id: string; order: number }>): void
@@ -256,6 +296,7 @@ const emit = defineEmits<{
 const groupsByParent = computed(() => {
   const map = new Map<string, CatalogV2Group[]>()
   for (const g of props.groups) {
+    if (props.onlyStock && g.totalStock <= 0) continue
     const key = g.parentId ? `group:${g.parentId}` : `cat:${g.categoryId}`
     const list = map.get(key) || []
     list.push(g)

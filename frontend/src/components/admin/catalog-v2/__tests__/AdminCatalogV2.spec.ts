@@ -59,6 +59,33 @@ const mockTree = {
       totalWarehouseStock: 12,
       totalStock: 17,
       inStockCount: 2,
+      isConsumableCategory: false,
+    },
+    {
+      id: 'cat_parts',
+      slug: 'rashodniki',
+      name: 'Расходники',
+      order: 1,
+      hideEmpty: false,
+      hasCoverImage: false,
+      coverUrl: null,
+      displayMode: 'default',
+      storefrontFiltersProfile: 'none',
+      posPublication: null,
+      crossSellCount: 0,
+      childGroupCount: 1,
+      ungroupedCount: 0,
+      ungroupedProductCount: 0,
+      ungroupedRetailStock: 0,
+      ungroupedWarehouseStock: 0,
+      ungroupedInStockCount: 0,
+      totalProductCount: 2,
+      totalPositionCount: 2,
+      totalRetailStock: 28,
+      totalWarehouseStock: 0,
+      totalStock: 28,
+      inStockCount: 1,
+      isConsumableCategory: true,
     },
   ],
   groups: [
@@ -206,6 +233,98 @@ const mockTree = {
       totalWarehouseStock: 12,
       totalStock: 17,
       inStockCount: 2,
+      sales7d: 35,
+      emptyPositionCount: 0,
+      firstEmptyName: null,
+      movePositionCount: 0,
+      firstMoveName: null,
+      daysLeft: 3.4,
+      daysWord: '3 дн.',
+      controlRank: 1,
+      controlInfo: 'Ниже порога 20',
+      previewPositions: [],
+      isConsumableCategory: false,
+      childGroupCount: 0,
+      hasChildren: false,
+    },
+    {
+      id: 'grp_parts',
+      categoryId: 'cat_parts',
+      isConsumableCategory: true,
+      slug: 'xros-cart',
+      name: 'Картриджи для XROS',
+      order: 0,
+      parentId: null,
+      hasCoverImage: false,
+      coverUrl: null,
+      coverZoom: 100,
+      coverShift: 0,
+      coverOffsetY: 0,
+      coverManual: false,
+      hideEmpty: true,
+      metaLabel: null,
+      metaValue: null,
+      minStockThreshold: 50,
+      totalControl: true,
+      isNew: false,
+      newSince: null,
+      newUntil: null,
+      newDaysTotal: null,
+      newDaysLeft: null,
+      waiveDescription: false,
+      waiveMinStock: false,
+      waiveWholesale: false,
+      waiveStrengthTier: false,
+      strengthTier: null,
+      significanceMarkId: null,
+      posPublication: null,
+      discount: null,
+      wholesalePrices: {},
+      averageCostAuto: null,
+      productsWithCostCount: 0,
+      linePrice: null,
+      directProductCount: 2,
+      directPositionCount: 2,
+      directRetailStock: 28,
+      directWarehouseStock: 0,
+      directInStockCount: 1,
+      totalProductCount: 2,
+      totalPositionCount: 2,
+      totalRetailStock: 28,
+      totalWarehouseStock: 0,
+      totalStock: 28,
+      inStockCount: 1,
+      sales7d: 0,
+      emptyPositionCount: 1,
+      firstEmptyName: '0.7 Ω',
+      movePositionCount: 0,
+      firstMoveName: null,
+      daysLeft: null,
+      daysWord: '—',
+      controlRank: 1,
+      controlInfo: 'Ниже порога 50',
+      previewPositions: [
+        {
+          id: 'p_x1',
+          productId: 'p_x1',
+          variantId: null,
+          name: '0.7 Ω',
+          spec: '3 мл · боковая заправка',
+          retailStock: 0,
+          warehouseStock: 0,
+          totalStock: 0,
+        },
+        {
+          id: 'p_x2',
+          productId: 'p_x2',
+          variantId: null,
+          name: '0.8 Ω',
+          spec: '',
+          retailStock: 28,
+          warehouseStock: 0,
+          totalStock: 28,
+        },
+      ],
       childGroupCount: 0,
       hasChildren: false,
     },
@@ -303,12 +422,13 @@ const mockItems = [
 describe('AdminCatalogV2', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    window.localStorage.clear()
     const adminStore = useAdminStore()
     adminStore.token = 'test-token'
     fetchMock.mockReset()
     fetchMock.mockImplementation((url: string, opts?: any) => {
       if (url === '/api/admin/catalog-v2/tree') {
-        return Promise.resolve(mockTree)
+        return Promise.resolve(JSON.parse(JSON.stringify(mockTree)))
       }
       if (url.startsWith('/api/admin/catalog-v2/items')) {
         return Promise.resolve({
@@ -320,6 +440,9 @@ describe('AdminCatalogV2', () => {
       }
       if (url === '/api/admin/catalog-v2/bulk/price') {
         return Promise.resolve({ ok: true, updatedCount: 1, priceRub: opts?.body?.priceRub ?? 18 })
+      }
+      if (url.includes('/total-control')) {
+        return Promise.resolve({ ok: true, totalControl: Boolean(opts?.body?.totalControl) })
       }
       return Promise.resolve({ ok: true })
     })
@@ -490,5 +613,80 @@ describe('AdminCatalogV2', () => {
     expect(updateSpy).toHaveBeenCalledTimes(1)
     const payload = updateSpy.mock.calls[0][1] as Record<string, unknown>
     expect('coverImage' in payload).toBe(false)
+  })
+
+  it('removes "All products" sidebar button, shows Total Control badge & Buying route, and filters by onlyStock', async () => {
+    const wrapper = mount(AdminCatalogV2, {
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+
+    // Sidebar "Все товары" button is completely removed
+    expect(wrapper.find('[data-test="catalog-v2-tree-overview"]').exists()).toBe(false)
+    // Routes at top of nav: Total Control (with alert badge = 2) + Buying
+    expect(wrapper.find('[data-test="catalog-v2-route-control"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-control-badge"]').text()).toBe('2')
+    expect(wrapper.find('[data-test="catalog-v2-route-buying"]').exists()).toBe(true)
+
+    // onlyStock is checked by default: 0-stock lineup grp_other is hidden in tree and rows
+    const checkbox = wrapper.find('[data-test="catalog-v2-only-stock-input"]')
+    expect((checkbox.element as HTMLInputElement).checked).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-row-group:grp_other"]').exists()).toBe(false)
+
+    // Unchecking onlyStock reveals 0-stock lineups
+    await checkbox.setValue(false)
+    await flushPromises()
+    expect(wrapper.find('[data-test="catalog-v2-row-group:grp_other"]').exists()).toBe(true)
+  })
+
+  it('renders Total Control board with consumables and standard cards, opens Inspect modal, and toggles watch', async () => {
+    const wrapper = mount(AdminCatalogV2, {
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+
+    // Toggle watch via eye button on a lineup row
+    await wrapper.find('[data-test="catalog-v2-row-watch-grp_parent"]').trigger('click')
+    await flushPromises()
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/admin/catalog-v2/groups/grp_parent/total-control',
+      expect.objectContaining({ method: 'PATCH', body: { totalControl: true } }),
+    )
+
+    // Switch to Total Control view
+    await wrapper.find('[data-test="catalog-v2-route-control"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="catalog-v2-total-control"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-control-part-grp_parts"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-control-card-grp_leaf"]').exists()).toBe(true)
+
+    // Click card -> opens Inspect modal
+    await wrapper.find('[data-test="catalog-v2-control-card-grp_leaf"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="catalog-v2-inspect-modal"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-inspect-item-prod_1"]').exists()).toBe(true)
+  })
+
+  it('opens Buying view and adds lineup quantity to buying draft', async () => {
+    const wrapper = mount(AdminCatalogV2, {
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+
+    await wrapper.find('[data-test="catalog-v2-route-buying"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="catalog-v2-buying"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-buying-row-grp_leaf"]').exists()).toBe(true)
+
+    await wrapper.find('[data-test="catalog-v2-buying-add-grp_leaf"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.find('[data-test="catalog-v2-buying-qty-input"]').setValue(15)
+    await wrapper.find('[data-test="catalog-v2-buying-qty-save"]').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="catalog-v2-buying-draft-btn"]').text()).toContain('15 шт.')
   })
 })
