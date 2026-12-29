@@ -78,6 +78,7 @@
         :only-stock="onlyStock"
         :reordering-categories="reorderingCategories"
         :saving-order="savingOrder"
+        :day-tick="dayTick"
         @select-category="goToCategory"
         @select-group="goToGroup"
         @toggle-expand="toggleExpand"
@@ -101,6 +102,7 @@
           <CatalogV2NodeRows
             v-if="searchNodeRows.length"
             :rows="searchNodeRows"
+            :day-tick="dayTick"
             @open="openRowItem"
             @menu="openRowMenu"
             @open-photo="openRowPhoto"
@@ -115,11 +117,20 @@
             :has-more="itemsState.pagination.hasMore"
             :total="itemsState.pagination.total"
             :only-stock-empty="onlyStock"
+            :sort-key="sortKey"
+            :only-stock="onlyStock"
+            :include-zero="includeZeroInLineup"
+            :zero-stock-count="itemsState.stats.zeroStockCount ?? 0"
+            :day-tick="dayTick"
             @toggle-row="toggleRow"
             @toggle-all="toggleAll"
             @clear-selection="clearSelection"
             @edit-item="openProductModal"
             @bulk="openBulkModal"
+            @open-discount="openSingleDiscountModal"
+            @open-bulk-discount="openBulkDiscountModal"
+            @update:sort-key="onSortKeyChange"
+            @toggle-include-zero="onToggleIncludeZero"
             @load-more="loadMoreItems"
             @show-all-stock="setOnlyStock(false)"
           />
@@ -177,11 +188,20 @@
             :has-more="itemsState.pagination.hasMore"
             :total="itemsState.pagination.total"
             :only-stock-empty="onlyStock"
+            :sort-key="sortKey"
+            :only-stock="onlyStock"
+            :include-zero="includeZeroInLineup"
+            :zero-stock-count="itemsState.stats.zeroStockCount ?? 0"
+            :day-tick="dayTick"
             @toggle-row="toggleRow"
             @toggle-all="toggleAll"
             @clear-selection="clearSelection"
             @edit-item="openProductModal"
             @bulk="openBulkModal"
+            @open-discount="openSingleDiscountModal"
+            @open-bulk-discount="openBulkDiscountModal"
+            @update:sort-key="onSortKeyChange"
+            @toggle-include-zero="onToggleIncludeZero"
             @load-more="loadMoreItems"
             @show-all-stock="setOnlyStock(false)"
           />
@@ -189,6 +209,7 @@
           <CatalogV2NodeRows
             v-else
             :rows="incompleteRows"
+            :day-tick="dayTick"
             empty-text="Все линейки заполнены"
             @open="openRowItem"
             @menu="openRowMenu"
@@ -199,127 +220,131 @@
 
         <!-- 5. Выбранная категория / родительская линейка / конечная линейка -->
         <template v-else>
-          <div class="cv2-main-head">
-            <button
-              v-if="target.type === 'group' && currentGroup"
-              type="button"
-              class="cv2-photo-btn"
-              :aria-label="`${currentGroup.coverUrl ? 'Заменить' : 'Загрузить'} фото · ${currentGroup.name}`"
-              data-test="catalog-v2-header-photo"
-              @click="openPhotoModal(currentGroup.id)"
-            >
-              <img v-if="currentGroup.coverUrl" :src="currentGroup.coverUrl" alt="" />
-              <PhotoIcon v-else class="h-6 w-6" />
-              <span class="cv2-photo-veil">
-                <CameraIcon class="h-4 w-4" />
-                <span>{{ currentGroup.coverUrl ? 'Заменить' : 'Загрузить' }}</span>
-              </span>
-            </button>
+          <!-- Линейка: новая шапка v20 (inline-редактирование + цены + новинка + ···) + strip11 -->
+          <template v-if="target.type === 'group' && currentGroup">
+            <CatalogV2GroupHeader
+              :group="currentGroup"
+              :category="currentCategory"
+              :all-groups="groups"
+              :can-reorder-children="canReorderCurrentChildren"
+              :reordering-lineups="reorderingLineups"
+              :saving-inline="savingInlineHeader"
+              @open-photo="openPhotoModal"
+              @open-retail-price="retailPriceGroupId = currentGroup.id"
+              @open-new-badge="newBadgeGroupId = currentGroup.id"
+              @open-settings="openLineupSettings(currentGroup.id)"
+              @start-reorder="startInlineLineupOrder"
+              @inline-update="handleGroupInlineUpdate"
+            />
 
-            <h2>{{ currentTitle }}</h2>
-
-            <div class="ml-auto flex items-center gap-2">
-              <button
-                v-if="canReorderCurrentChildren && !reorderingLineups"
-                type="button"
-                class="cv2-btn"
-                data-test="catalog-v2-inline-order-btn"
-                @click="startInlineLineupOrder"
-              >
-                <ArrowsUpDownIcon class="h-4 w-4" />
-                <span>Порядок линеек</span>
-              </button>
-              <button
-                v-if="target.type !== 'ungrouped'"
-                type="button"
-                class="cv2-btn"
-                data-test="catalog-v2-node-settings-btn"
-                @click="openCurrentSettings"
-              >
-                <AdjustmentsHorizontalIcon class="h-4 w-4" />
-                <span>Настройки</span>
-              </button>
-              <button
-                v-if="target.type !== 'ungrouped'"
-                type="button"
-                class="cv2-btn !px-3"
-                aria-label="Меню раздела"
-                @click="openCurrentMenu"
-              >
-                <EllipsisHorizontalIcon class="h-4 w-4" />
-              </button>
+            <div class="cv2-strip11" data-test="catalog-v2-stats">
+              <div>
+                <small>Розница</small>
+                <b>{{ currentStats.retailStock }}</b>
+              </div>
+              <div>
+                <small>Склад</small>
+                <b>{{ currentStats.warehouseStock }}</b>
+              </div>
+              <div class="cv2-strip11-divider">
+                <small>Всего, шт.</small>
+                <strong>{{ currentStats.totalStock }}</strong>
+              </div>
+              <div class="ml-auto text-right">
+                <small>В наличии</small>
+                <b>{{ currentStats.inStockCount }} из {{ currentStats.totalPositions }}</b>
+              </div>
             </div>
-          </div>
+          </template>
 
-          <!-- Синяя плашка статистики -->
-          <div class="cv2-stats" data-test="catalog-v2-stats">
-            <span class="cv2-stats-item">
-              Всего, шт.
-              <b>{{ currentStats.totalStock }}</b>
-            </span>
-            <span class="cv2-stats-item">
-              Розница
-              <b>{{ currentStats.retailStock }}</b>
-            </span>
-            <span class="cv2-stats-item">
-              Склад
-              <b>{{ currentStats.warehouseStock }}</b>
-            </span>
-            <span class="cv2-stats-item ml-auto">
-              В наличии
-              <b>{{ currentStats.inStockCount }} из {{ currentStats.totalPositions }}</b>
-            </span>
-          </div>
+          <!-- Категория или «Без линейки»: стандартная шапка + плашка статистики -->
+          <template v-else>
+            <div class="cv2-main-head">
+              <h2>{{ currentTitle }}</h2>
 
-          <!-- Родительская линейка: вкладка 0 = Все вкусы (развёрнуто), вкладка 1 = Линейки + Порядок -->
+              <div class="ml-auto flex items-center gap-2">
+                <button
+                  v-if="canReorderCurrentChildren && !reorderingLineups"
+                  type="button"
+                  class="cv2-btn"
+                  data-test="catalog-v2-inline-order-btn"
+                  @click="startInlineLineupOrder"
+                >
+                  <ArrowsUpDownIcon class="h-4 w-4" />
+                  <span>Порядок линеек</span>
+                </button>
+                <button
+                  v-if="target.type !== 'ungrouped'"
+                  type="button"
+                  class="cv2-btn"
+                  data-test="catalog-v2-node-settings-btn"
+                  @click="openCurrentSettings"
+                >
+                  <AdjustmentsHorizontalIcon class="h-4 w-4" />
+                  <span>Настройки</span>
+                </button>
+                <button
+                  v-if="target.type !== 'ungrouped'"
+                  type="button"
+                  class="cv2-btn !px-3"
+                  aria-label="Меню раздела"
+                  @click="openCurrentMenu"
+                >
+                  <EllipsisHorizontalIcon class="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div class="cv2-stats" data-test="catalog-v2-stats">
+              <span class="cv2-stats-item">
+                Всего, шт.
+                <b>{{ currentStats.totalStock }}</b>
+              </span>
+              <span class="cv2-stats-item">
+                Розница
+                <b>{{ currentStats.retailStock }}</b>
+              </span>
+              <span class="cv2-stats-item">
+                Склад
+                <b>{{ currentStats.warehouseStock }}</b>
+              </span>
+              <span class="cv2-stats-item ml-auto">
+                В наличии
+                <b>{{ currentStats.inStockCount }} из {{ currentStats.totalPositions }}</b>
+              </span>
+            </div>
+          </template>
+
+          <!-- Родительская линейка (порядок вкладок v20): вкладка 0 = Дочерние линейки, вкладка 1 = Товары -->
           <template v-if="target.type === 'group' && currentGroup?.hasChildren">
             <div class="cv2-tabs">
               <button
                 type="button"
                 class="cv2-tab"
                 :class="{ 'is-active': nodeTab === 0 }"
-                data-test="catalog-v2-parent-tab-flavors"
+                data-test="catalog-v2-parent-tab-lines"
                 @click="switchNodeTab(0)"
               >
-                Все вкусы
+                Дочерние линейки ({{ childNodeRows.length }})
               </button>
               <button
                 type="button"
                 class="cv2-tab"
                 :class="{ 'is-active': nodeTab === 1 }"
-                data-test="catalog-v2-parent-tab-lines"
+                data-test="catalog-v2-parent-tab-flavors"
                 @click="switchNodeTab(1)"
               >
-                Линейки ({{ childNodeRows.length }})
+                Товары · {{ currentGroup.totalPositionCount }}
               </button>
             </div>
 
-            <CatalogV2GroupedProducts
-              v-if="nodeTab === 0"
-              :parent-group="currentGroup"
-              :all-groups="groups"
-              :items="itemsState.items"
-              :checked-keys="checkedKeys"
-              :loading="itemsLoading"
-              :only-stock="onlyStock"
-              @toggle-row="toggleRow"
-              @toggle-all="toggleAll"
-              @clear-selection="clearSelection"
-              @edit-item="openProductModal"
-              @bulk="openBulkModal"
-              @open-group="goToGroup"
-              @open-photo="openPhotoModal"
-              @open-menu="openGroupMenuById"
-              @toggle-watch="toggleGroupTotalControl"
-              @show-all-stock="setOnlyStock(false)"
-            />
-
             <CatalogV2NodeRows
-              v-else
+              v-if="nodeTab === 0"
               :rows="reorderingLineups ? childNodeRows : visibleChildNodeRows"
               :only-stock-empty="!reorderingLineups && onlyStock && childNodeRows.length > 0 && visibleChildNodeRows.length === 0"
               :reordering="reorderingLineups"
               :saving-order="savingOrder"
+              :day-tick="dayTick"
               empty-text="В этом разделе пока нет линеек"
               @open="openRowItem"
               @menu="openRowMenu"
@@ -328,6 +353,33 @@
               @show-all-stock="setOnlyStock(false)"
               @save-order="saveLineupOrder"
               @cancel-order="reorderingLineups = false"
+            />
+
+            <CatalogV2ProductsTable
+              v-else
+              :items="itemsState.items"
+              :checked-keys="checkedKeys"
+              :show-lineup="true"
+              :loading="itemsLoading"
+              :has-more="itemsState.pagination.hasMore"
+              :total="itemsState.pagination.total"
+              :only-stock-empty="onlyStock"
+              :sort-key="sortKey"
+              :only-stock="onlyStock"
+              :include-zero="includeZeroInLineup"
+              :zero-stock-count="itemsState.stats.zeroStockCount ?? 0"
+              :day-tick="dayTick"
+              @toggle-row="toggleRow"
+              @toggle-all="toggleAll"
+              @clear-selection="clearSelection"
+              @edit-item="openProductModal"
+              @bulk="openBulkModal"
+              @open-discount="openSingleDiscountModal"
+              @open-bulk-discount="openBulkDiscountModal"
+              @update:sort-key="onSortKeyChange"
+              @toggle-include-zero="onToggleIncludeZero"
+              @load-more="loadMoreItems"
+              @show-all-stock="setOnlyStock(false)"
             />
           </template>
 
@@ -360,6 +412,7 @@
               :only-stock-empty="!reorderingLineups && onlyStock && childNodeRows.length > 0 && visibleChildNodeRows.length === 0"
               :reordering="reorderingLineups"
               :saving-order="savingOrder"
+              :day-tick="dayTick"
               empty-text="В этом разделе пока нет линеек"
               @open="openRowItem"
               @menu="openRowMenu"
@@ -379,11 +432,20 @@
               :has-more="itemsState.pagination.hasMore"
               :total="itemsState.pagination.total"
               :only-stock-empty="onlyStock"
+              :sort-key="sortKey"
+              :only-stock="onlyStock"
+              :include-zero="includeZeroInLineup"
+              :zero-stock-count="itemsState.stats.zeroStockCount ?? 0"
+              :day-tick="dayTick"
               @toggle-row="toggleRow"
               @toggle-all="toggleAll"
               @clear-selection="clearSelection"
               @edit-item="openProductModal"
               @bulk="openBulkModal"
+              @open-discount="openSingleDiscountModal"
+              @open-bulk-discount="openBulkDiscountModal"
+              @update:sort-key="onSortKeyChange"
+              @toggle-include-zero="onToggleIncludeZero"
               @load-more="loadMoreItems"
               @show-all-stock="setOnlyStock(false)"
             />
@@ -399,11 +461,20 @@
             :has-more="itemsState.pagination.hasMore"
             :total="itemsState.pagination.total"
             :only-stock-empty="onlyStock"
+            :sort-key="sortKey"
+            :only-stock="onlyStock"
+            :include-zero="includeZeroInLineup"
+            :zero-stock-count="itemsState.stats.zeroStockCount ?? 0"
+            :day-tick="dayTick"
             @toggle-row="toggleRow"
             @toggle-all="toggleAll"
             @clear-selection="clearSelection"
             @edit-item="openProductModal"
             @bulk="openBulkModal"
+            @open-discount="openSingleDiscountModal"
+            @open-bulk-discount="openBulkDiscountModal"
+            @update:sort-key="onSortKeyChange"
+            @toggle-include-zero="onToggleIncludeZero"
             @load-more="loadMoreItems"
             @show-all-stock="setOnlyStock(false)"
           />
@@ -634,6 +705,45 @@
       @done="handleBulkDone"
     />
 
+    <!-- Компактные настройки линейки v20 (···) -->
+    <CatalogV2LineupSettingsModal
+      :is-open="lineupSettingsGroupId !== null"
+      :group="lineupSettingsGroup"
+      :wholesale-tiers="wholesaleTiers"
+      :significance-marks="significanceMarks"
+      :auth-headers="getAdminAuthHeaders()"
+      @close="lineupSettingsGroupId = null"
+      @saved="handleDataMutated"
+      @open-other-actions="openOtherActionsFromSettings"
+    />
+
+    <!-- Пометка «Новинка» -->
+    <CatalogV2NewBadgeModal
+      :is-open="newBadgeGroupId !== null"
+      :group="newBadgeGroup"
+      :auth-headers="getAdminAuthHeaders()"
+      @close="newBadgeGroupId = null"
+      @saved="handleDataMutated"
+    />
+
+    <!-- Массовое обновление розничной цены линейки -->
+    <CatalogV2RetailPriceModal
+      :is-open="retailPriceGroupId !== null"
+      :group="retailPriceGroup"
+      :auth-headers="getAdminAuthHeaders()"
+      @close="retailPriceGroupId = null"
+      @saved="handleDataMutated"
+    />
+
+    <!-- Индивидуальная или массовая скидка (%) -->
+    <CatalogV2DiscountModal
+      :is-open="discountModalItems.length > 0"
+      :items="discountModalItems"
+      :auth-headers="getAdminAuthHeaders()"
+      @close="discountModalItems = []"
+      @done="handleDiscountDone"
+    />
+
     <!-- Вдруг пригодится -->
     <CatalogV2CrossSellModal
       :is-open="crossSellCategory !== null"
@@ -675,11 +785,9 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   AdjustmentsHorizontalIcon,
   ArrowsUpDownIcon,
-  CameraIcon,
   ChevronRightIcon,
   EllipsisHorizontalIcon,
   MagnifyingGlassIcon,
-  PhotoIcon,
   PlusIcon,
   XMarkIcon,
 } from '@heroicons/vue/24/outline'
@@ -692,7 +800,11 @@ import './catalog-v2.css'
 import CatalogV2TreeNav from './CatalogV2TreeNav.vue'
 import CatalogV2NodeRows, { type CatalogV2RowItem } from './CatalogV2NodeRows.vue'
 import CatalogV2ProductsTable from './CatalogV2ProductsTable.vue'
-import CatalogV2GroupedProducts from './CatalogV2GroupedProducts.vue'
+import CatalogV2GroupHeader from './CatalogV2GroupHeader.vue'
+import CatalogV2LineupSettingsModal from './CatalogV2LineupSettingsModal.vue'
+import CatalogV2NewBadgeModal from './CatalogV2NewBadgeModal.vue'
+import CatalogV2RetailPriceModal from './CatalogV2RetailPriceModal.vue'
+import CatalogV2DiscountModal from './CatalogV2DiscountModal.vue'
 import CatalogV2NodeEditorModal from './CatalogV2NodeEditorModal.vue'
 import CatalogV2PhotoModal from './CatalogV2PhotoModal.vue'
 import CatalogV2ProductModal from './CatalogV2ProductModal.vue'
@@ -707,6 +819,7 @@ import type {
   CatalogV2Group,
   CatalogV2Item,
   CatalogV2ItemsResponse,
+  CatalogV2SortKey,
   CatalogV2Target,
   CatalogV2TreeResponse,
 } from './types'
@@ -740,12 +853,20 @@ const expandedKeys = ref<Set<string>>(new Set())
 const overviewTab = ref<0 | 1>(0)
 const nodeTab = ref<0 | 1>(0)
 const onlyStock = ref(true)
+const sortKey = ref<CatalogV2SortKey>('default')
+const includeZeroInLineup = ref(false)
+const savingInlineHeader = ref(false)
 const searchQuery = ref('')
 const debouncedSearch = ref('')
 const checkedKeys = ref<Set<string>>(new Set())
 const buyingDraft = ref<Record<string, number>>(loadInitialBuyingDraft())
 const inspectGroupId = ref<string | null>(null)
 const bulkOverrideItems = ref<CatalogV2Item[] | null>(null)
+const lineupSettingsGroupId = ref<string | null>(null)
+const newBadgeGroupId = ref<string | null>(null)
+const retailPriceGroupId = ref<string | null>(null)
+const discountModalItems = ref<CatalogV2Item[]>([])
+const dayTick = ref(0)
 
 const reorderingCategories = ref(false)
 const reorderingLineups = ref(false)
@@ -754,7 +875,7 @@ const savingOrder = ref(false)
 const itemsLoading = ref(false)
 const itemsState = reactive<CatalogV2ItemsResponse>({
   items: [],
-  stats: { totalStock: 0, retailStock: 0, warehouseStock: 0, inStockCount: 0, totalPositions: 0 },
+  stats: { totalStock: 0, retailStock: 0, warehouseStock: 0, inStockCount: 0, totalPositions: 0, zeroStockCount: 0 },
   matchedNodes: [],
   pagination: { page: 1, limit: 100, total: 0, totalPages: 1, hasMore: false },
 })
@@ -798,6 +919,13 @@ const editorState = reactive<{
 const toastText = ref('')
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 let searchTimer: ReturnType<typeof setTimeout> | null = null
+let dayCheckTimer: ReturnType<typeof setInterval> | null = null
+let lastMinskDay = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Europe/Minsk',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+}).format(new Date())
 let initialized = false
 
 const categories = computed(() => tree.value?.categories || [])
@@ -868,6 +996,18 @@ const controlAlertCount = computed(() => (
 
 const inspectTargetGroup = computed(() => (
   inspectGroupId.value ? groupMap.value.get(inspectGroupId.value) || null : null
+))
+
+const lineupSettingsGroup = computed(() => (
+  lineupSettingsGroupId.value ? groupMap.value.get(lineupSettingsGroupId.value) || null : null
+))
+
+const newBadgeGroup = computed(() => (
+  newBadgeGroupId.value ? groupMap.value.get(newBadgeGroupId.value) || null : null
+))
+
+const retailPriceGroup = computed(() => (
+  retailPriceGroupId.value ? groupMap.value.get(retailPriceGroupId.value) || null : null
 ))
 
 const rootCatalogTarget = computed<CatalogV2Target>(() => (
@@ -972,6 +1112,8 @@ const childNodeRows = computed<CatalogV2RowItem[]>(() => {
         isParent: g.hasChildren,
         coverUrl: g.coverUrl,
         totalControl: g.totalControl,
+        isNew: g.isNew,
+        newUntilDate: g.newUntilDate ?? null,
       }))
     if (cat && cat.ungroupedCount > 0) {
       rows.push({
@@ -1007,6 +1149,8 @@ const childNodeRows = computed<CatalogV2RowItem[]>(() => {
         isParent: g.hasChildren,
         coverUrl: g.coverUrl,
         totalControl: g.totalControl,
+        isNew: g.isNew,
+        newUntilDate: g.newUntilDate ?? null,
       }))
   }
 
@@ -1081,6 +1225,8 @@ const searchNodeRows = computed<CatalogV2RowItem[]>(() => (
       isParent: n.nodeType === 'category' || n.hasChildren,
       coverUrl: n.coverUrl,
       totalControl: Boolean(grp?.totalControl),
+      isNew: Boolean(grp?.isNew),
+      newUntilDate: grp?.newUntilDate ?? null,
     }
   })
 ))
@@ -1106,6 +1252,8 @@ const incompleteRows = computed<CatalogV2RowItem[]>(() => (
       isParent: Boolean(grp?.hasChildren),
       coverUrl: grp?.coverUrl || null,
       totalControl: Boolean(grp?.totalControl),
+      isNew: Boolean(grp?.isNew),
+      newUntilDate: grp?.newUntilDate ?? null,
     }
   })
 ))
@@ -1203,7 +1351,7 @@ async function fetchItems(page = 1, append = false) {
     (target.value.type === 'overview' && overviewTab.value === 0) ||
     target.value.type === 'ungrouped' ||
     (target.value.type === 'group' && !isParent) ||
-    (isParent && nodeTab.value === 0) ||
+    (isParent && nodeTab.value === 1) ||
     (target.value.type === 'category' && nodeTab.value === 1)
 
   if (!shouldLoadItems) return
@@ -1211,8 +1359,12 @@ async function fetchItems(page = 1, append = false) {
   const params = new URLSearchParams()
   params.set('page', String(page))
   params.set('limit', target.value.type === 'group' && !q ? '500' : '100')
-  if (onlyStock.value) {
+  const effectiveOnlyStock = onlyStock.value && !includeZeroInLineup.value
+  if (effectiveOnlyStock) {
     params.set('onlyStock', 'true')
+  }
+  if (sortKey.value && sortKey.value !== 'default') {
+    params.set('sort', sortKey.value)
   }
   if (q) {
     params.set('scope', 'all')
@@ -1276,11 +1428,17 @@ function resetSearchImmediate() {
   debouncedSearch.value = ''
 }
 
+function resetTableSort() {
+  sortKey.value = 'default'
+  includeZeroInLineup.value = false
+}
+
 function goToCategory(id: string) {
   target.value = { type: 'category', id }
   expandPathForCategory(id)
   nodeTab.value = 0
   resetSearchImmediate()
+  resetTableSort()
   reorderingLineups.value = false
   reorderingCategories.value = false
   clearSelection()
@@ -1291,6 +1449,7 @@ function goToGroup(id: string) {
   expandPathForGroup(id)
   nodeTab.value = 0
   resetSearchImmediate()
+  resetTableSort()
   reorderingLineups.value = false
   reorderingCategories.value = false
   clearSelection()
@@ -1300,6 +1459,7 @@ function goToOverview(tab: 0 | 1) {
   target.value = { type: 'overview' }
   overviewTab.value = tab
   resetSearchImmediate()
+  resetTableSort()
   reorderingLineups.value = false
   reorderingCategories.value = false
   clearSelection()
@@ -1308,6 +1468,7 @@ function goToOverview(tab: 0 | 1) {
 function goToControl() {
   target.value = { type: 'control' }
   resetSearchImmediate()
+  resetTableSort()
   reorderingLineups.value = false
   reorderingCategories.value = false
   clearSelection()
@@ -1316,6 +1477,7 @@ function goToControl() {
 function goToBuying() {
   target.value = { type: 'buying' }
   resetSearchImmediate()
+  resetTableSort()
   reorderingLineups.value = false
   reorderingCategories.value = false
   clearSelection()
@@ -1323,7 +1485,16 @@ function goToBuying() {
 
 function setOnlyStock(value: boolean) {
   onlyStock.value = value
+  includeZeroInLineup.value = false
   clearSelection()
+}
+
+function onSortKeyChange(next: CatalogV2SortKey) {
+  sortKey.value = next
+}
+
+function onToggleIncludeZero(next: boolean) {
+  includeZeroInLineup.value = next
 }
 
 function navigateToTarget(nextTarget: CatalogV2Target) {
@@ -1337,6 +1508,7 @@ function navigateToTarget(nextTarget: CatalogV2Target) {
 
 function switchNodeTab(tab: 0 | 1) {
   nodeTab.value = tab
+  resetTableSort()
   reorderingLineups.value = false
   reorderingCategories.value = false
   clearSelection()
@@ -1348,6 +1520,7 @@ function openRowItem(row: CatalogV2RowItem) {
   } else if (row.nodeType === 'ungrouped' && row.categoryId) {
     target.value = { type: 'ungrouped', categoryId: row.categoryId }
     resetSearchImmediate()
+    resetTableSort()
     reorderingLineups.value = false
     reorderingCategories.value = false
     clearSelection()
@@ -1356,17 +1529,65 @@ function openRowItem(row: CatalogV2RowItem) {
   }
 }
 
+function openLineupSettings(groupId: string) {
+  lineupSettingsGroupId.value = groupId
+}
+
+function openOtherActionsFromSettings(group: CatalogV2Group) {
+  lineupSettingsGroupId.value = null
+  nodeMenuTarget.value = {
+    nodeType: 'group',
+    id: group.id,
+    name: group.name,
+    source: currentGroup.value?.id === group.id ? 'header' : 'row',
+  }
+  nodeMenuOpen.value = true
+}
+
 function openRowMenu(row: CatalogV2RowItem) {
   if (row.nodeType === 'ungrouped') return
+  if (row.nodeType === 'group') {
+    openLineupSettings(row.id)
+    return
+  }
   nodeMenuTarget.value = { nodeType: row.nodeType, id: row.id, name: row.name, source: 'row' }
   nodeMenuOpen.value = true
 }
 
-function openGroupMenuById(groupId: string) {
-  const grp = groupMap.value.get(groupId)
-  if (!grp) return
-  nodeMenuTarget.value = { nodeType: 'group', id: grp.id, name: grp.name, source: 'row' }
-  nodeMenuOpen.value = true
+async function handleGroupInlineUpdate(payload: {
+  field: 'name' | 'metaValue' | 'strengthTier' | 'parent'
+  value: string | null
+}) {
+  if (!currentGroup.value) return
+  const grp = currentGroup.value
+  const patch: Record<string, unknown> = {}
+  if (payload.field === 'name') {
+    if (!payload.value || payload.value === grp.name) return
+    patch.name = payload.value
+  } else if (payload.field === 'metaValue') {
+    if ((payload.value || null) === (grp.metaValue || null)) return
+    patch.metaValue = payload.value
+  } else if (payload.field === 'strengthTier') {
+    if ((payload.value || null) === (grp.strengthTier || null)) return
+    patch.strengthTier = payload.value
+  } else if (payload.field === 'parent') {
+    const nextParentId = payload.value || null
+    if (nextParentId === (grp.parentId || null)) return
+    patch.parentId = nextParentId
+  }
+
+  savingInlineHeader.value = true
+  try {
+    await adminStore.updateCategoryGroup(grp.id, patch as any)
+    await handleDataMutated('Изменения сохранены')
+    if (payload.field === 'parent') {
+      expandPathForGroup(grp.id)
+    }
+  } catch (err: any) {
+    showToast(err?.data?.message || err?.message || 'Не удалось сохранить изменения')
+  } finally {
+    savingInlineHeader.value = false
+  }
 }
 
 function openCurrentMenu() {
@@ -1402,7 +1623,7 @@ function openRowPhoto(row: CatalogV2RowItem) {
 function startInlineLineupOrder() {
   reorderingCategories.value = false
   if (target.value.type === 'group' && currentGroup.value?.hasChildren) {
-    nodeTab.value = 1
+    nodeTab.value = 0
   } else if (target.value.type === 'category') {
     nodeTab.value = 0
   }
@@ -1430,7 +1651,7 @@ function startInlineOrderFromMenu(info: { nodeType: 'category' | 'group'; id: st
     nodeTab.value = 0
   } else {
     goToGroup(container.id)
-    nodeTab.value = 1
+    nodeTab.value = 0
   }
   reorderingLineups.value = true
 }
@@ -1660,6 +1881,21 @@ function openBulkModal(mode: CatalogV2BulkMode) {
   bulkModalOpen.value = true
 }
 
+function openSingleDiscountModal(item: CatalogV2Item) {
+  discountModalItems.value = [item]
+}
+
+function openBulkDiscountModal() {
+  if (!selectedItems.value.length) return
+  discountModalItems.value = [...selectedItems.value]
+}
+
+async function handleDiscountDone(message: string) {
+  discountModalItems.value = []
+  clearSelection()
+  await handleDataMutated(message)
+}
+
 function closeBulkModal() {
   bulkModalOpen.value = false
   bulkOverrideItems.value = null
@@ -1710,8 +1946,23 @@ watch(searchQuery, (val) => {
   }, 200)
 })
 
+function checkMinskDayRollover() {
+  const current = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Europe/Minsk',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date())
+  if (current !== lastMinskDay) {
+    lastMinskDay = current
+    dayTick.value += 1
+    void fetchTree()
+    void fetchItems(1, false)
+  }
+}
+
 watch(
-  [target, overviewTab, nodeTab, debouncedSearch, onlyStock],
+  [target, overviewTab, nodeTab, debouncedSearch, onlyStock, sortKey, includeZeroInLineup],
   () => {
     void fetchItems(1, false)
   },
@@ -1721,10 +1972,18 @@ watch(
 onMounted(async () => {
   await fetchTree()
   await fetchItems(1, false)
+  if (typeof window !== 'undefined') {
+    dayCheckTimer = setInterval(checkMinskDayRollover, 15000)
+    window.addEventListener('focus', checkMinskDayRollover)
+  }
 })
 
 onBeforeUnmount(() => {
   if (toastTimer) clearTimeout(toastTimer)
   if (searchTimer) clearTimeout(searchTimer)
+  if (dayCheckTimer) clearInterval(dayCheckTimer)
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('focus', checkMinskDayRollover)
+  }
 })
 </script>

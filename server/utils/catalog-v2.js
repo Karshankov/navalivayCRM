@@ -1,11 +1,22 @@
-import { loadDiscountRecords } from './catalog-discounts.js';
+import {
+  applyDiscountToPrice,
+  getBusinessDateString,
+  loadDiscountRecords,
+  normalizeDiscountInput,
+  saveDiscount,
+} from './catalog-discounts.js';
+import {
+  getTimeZoneDateParts,
+  getUtcDateForTimeZoneLocalTime,
+  shiftBusinessCalendarDate,
+} from './business-time.js';
 import { listSignificanceMarks } from './significance-marks.js';
 import {
   getActiveWholesaleTiers,
   getBulkGroupAverageCostStats,
   getBulkGroupWholesalePrices,
 } from '../wholesale-service.js';
-import { getBulkGroupLinePrices } from './line-price.js';
+import { getBulkGroupLinePrices, normalizeLinePrice } from './line-price.js';
 import {
   computeIncompleteGroups,
   getIncompleteGroupsSummary,
@@ -68,6 +79,115 @@ function toNumber(value, fallback = 0) {
 
 function roundMoney(value) {
   return Math.round(toNumber(value, 0) * 100) / 100;
+}
+
+function toSqliteUtcString(date) {
+  return date.toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, '');
+}
+
+function parseSqliteUtcToDate(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const iso = trimmed.includes('T')
+    ? (/(Z|[+-]\d{2}:\d{2})$/i.test(trimmed) ? trimmed : `${trimmed}Z`)
+    : `${trimmed.replace(' ', 'T')}Z`;
+  const parsed = new Date(iso);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function formatNewUntilMinskDate(rawNewUntil) {
+  const dt = parseSqliteUtcToDate(rawNewUntil);
+  if (!dt) return null;
+  const inclusiveInstant = new Date(dt.getTime() - 1000);
+  const parts = getTimeZoneDateParts(inclusiveInstant);
+  return `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`;
+}
+
+function createPriceStats() {
+  return {
+    costMin: null,
+    costMax: null,
+    costSum: 0,
+    costCount: 0,
+    baseRetailMin: null,
+    baseRetailMax: null,
+    retailMin: null,
+    retailMax: null,
+    inStockCostMin: null,
+    inStockCostMax: null,
+    inStockRetailMin: null,
+    inStockRetailMax: null,
+    hasActiveDiscounts: false,
+  };
+}
+
+function pushMinMax(currentMin, currentMax, value) {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return [currentMin, currentMax];
+  }
+  return [
+    currentMin === null ? value : Math.min(currentMin, value),
+    currentMax === null ? value : Math.max(currentMax, value),
+  ];
+}
+
+function mergePriceStats(target, source) {
+  if (!source) return target;
+  [target.costMin, target.costMax] = pushMinMax(target.costMin, target.costMax, source.costMin);
+  [target.costMin, target.costMax] = pushMinMax(target.costMin, target.costMax, source.costMax);
+  target.costSum += source.costSum || 0;
+  target.costCount += source.costCount || 0;
+
+  [target.baseRetailMin, target.baseRetailMax] = pushMinMax(target.baseRetailMin, target.baseRetailMax, source.baseRetailMin);
+  [target.baseRetailMin, target.baseRetailMax] = pushMinMax(target.baseRetailMin, target.baseRetailMax, source.baseRetailMax);
+
+  [target.retailMin, target.retailMax] = pushMinMax(target.retailMin, target.retailMax, source.retailMin);
+  [target.retailMin, target.retailMax] = pushMinMax(target.retailMin, target.retailMax, source.retailMax);
+
+  [target.inStockCostMin, target.inStockCostMax] = pushMinMax(target.inStockCostMin, target.inStockCostMax, source.inStockCostMin);
+  [target.inStockCostMin, target.inStockCostMax] = pushMinMax(target.inStockCostMin, target.inStockCostMax, source.inStockCostMax);
+
+  [target.inStockRetailMin, target.inStockRetailMax] = pushMinMax(target.inStockRetailMin, target.inStockRetailMax, source.inStockRetailMin);
+  [target.inStockRetailMin, target.inStockRetailMax] = pushMinMax(target.inStockRetailMin, target.inStockRetailMax, source.inStockRetailMax);
+
+  if (source.hasActiveDiscounts) target.hasActiveDiscounts = true;
+  return target;
+}
+
+function recordPositionPrices(stats, { costPrice, baseRetailPrice, effectiveRetailPrice, totalStock }) {
+  if (Number.isFinite(costPrice) && costPrice > 0) {
+    [stats.costMin, stats.costMax] = pushMinMax(stats.costMin, stats.costMax, costPrice);
+    stats.costSum += costPrice;
+    stats.costCount += 1;
+    if (totalStock > 0) {
+      [stats.inStockCostMin, stats.inStockCostMax] = pushMinMax(stats.inStockCostMin, stats.inStockCostMax, costPrice);
+    }
+  }
+  if (Number.isFinite(baseRetailPrice) && baseRetailPrice >= 0) {
+    [stats.baseRetailMin, stats.baseRetailMax] = pushMinMax(stats.baseRetailMin, stats.baseRetailMax, baseRetailPrice);
+  }
+  if (Number.isFinite(effectiveRetailPrice) && effectiveRetailPrice >= 0) {
+    [stats.retailMin, stats.retailMax] = pushMinMax(stats.retailMin, stats.retailMax, effectiveRetailPrice);
+    if (totalStock > 0) {
+      [stats.inStockRetailMin, stats.inStockRetailMax] = pushMinMax(stats.inStockRetailMin, stats.inStockRetailMax, effectiveRetailPrice);
+    }
+  }
+  if (Number.isFinite(baseRetailPrice) && Number.isFinite(effectiveRetailPrice) && effectiveRetailPrice < baseRetailPrice) {
+    stats.hasActiveDiscounts = true;
+  }
+}
+
+function getEffectiveItemPrice(item) {
+  const candidates = [];
+  if (item.discount?.active && Number.isFinite(item.discount.price)) {
+    candidates.push(item.discount.price);
+  }
+  if (item.groupDiscount?.active && Number.isFinite(item.groupDiscount.price)) {
+    candidates.push(item.groupDiscount.price);
+  }
+  const best = candidates.length ? Math.min(...candidates) : null;
+  return applyDiscountToPrice(item.priceRub, best);
 }
 
 function isConsumableCategoryRow(cat) {
@@ -145,13 +265,15 @@ function computeGroupSales7d(db) {
   return salesByGroup;
 }
 
-function computePositionStats(db) {
+function computePositionStats(db, discounts) {
   const simpleRows = db.prepare(`
     SELECT
       p.id AS productId,
       p.categoryId,
       p.groupId,
       COALESCE(NULLIF(TRIM(p.title), ''), 'Без названия') AS title,
+      p.priceRub AS basePrice,
+      p.cost_price AS costPrice,
       COALESCE(p.stock, 0) AS retailStock,
       COALESCE(p.warehouse_stock, 0) AS warehouseStock
     FROM products p
@@ -165,10 +287,13 @@ function computePositionStats(db) {
       p.categoryId,
       p.groupId,
       COALESCE(NULLIF(TRIM(p.title), ''), 'Без названия') AS title,
+      p.priceRub AS basePrice,
+      p.cost_price AS costPrice,
       COALESCE(p.stock, 0) AS baseRetail,
       COALESCE(p.warehouse_stock, 0) AS baseWarehouse,
       v.id AS variantId,
       v.name AS variantName,
+      v.price_rub AS variantPrice,
       v.stock AS variantRetail,
       v.warehouse_stock AS variantWarehouse
     FROM products p
@@ -192,7 +317,20 @@ function computePositionStats(db) {
       movePositionCount: 0,
       firstMoveName: null,
       positions: [],
+      priceStats: createPriceStats(),
     };
+  }
+
+  function resolveBestDiscount(productId, variantId, groupId) {
+    if (!discounts) return null;
+    const candidates = [];
+    const varRec = variantId ? discounts.variant.get(String(variantId)) : null;
+    if (varRec?.active && Number.isFinite(varRec.price)) candidates.push(varRec.price);
+    const prodRec = discounts.product.get(String(productId));
+    if (prodRec?.active && Number.isFinite(prodRec.price)) candidates.push(prodRec.price);
+    const grpRec = groupId ? discounts.group.get(String(groupId)) : null;
+    if (grpRec?.active && Number.isFinite(grpRec.price)) candidates.push(grpRec.price);
+    return candidates.length ? Math.min(...candidates) : null;
   }
 
   function addPositionToBucket(targetMap, key, pos, incrementDirectProduct) {
@@ -213,6 +351,18 @@ function computePositionStats(db) {
       cur.movePositionCount += 1;
       if (!cur.firstMoveName) cur.firstMoveName = displayLabel;
     }
+
+    const bestDiscount = resolveBestDiscount(pos.productId, pos.variantId, pos.groupId);
+    const baseRetailPrice = toNumber(pos.baseRetailPrice, 0);
+    const effectiveRetailPrice = applyDiscountToPrice(baseRetailPrice, bestDiscount);
+    const costPrice = pos.costPrice != null ? toNumber(pos.costPrice, NaN) : NaN;
+    recordPositionPrices(cur.priceStats, {
+      costPrice,
+      baseRetailPrice,
+      effectiveRetailPrice,
+      totalStock: total,
+    });
+
     cur.positions.push({
       id: pos.variantId ? `${pos.productId}:${pos.variantId}` : pos.productId,
       productId: pos.productId,
@@ -230,8 +380,11 @@ function computePositionStats(db) {
     const pos = {
       productId: String(row.productId),
       variantId: null,
+      groupId: row.groupId ? String(row.groupId) : null,
       title: row.title,
       variantName: null,
+      baseRetailPrice: toNumber(row.basePrice, 0),
+      costPrice: row.costPrice != null ? toNumber(row.costPrice, NaN) : NaN,
       retailStock: toNumber(row.retailStock),
       warehouseStock: toNumber(row.warehouseStock),
     };
@@ -251,8 +404,11 @@ function computePositionStats(db) {
     const pos = {
       productId: pid,
       variantId: hasVariant ? String(row.variantId) : null,
+      groupId: row.groupId ? String(row.groupId) : null,
       title: row.title,
       variantName: hasVariant ? String(row.variantName || '').trim() || null : null,
+      baseRetailPrice: hasVariant && row.variantPrice != null ? toNumber(row.variantPrice, 0) : toNumber(row.basePrice, 0),
+      costPrice: row.costPrice != null ? toNumber(row.costPrice, NaN) : NaN,
       retailStock: hasVariant ? toNumber(row.variantRetail) : toNumber(row.baseRetail),
       warehouseStock: hasVariant ? toNumber(row.variantWarehouse) : toNumber(row.baseWarehouse),
     };
@@ -389,11 +545,12 @@ export function buildCatalogV2Tree(db) {
   const avgCostMap = getBulkGroupAverageCostStats(groupIds);
   const linePriceMap = getBulkGroupLinePrices(groupIds);
   const sales7dByGroup = computeGroupSales7d(db);
-  const { bucketByGroup, ungroupedByCategory } = computePositionStats(db);
+  const { bucketByGroup, ungroupedByCategory } = computePositionStats(db, discounts);
 
   const nodesById = new Map();
   const childrenByParent = new Map();
   const directPositionsByGroup = new Map();
+  const directPriceStatsByGroup = new Map();
 
   for (const row of groupsWithPos) {
     const id = String(row.id);
@@ -408,11 +565,14 @@ export function buildCatalogV2Tree(db) {
       movePositionCount: 0,
       firstMoveName: null,
       positions: [],
+      priceStats: createPriceStats(),
     };
     directPositionsByGroup.set(id, direct.positions);
+    directPriceStatsByGroup.set(id, direct.priceStats);
     const avgCost = avgCostMap.get(id);
     const categoryId = String(row.categoryId);
     const directSales7d = sales7dByGroup.get(id) || 0;
+    const isNewActive = Boolean(row.isNew);
     const node = {
       id,
       categoryId,
@@ -432,9 +592,10 @@ export function buildCatalogV2Tree(db) {
       metaValue: row.metaValue ?? null,
       minStockThreshold: row.minStockThreshold ?? null,
       totalControl: Boolean(row.totalControl),
-      isNew: Boolean(row.isNew),
+      isNew: isNewActive,
       newSince: row.newSince ?? null,
       newUntil: row.newUntil ?? null,
+      newUntilDate: isNewActive ? formatNewUntilMinskDate(row.newUntil) : null,
       newDaysTotal: row.newDaysTotal ?? null,
       newDaysLeft: row.newDaysLeft ?? null,
       waiveDescription: Boolean(row.waiveDescription),
@@ -449,6 +610,18 @@ export function buildCatalogV2Tree(db) {
       averageCostAuto: avgCost?.averageCostAuto ?? null,
       productsWithCostCount: avgCost?.productsWithCostCount ?? 0,
       linePrice: linePriceMap.get(id) ?? null,
+      costMin: null,
+      costMax: null,
+      costAvg: null,
+      inStockCostMin: null,
+      inStockCostMax: null,
+      baseRetailMin: null,
+      baseRetailMax: null,
+      retailMin: null,
+      retailMax: null,
+      inStockRetailMin: null,
+      inStockRetailMax: null,
+      hasActiveDiscounts: false,
       directProductCount: direct.directProductCount,
       directPositionCount: direct.positionCount,
       directRetailStock: direct.retailStock,
@@ -497,6 +670,7 @@ export function buildCatalogV2Tree(db) {
         movePositionCount: 0,
         firstMoveName: null,
         allPositions: [],
+        priceStats: createPriceStats(),
       };
     }
     visited.add(node.id);
@@ -514,6 +688,7 @@ export function buildCatalogV2Tree(db) {
     let movePositionCount = node.movePositionCount;
     let firstMoveName = node.firstMoveName;
     const allPositions = [...(directPositionsByGroup.get(node.id) || [])];
+    const priceStats = mergePriceStats(createPriceStats(), directPriceStatsByGroup.get(node.id));
 
     for (const child of children) {
       const sub = aggregateGroup(child, visited);
@@ -527,6 +702,7 @@ export function buildCatalogV2Tree(db) {
       if (!firstEmptyName && sub.firstEmptyName) firstEmptyName = sub.firstEmptyName;
       movePositionCount += sub.movePositionCount;
       if (!firstMoveName && sub.firstMoveName) firstMoveName = sub.firstMoveName;
+      mergePriceStats(priceStats, sub.priceStats);
       if (node.isConsumableCategory && sub.allPositions.length > 0) {
         allPositions.push(...sub.allPositions);
       }
@@ -545,6 +721,19 @@ export function buildCatalogV2Tree(db) {
     node.firstEmptyName = firstEmptyName;
     node.movePositionCount = movePositionCount;
     node.firstMoveName = firstMoveName;
+
+    node.costMin = priceStats.costMin != null ? roundMoney(priceStats.costMin) : null;
+    node.costMax = priceStats.costMax != null ? roundMoney(priceStats.costMax) : null;
+    node.costAvg = priceStats.costCount > 0 ? roundMoney(priceStats.costSum / priceStats.costCount) : node.averageCostAuto;
+    node.inStockCostMin = priceStats.inStockCostMin != null ? roundMoney(priceStats.inStockCostMin) : null;
+    node.inStockCostMax = priceStats.inStockCostMax != null ? roundMoney(priceStats.inStockCostMax) : null;
+    node.baseRetailMin = priceStats.baseRetailMin != null ? roundMoney(priceStats.baseRetailMin) : null;
+    node.baseRetailMax = priceStats.baseRetailMax != null ? roundMoney(priceStats.baseRetailMax) : null;
+    node.retailMin = priceStats.retailMin != null ? roundMoney(priceStats.retailMin) : null;
+    node.retailMax = priceStats.retailMax != null ? roundMoney(priceStats.retailMax) : null;
+    node.inStockRetailMin = priceStats.inStockRetailMin != null ? roundMoney(priceStats.inStockRetailMin) : null;
+    node.inStockRetailMax = priceStats.inStockRetailMax != null ? roundMoney(priceStats.inStockRetailMax) : null;
+    node.hasActiveDiscounts = Boolean(priceStats.hasActiveDiscounts);
 
     const metrics = buildGroupControlMetrics(node);
     node.daysLeft = metrics.daysLeft;
@@ -590,6 +779,7 @@ export function buildCatalogV2Tree(db) {
       movePositionCount,
       firstMoveName,
       allPositions: node.isConsumableCategory ? allPositions : [],
+      priceStats,
     };
   }
 
@@ -613,6 +803,7 @@ export function buildCatalogV2Tree(db) {
     let retailStock = 0;
     let warehouseStock = 0;
     let inStockCount = 0;
+    let hasActiveDiscounts = false;
 
     for (const root of roots) {
       const sub = aggregateGroup(root);
@@ -621,6 +812,7 @@ export function buildCatalogV2Tree(db) {
       retailStock += sub.retailStock;
       warehouseStock += sub.warehouseStock;
       inStockCount += sub.inStockCount;
+      if (sub.priceStats?.hasActiveDiscounts) hasActiveDiscounts = true;
     }
     collectOrdered(roots);
 
@@ -630,13 +822,16 @@ export function buildCatalogV2Tree(db) {
       retailStock: 0,
       warehouseStock: 0,
       inStockCount: 0,
+      priceStats: createPriceStats(),
     };
+    if (ungrouped.priceStats?.hasActiveDiscounts) hasActiveDiscounts = true;
 
     return {
       id,
       slug: cat.slug,
       name: cat.name,
       isConsumableCategory: consumableCategoryIds.has(id),
+      hasActiveDiscounts,
       order: toNumber(cat.sortOrder),
       hideEmpty: Boolean(cat.hideEmpty),
       hasCoverImage: Boolean(cat.hasCoverImage),
@@ -728,6 +923,20 @@ export function queryCatalogV2Items(db, options = {}) {
   const groupId = options.groupId ? String(options.groupId) : null;
   const includeChildren = options.includeChildren !== false && options.includeChildren !== 'false';
   const onlyStock = options.onlyStock === true || options.onlyStock === 'true' || options.onlyStock === '1';
+  const allowedSorts = new Set([
+    'default',
+    'name_asc',
+    'name_desc',
+    'total_asc',
+    'total_desc',
+    'retail_asc',
+    'retail_desc',
+    'warehouse_asc',
+    'warehouse_desc',
+    'price_asc',
+    'price_desc',
+  ]);
+  const sort = typeof options.sort === 'string' && allowedSorts.has(options.sort) ? options.sort : 'default';
   const search = typeof options.search === 'string' ? options.search.trim().toLowerCase() : '';
   const page = Math.max(parseInt(options.page ?? '1', 10) || 1, 1);
   const limit = Math.min(Math.max(parseInt(options.limit ?? '100', 10) || 100, 1), 600);
@@ -921,8 +1130,41 @@ export function queryCatalogV2Items(db, options = {}) {
     matchedNodes = [...catMatches, ...groupMatches];
   }
 
+  const zeroStockCount = filtered.reduce((acc, item) => (item.totalStock <= 0 ? acc + 1 : acc), 0);
+
   if (onlyStock) {
     filtered = filtered.filter((item) => item.totalStock > 0);
+  }
+
+  if (sort !== 'default') {
+    const labelOf = (it) => (it.variantName ? `${it.title} — ${it.variantName}` : it.title);
+    const cmpName = (a, b) => labelOf(a).localeCompare(labelOf(b), 'ru', { numeric: true, sensitivity: 'base' });
+    filtered = filtered.slice().sort((a, b) => {
+      switch (sort) {
+        case 'name_asc':
+          return cmpName(a, b);
+        case 'name_desc':
+          return cmpName(b, a);
+        case 'total_asc':
+          return a.totalStock - b.totalStock || a.retailStock - b.retailStock || cmpName(a, b);
+        case 'total_desc':
+          return b.totalStock - a.totalStock || b.retailStock - a.retailStock || cmpName(a, b);
+        case 'retail_asc':
+          return a.retailStock - b.retailStock || b.warehouseStock - a.warehouseStock || cmpName(a, b);
+        case 'retail_desc':
+          return b.retailStock - a.retailStock || b.totalStock - a.totalStock || cmpName(a, b);
+        case 'warehouse_asc':
+          return a.warehouseStock - b.warehouseStock || a.retailStock - b.retailStock || cmpName(a, b);
+        case 'warehouse_desc':
+          return b.warehouseStock - a.warehouseStock || b.retailStock - a.retailStock || cmpName(a, b);
+        case 'price_asc':
+          return getEffectiveItemPrice(a) - getEffectiveItemPrice(b) || cmpName(a, b);
+        case 'price_desc':
+          return getEffectiveItemPrice(b) - getEffectiveItemPrice(a) || cmpName(a, b);
+        default:
+          return 0;
+      }
+    });
   }
 
   const stats = filtered.reduce(
@@ -940,6 +1182,7 @@ export function queryCatalogV2Items(db, options = {}) {
       warehouseStock: 0,
       inStockCount: 0,
       totalPositions: 0,
+      zeroStockCount,
     },
   );
 
@@ -1098,5 +1341,220 @@ export function setCatalogV2GroupTotalControl(db, groupId, totalControl) {
     ok: true,
     id,
     totalControl: Boolean(nextVal),
+  };
+}
+
+/**
+ * Установка или снятие бейджа «Новинка» по конкретной календарной дате Минска (YYYY-MM-DD, включительно).
+ */
+export function setCatalogV2GroupNewBadge(db, groupId, { untilDate } = {}) {
+  const id = String(groupId || '').trim();
+  if (!id) {
+    throw createCatalogV2Error(400, 'group_id_required', 'Укажите линейку');
+  }
+  const current = db.prepare('SELECT id, new_since, new_until FROM category_groups WHERE id = ?').get(id);
+  if (!current) {
+    throw createCatalogV2Error(404, 'group_not_found', 'Линейка не найдена');
+  }
+
+  const rawDate = typeof untilDate === 'string' ? untilDate.trim() : '';
+  if (!rawDate) {
+    db.prepare("UPDATE category_groups SET new_since = NULL, new_until = NULL, updatedAt = DATETIME('now') WHERE id = ?").run(id);
+    bumpCatalogRevision(db, 'catalog-v2:new-badge');
+    return { ok: true, id, isNew: false, newUntilDate: null };
+  }
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+    throw createCatalogV2Error(400, 'invalid_until_date', 'Укажите дату в формате ГГГГ-ММ-ДД');
+  }
+
+  const todayMinsk = getBusinessDateString();
+  if (rawDate < todayMinsk) {
+    throw createCatalogV2Error(400, 'past_until_date', 'Выберите сегодняшнюю или будущую дату');
+  }
+
+  const [year, month, day] = rawDate.split('-').map(Number);
+  const nextDay = shiftBusinessCalendarDate({ year, month, day }, 1);
+  const utcExpire = getUtcDateForTimeZoneLocalTime(nextDay.year, nextDay.month, nextDay.day, 0, 0, 0);
+  const newUntilSqlite = toSqliteUtcString(utcExpire);
+
+  const stillActive = Boolean(
+    db.prepare("SELECT 1 AS active WHERE ? > DATETIME('now')").get(current.new_until || '')?.active,
+  );
+  const nextSince = stillActive && current.new_since ? current.new_since : null;
+
+  db.prepare(`
+    UPDATE category_groups
+    SET new_since = COALESCE(?, DATETIME('now')),
+        new_until = ?,
+        updatedAt = DATETIME('now')
+    WHERE id = ?
+  `).run(nextSince, newUntilSqlite, id);
+
+  bumpCatalogRevision(db, 'catalog-v2:new-badge');
+  return {
+    ok: true,
+    id,
+    isNew: true,
+    newUntilDate: rawDate,
+    newUntil: newUntilSqlite,
+  };
+}
+
+/**
+ * Единая базовая розничная цена на все позиции линейки (включая дочерние линейки и варианты).
+ * Скидки в catalog_discounts сохраняются.
+ */
+export function applyCatalogV2GroupRetailPrice(db, groupId, { priceRub } = {}) {
+  const id = String(groupId || '').trim();
+  if (!id) {
+    throw createCatalogV2Error(400, 'group_id_required', 'Укажите линейку');
+  }
+  const existing = db.prepare('SELECT id FROM category_groups WHERE id = ?').get(id);
+  if (!existing) {
+    throw createCatalogV2Error(404, 'group_not_found', 'Линейка не найдена');
+  }
+
+  let amount;
+  try {
+    amount = normalizeLinePrice(priceRub);
+  } catch (error) {
+    throw createCatalogV2Error(400, 'invalid_line_price', error?.message || 'Укажите цену больше нуля');
+  }
+  if (amount === null) {
+    throw createCatalogV2Error(400, 'invalid_line_price', 'Укажите цену больше нуля');
+  }
+
+  const allGroups = db.prepare('SELECT id, parent_group_id AS parentId FROM category_groups').all().map((g) => ({
+    id: String(g.id),
+    parentId: g.parentId ? String(g.parentId) : null,
+  }));
+  const groupIds = collectDescendantGroupIds(allGroups, id);
+  const placeholders = groupIds.map(() => '?').join(',');
+
+  const tx = db.transaction(() => {
+    const prodRes = db
+      .prepare(`UPDATE products SET priceRub = ? WHERE groupId IN (${placeholders})`)
+      .run(amount, ...groupIds);
+
+    const varRes = db
+      .prepare(`
+        UPDATE product_variants
+        SET price_rub = ?
+        WHERE product_id IN (SELECT id FROM products WHERE groupId IN (${placeholders}) AND COALESCE(has_variants, 0) = 1)
+      `)
+      .run(amount, ...groupIds);
+
+    const upsertSetting = db.prepare(`
+      INSERT INTO settings (key, value)
+      VALUES (?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `);
+    for (const gid of groupIds) {
+      upsertSetting.run(`group_line_price:${gid}`, String(amount));
+    }
+
+    return {
+      updatedProducts: Number(prodRes.changes || 0),
+      updatedVariants: Number(varRes.changes || 0),
+    };
+  });
+
+  const counts = tx();
+  syncProductSearchIndex();
+  bumpCatalogRevision(db, 'catalog-v2:group-retail-price');
+
+  return {
+    ok: true,
+    id,
+    priceRub: amount,
+    updatedProducts: counts.updatedProducts,
+    updatedVariants: counts.updatedVariants,
+  };
+}
+
+/**
+ * Одиночная и массовая установка / снятие скидки на товары и/или варианты.
+ */
+export function bulkSetCatalogV2Discounts(db, { items, price, untilDate } = {}) {
+  const normalizedItems = [];
+  const seen = new Set();
+  for (const raw of Array.isArray(items) ? items : []) {
+    const productId = String(raw?.productId || '').trim();
+    const variantId = raw?.variantId ? String(raw.variantId).trim() : null;
+    if (!productId) continue;
+    const key = variantId ? `${productId}:${variantId}` : productId;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    normalizedItems.push({ productId, variantId });
+  }
+
+  if (normalizedItems.length === 0) {
+    throw createCatalogV2Error(400, 'items_required', 'Выберите хотя бы одну позицию');
+  }
+  if (normalizedItems.length > 500) {
+    throw createCatalogV2Error(400, 'too_many_items', 'За один раз можно обновить не более 500 позиций');
+  }
+
+  const isRemoving = price === null || price === undefined || price === '';
+  let normalized = { price: null, untilDate: null };
+
+  if (!isRemoving) {
+    try {
+      normalized = normalizeDiscountInput({ price, untilDate });
+    } catch (error) {
+      throw createCatalogV2Error(400, error?.code || 'invalid_discount', 'Некорректная цена или дата скидки');
+    }
+    if (normalized.price === null || normalized.price <= 0) {
+      throw createCatalogV2Error(400, 'invalid_discount_price', 'Укажите цену скидки больше нуля');
+    }
+    normalized.price = roundMoney(normalized.price);
+    const todayMinsk = getBusinessDateString();
+    if (normalized.untilDate && normalized.untilDate < todayMinsk) {
+      throw createCatalogV2Error(400, 'past_discount_date', 'Выберите сегодняшнюю или будущую дату');
+    }
+
+    // Проверяем, что цена со скидкой строго ниже минимальной обычной цены выбранных позиций
+    const getProdPrice = db.prepare('SELECT priceRub FROM products WHERE id = ?');
+    const getVarPrice = db.prepare('SELECT pv.price_rub AS variantPrice, p.priceRub AS basePrice FROM product_variants pv JOIN products p ON p.id = pv.product_id WHERE pv.id = ? AND pv.product_id = ?');
+    let minBasePrice = Infinity;
+    for (const item of normalizedItems) {
+      if (item.variantId) {
+        const row = getVarPrice.get(item.variantId, item.productId);
+        if (!row) continue;
+        const base = row.variantPrice != null ? toNumber(row.variantPrice, 0) : toNumber(row.basePrice, 0);
+        if (base < minBasePrice) minBasePrice = base;
+      } else {
+        const row = getProdPrice.get(item.productId);
+        if (!row) continue;
+        const base = toNumber(row.priceRub, 0);
+        if (base < minBasePrice) minBasePrice = base;
+      }
+    }
+    if (Number.isFinite(minBasePrice) && normalized.price >= minBasePrice) {
+      throw createCatalogV2Error(
+        400,
+        'discount_not_lower',
+        `Цена со скидкой должна быть ниже ${minBasePrice} BYN`,
+      );
+    }
+  }
+
+  const tx = db.transaction(() => {
+    for (const item of normalizedItems) {
+      const scope = item.variantId ? 'variant' : 'product';
+      const targetId = item.variantId || item.productId;
+      saveDiscount(scope, targetId, normalized);
+    }
+  });
+
+  tx();
+  bumpCatalogRevision(db, 'catalog-v2:bulk-discount');
+
+  return {
+    ok: true,
+    updatedCount: normalizedItems.length,
+    price: normalized.price,
+    untilDate: normalized.untilDate,
   };
 }

@@ -58,7 +58,20 @@
           </div>
 
           <div class="cv2-row-body">
-            <b class="cv2-row-title">{{ row.name }}</b>
+            <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+              <b class="cv2-row-title max-w-full">{{ row.name }}</b>
+              <span
+                v-if="isRowNew(row)"
+                class="cv2-badge-new"
+                :title="row.newUntilDate ? `Новинка до ${row.newUntilDate}` : 'Новинка'"
+                :data-test="`catalog-v2-row-new-${row.id}`"
+              >
+                Новинка
+              </span>
+              <span v-if="row.nodeType === 'group' && row.isParent" class="cv2-tag-parent">
+                Родительская линейка
+              </span>
+            </div>
             <small class="cv2-row-sub">{{ row.subtitle }}</small>
           </div>
 
@@ -121,7 +134,20 @@
           </div>
 
           <div class="cv2-row-body">
-            <b class="cv2-row-title">{{ row.name }}</b>
+            <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+              <b class="cv2-row-title max-w-full">{{ row.name }}</b>
+              <span
+                v-if="isRowNew(row)"
+                class="cv2-badge-new"
+                :title="row.newUntilDate ? `Новинка до ${row.newUntilDate}` : 'Новинка'"
+                :data-test="`catalog-v2-row-new-${row.id}`"
+              >
+                Новинка
+              </span>
+              <span v-if="row.nodeType === 'group' && row.isParent" class="cv2-tag-parent">
+                Родительская линейка
+              </span>
+            </div>
             <small class="cv2-row-sub">{{ row.subtitle }}</small>
           </div>
 
@@ -200,6 +226,8 @@ export interface CatalogV2RowItem {
   isParent: boolean
   coverUrl?: string | null
   totalControl?: boolean
+  isNew?: boolean
+  newUntilDate?: string | null
   hideWatch?: boolean
   hideMenu?: boolean
 }
@@ -210,6 +238,7 @@ const props = defineProps<{
   onlyStockEmpty?: boolean
   reordering?: boolean
   savingOrder?: boolean
+  dayTick?: number
 }>()
 
 const emit = defineEmits<{
@@ -223,6 +252,22 @@ const emit = defineEmits<{
 }>()
 
 const listRef = ref<HTMLElement | null>(null)
+
+const todayStr = computed(() => {
+  void props.dayTick
+  return new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Europe/Minsk',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date())
+})
+
+function isRowNew(row: CatalogV2RowItem): boolean {
+  if (!row.isNew) return false
+  if (row.newUntilDate) return row.newUntilDate >= todayStr.value
+  return true
+}
 const sortableRows = ref<CatalogV2RowItem[]>([])
 const dragId = ref<string | null>(null)
 const dropIndex = ref<number | null>(null)

@@ -60,6 +60,7 @@ const mockTree = {
       totalStock: 17,
       inStockCount: 2,
       isConsumableCategory: false,
+      hasActiveDiscounts: true,
     },
     {
       id: 'cat_parts',
@@ -86,6 +87,7 @@ const mockTree = {
       totalStock: 28,
       inStockCount: 1,
       isConsumableCategory: true,
+      hasActiveDiscounts: false,
     },
   ],
   groups: [
@@ -110,8 +112,21 @@ const mockTree = {
       isNew: false,
       newSince: null,
       newUntil: null,
+      newUntilDate: null,
       newDaysTotal: null,
       newDaysLeft: null,
+      hasActiveDiscounts: true,
+      costMin: 5.5,
+      costMax: 5.9,
+      costAvg: 5.7,
+      inStockCostMin: 5.7,
+      inStockCostMax: 5.7,
+      baseRetailMin: 15,
+      baseRetailMax: 15,
+      retailMin: 12,
+      retailMax: 15,
+      inStockRetailMin: 12,
+      inStockRetailMax: 15,
       waiveDescription: false,
       waiveMinStock: false,
       waiveWholesale: false,
@@ -205,11 +220,24 @@ const mockTree = {
       metaValue: 'Крепость 50 мг',
       minStockThreshold: 20,
       totalControl: true,
-      isNew: false,
-      newSince: null,
-      newUntil: null,
-      newDaysTotal: null,
-      newDaysLeft: null,
+      isNew: true,
+      newSince: '2026-01-01T00:00:00.000Z',
+      newUntil: '2100-01-01T00:00:00.000Z',
+      newUntilDate: '2099-12-31',
+      newDaysTotal: 30,
+      newDaysLeft: 20,
+      hasActiveDiscounts: true,
+      costMin: 5.5,
+      costMax: 5.9,
+      costAvg: 5.7,
+      inStockCostMin: 5.7,
+      inStockCostMax: 5.7,
+      baseRetailMin: 15,
+      baseRetailMax: 15,
+      retailMin: 12,
+      retailMax: 15,
+      inStockRetailMin: 12,
+      inStockRetailMax: 15,
       waiveDescription: false,
       waiveMinStock: false,
       waiveWholesale: false,
@@ -393,7 +421,9 @@ const mockTree = {
   wholesaleTiers: [
     { id: 't25', code: '25', label: '25+', minOrderAmount: 25, minQuantity: 25, sortOrder: 0 },
   ],
-  significanceMarks: [],
+  significanceMarks: [
+    { id: 'sigm_1', title: 'Помогаем хвостикам!', isActive: true, sortOrder: 0, color: null, icon: null },
+  ],
 }
 
 const mockItems = [
@@ -414,6 +444,26 @@ const mockItems = [
     totalStock: 17,
     priceRub: 15,
     costPrice: 5.7,
+    discount: { active: true, price: 12, untilDate: '2099-12-31' },
+    groupDiscount: null,
+  },
+  {
+    rowKey: 'prod_0',
+    productId: 'prod_0',
+    variantId: null,
+    categoryId: 'cat_liq',
+    categoryName: 'Жидкости',
+    groupId: 'grp_leaf',
+    groupName: 'PODONKI PODGON',
+    title: 'Арбуз Мята',
+    variantName: null,
+    colorCode: null,
+    hasVariants: false,
+    retailStock: 0,
+    warehouseStock: 0,
+    totalStock: 0,
+    priceRub: 15,
+    costPrice: 5.5,
     discount: null,
     groupDiscount: null,
   },
@@ -431,15 +481,36 @@ describe('AdminCatalogV2', () => {
         return Promise.resolve(JSON.parse(JSON.stringify(mockTree)))
       }
       if (url.startsWith('/api/admin/catalog-v2/items')) {
+        const onlyStockParam = url.includes('onlyStock=true')
+        let list = onlyStockParam ? mockItems.filter((i) => i.totalStock > 0) : [...mockItems]
+        if (url.includes('sort=total_asc')) {
+          list = [...list].sort((a, b) => a.totalStock - b.totalStock)
+        }
         return Promise.resolve({
-          items: mockItems,
-          stats: { totalStock: 17, retailStock: 5, warehouseStock: 12, inStockCount: 1, totalPositions: 1 },
+          items: list,
+          stats: {
+            totalStock: 17,
+            retailStock: 5,
+            warehouseStock: 12,
+            inStockCount: 1,
+            totalPositions: 2,
+            zeroStockCount: 1,
+          },
           matchedNodes: [],
-          pagination: { page: 1, limit: 500, total: 1, totalPages: 1, hasMore: false },
+          pagination: { page: 1, limit: 500, total: list.length, totalPages: 1, hasMore: false },
         })
       }
       if (url === '/api/admin/catalog-v2/bulk/price') {
         return Promise.resolve({ ok: true, updatedCount: 1, priceRub: opts?.body?.priceRub ?? 18 })
+      }
+      if (url === '/api/admin/catalog-v2/bulk/discount') {
+        return Promise.resolve({ ok: true, updatedCount: opts?.body?.items?.length ?? 1 })
+      }
+      if (url.includes('/new-badge')) {
+        return Promise.resolve({ ok: true, isNew: Boolean(opts?.body?.untilDate), newUntilDate: opts?.body?.untilDate ?? null })
+      }
+      if (url.includes('/retail-price')) {
+        return Promise.resolve({ ok: true, priceRub: opts?.body?.priceRub ?? 16 })
       }
       if (url.includes('/total-control')) {
         return Promise.resolve({ ok: true, totalControl: Boolean(opts?.body?.totalControl) })
@@ -448,25 +519,38 @@ describe('AdminCatalogV2', () => {
     })
   })
 
-  it('opens parent lineup with expanded flavors immediately and allows bulk price update', async () => {
+  it('opens parent lineup on child lineups tab (v20) and switches to products tab with both bulk discount and price actions', async () => {
     const wrapper = mount(AdminCatalogV2, {
       global: { stubs: { Teleport: true } },
     })
     await flushPromises()
 
-    // Left tree renders photo thumbnails for lineups
+    // Left tree renders photo thumbnails, cost/retail columns, and sale badge on category
     expect(wrapper.find('[data-test="catalog-v2-tree-photo-grp_parent"] img').attributes('src')).toBe('/uploads/podonki.webp')
+    expect(wrapper.find('[data-test="catalog-v2-tree-cost-grp_parent"]').text()).toBe('5,70')
+    expect(wrapper.find('[data-test="catalog-v2-tree-retail-grp_parent"]').text()).toBe('12,00–15,00')
+    expect(wrapper.find('[data-test="catalog-v2-tree-cat-sale"]').text()).toContain('Есть скидки')
 
-    // Clicking parent lineup PODONKI immediately shows expanded flavors grouped by child lineup
+    // Clicking parent lineup PODONKI opens v20 header + Tab 0 (child lineups)
     await wrapper.find('[data-test="catalog-v2-row-group:grp_parent"]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.find('[data-test="catalog-v2-grouped-products"]').exists()).toBe(true)
-    expect(wrapper.find('[data-test="catalog-v2-group-section-grp_leaf"]').exists()).toBe(true)
-    expect(wrapper.find('[data-test="catalog-v2-item-prod_1"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-group-header"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-row-group:grp_leaf"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-tree-new-grp_leaf"]').text()).toContain('Новинка')
+    expect(wrapper.find('[data-test="catalog-v2-tree-sale-grp_leaf"]').text()).toContain('Есть скидки')
 
+    // Switch to Tab 1 ("Товары") and verify bulk bar has BOTH "Проставить скидку" and "Цена"
+    await wrapper.find('[data-test="catalog-v2-parent-tab-flavors"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="catalog-v2-item-prod_1"]').exists()).toBe(true)
     const checkbox = wrapper.find('[data-test="catalog-v2-item-prod_1"] input[type="checkbox"]')
     await checkbox.setValue(true)
+
+    expect(wrapper.find('[data-test="catalog-v2-bulk-discount"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-bulk-price"]').exists()).toBe(true)
+
     await wrapper.find('[data-test="catalog-v2-bulk-price"]').trigger('click')
     await flushPromises()
     await wrapper.find('form').trigger('submit.prevent')
@@ -548,7 +632,7 @@ describe('AdminCatalogV2', () => {
     ])
   })
 
-  it('starts child lineup reorder inside parent lineup from its header menu', async () => {
+  it('starts child lineup reorder inside parent lineup via Settings -> Other actions', async () => {
     const adminStore = useAdminStore()
     const reorderSpy = vi.spyOn(adminStore, 'reorderCategoryGroups').mockResolvedValue()
 
@@ -560,7 +644,11 @@ describe('AdminCatalogV2', () => {
     await wrapper.find('[data-test="catalog-v2-row-group:grp_parent"]').trigger('click')
     await flushPromises()
 
-    await wrapper.find('button[aria-label="Меню раздела"]').trigger('click')
+    await wrapper.find('[data-test="catalog-v2-node-settings-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="catalog-v2-lineup-settings-modal"]').exists()).toBe(true)
+    await wrapper.find('[data-test="catalog-v2-settings-other-actions"]').trigger('click')
     await flushPromises()
 
     await wrapper.find('[data-test="catalog-v2-menu-order-lineups"]').trigger('click')
@@ -694,5 +782,139 @@ describe('AdminCatalogV2', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-test="catalog-v2-buying-draft-btn"]').text()).toContain('15 шт.')
+  })
+
+  it('supports inline group header edits, new badge modal, retail price modal, and compact lineup settings', async () => {
+    const adminStore = useAdminStore()
+    const updateSpy = vi.spyOn(adminStore, 'updateCategoryGroup').mockResolvedValue({} as any)
+
+    const wrapper = mount(AdminCatalogV2, {
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+
+    // Navigate to leaf lineup grp_leaf
+    await wrapper.find('[data-test="catalog-v2-row-group:grp_parent"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="catalog-v2-row-group:grp_leaf"]').trigger('click')
+    await flushPromises()
+
+    // 1. Inline name edit
+    await wrapper.find('[data-test="catalog-v2-inline-name-btn"]').trigger('click')
+    await wrapper.find('[data-test="catalog-v2-inline-name-input"]').setValue('PODONKI PODGON PRO')
+    await wrapper.find('[data-test="catalog-v2-inline-save"]').trigger('submit')
+    await flushPromises()
+    expect(updateSpy).toHaveBeenCalledWith('grp_leaf', { name: 'PODONKI PODGON PRO' })
+
+    // 2. New badge modal
+    await wrapper.find('[data-test="catalog-v2-header-new-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="catalog-v2-new-badge-modal"]').exists()).toBe(true)
+    await wrapper.find('[data-test="catalog-v2-new-until-input"]').setValue('2099-11-15')
+    await wrapper.find('[data-test="catalog-v2-new-badge-modal"]').trigger('submit.prevent')
+    await flushPromises()
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/admin/catalog-v2/groups/grp_leaf/new-badge',
+      expect.objectContaining({ method: 'PATCH', body: { untilDate: '2099-11-15' } }),
+    )
+
+    // 3. Retail price modal
+    await wrapper.find('[data-test="catalog-v2-header-retail-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="catalog-v2-retail-price-modal"]').exists()).toBe(true)
+    await wrapper.find('[data-test="catalog-v2-retail-price-input"]').setValue('16.5')
+    await wrapper.find('[data-test="catalog-v2-retail-price-modal"]').trigger('submit.prevent')
+    await flushPromises()
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/admin/catalog-v2/groups/grp_leaf/retail-price',
+      expect.objectContaining({ method: 'PATCH', body: { priceRub: 16.5 } }),
+    )
+
+    // 4. Compact lineup settings modal: Save disabled until dirty, and supports retail price update for entire lineup
+    await wrapper.find('[data-test="catalog-v2-node-settings-btn"]').trigger('click')
+    await flushPromises()
+    const saveBtn = wrapper.find('[data-test="catalog-v2-settings-save"]')
+    expect((saveBtn.element as HTMLButtonElement).disabled).toBe(true)
+
+    const settingsRetailInput = wrapper.find('[data-test="catalog-v2-settings-retail-input"]')
+    expect((settingsRetailInput.element as HTMLInputElement).value).toBe('15')
+    fetchMock.mockClear()
+    await settingsRetailInput.setValue('17.5')
+    await flushPromises()
+    expect((saveBtn.element as HTMLButtonElement).disabled).toBe(false)
+
+    await wrapper.find('[data-test="catalog-v2-lineup-settings-modal"]').trigger('submit.prevent')
+    await flushPromises()
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/admin/catalog-v2/groups/grp_leaf/retail-price',
+      expect.objectContaining({ method: 'PATCH', body: { priceRub: 17.5 } }),
+    )
+  })
+
+  it('sorts flavors by lowest stock (0 -> inf), auto-reveals 0-stock items without unchecking global onlyStock, and supports % discount & readonly costPrice', async () => {
+    const adminStore = useAdminStore()
+    const updateProdSpy = vi.spyOn(adminStore, 'updateProduct').mockResolvedValue({} as any)
+
+    const wrapper = mount(AdminCatalogV2, {
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+
+    await wrapper.find('[data-test="catalog-v2-row-group:grp_parent"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="catalog-v2-row-group:grp_leaf"]').trigger('click')
+    await flushPromises()
+
+    // Initially onlyStock=true hides prod_0, and zero-stock chip reports 1 hidden
+    expect(wrapper.find('[data-test="catalog-v2-item-prod_1"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-item-prod_0"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="catalog-v2-toggle-zero"]').text()).toContain('Скрыто с нулём: 1')
+
+    // Click "Сначала меньше (0 → ∞)" -> reveals 0-stock items with sort=total_asc, keeps global onlyStock checked
+    fetchMock.mockClear()
+    await wrapper.find('[data-test="catalog-v2-sort-total-asc"]').trigger('click')
+    await flushPromises()
+
+    const itemsCalls = fetchMock.mock.calls.filter(([u]) => typeof u === 'string' && u.startsWith('/api/admin/catalog-v2/items'))
+    expect(itemsCalls.length).toBeGreaterThan(0)
+    const lastUrl = String(itemsCalls[itemsCalls.length - 1][0])
+    expect(lastUrl).toContain('sort=total_asc')
+    expect(lastUrl).not.toContain('onlyStock=true')
+
+    const globalOnlyStock = wrapper.find('[data-test="catalog-v2-only-stock-input"]')
+    expect((globalOnlyStock.element as HTMLInputElement).checked).toBe(true)
+
+    const zeroRow = wrapper.find('[data-test="catalog-v2-item-prod_0"]')
+    expect(zeroRow.exists()).toBe(true)
+    expect(zeroRow.classes()).toContain('is-zero')
+
+    // Individual % discount button opens CatalogV2DiscountModal and submits to bulk/discount
+    await wrapper.find('[data-test="catalog-v2-item-discount-prod_1"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="catalog-v2-discount-modal"]').exists()).toBe(true)
+    await wrapper.find('[data-test="catalog-v2-discount-price-input"]').setValue('11.5')
+    await wrapper.find('[data-test="catalog-v2-discount-modal"]').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/admin/catalog-v2/bulk/discount',
+      expect.objectContaining({
+        method: 'POST',
+        body: expect.objectContaining({ price: 11.5 }),
+      }),
+    )
+
+    // Clicking product title opens CatalogV2ProductModal with readonly costPrice and does not send costPrice on save
+    await wrapper.find('[data-test="catalog-v2-item-prod_1"] b').trigger('click')
+    await flushPromises()
+    const costInput = wrapper.find('[data-test="catalog-v2-product-cost-input"]')
+    expect(costInput.exists()).toBe(true)
+    expect(costInput.attributes('readonly')).toBeDefined()
+
+    await wrapper.find('form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateProdSpy).toHaveBeenCalledTimes(1)
+    const prodPatch = updateProdSpy.mock.calls[0][1] as Record<string, unknown>
+    expect('costPrice' in prodPatch).toBe(false)
   })
 })

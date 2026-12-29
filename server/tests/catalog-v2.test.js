@@ -13,10 +13,13 @@ const { db, initDb } = await import('../db.js');
 initDb();
 
 const {
+  applyCatalogV2GroupRetailPrice,
   buildCatalogV2Tree,
-  queryCatalogV2Items,
   bulkMoveProductsToGroup,
+  bulkSetCatalogV2Discounts,
   bulkUpdateCatalogPrices,
+  queryCatalogV2Items,
+  setCatalogV2GroupNewBadge,
   setCatalogV2GroupTotalControl,
 } = await import('../utils/catalog-v2.js');
 
@@ -158,7 +161,64 @@ try {
   assert.equal(toggleRes.totalControl, true);
   assert.equal(db.prepare('SELECT total_control FROM category_groups WHERE id = ?').get('grp_dev').total_control, 1);
 
-  // 7. Validation errors
+  // 7. v20: New badge by Minsk date, lineup retail price, bulk discounts, tree price ranges & sorting
+  const newRes = setCatalogV2GroupNewBadge(db, 'grp_leaf', { untilDate: '2099-05-10' });
+  assert.equal(newRes.isNew, true);
+  assert.equal(newRes.newUntilDate, '2099-05-10');
+
+  const retailRes = applyCatalogV2GroupRetailPrice(db, 'grp_root', { priceRub: 18 });
+  assert.equal(retailRes.priceRub, 18);
+  assert.equal(db.prepare('SELECT priceRub FROM products WHERE id = ?').get('prod_1').priceRub, 18);
+
+  const discRes = bulkSetCatalogV2Discounts(db, {
+    items: [{ productId: 'prod_1', variantId: null }],
+    price: 12.5,
+    untilDate: '2099-06-01',
+  });
+  assert.equal(discRes.updatedCount, 1);
+  assert.equal(discRes.price, 12.5);
+
+  const treeAfterV20 = buildCatalogV2Tree(db);
+  const liqAfter = treeAfterV20.categories.find((c) => c.id === 'cat_liq');
+  const rootAfter = treeAfterV20.groups.find((g) => g.id === 'grp_root');
+  const leafAfter = treeAfterV20.groups.find((g) => g.id === 'grp_leaf');
+  assert.equal(liqAfter.hasActiveDiscounts, true);
+  assert.equal(rootAfter.hasActiveDiscounts, true);
+  assert.equal(leafAfter.isNew, true);
+  assert.equal(leafAfter.newUntilDate, '2099-05-10');
+  assert.equal(leafAfter.baseRetailMin, 18);
+  assert.equal(leafAfter.retailMin, 12.5);
+  assert.equal(leafAfter.costMin, 5.5);
+
+  // Sorting inside lineup: total_asc puts 0-stock first; zeroStockCount reports hidden zeros under onlyStock
+  const partsSortedAsc = queryCatalogV2Items(db, {
+    scope: 'group',
+    groupId: 'grp_parts',
+    sort: 'total_asc',
+    onlyStock: false,
+  });
+  assert.equal(partsSortedAsc.items[0].productId, 'prod_part_1');
+  assert.equal(partsSortedAsc.items[0].totalStock, 0);
+  assert.equal(partsSortedAsc.stats.zeroStockCount, 1);
+
+  const partsOnlyStock = queryCatalogV2Items(db, {
+    scope: 'group',
+    groupId: 'grp_parts',
+    onlyStock: true,
+  });
+  assert.equal(partsOnlyStock.items.length, 1);
+  assert.equal(partsOnlyStock.stats.zeroStockCount, 1);
+
+  // Remove discount & new badge
+  const removeDisc = bulkSetCatalogV2Discounts(db, {
+    items: [{ productId: 'prod_1', variantId: null }],
+    price: null,
+  });
+  assert.equal(removeDisc.price, null);
+  const clearNew = setCatalogV2GroupNewBadge(db, 'grp_leaf', { untilDate: null });
+  assert.equal(clearNew.isNew, false);
+
+  // 8. Validation errors
   assert.throws(
     () => bulkUpdateCatalogPrices(db, { items: [{ productId: 'prod_1' }], priceRub: -1 }),
     (err) => err.status === 400 && err.code === 'invalid_price',
@@ -170,6 +230,14 @@ try {
   assert.throws(
     () => setCatalogV2GroupTotalControl(db, 'missing', true),
     (err) => err.status === 404 && err.code === 'group_not_found',
+  );
+  assert.throws(
+    () => setCatalogV2GroupNewBadge(db, 'grp_leaf', { untilDate: '2020-01-01' }),
+    (err) => err.status === 400 && err.code === 'past_until_date',
+  );
+  assert.throws(
+    () => bulkSetCatalogV2Discounts(db, { items: [{ productId: 'prod_1' }], price: 25 }),
+    (err) => err.status === 400 && err.code === 'discount_not_lower',
   );
 
   console.log('catalog-v2 tests passed');

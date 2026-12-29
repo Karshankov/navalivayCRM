@@ -16,6 +16,7 @@ export interface CatalogV2Category {
   slug: string
   name: string
   isConsumableCategory?: boolean
+  hasActiveDiscounts?: boolean
   order: number
   hideEmpty: boolean
   hasCoverImage: boolean
@@ -66,6 +67,7 @@ export interface CatalogV2Group {
   isNew: boolean
   newSince: string | null
   newUntil: string | null
+  newUntilDate?: string | null
   newDaysTotal: number | null
   newDaysLeft: number | null
   waiveDescription: boolean
@@ -80,6 +82,18 @@ export interface CatalogV2Group {
   averageCostAuto: number | null
   productsWithCostCount: number
   linePrice: number | null
+  costMin?: number | null
+  costMax?: number | null
+  costAvg?: number | null
+  inStockCostMin?: number | null
+  inStockCostMax?: number | null
+  baseRetailMin?: number | null
+  baseRetailMax?: number | null
+  retailMin?: number | null
+  retailMax?: number | null
+  inStockRetailMin?: number | null
+  inStockRetailMax?: number | null
+  hasActiveDiscounts?: boolean
   directProductCount: number
   directPositionCount: number
   directRetailStock: number
@@ -167,6 +181,7 @@ export interface CatalogV2ItemsStats {
   warehouseStock: number
   inStockCount: number
   totalPositions: number
+  zeroStockCount?: number
 }
 
 export interface CatalogV2ItemsResponse {
@@ -191,3 +206,16 @@ export type CatalogV2Target =
   | { type: 'ungrouped'; categoryId: string }
 
 export type CatalogV2BulkMode = 'transfer' | 'resort' | 'move' | 'price'
+
+export type CatalogV2SortKey =
+  | 'default'
+  | 'name_asc'
+  | 'name_desc'
+  | 'total_asc'
+  | 'total_desc'
+  | 'retail_asc'
+  | 'retail_desc'
+  | 'warehouse_asc'
+  | 'warehouse_desc'
+  | 'price_asc'
+  | 'price_desc'

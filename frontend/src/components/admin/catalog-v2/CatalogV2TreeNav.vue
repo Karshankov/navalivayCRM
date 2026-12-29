@@ -177,7 +177,12 @@
             <img v-if="row.coverUrl" :src="row.coverUrl" alt="" loading="lazy" />
             <FolderIcon v-else class="h-4 w-4" />
           </span>
-          <span class="cv2-nav-item-label">{{ row.name }}</span>
+          <span class="min-w-0 flex-1">
+            <span class="block truncate">{{ row.name }}</span>
+            <span v-if="row.hasActiveDiscounts" class="cv2-tags20" data-test="catalog-v2-tree-cat-sale">
+              <span class="cv2-badge-sale">Есть скидки</span>
+            </span>
+          </span>
           <span
             v-if="row.hasChildren"
             role="button"
@@ -198,11 +203,25 @@
           <ChevronRightIcon v-else class="cv2-nav-arrow" aria-hidden="true" />
         </button>
 
-        <!-- Линейка (depth >= 1) с мини-фотографией слева -->
         <div
-          v-else
+          v-if="row.depth === 0 && row.hasChildren && isExpanded(row)"
+          class="cv2-pricehead"
+          aria-hidden="true"
+        >
+          <span>Линейка · BYN</span>
+          <span>Себест.</span>
+          <span>Розница</span>
+        </div>
+
+        <!-- Линейка (depth >= 1) с мини-фотографией слева + колонками себестоимости и розницы -->
+        <div
+          v-if="row.depth > 0"
           class="cv2-tree-node"
-          :style="{ paddingLeft: `${Math.min(row.depth, 3) * 10}px` }"
+          :class="{
+            'is-parent': row.hasChildren,
+            'is-deep': row.depth >= 2 && !row.hasChildren,
+          }"
+          :style="row.depth >= 3 ? { paddingLeft: `${Math.min(row.depth, 4) * 10}px` } : undefined"
         >
           <button
             type="button"
@@ -221,31 +240,64 @@
 
           <button
             type="button"
-            class="cv2-nav-item min-w-0 flex-1"
+            class="cv2-nav-item is-priced min-w-0 flex-1"
             :class="[isCurrent(row) ? 'is-current' : isBranch(row) ? 'is-branch' : '']"
-            :style="{ fontSize: row.depth >= 2 ? '12px' : '13px', fontWeight: row.depth >= 2 ? 500 : 550 }"
             :data-test="`catalog-v2-tree-group-${row.id}`"
             @click="onGroupClick(row)"
           >
-            <span
-              v-if="row.hasChildren"
-              role="button"
-              tabindex="0"
-              class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-white/70"
-              :aria-label="isExpanded(row) ? `Свернуть ${row.name}` : `Развернуть ${row.name}`"
-              :data-test="`catalog-v2-tree-toggle-group:${row.id}`"
-              @click.stop="emit('toggle-expand', `group:${row.id}`)"
-              @keydown.enter.stop.prevent="emit('toggle-expand', `group:${row.id}`)"
-              @keydown.space.stop.prevent="emit('toggle-expand', `group:${row.id}`)"
-            >
-              <component
-                :is="isExpanded(row) ? ChevronDownIcon : ChevronRightIcon"
-                class="h-3.5 w-3.5 opacity-80"
-                aria-hidden="true"
-              />
+            <span class="cv2-nm">
+              <span
+                v-if="row.hasChildren"
+                role="button"
+                tabindex="0"
+                class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-white/70"
+                :aria-label="isExpanded(row) ? `Свернуть ${row.name}` : `Развернуть ${row.name}`"
+                :data-test="`catalog-v2-tree-toggle-group:${row.id}`"
+                @click.stop="emit('toggle-expand', `group:${row.id}`)"
+                @keydown.enter.stop.prevent="emit('toggle-expand', `group:${row.id}`)"
+                @keydown.space.stop.prevent="emit('toggle-expand', `group:${row.id}`)"
+              >
+                <component
+                  :is="isExpanded(row) ? ChevronDownIcon : ChevronRightIcon"
+                  class="h-3.5 w-3.5 opacity-80"
+                  aria-hidden="true"
+                />
+              </span>
+              <MinusIcon v-else class="h-3.5 w-3.5 shrink-0 opacity-65" aria-hidden="true" />
+              <span class="cv2-nm-text">
+                {{ row.name }}
+                <span v-if="row.hasChildren" class="cv2-parent-sub">Родительская линейка</span>
+              </span>
             </span>
-            <MinusIcon v-else class="h-3.5 w-3.5 shrink-0 opacity-65" aria-hidden="true" />
-            <span class="cv2-nav-item-label">{{ row.name }}</span>
+
+            <span class="cv2-cost9" :data-test="`catalog-v2-tree-cost-${row.id}`">
+              {{ formatRowCost(row) }}
+            </span>
+
+            <span class="cv2-ret9" :data-test="`catalog-v2-tree-retail-${row.id}`">
+              {{ formatRowRetail(row) }}
+            </span>
+
+            <span
+              v-if="isRowNew(row) || row.hasActiveDiscounts"
+              class="cv2-tags20"
+            >
+              <span
+                v-if="isRowNew(row)"
+                class="cv2-badge-new"
+                :title="row.newUntilDate ? `Новинка до ${row.newUntilDate}` : 'Новинка'"
+                :data-test="`catalog-v2-tree-new-${row.id}`"
+              >
+                Новинка
+              </span>
+              <span
+                v-if="row.hasActiveDiscounts"
+                class="cv2-badge-sale"
+                :data-test="`catalog-v2-tree-sale-${row.id}`"
+              >
+                Есть скидки
+              </span>
+            </span>
           </button>
         </div>
       </template>
@@ -277,6 +329,17 @@ interface TreeRow {
   depth: number
   hasChildren: boolean
   coverUrl: string | null
+  hasActiveDiscounts: boolean
+  isNew?: boolean
+  newUntilDate?: string | null
+  costMin?: number | null
+  costMax?: number | null
+  inStockCostMin?: number | null
+  inStockCostMax?: number | null
+  retailMin?: number | null
+  retailMax?: number | null
+  inStockRetailMin?: number | null
+  inStockRetailMax?: number | null
 }
 
 const props = defineProps<{
@@ -290,6 +353,7 @@ const props = defineProps<{
   onlyStock: boolean
   reorderingCategories?: boolean
   savingOrder?: boolean
+  dayTick?: number
 }>()
 
 const emit = defineEmits<{
@@ -332,6 +396,17 @@ const visibleNodes = computed<TreeRow[]>(() => {
         depth,
         hasChildren,
         coverUrl: g.coverUrl,
+        hasActiveDiscounts: Boolean(g.hasActiveDiscounts),
+        isNew: Boolean(g.isNew),
+        newUntilDate: g.newUntilDate ?? null,
+        costMin: g.costMin ?? null,
+        costMax: g.costMax ?? null,
+        inStockCostMin: g.inStockCostMin ?? null,
+        inStockCostMax: g.inStockCostMax ?? null,
+        retailMin: g.retailMin ?? null,
+        retailMax: g.retailMax ?? null,
+        inStockRetailMin: g.inStockRetailMin ?? null,
+        inStockRetailMax: g.inStockRetailMax ?? null,
       })
       if (hasChildren && props.expandedKeys.has(`group:${g.id}`)) {
         walkGroups(`group:${g.id}`, depth + 1)
@@ -348,6 +423,7 @@ const visibleNodes = computed<TreeRow[]>(() => {
       depth: 0,
       hasChildren: children.length > 0,
       coverUrl: cat.coverUrl,
+      hasActiveDiscounts: Boolean(cat.hasActiveDiscounts),
     })
     if (children.length > 0 && props.expandedKeys.has(`cat:${cat.id}`)) {
       walkGroups(`cat:${cat.id}`, 1)
@@ -356,6 +432,43 @@ const visibleNodes = computed<TreeRow[]>(() => {
 
   return result
 })
+
+const todayStr = computed(() => {
+  void props.dayTick
+  return new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Europe/Minsk',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date())
+})
+
+function isRowNew(row: TreeRow): boolean {
+  if (!row.isNew) return false
+  if (row.newUntilDate) return row.newUntilDate >= todayStr.value
+  return true
+}
+
+function fmtPriceNumber(value: number): string {
+  return value.toFixed(2).replace('.', ',')
+}
+
+function formatPriceRange(min: number | null | undefined, max: number | null | undefined): string {
+  if (min == null || max == null) return '—'
+  return min === max ? fmtPriceNumber(min) : `${fmtPriceNumber(min)}–${fmtPriceNumber(max)}`
+}
+
+function formatRowCost(row: TreeRow): string {
+  return props.onlyStock
+    ? formatPriceRange(row.inStockCostMin, row.inStockCostMax)
+    : formatPriceRange(row.costMin, row.costMax)
+}
+
+function formatRowRetail(row: TreeRow): string {
+  return props.onlyStock
+    ? formatPriceRange(row.inStockRetailMin, row.inStockRetailMax)
+    : formatPriceRange(row.retailMin, row.retailMax)
+}
 
 function isCurrent(row: TreeRow): boolean {
   if (row.nodeType === 'category') {

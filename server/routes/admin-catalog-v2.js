@@ -2,11 +2,14 @@ import express from 'express';
 import { db } from '../db.js';
 import { authMiddleware } from '../auth.js';
 import {
+  applyCatalogV2GroupRetailPrice,
   buildCatalogV2Tree,
   bulkMoveProductsToGroup,
+  bulkSetCatalogV2Discounts,
   bulkUpdateCatalogPrices,
   queryCatalogV2Items,
   resolveCatalogV2CoverRedirect,
+  setCatalogV2GroupNewBadge,
   setCatalogV2GroupTotalControl,
 } from '../utils/catalog-v2.js';
 
@@ -50,6 +53,7 @@ adminCatalogV2Router.get('/api/admin/catalog-v2/items', authMiddleware, (req, re
       groupId: typeof req.query.groupId === 'string' ? req.query.groupId : null,
       includeChildren: req.query.includeChildren !== 'false',
       onlyStock: req.query.onlyStock === 'true' || req.query.onlyStock === '1',
+      sort: typeof req.query.sort === 'string' ? req.query.sort : 'default',
       search: typeof req.query.search === 'string' ? req.query.search : '',
       page: req.query.page,
       limit: req.query.limit,
@@ -84,5 +88,36 @@ adminCatalogV2Router.patch('/api/admin/catalog-v2/groups/:id/total-control', aut
     res.json(result);
   } catch (error) {
     handleError(res, error, '[catalog-v2] Total control toggle error:');
+  }
+});
+
+adminCatalogV2Router.patch('/api/admin/catalog-v2/groups/:id/new-badge', authMiddleware, (req, res) => {
+  try {
+    const result = setCatalogV2GroupNewBadge(db, req.params.id, {
+      untilDate: req.body?.untilDate ?? null,
+    });
+    res.json(result);
+  } catch (error) {
+    handleError(res, error, '[catalog-v2] New badge error:');
+  }
+});
+
+adminCatalogV2Router.patch('/api/admin/catalog-v2/groups/:id/retail-price', authMiddleware, (req, res) => {
+  try {
+    const result = applyCatalogV2GroupRetailPrice(db, req.params.id, {
+      priceRub: req.body?.priceRub,
+    });
+    res.json(result);
+  } catch (error) {
+    handleError(res, error, '[catalog-v2] Group retail price error:');
+  }
+});
+
+adminCatalogV2Router.post('/api/admin/catalog-v2/bulk/discount', authMiddleware, (req, res) => {
+  try {
+    const result = bulkSetCatalogV2Discounts(db, req.body || {});
+    res.json(result);
+  } catch (error) {
+    handleError(res, error, '[catalog-v2] Bulk discount error:');
   }
 });

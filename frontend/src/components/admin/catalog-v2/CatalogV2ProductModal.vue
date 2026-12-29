@@ -61,12 +61,13 @@
         <label class="block text-sm font-medium text-[#12254b]">
           <span>Себестоимость, BYN</span>
           <input
-            v-model.number="form.costPrice"
+            :value="form.costPrice"
             type="number"
-            min="0"
-            step="0.01"
-            required
-            class="mt-1.5 w-full rounded-xl border border-[#e0e6f0] px-3.5 py-2.5 text-sm outline-none focus:border-[#247aff]"
+            readonly
+            tabindex="-1"
+            title="Себестоимость рассчитывается автоматически по закупкам"
+            data-test="catalog-v2-product-cost-input"
+            class="mt-1.5 w-full cursor-not-allowed rounded-xl border border-[#e0e6f0] bg-[#f5f8fc] px-3.5 py-2.5 text-sm text-[#71819d] outline-none"
           />
         </label>
         <label class="block text-sm font-medium text-[#12254b]">
@@ -243,7 +244,6 @@ async function saveQuick() {
       title,
       categoryId: nextCategoryId,
       groupId: nextGroupId,
-      costPrice: Number(form.costPrice || 0),
     }
 
     if (props.item.variantId) {
