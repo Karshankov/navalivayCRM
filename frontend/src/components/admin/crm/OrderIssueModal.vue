@@ -162,6 +162,37 @@
             </div>
 
             <div
+              v-if="paymentAmount > 0 && paymentMethod === 'cash'"
+              class="issue-payment-cash"
+              data-test="change-calculator"
+            >
+              <label for="issue-payment-received-topmost">Клиент дал, BYN</label>
+              <input
+                id="issue-payment-received-topmost"
+                ref="cashReceivedInput"
+                v-model.number="cashReceived"
+                type="number"
+                min="0"
+                step="0.01"
+                inputmode="decimal"
+                placeholder="0"
+                :disabled="isIssuing"
+                @focus="($event.target as HTMLInputElement).select()"
+              />
+              <div v-if="cashReceived > 0" class="issue-payment-change">
+                <p v-if="changeDue >= 0" class="issue-payment-change-due" data-test="change-due">
+                  Сдача: {{ formatCurrency(changeDue) }}
+                </p>
+                <p v-else class="issue-payment-change-shortfall" role="alert" data-test="change-shortfall">
+                  Не хватает {{ formatCurrency(-changeDue) }}
+                </p>
+                <p v-if="convenientChangeHint" class="issue-payment-change-hint" data-test="convenient-change-hint">
+                  {{ convenientChangeHint }}
+                </p>
+              </div>
+            </div>
+
+            <div
               v-if="paymentAmount > 0 && paymentMethod === 'card' && order?.card_amount_minor"
               class="issue-payment-split"
             >
@@ -209,6 +240,7 @@
     :showActions="false"
     :isLoading="isIssuing"
     :persistent="isIssuing"
+    :initialFocus="cashReceivedInput"
     @close="handleClose"
     @cancel="handleClose"
   >
@@ -347,6 +379,47 @@
         </label>
       </div>
 
+      <!-- Подсчёт сдачи: вводим, сколько дал клиент, сразу после
+           открытия окна — курсор уже в поле, кликать не нужно. -->
+      <div
+        v-if="paymentAmount > 0 && paymentMethod === 'cash'"
+        class="issue-payment-cash"
+        data-test="change-calculator"
+      >
+        <label for="issue-payment-received">Клиент дал, BYN</label>
+        <input
+          id="issue-payment-received"
+          ref="cashReceivedInput"
+          v-model.number="cashReceived"
+          type="number"
+          min="0"
+          step="0.01"
+          inputmode="decimal"
+          placeholder="0"
+          :disabled="isIssuing"
+          @focus="($event.target as HTMLInputElement).select()"
+        />
+        <div v-if="cashReceived > 0" class="issue-payment-change">
+          <p
+            v-if="changeDue >= 0"
+            class="issue-payment-change-due"
+            data-test="change-due"
+          >
+            Сдача: {{ formatCurrency(changeDue) }}
+          </p>
+          <p v-else class="issue-payment-change-shortfall" role="alert" data-test="change-shortfall">
+            Не хватает {{ formatCurrency(-changeDue) }}
+          </p>
+          <p
+            v-if="convenientChangeHint"
+            class="issue-payment-change-hint"
+            data-test="convenient-change-hint"
+          >
+            {{ convenientChangeHint }}
+          </p>
+        </div>
+      </div>
+
       <!-- Смешанная оплата: карта + наличная доплата. -->
       <div
         v-if="paymentAmount > 0 && paymentMethod === 'card' && order?.card_amount_minor"
@@ -403,7 +476,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { BanknotesIcon, CreditCardIcon, XMarkIcon } from "@heroicons/vue/24/outline";
 import AdminModal from "@/components/AdminModal.vue";
@@ -441,6 +514,8 @@ const itemsExpanded = ref(false);
 const paymentMethod = ref<"cash" | "card" | "bank_transfer">("cash");
 const selectedAccountId = ref("");
 const paymentNotes = ref("");
+const cashReceived = ref(0);
+const cashReceivedInput = ref<HTMLInputElement | null>(null);
 const baseAmountBeforeAdjust = ref(0);
 const initialDiscountAmount = ref(0);
 const initialAdditionalCost = ref(0);
@@ -503,6 +578,29 @@ function roundMoneyTo2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
+const changeDue = computed(() => {
+  const received = Number(cashReceived.value) || 0;
+  if (received <= 0) return 0;
+  return roundMoneyTo2(received - (Number(paymentAmount.value) || 0));
+});
+
+const convenientChangeHint = computed(() => {
+  const received = Number(cashReceived.value) || 0;
+  const total = Number(paymentAmount.value) || 0;
+  if (received <= 0 || total <= 0 || changeDue.value < 0) return "";
+  const roundSteps = [5, 10, 20, 50, 100, 200, 500];
+  let bestHint = "";
+  let bestExtra = Infinity;
+  for (const step of roundSteps) {
+    const extra = roundMoneyTo2(total + step - received);
+    if (extra > 0 && extra < bestExtra && extra <= 10) {
+      bestExtra = extra;
+      bestHint = `Если клиент даст ещё ${formatCurrency(extra)} — сдача будет ровно ${formatCurrency(step)}`;
+    }
+  }
+  return bestHint;
+});
+
 async function initForOrder(order: Order) {
   itemsExpanded.value = false;
   const initDisc = roundMoneyTo2(Math.max(0, Number(order.discount_amount || 0)));
@@ -519,6 +617,7 @@ async function initForOrder(order: Order) {
         ? "card"
         : "cash";
   paymentNotes.value = order.payment_notes || "";
+  cashReceived.value = 0;
 
   try {
     if (paymentAmount.value === 0) {
@@ -541,10 +640,15 @@ watch(
   [() => props.isOpen, () => props.order],
   ([open, order]) => {
     if (open && order) {
-      void initForOrder(order);
+      void initForOrder(order).then(() => {
+        if (props.topmost) {
+          void nextTick(() => cashReceivedInput.value?.focus());
+        }
+      });
     } else if (!open) {
       itemsExpanded.value = false;
       paymentNotes.value = "";
+      cashReceived.value = 0;
       discountAmount.value = 0;
       additionalCost.value = 0;
     }
@@ -554,6 +658,9 @@ watch(
 
 function setPaymentMethod(method: "cash" | "card") {
   paymentMethod.value = method;
+  if (method === "cash") {
+    void nextTick(() => cashReceivedInput.value?.focus());
+  }
 }
 
 function handleClose() {
