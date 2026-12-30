@@ -3875,6 +3875,8 @@ publicRouter.post(
         code === "not_eligible" ||
         code === "cooldown" ||
         code === "pending_moderation" ||
+        code === "already_reviewed" ||
+        code === "order_too_old" ||
         code === "not_purchased" ||
         code === "order_not_reviewable"
           ? 400
