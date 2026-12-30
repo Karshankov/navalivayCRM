@@ -954,11 +954,12 @@ crmMessengerRouter.post('/api/admin/crm/messenger/crm-quick-replies', authMiddle
   const title = String(req.body?.title || '').trim();
   const body = String(req.body?.body || '').trim();
   const shortcut = String(req.body?.shortcut || '').trim().replace(/^\/+/, '') || null;
+  const description = String(req.body?.description || '').trim();
   if (!title || !body) return res.status(400).json({ ok: false, error: 'title_and_body_required' });
   const id = `tpl_${crypto.randomBytes(5).toString('hex')}`;
   const sortOrder = (db.prepare(`SELECT COALESCE(MAX(sort_order), 0) AS m FROM tg_crm_quick_replies`).get()?.m || 0) + 1;
-  db.prepare(`INSERT INTO tg_crm_quick_replies (id, title, shortcut, body, sort_order) VALUES (?, ?, ?, ?, ?)`)
-    .run(id, title, shortcut, body, sortOrder);
+  db.prepare(`INSERT INTO tg_crm_quick_replies (id, title, shortcut, description, body, sort_order) VALUES (?, ?, ?, ?, ?, ?)`)
+    .run(id, title, shortcut, description, body, sortOrder);
   const created = db.prepare(`SELECT * FROM tg_crm_quick_replies WHERE id = ?`).get(id);
   res.json({ ok: true, template: created });
 });
@@ -967,9 +968,10 @@ crmMessengerRouter.patch('/api/admin/crm/messenger/crm-quick-replies/:id', authM
   const title = String(req.body?.title || '').trim();
   const body = String(req.body?.body || '').trim();
   const shortcut = String(req.body?.shortcut || '').trim().replace(/^\/+/, '') || null;
+  const description = String(req.body?.description || '').trim();
   if (!title || !body) return res.status(400).json({ ok: false, error: 'title_and_body_required' });
-  db.prepare(`UPDATE tg_crm_quick_replies SET title = ?, shortcut = ?, body = ?, updated_at = DATETIME('now') WHERE id = ?`)
-    .run(title, shortcut, body, req.params.id);
+  db.prepare(`UPDATE tg_crm_quick_replies SET title = ?, shortcut = ?, description = ?, body = ?, updated_at = DATETIME('now') WHERE id = ?`)
+    .run(title, shortcut, description, body, req.params.id);
   const updated = db.prepare(`SELECT * FROM tg_crm_quick_replies WHERE id = ?`).get(req.params.id);
   res.json({ ok: true, template: updated });
 });

@@ -832,7 +832,7 @@ describe('ClientContextPanel race safety & openOrder', () => {
     panel.unmount();
   });
 
-  it('renders single-row quick replies inside ClientContextPanel with CRM/Business switch, create/edit modal and delete confirmation', async () => {
+  it('renders quick replies inside ClientContextPanel with title+description, gear manage toggle, create/edit modal and delete confirmation', async () => {
     localStorage.removeItem('navalivay_messenger_cp_qr_tab');
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -842,9 +842,9 @@ describe('ClientContextPanel race safety & openOrder', () => {
           json: async () => ({
             ok: true,
             crm_templates: [
-              { id: 'tpl_1', title: 'Приветствие', shortcut: 'hello', body: 'Здравствуйте, {имя}!', category: 'general' },
-              { id: 'tpl_2', title: 'Заказ готовится', shortcut: null, body: 'Ваш заказ {заказ} в сборке', category: 'general' },
-              { id: 'tpl_3', title: 'Баланс кэшбэка', shortcut: 'bal', body: 'На балансе {баланс} BYN', category: 'general' },
+              { id: 'tpl_1', title: 'Приветствие', shortcut: 'hello', description: 'Первым сообщением новому клиенту', body: 'Здравствуйте, {имя}!', category: 'general' },
+              { id: 'tpl_2', title: 'Заказ готовится', shortcut: null, description: '', body: 'Ваш заказ {заказ} в сборке', category: 'general' },
+              { id: 'tpl_3', title: 'Баланс кэшбэка', shortcut: 'bal', description: 'Когда клиент спрашивает про бонусы', body: 'На балансе {баланс} BYN', category: 'general' },
             ],
             telegram_business: [
               { id: 101, name: 'addr', count: 1, topMessage: 1, text: 'Минск, ул. Примерная 1' },
@@ -884,48 +884,65 @@ describe('ClientContextPanel race safety & openOrder', () => {
     });
     await flushPromises();
 
-    // Карточка быстрых ответов находится справа в карточке клиента и показывает 3 однострочные CRM-плашки
+    // По умолчанию иконки редактирования и удаления скрыты, показаны только заголовок и описание (или превью текста)
     const qrCard = panel.find('[data-test="cp-quick-replies-card"]');
     expect(qrCard.exists()).toBe(true);
+    expect(qrCard.find('[data-test="cp-qr-edit-btn"]').exists()).toBe(false);
+    expect(qrCard.find('[data-test="cp-qr-delete-btn"]').exists()).toBe(false);
+
     const rows = qrCard.findAll('[data-test="cp-qr-crm-row"]');
     expect(rows).toHaveLength(3);
     expect(rows[0].text()).toContain('Приветствие');
-    expect(rows[1].text()).toContain('Заказ готовится');
-    expect(rows[2].text()).toContain('Баланс кэшбэка');
+    expect(rows[0].find('[data-test="cp-qr-crm-desc"]').text()).toBe('Первым сообщением новому клиенту');
+    expect(rows[1].find('[data-test="cp-qr-crm-desc"]').text()).toBe('Ваш заказ {заказ} в сборке');
+    expect(rows[2].find('[data-test="cp-qr-crm-desc"]').text()).toBe('Когда клиент спрашивает про бонусы');
 
-    // Клик по плашке прокидывает selectCrm
+    // Клик по карточке в обычном режиме отправляет/вставляет ответ
     await rows[0].find('[data-test="cp-qr-crm-select"]').trigger('click');
     expect(panel.emitted('selectCrm')?.[0]?.[0]).toMatchObject({ id: 'tpl_1', title: 'Приветствие' });
 
-    // Кнопка «Создать шаблон» открывает модалку и сохраняет шаблон
+    // Кнопка «Создать шаблон» открывает модалку с полем описания и сохраняет шаблон
     await qrCard.find('[data-test="cp-qr-create-btn"]').trigger('click');
     await flushPromises();
     expect(panel.emitted('qrModalOpenChange')?.at(-1)).toEqual([true]);
     const titleInput = document.body.querySelector('[data-test="qr-modal-title"]') as HTMLInputElement;
+    const descInput = document.body.querySelector('[data-test="qr-modal-description"]') as HTMLInputElement;
     const bodyInput = document.body.querySelector('[data-test="qr-modal-body"]') as HTMLTextAreaElement;
     expect(titleInput).toBeTruthy();
+    expect(descInput).toBeTruthy();
     titleInput.value = 'Спасибо';
     titleInput.dispatchEvent(new Event('input'));
+    descInput.value = 'После выдачи заказа';
+    descInput.dispatchEvent(new Event('input'));
     bodyInput.value = 'Спасибо за покупку, {имя}!';
     bodyInput.dispatchEvent(new Event('input'));
     await flushPromises();
-    const saveBtn = document.body.querySelector('[data-test="qr-modal-save"]') as HTMLButtonElement;
-    saveBtn.click();
+    (document.body.querySelector('[data-test="qr-modal-save"]') as HTMLButtonElement).click();
     await flushPromises();
     expect(saveSpy).toHaveBeenCalledWith({
       id: undefined,
       title: 'Спасибо',
       shortcut: undefined,
+      description: 'После выдачи заказа',
       body: 'Спасибо за покупку, {имя}!',
     });
+
+    // Нажатие на шестерёнку включает режим настройки и показывает иконки редактирования/удаления
+    await qrCard.find('[data-test="cp-qr-manage-btn"]').trigger('click');
+    await flushPromises();
+    expect(qrCard.find('[data-test="cp-qr-edit-btn"]').exists()).toBe(true);
+    expect(qrCard.find('[data-test="cp-qr-delete-btn"]').exists()).toBe(true);
 
     // Редактирование существующего шаблона открывает модалку с предзаполненными данными
     await rows[1].find('[data-test="cp-qr-edit-btn"]').trigger('click');
     await flushPromises();
     const editTitle = document.body.querySelector('[data-test="qr-modal-title"]') as HTMLInputElement;
+    const editDesc = document.body.querySelector('[data-test="qr-modal-description"]') as HTMLInputElement;
     expect(editTitle.value).toBe('Заказ готовится');
     editTitle.value = 'Заказ в сборке';
     editTitle.dispatchEvent(new Event('input'));
+    editDesc.value = 'Когда передали на сборку';
+    editDesc.dispatchEvent(new Event('input'));
     await flushPromises();
     (document.body.querySelector('[data-test="qr-modal-save"]') as HTMLButtonElement).click();
     await flushPromises();
@@ -933,6 +950,7 @@ describe('ClientContextPanel race safety & openOrder', () => {
       id: 'tpl_2',
       title: 'Заказ в сборке',
       shortcut: undefined,
+      description: 'Когда передали на сборку',
       body: 'Ваш заказ {заказ} в сборке',
     });
 
@@ -948,6 +966,7 @@ describe('ClientContextPanel race safety & openOrder', () => {
     await qrCard.find('[data-test="cp-qr-tab-business"]').trigger('click');
     await flushPromises();
     expect(qrCard.find('[data-test="cp-qr-create-btn"]').exists()).toBe(false);
+    expect(qrCard.find('[data-test="cp-qr-manage-btn"]').exists()).toBe(false);
     const bizBtn = qrCard.find('[data-test="cp-qr-business-select"]');
     expect(bizBtn.exists()).toBe(true);
     expect(bizBtn.text()).toContain('/addr');

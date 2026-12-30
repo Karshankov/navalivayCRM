@@ -12,10 +12,28 @@
           />
           <span>Сразу</span>
         </label>
+
         <button
-          v-if="tab === 'business'"
+          v-if="tab === 'crm'"
           type="button"
-          class="tg-cp-qr-refresh"
+          class="tg-cp-qr-icon-btn"
+          :class="{ active: manageMode }"
+          :title="manageMode ? 'Готово (скрыть редактирование)' : 'Настроить шаблоны (редактировать / удалить)'"
+          :aria-pressed="manageMode"
+          aria-label="Настроить шаблоны"
+          data-test="cp-qr-manage-btn"
+          @click="toggleManageMode"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </button>
+
+        <button
+          v-else
+          type="button"
+          class="tg-cp-qr-icon-btn"
           title="Обновить ответы из Telegram Business"
           aria-label="Обновить ответы из Telegram Business"
           :disabled="refreshingBusiness"
@@ -55,35 +73,40 @@
       </button>
     </div>
 
-    <!-- Список плашек: каждая плашка — ровно одна строка -->
+    <!-- Список карточек: заголовок + компактное описание (2–3 строки), правка/удаление только при активной шестерёнке -->
     <div v-if="tab === 'crm'" class="tg-cp-qr-list" data-test="cp-qr-crm-list">
       <div
         v-for="tpl in crmItems"
         :key="tpl.id"
         class="tg-cp-qr-row"
-        :class="{ 'tg-cp-qr-row--confirming': confirmingDeleteId === tpl.id }"
+        :class="{
+          'tg-cp-qr-row--manage': manageMode,
+          'tg-cp-qr-row--confirming': confirmingDeleteId === tpl.id,
+        }"
         data-test="cp-qr-crm-row"
       >
         <template v-if="confirmingDeleteId === tpl.id">
-          <span class="tg-cp-qr-row__confirm-label">Удалить «{{ tpl.title }}»?</span>
-          <div class="tg-cp-qr-row__confirm-actions">
-            <button
-              type="button"
-              class="tg-cp-qr-row__confirm-yes"
-              :disabled="deletingId === tpl.id"
-              data-test="cp-qr-delete-confirm"
-              @click.stop="confirmDelete(tpl.id)"
-            >
-              {{ deletingId === tpl.id ? '…' : 'Да' }}
-            </button>
-            <button
-              type="button"
-              class="tg-cp-qr-row__confirm-no"
-              :disabled="deletingId === tpl.id"
-              @click.stop="confirmingDeleteId = null"
-            >
-              Нет
-            </button>
+          <div class="tg-cp-qr-row__confirm">
+            <span class="tg-cp-qr-row__confirm-label">Удалить «{{ tpl.title }}»?</span>
+            <div class="tg-cp-qr-row__confirm-actions">
+              <button
+                type="button"
+                class="tg-cp-qr-row__confirm-yes"
+                :disabled="deletingId === tpl.id"
+                data-test="cp-qr-delete-confirm"
+                @click.stop="confirmDelete(tpl.id)"
+              >
+                {{ deletingId === tpl.id ? '…' : 'Да' }}
+              </button>
+              <button
+                type="button"
+                class="tg-cp-qr-row__confirm-no"
+                :disabled="deletingId === tpl.id"
+                @click.stop="confirmingDeleteId = null"
+              >
+                Нет
+              </button>
+            </div>
           </div>
         </template>
 
@@ -93,13 +116,18 @@
             class="tg-cp-qr-row__main"
             :title="tpl.body"
             data-test="cp-qr-crm-select"
-            @click="$emit('selectCrm', tpl)"
+            @click="onCrmRowClick(tpl)"
           >
-            <span class="tg-cp-qr-row__title">{{ tpl.title }}</span>
-            <span v-if="tpl.shortcut" class="tg-cp-qr-row__shortcut">/{{ tpl.shortcut }}</span>
+            <div class="tg-cp-qr-row__top">
+              <span class="tg-cp-qr-row__title">{{ tpl.title }}</span>
+              <span v-if="tpl.shortcut && !manageMode" class="tg-cp-qr-row__shortcut">/{{ tpl.shortcut }}</span>
+            </div>
+            <span class="tg-cp-qr-row__desc" data-test="cp-qr-crm-desc">
+              {{ (tpl.description && tpl.description.trim()) || tpl.body }}
+            </span>
           </button>
 
-          <div class="tg-cp-qr-row__actions">
+          <div v-if="manageMode" class="tg-cp-qr-row__actions" data-test="cp-qr-row-actions">
             <button
               type="button"
               class="tg-cp-qr-row__ico"
@@ -148,8 +176,10 @@
         data-test="cp-qr-business-select"
         @click="$emit('selectBusiness', item)"
       >
-        <span class="tg-cp-qr-row__title">/{{ item.name }}</span>
-        <span v-if="item.text" class="tg-cp-qr-row__hint">{{ item.text }}</span>
+        <div class="tg-cp-qr-row__top">
+          <span class="tg-cp-qr-row__title">/{{ item.name }}</span>
+        </div>
+        <span v-if="item.text" class="tg-cp-qr-row__desc">{{ item.text }}</span>
       </button>
 
       <p v-if="!tgItems.length" class="tg-cp-qr-empty">
@@ -203,6 +233,7 @@ function loadSavedTab(): 'crm' | 'business' {
 }
 
 const tab = ref<'crm' | 'business'>(loadSavedTab());
+const manageMode = ref(false);
 const modalOpen = ref(false);
 const editingTemplate = ref<CrmQuickReply | null>(null);
 const confirmingDeleteId = ref<string | null>(null);
@@ -215,12 +246,26 @@ watch(modalOpen, (open) => {
 
 function selectTab(next: 'crm' | 'business') {
   tab.value = next;
+  manageMode.value = false;
   confirmingDeleteId.value = null;
   if (typeof localStorage !== 'undefined') {
     try {
       localStorage.setItem(TAB_STORAGE_KEY, next);
     } catch { /* ignore */ }
   }
+}
+
+function toggleManageMode() {
+  manageMode.value = !manageMode.value;
+  confirmingDeleteId.value = null;
+}
+
+function onCrmRowClick(tpl: CrmQuickReply) {
+  if (manageMode.value) {
+    openEditModal(tpl);
+    return;
+  }
+  emit('selectCrm', tpl);
 }
 
 function openCreateModal() {
@@ -287,7 +332,7 @@ async function refreshBusinessReplies() {
 .tg-cp-qr-card__head-right {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
 }
 .tg-cp-qr-instant {
   display: inline-flex;
@@ -309,23 +354,34 @@ async function refreshBusinessReplies() {
 :global(.tg-crm[data-theme="dark"]) .tg-cp-qr-instant input {
   accent-color: var(--tg-accent);
 }
-.tg-cp-qr-refresh {
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  border: 1px solid var(--tg-border-strong);
-  background: var(--tg-surface);
-  color: var(--tg-ink-secondary);
+.tg-cp-qr-icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tg-ink-muted);
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: color 120ms ease, border-color 120ms ease;
+  transition: color 130ms ease, border-color 130ms ease, background-color 130ms ease;
 }
-.tg-cp-qr-refresh:hover:not(:disabled) {
+.tg-cp-qr-icon-btn:hover:not(:disabled) {
   color: var(--tg-ink);
-  border-color: var(--tg-ink-muted);
+  background: var(--tg-surface);
+  border-color: var(--tg-border-strong);
 }
-.tg-cp-qr-refresh svg.spinning {
+.tg-cp-qr-icon-btn.active {
+  background: #1f2329;
+  border-color: #1f2329;
+  color: #ffffff;
+}
+:global(.tg-crm[data-theme="dark"]) .tg-cp-qr-icon-btn.active {
+  background: #2f3848;
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #f8fafc;
+}
+.tg-cp-qr-icon-btn svg.spinning {
   animation: tg-qr-spin 700ms linear infinite;
 }
 @keyframes tg-qr-spin {
@@ -378,7 +434,7 @@ async function refreshBusinessReplies() {
   color: var(--tg-ink-secondary);
 }
 
-/* Список плашек — каждая занимает ровно одну строку */
+/* Список плашек: компактные 2–3 строки (заголовок + описание макс. 2 строки) */
 .tg-cp-qr-list {
   display: flex;
   flex-direction: column;
@@ -388,10 +444,9 @@ async function refreshBusinessReplies() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  min-height: 36px;
-  padding: 0 6px 0 11px;
-  border-radius: 10px;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 11px;
   border: 1px solid var(--tg-border);
   background: var(--tg-surface);
   transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
@@ -400,14 +455,18 @@ async function refreshBusinessReplies() {
   border-color: var(--tg-border-strong);
   box-shadow: 0 2px 8px rgba(8, 27, 75, 0.045);
 }
+.tg-cp-qr-row--manage {
+  padding-right: 7px;
+}
 .tg-cp-qr-row--confirming {
-  padding: 0 8px 0 11px;
   border-color: rgba(225, 29, 72, 0.34);
   background: rgba(225, 29, 72, 0.05);
 }
 .tg-cp-qr-row--business {
   width: 100%;
-  padding: 0 11px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
   text-align: left;
   cursor: pointer;
 }
@@ -418,20 +477,29 @@ async function refreshBusinessReplies() {
 .tg-cp-qr-row__main {
   flex: 1;
   min-width: 0;
-  height: 36px;
   border: 0;
   padding: 0;
   background: transparent;
   color: var(--tg-ink);
   display: flex;
-  align-items: center;
-  gap: 6px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
   text-align: left;
   cursor: pointer;
 }
+.tg-cp-qr-row__top {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
 .tg-cp-qr-row__title {
   font-size: 12.5px;
-  font-weight: 650;
+  font-weight: 700;
+  line-height: 1.25;
   color: var(--tg-ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -447,41 +515,53 @@ async function refreshBusinessReplies() {
   color: var(--tg-ink-muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
-.tg-cp-qr-row__hint {
-  flex: 1;
-  min-width: 0;
+.tg-cp-qr-row__desc {
+  width: 100%;
   font-size: 11.5px;
-  color: var(--tg-ink-muted);
+  font-weight: 450;
+  line-height: 1.35;
+  color: var(--tg-ink-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: right;
+  word-break: break-word;
 }
 .tg-cp-qr-row__actions {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
   flex-shrink: 0;
+  align-self: center;
 }
 .tg-cp-qr-row__ico {
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
-  border: 0;
-  background: transparent;
-  color: var(--tg-ink-muted);
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--tg-border);
+  background: var(--tg-surface-elevated);
+  color: var(--tg-ink-secondary);
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: color 120ms ease, background-color 120ms ease;
+  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
 }
 .tg-cp-qr-row__ico:hover {
   color: var(--tg-ink);
+  border-color: var(--tg-border-strong);
   background: var(--tg-surface-muted);
 }
 .tg-cp-qr-row__ico--danger:hover {
   color: var(--tg-danger-solid);
+  border-color: rgba(225, 29, 72, 0.28);
   background: rgba(225, 29, 72, 0.1);
+}
+.tg-cp-qr-row__confirm {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 .tg-cp-qr-row__confirm-label {
   flex: 1;

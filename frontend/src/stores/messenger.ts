@@ -116,6 +116,7 @@ export interface CrmQuickReply {
   id: string;
   title: string;
   shortcut: string | null;
+  description?: string | null;
   body: string;
   category: string;
 }
@@ -1331,7 +1332,7 @@ export const useMessengerStore = defineStore('messenger', () => {
     return data.tag;
   }
 
-  async function saveCrmTemplate(payload: { id?: string; title: string; shortcut?: string; body: string }) {
+  async function saveCrmTemplate(payload: { id?: string; title: string; shortcut?: string; description?: string; body: string }) {
     if (payload.id) {
       await apiFetch(`/crm-quick-replies/${encodeURIComponent(payload.id)}`, {
         method: 'PATCH',

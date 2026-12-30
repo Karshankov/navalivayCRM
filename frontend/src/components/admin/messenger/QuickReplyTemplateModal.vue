@@ -50,6 +50,17 @@
           </div>
 
           <label class="tg-qr-modal__field">
+            <span>Описание для себя <small class="tg-qr-modal__opt">(опц., видно только в CRM)</small></span>
+            <input
+              v-model="description"
+              type="text"
+              maxlength="160"
+              placeholder="Когда отправлять и что внутри — например: первым сообщением новому клиенту"
+              data-test="qr-modal-description"
+            />
+          </label>
+
+          <label class="tg-qr-modal__field">
             <span>Текст ответа</span>
             <textarea
               ref="bodyTextareaEl"
@@ -163,6 +174,7 @@ const store = useMessengerStore();
 
 const title = ref('');
 const shortcut = ref('');
+const description = ref('');
 const body = ref('');
 const busy = ref(false);
 const errorMsg = ref('');
@@ -189,6 +201,7 @@ watch(
     }
     title.value = tpl?.title || '';
     shortcut.value = tpl?.shortcut ? `/${tpl.shortcut.replace(/^\/+/, '')}` : '';
+    description.value = tpl?.description || '';
     body.value = tpl?.body || '';
     confirmingDelete.value = false;
     errorMsg.value = '';
@@ -252,6 +265,7 @@ async function submit() {
       id: props.template?.id,
       title: title.value.trim(),
       shortcut: shortcut.value.trim().replace(/^\/+/, '') || undefined,
+      description: description.value.trim() || undefined,
       body: body.value.trim(),
     });
     emit('saved');
@@ -357,6 +371,10 @@ async function removeCurrent() {
   font-size: 12px;
   font-weight: 650;
   color: var(--tg-ink-secondary);
+}
+.tg-qr-modal__opt {
+  font-weight: 500;
+  color: var(--tg-ink-muted);
 }
 .tg-qr-modal__field input,
 .tg-qr-modal__field textarea {

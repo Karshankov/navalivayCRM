@@ -283,4 +283,10 @@ export function migrateTelegramMessenger() {
   if (!dialogCols.some((c) => c.name === 'is_tg_blocked')) {
     db.exec(`ALTER TABLE tg_dialogs ADD COLUMN is_tg_blocked INTEGER NOT NULL DEFAULT 0`);
   }
+
+  // Описание шаблона для менеджера (видно только в CRM, не уходит клиенту)
+  const qrCols = db.prepare(`PRAGMA table_info(tg_crm_quick_replies)`).all();
+  if (!qrCols.some((c) => c.name === 'description')) {
+    db.exec(`ALTER TABLE tg_crm_quick_replies ADD COLUMN description TEXT DEFAULT ''`);
+  }
 }
