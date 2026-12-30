@@ -4,7 +4,9 @@ import { createPinia, setActivePinia } from 'pinia';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import CrmOrdersChatsWorkspace from '@/views/admin/crm/CrmOrdersChatsWorkspace.vue';
 import ClientContextPanel from '@/components/admin/messenger/ClientContextPanel.vue';
+import MessengerIncomingToasts from '@/components/admin/messenger/MessengerIncomingToasts.vue';
 import { useMessengerStore } from '@/stores/messenger';
+import { useCrmStore } from '@/stores/crm';
 import { useOrdersChatsWorkspaceStore } from '@/stores/ordersChatsWorkspace';
 import { HOVER_OPEN_DELAY_MS } from '@/config/ordersChatsWorkspace';
 
@@ -366,6 +368,120 @@ describe('CrmOrdersChatsWorkspace integration', () => {
     expect(workspace.mode).toBe('collapsed');
     dock.remove();
   });
+
+  it('removes duplicate left-sidebar controls, highlights unread incoming chats with red alert class, and supports collapsed alert jump', async () => {
+    await mountWorkspace('/admin/crm/orders');
+    const messenger = useMessengerStore();
+    const workspace = useOrdersChatsWorkspaceStore();
+
+    // Unread incoming chat peer_1 pulses red right in collapsed mode
+    const peer1Collapsed = wrapper!.find('[data-peer-id="peer_1"]');
+    expect(peer1Collapsed.classes()).toContain('tg-dialog-item--alert');
+    expect(peer1Collapsed.find('.tg-unread-pill--alert').exists()).toBe(true);
+    expect(wrapper!.find('[data-peer-id="peer_2"]').classes()).not.toContain('tg-dialog-item--alert');
+
+    // Collapsed header shows red alert jump pill; clicking jumps into peer_1 in expanded mode
+    const jumpPill = wrapper!.find('[data-test="collapsed-alert-jump"]');
+    expect(jumpPill.exists()).toBe(true);
+    await jumpPill.trigger('click');
+    await flushPromises();
+
+    expect(workspace.mode).toBe('expanded');
+    expect(messenger.activePeerId).toBe('peer_1');
+    expect(wrapper!.find('[data-peer-id="peer_1"]').classes()).not.toContain('tg-dialog-item--alert');
+
+    // No duplicate controls in expanded left sidebar: no .tg-acc-stack, no Archive tab in .tg-tabs
+    expect(wrapper!.find('.tg-acc-stack').exists()).toBe(false);
+    const tabLabels = wrapper!.findAll('.tg-tab').map((t) => t.text());
+    expect(tabLabels.some((l) => l.includes('Архив'))).toBe(false);
+
+    // Header active order pill appears for peer_1 (#21198)
+    const orderPill = wrapper!.find('[data-test="chat-header-order-pill"]');
+    expect(orderPill.exists()).toBe(true);
+    expect(orderPill.text()).toContain('#21198');
+
+    // Open dropdown menu: no duplicate theme switch, single account management entry
+    await wrapper!.find('.tg-menu-wrap button').trigger('click');
+    await flushPromises();
+    expect(document.body.querySelector('.tg-theme-seg')).toBeNull();
+    expect(document.body.querySelector('[data-test="menu-add-account"]')).toBeNull();
+    expect(document.body.querySelector('[data-test="menu-manage-accounts"]')).not.toBeNull();
+  });
+
+  it('shows MessengerIncomingToasts on incoming message and opens target chat in unified workspace on click', async () => {
+    const fetchSpy = vi.fn(async (url: string) => {
+      if (String(url).includes('/accounts')) {
+        return { ok: true, json: async () => ({ ok: true, accounts: useMessengerStore().accounts }) };
+      }
+      if (String(url).includes('/dialogs')) {
+        return { ok: true, json: async () => ({ ok: true, dialogs: useMessengerStore().dialogs, folders: [], total_unread: 2 }) };
+      }
+      return { ok: true, json: async () => ({ ok: true, tags: [], messages: [], has_more: false }) };
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/admin/crm/orders', name: 'CrmOrders', component: CrmOrdersChatsWorkspace, meta: { workspaceKey: 'crm-orders-chats' } },
+        { path: '/admin/crm/messages', name: 'CrmMessages', component: CrmOrdersChatsWorkspace, meta: { workspaceKey: 'crm-orders-chats' } },
+      ],
+    });
+    await router.push('/admin/crm/orders');
+    await router.isReady();
+
+    wrapper = mount(
+      {
+        components: { CrmOrdersChatsWorkspace, MessengerIncomingToasts },
+        template: '<div><CrmOrdersChatsWorkspace /><MessengerIncomingToasts /></div>',
+      },
+      {
+        global: {
+          plugins: [router],
+          stubs: {
+            CrmOrders: {
+              name: 'CrmOrders',
+              props: { inactive: Boolean },
+              template: '<div data-test="stub-orders" :data-inactive="String(inactive)" />',
+            },
+            AccountAuthModal: true,
+            AccountManagerModal: true,
+            AnalyticsModal: true,
+            AutomationsModal: true,
+            CustomerHubModal: true,
+            OrderCreateModal: true,
+            CustomerCashbackModal: true,
+          },
+        },
+      },
+    );
+    const messenger = useMessengerStore();
+    const workspace = useOrdersChatsWorkspaceStore();
+    seedMessengerStore(messenger);
+    await flushPromises();
+
+    messenger.pushIncomingToast({
+      accountId: 'acc_1',
+      peerId: 'peer_2',
+      title: 'Артём',
+      text: 'Здравствуйте, можно забрать сегодня?',
+      mediaType: null,
+      orderNumber: 21999,
+    });
+    await flushPromises();
+
+    const toastEl = document.body.querySelector('[data-test="messenger-incoming-toast"]') as HTMLElement | null;
+    expect(toastEl).not.toBeNull();
+    expect(toastEl?.textContent).toContain('Артём');
+    expect(toastEl?.textContent).toContain('#21999');
+
+    toastEl!.click();
+    await flushPromises();
+
+    expect(messenger.incomingToasts).toHaveLength(0);
+    expect(workspace.mode).toBe('expanded');
+    expect(messenger.activePeerId).toBe('peer_2');
+  });
 });
 
 describe('ClientContextPanel race safety & openOrder', () => {
@@ -511,6 +627,75 @@ describe('ClientContextPanel race safety & openOrder', () => {
     expect(panel.text()).not.toContain('https://navalivay.by/order');
     await panel.findAll('.tg-cp-subtabs button')[2]!.trigger('click');
     expect(panel.text()).toContain('https://navalivay.by/order');
+    panel.unmount();
+  });
+
+  it('renders deduplicated ClientContextPanel controls, collapsible restrictions, and calls crmStore.updateOrder on assemble', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ ok: true, notes: [], matched: true, tags: [] }),
+    })));
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }],
+    });
+    await router.push('/admin/crm/messages');
+    await router.isReady();
+
+    const messenger = useMessengerStore();
+    const crmStore = useCrmStore();
+    const updateOrderSpy = vi.spyOn(crmStore, 'updateOrder').mockResolvedValue({ id: 'ord_1', status: 'completed' } as any);
+
+    messenger.activeAccountId = 'acc_1';
+    messenger.activePeerId = 'peer_1';
+    messenger.customerContextByChat['acc_1:peer_1'] = {
+      matched: true,
+      customer: {
+        id: 'c1', first_name: 'Павел', last_name: null, telegram_id: 'peer_1', telegram_username: 'pavel',
+        phone: '+375291234567', client_number: 2550, orders_count: 3, total_spent_byn: 263, discount_blocked_until: null,
+      },
+      cashback: { level: 1, rate: 3, balance_byn: 7.11, lifetime_spent_byn: 263, frozen: false },
+      active_orders: [{
+        id: 'ord_1', order_number: 21198, status: 'new', delivery_type: 'pickup',
+        delivery_address: null, final_amount: 18, payment_type: null, created_at: '2026-12-29',
+      }],
+      recent_orders: [{
+        id: 'ord_0', order_number: 21000, status: 'delivered', delivery_type: 'pickup',
+        final_amount: 50, created_at: '2026-12-20',
+      }],
+      tags: [],
+    };
+
+    const panel = mount(ClientContextPanel, {
+      props: { closable: true },
+      global: { plugins: [router] },
+    });
+    await flushPromises();
+
+    // Exactly 1 cashback trigger, 1 history toggle, primary CTAs present, restrictions collapsed by default
+    expect(panel.findAll('[data-test="cp-cashback-card"]')).toHaveLength(1);
+    expect(panel.text()).not.toContain('Начислить / изменить кэшбэк');
+    expect(panel.text()).not.toContain('± Изменить');
+    expect(panel.findAll('[data-test="cp-history-toggle"]')).toHaveLength(1);
+    expect(panel.text()).not.toContain('История заказов клиента');
+    expect(panel.find('[data-test="cp-create-order"]').exists()).toBe(true);
+    expect(panel.find('[data-test="cp-open-profile"]').exists()).toBe(true);
+    expect(panel.text()).not.toContain('Заблокировать только в CRM');
+
+    // Expanding restrictions reveals block actions
+    await panel.find('[data-test="cp-restrictions-toggle"]').trigger('click');
+    expect(panel.text()).toContain('Заблокировать только в CRM');
+
+    // Clicking Cashback card emits openCashback once
+    await panel.find('[data-test="cp-cashback-card"]').trigger('click');
+    expect(panel.emitted('openCashback')).toHaveLength(1);
+
+    // Clicking "Собрать" calls crmStore.updateOrder(orderId, { status: 'completed' })
+    const assembleBtn = panel.findAll('button').find((b) => b.text().trim() === 'Собрать');
+    await assembleBtn!.trigger('click');
+    await flushPromises();
+    expect(updateOrderSpy).toHaveBeenCalledWith('ord_1', { status: 'completed' });
+
     panel.unmount();
   });
 });

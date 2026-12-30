@@ -10,6 +10,7 @@ import {
 export type WorkspaceChatsMode = 'collapsed' | 'preview' | 'expanded';
 
 export interface OpenCustomerChatPayload {
+  accountId?: string | null;
   peerId?: string | null;
   telegramId?: string | null;
   customerId?: string | null;

@@ -67,7 +67,8 @@
         <span>Чаты</span>
         <span
           v-if="messengerUnreadCount > 0"
-          class="admin-focus-dock__badge admin-focus-dock__badge--blue"
+          class="admin-focus-dock__badge"
+          :class="messengerHasAlert ? 'admin-focus-dock__badge--red admin-focus-dock__badge--pulse' : 'admin-focus-dock__badge--blue'"
         >
           {{ messengerUnreadCount > 99 ? '99+' : messengerUnreadCount }}
         </span>
@@ -190,7 +191,8 @@
                       <!-- Badge for unread Telegram messages -->
                       <span
                         v-if="link.id === 'crm-messages' && messengerUnreadCount > 0"
-                        class="absolute -top-1.5 -right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-bold text-white shadow-lg"
+                        class="absolute -top-1.5 -right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[10px] font-bold text-white shadow-lg"
+                        :class="messengerHasAlert ? 'bg-red-500 animate-pulse' : 'bg-blue-600'"
                       >
                         {{ messengerUnreadCount > 99 ? '99+' : messengerUnreadCount }}
                       </span>
@@ -238,6 +240,7 @@
   </Teleport>
 
   <MessengerDrawer v-if="!isOrdersChatsWorkspace" />
+  <MessengerIncomingToasts />
 </template>
 
 <script setup lang="ts">
@@ -253,6 +256,7 @@ import {
 import { storeToRefs } from 'pinia'
 import AdminSidebar from './AdminSidebar.vue'
 import MessengerDrawer from '@/components/admin/messenger/MessengerDrawer.vue'
+import MessengerIncomingToasts from '@/components/admin/messenger/MessengerIncomingToasts.vue'
 import BetaBadge from '@/components/BetaBadge.vue'
 import '@/styles/crm-orders-reference.css'
 import { useCrmStore } from '@/stores/crm'
@@ -280,7 +284,8 @@ const messengerStore = useMessengerStore()
 const workspaceStore = useOrdersChatsWorkspaceStore()
 const { newOrdersCount, pendingReviewCount, lowStockHasAny, lowStockCount } = storeToRefs(crmStore)
 const { incompleteGroupsHasAny, incompleteGroupsCount } = storeToRefs(adminStore)
-const { totalUnreadCount: messengerUnreadCount } = storeToRefs(messengerStore)
+const { totalUnreadCount: messengerUnreadCount, alertChatCount: messengerAlertCount } = storeToRefs(messengerStore)
+const messengerHasAlert = computed(() => messengerAlertCount.value > 0)
 
 onMounted(() => {
   void messengerStore.init().catch(() => {})
@@ -460,6 +465,27 @@ onBeforeUnmount(() => {
 .admin-focus-dock__badge--red {
   background: #ef4444;
   box-shadow: 0 4px 10px rgba(239, 68, 68, 0.35);
+}
+
+.admin-focus-dock__badge--pulse {
+  animation: admin-dock-badge-pulse 1.25s ease-in-out infinite;
+}
+
+@keyframes admin-dock-badge-pulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.65);
+  }
+  50% {
+    transform: scale(1.1);
+    box-shadow: 0 0 0 6px rgba(239, 68, 68, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-focus-dock__badge--pulse {
+    animation: none;
+  }
 }
 
 @media (max-width: 640px) {

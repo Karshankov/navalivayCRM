@@ -33,6 +33,17 @@ export interface ChatViewer {
   typing: boolean;
 }
 
+export interface IncomingChatToast {
+  id: string;
+  accountId: string;
+  peerId: string;
+  title: string;
+  text: string;
+  mediaType: string | null;
+  orderNumber: number | null;
+  createdAt: number;
+}
+
 export interface MessengerDialog {
   account_id: string;
   peer_id: string;
@@ -317,6 +328,59 @@ export const useMessengerStore = defineStore('messenger', () => {
   const presenceByChat = ref<Record<string, ChatViewer[]>>({});
   const draftsByChat = ref<Record<string, string>>(loadSavedDrafts());
   const syncingActiveChat = ref(false);
+  // Живые алерты входящих сообщений (красная пульсация в списке чатов до прочтения/открытия)
+  const alertChats = ref<Record<string, number>>({});
+  const incomingToasts = ref<IncomingChatToast[]>([]);
+
+  const alertChatCount = computed(() => Object.keys(alertChats.value).length);
+
+  function hasChatAlert(accountId: string, peerId: string): boolean {
+    if (!accountId || !peerId) return false;
+    return Boolean(alertChats.value[chatKey(accountId, peerId)]);
+  }
+
+  function markChatAlert(accountId: string, peerId: string) {
+    if (!accountId || !peerId) return;
+    alertChats.value = {
+      ...alertChats.value,
+      [chatKey(accountId, peerId)]: Date.now(),
+    };
+  }
+
+  function clearChatAlert(accountId: string, peerId: string) {
+    if (!accountId || !peerId) return;
+    const key = chatKey(accountId, peerId);
+    if (key in alertChats.value) {
+      const next = { ...alertChats.value };
+      delete next[key];
+      alertChats.value = next;
+    }
+    if (incomingToasts.value.some((t) => t.accountId === accountId && t.peerId === peerId)) {
+      incomingToasts.value = incomingToasts.value.filter(
+        (t) => !(t.accountId === accountId && t.peerId === peerId),
+      );
+    }
+  }
+
+  function pushIncomingToast(payload: Omit<IncomingChatToast, 'id' | 'createdAt'>) {
+    const now = Date.now();
+    const id = `${payload.accountId}:${payload.peerId}:${now}`;
+    const rest = incomingToasts.value.filter(
+      (t) => !(t.accountId === payload.accountId && t.peerId === payload.peerId),
+    );
+    incomingToasts.value = [
+      { ...payload, id, createdAt: now },
+      ...rest,
+    ].slice(0, 3);
+  }
+
+  function dismissIncomingToast(id: string) {
+    incomingToasts.value = incomingToasts.value.filter((t) => t.id !== id);
+  }
+
+  function clearAllIncomingToasts() {
+    incomingToasts.value = [];
+  }
 
   function persistDrafts() {
     if (typeof localStorage === 'undefined') return;
@@ -479,7 +543,7 @@ export const useMessengerStore = defineStore('messenger', () => {
       });
       n.onclick = () => {
         window.focus();
-        void selectChat(peerId);
+        void openChatInDrawer({ peerId });
         n.close();
       };
     } catch { /* ignore */ }
@@ -563,12 +627,19 @@ export const useMessengerStore = defineStore('messenger', () => {
     return entry.action;
   });
 
-  // Обновляем бейдж непрочитанных в заголовке вкладки браузера
-  watch(totalUnreadCount, (count) => {
+  // Обновляем бейдж непрочитанных и красный индикатор входящих в заголовке вкладки браузера
+  watch([totalUnreadCount, alertChatCount], ([count, alerts]) => {
     if (typeof document === 'undefined') return;
-    const base = originalDocTitle.replace(/^\(\d+\+?\)\s*/, '');
+    const base = originalDocTitle.replace(/^(?:🔴\s*)?\(\d+\+?\)\s*/, '');
     originalDocTitle = base;
-    document.title = count > 0 ? `(${count > 99 ? '99+' : count}) ${base}` : base;
+    if (count > 0) {
+      const label = count > 99 ? '99+' : String(count);
+      document.title = alerts > 0 ? `🔴 (${label}) ${base}` : `(${label}) ${base}`;
+    } else if (alerts > 0) {
+      document.title = `🔴 (${alerts}) ${base}`;
+    } else {
+      document.title = base;
+    }
   });
 
   function setTheme(next: 'light' | 'dark') {
@@ -640,6 +711,12 @@ export const useMessengerStore = defineStore('messenger', () => {
       if (data.archived_count != null) archivedCount.value = Number(data.archived_count || 0);
       const acc = accounts.value.find((a) => a.id === activeAccountId.value);
       if (acc) acc.unread_total = Number(data.total_unread || 0);
+      // Сбрасываем устаревшие алерты для уже прочитанных, заглушённых или архивных чатов
+      for (const dlg of dialogs.value) {
+        if ((dlg.unread_count <= 0 || dlg.is_muted || dlg.is_archived) && hasChatAlert(dlg.account_id, dlg.peer_id)) {
+          clearChatAlert(dlg.account_id, dlg.peer_id);
+        }
+      }
     } finally {
       loadingDialogs.value = false;
     }
@@ -809,6 +886,7 @@ export const useMessengerStore = defineStore('messenger', () => {
     const seq = ++selectChatSeq;
     activePeerId.value = peerId;
     const accId = activeAccountId.value;
+    clearChatAlert(accId, peerId);
     const key = chatKey(accId, peerId);
     const hasCachedMsgs = (messagesByChat.value[key]?.length ?? 0) > 0;
     sendPresenceHeartbeat(false);
@@ -850,23 +928,29 @@ export const useMessengerStore = defineStore('messenger', () => {
       });
   }
 
-  async function markActiveChatRead() {
-    if (!activeAccountId.value || !activePeerId.value) return;
-    const accId = activeAccountId.value;
-    const peerId = activePeerId.value;
+  async function markDialogRead(peerId: string, accountId?: string) {
+    const accId = accountId || activeAccountId.value;
+    if (!accId || !peerId) return;
+    clearChatAlert(accId, peerId);
     const dlg = dialogs.value.find((d) => d.account_id === accId && d.peer_id === peerId);
     const msgs = messagesByChat.value[chatKey(accId, peerId)] || [];
     const realMsgs = msgs.filter((m) => m.telegram_msg_id > 0);
     const maxId = realMsgs.length ? realMsgs[realMsgs.length - 1].telegram_msg_id : (dlg?.last_message_id || 0);
-    if (dlg && dlg.unread_count > 0 && maxId > 0) {
+    if (dlg && dlg.unread_count > 0) {
       dlg.unread_count = 0;
-      const acc = accounts.value.find((a) => a.id === accId);
-      if (acc) acc.unread_total = dialogs.value.reduce((s, d) => s + (d.is_archived ? 0 : d.unread_count), 0);
-      await apiFetch(`/dialogs/${encodeURIComponent(accId)}/${encodeURIComponent(peerId)}/read`, {
-        method: 'POST',
-        body: JSON.stringify({ max_id: maxId }),
-      }).catch(() => {});
+      recomputeAccountUnread(accId);
+      if (maxId > 0) {
+        await apiFetch(`/dialogs/${encodeURIComponent(accId)}/${encodeURIComponent(peerId)}/read`, {
+          method: 'POST',
+          body: JSON.stringify({ max_id: maxId }),
+        }).catch(() => {});
+      }
     }
+  }
+
+  async function markActiveChatRead() {
+    if (!activeAccountId.value || !activePeerId.value) return;
+    await markDialogRead(activePeerId.value, activeAccountId.value);
   }
 
   let tempMsgSeq = 1;
@@ -1184,6 +1268,7 @@ export const useMessengerStore = defineStore('messenger', () => {
 
   async function toggleArchiveDialog(peerId: string, archived: boolean) {
     if (!activeAccountId.value) return;
+    if (archived) clearChatAlert(activeAccountId.value, peerId);
     await apiFetch(`/dialogs/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(peerId)}/archive`, {
       method: 'POST',
       body: JSON.stringify({ archived }),
@@ -1193,6 +1278,7 @@ export const useMessengerStore = defineStore('messenger', () => {
 
   async function toggleMuteDialog(peerId: string, muted: boolean) {
     if (!activeAccountId.value) return;
+    if (muted) clearChatAlert(activeAccountId.value, peerId);
     await apiFetch(`/dialogs/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(peerId)}/mute`, {
       method: 'POST',
       body: JSON.stringify({ muted }),
@@ -1319,6 +1405,7 @@ export const useMessengerStore = defineStore('messenger', () => {
     );
     dialogs.value = dialogs.value.filter((d) => !(d.account_id === accId && d.peer_id === peerId));
     delete messagesByChat.value[chatKey(accId, peerId)];
+    clearChatAlert(accId, peerId);
     if (activePeerId.value === peerId) activePeerId.value = '';
   }
 
@@ -1415,10 +1502,19 @@ export const useMessengerStore = defineStore('messenger', () => {
             && document.visibilityState === 'visible';
           const dlgForNotif = dialogs.value.find((d) => d.account_id === accountId && d.peer_id === peerId);
           const isMutedChat = Boolean(dlgForNotif?.is_muted);
-          if (message.direction === 'in' && soundEnabled.value && !isCurrentOpen && !isDndActive.value && !isMutedChat) {
-            playChatMessageSound();
-          }
           if (message.direction === 'in' && !isCurrentOpen && !isMutedChat) {
+            markChatAlert(accountId, peerId);
+            if (!isDndActive.value) {
+              if (soundEnabled.value) playChatMessageSound();
+              pushIncomingToast({
+                accountId,
+                peerId,
+                title: dlgForNotif?.title || 'Новое сообщение',
+                text: message.text || '',
+                mediaType: message.media_type || null,
+                orderNumber: dlgForNotif?.active_order_number ?? null,
+              });
+            }
             maybeShowBrowserNotification(dlgForNotif?.title || 'Telegram', message.text || '', peerId);
           }
           // Если чат сейчас открыт и вкладка активна — отмечаем входящее прочитанным и в Telegram/БД
@@ -1479,10 +1575,14 @@ export const useMessengerStore = defineStore('messenger', () => {
       es.addEventListener('dialog:read_inbox', (ev: MessageEvent) => {
         try {
           const { accountId, peerId, unreadCount } = JSON.parse(ev.data);
+          const nextUnread = Number(unreadCount || 0);
           const dlg = dialogs.value.find((d) => d.account_id === accountId && d.peer_id === peerId);
           if (dlg) {
-            dlg.unread_count = Number(unreadCount || 0);
+            dlg.unread_count = nextUnread;
             recomputeAccountUnread(accountId);
+          }
+          if (nextUnread === 0) {
+            clearChatAlert(accountId, peerId);
           }
         } catch { /* ignore */ }
       });
@@ -1619,6 +1719,7 @@ export const useMessengerStore = defineStore('messenger', () => {
   }
 
   type UnifiedChatOpener = (opts: {
+    accountId?: string | null;
     peerId?: string | null;
     telegramId?: string | null;
     customerId?: string | null;
@@ -1630,7 +1731,13 @@ export const useMessengerStore = defineStore('messenger', () => {
     unifiedChatOpener = handler;
   }
 
-  async function openChatInDrawer(opts: { telegramId?: string | null; customerId?: string | null; username?: string | null } = {}) {
+  async function openChatInDrawer(opts: {
+    accountId?: string | null;
+    peerId?: string | null;
+    telegramId?: string | null;
+    customerId?: string | null;
+    username?: string | null;
+  } = {}) {
     if (unifiedChatOpener) {
       await unifiedChatOpener(opts);
       return;
@@ -1638,14 +1745,17 @@ export const useMessengerStore = defineStore('messenger', () => {
     drawerOpen.value = true;
     if (!accounts.value.length) {
       await init();
+    } else if (opts.accountId && accounts.value.some((a) => a.id === opts.accountId) && activeAccountId.value !== opts.accountId) {
+      activeAccountId.value = opts.accountId;
+      await fetchDialogs();
     } else if (!dialogs.value.length && activeAccountId.value) {
       await fetchDialogs();
     }
     const target = findDialogByTarget(opts);
     if (target) {
       await selectChat(target.peer_id);
-    } else if (opts.telegramId) {
-      await selectChat(String(opts.telegramId));
+    } else if (opts.peerId || opts.telegramId) {
+      await selectChat(String(opts.peerId || opts.telegramId));
     }
   }
 
@@ -1673,6 +1783,15 @@ export const useMessengerStore = defineStore('messenger', () => {
     presenceByChat,
     draftsByChat,
     syncingActiveChat,
+    alertChats,
+    alertChatCount,
+    incomingToasts,
+    hasChatAlert,
+    markChatAlert,
+    clearChatAlert,
+    pushIncomingToast,
+    dismissIncomingToast,
+    clearAllIncomingToasts,
     messagesByChat,
     hasMoreByChat,
     getDraft,
@@ -1730,6 +1849,7 @@ export const useMessengerStore = defineStore('messenger', () => {
     sendTextMessage,
     retryFailedMessage,
     sendOrderBarcode,
+    markDialogRead,
     markActiveChatRead,
     searchGlobalMessages,
     sendPhotoMessage,

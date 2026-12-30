@@ -54,27 +54,6 @@
                   :style="menuDropdownStyle"
                   @click.stop
                 >
-                <div class="tg-dropdown__section">Тема оформления</div>
-                <div class="tg-theme-seg">
-                  <button
-                    type="button"
-                    :class="{ active: store.theme === 'light' }"
-                    @click="store.setTheme('light')"
-                  >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" /></svg>
-                    Белая
-                  </button>
-                  <button
-                    type="button"
-                    :class="{ active: store.theme === 'dark' }"
-                    @click="store.setTheme('dark')"
-                  >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>
-                    Тёмная
-                  </button>
-                </div>
-
-                <div class="tg-dropdown__sep" />
                 <div class="tg-dropdown__section">Аккаунты Telegram</div>
                 <button
                   v-for="acc in store.accounts"
@@ -96,19 +75,23 @@
                 </button>
 
                 <button
+                  v-if="!store.accounts.length"
                   type="button"
                   class="tg-dropdown__item"
+                  data-test="menu-add-account"
                   @click="authModalOpen = true; menuOpen = false"
                 >
                   <span class="tg-dropdown__ico">
                     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
                   </span>
-                  <span>Добавить аккаунт</span>
+                  <span>Подключить аккаунт</span>
                 </button>
 
                 <button
+                  v-else
                   type="button"
                   class="tg-dropdown__item"
+                  data-test="menu-manage-accounts"
                   @click="accountManagerOpen = true; menuOpen = false"
                 >
                   <span class="tg-dropdown__ico">
@@ -118,16 +101,18 @@
                 </button>
 
                 <div class="tg-dropdown__sep" />
+                <div class="tg-dropdown__section">Уведомления</div>
 
                 <button
                   type="button"
                   class="tg-dropdown__item"
-                  @click="analyticsModalOpen = true; menuOpen = false"
+                  @click="store.toggleSound()"
                 >
                   <span class="tg-dropdown__ico">
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10" /><line x1="12" y1="20" x2="12" y2="4" /><line x1="6" y1="20" x2="6" y2="14" /></svg>
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><path d="M15.54 8.46a5 5 0 0 1 0 7.07" /></svg>
                   </span>
-                  <span>Аналитика чатов</span>
+                  <span>Звук сообщений</span>
+                  <span class="tg-switch" :class="{ on: store.soundEnabled }" />
                 </button>
 
                 <button
@@ -163,6 +148,23 @@
                     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg>
                   </span>
                   <span>Пуш-уведомления</span>
+                  <span class="tg-dropdown__status" :class="`tg-dropdown__status--${browserNotifStatus}`">
+                    {{ browserNotifLabel }}
+                  </span>
+                </button>
+
+                <div class="tg-dropdown__sep" />
+                <div class="tg-dropdown__section">Инструменты</div>
+
+                <button
+                  type="button"
+                  class="tg-dropdown__item"
+                  @click="analyticsModalOpen = true; menuOpen = false"
+                >
+                  <span class="tg-dropdown__ico">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10" /><line x1="12" y1="20" x2="12" y2="4" /><line x1="6" y1="20" x2="6" y2="14" /></svg>
+                  </span>
+                  <span>Аналитика чатов</span>
                 </button>
 
                 <button
@@ -174,18 +176,6 @@
                     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>
                   </span>
                   <span>Автоматизации</span>
-                </button>
-
-                <button
-                  type="button"
-                  class="tg-dropdown__item"
-                  :disabled="syncingBlocks || !store.activeAccountId"
-                  @click="runSyncBlocks(); menuOpen = false"
-                >
-                  <span class="tg-dropdown__ico">
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg>
-                  </span>
-                  <span>{{ syncingBlocks ? 'Синхронизация ЧС…' : 'Синхронизировать ЧС TG → CRM' }}</span>
                 </button>
 
                 <button
@@ -203,13 +193,13 @@
                 <button
                   type="button"
                   class="tg-dropdown__item"
-                  @click="store.toggleSound()"
+                  :disabled="syncingBlocks || !store.activeAccountId"
+                  @click="runSyncBlocks(); menuOpen = false"
                 >
                   <span class="tg-dropdown__ico">
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><path d="M15.54 8.46a5 5 0 0 1 0 7.07" /></svg>
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
                   </span>
-                  <span>Звук сообщений</span>
-                  <span class="tg-switch" :class="{ on: store.soundEnabled }" />
+                  <span>{{ syncingBlocks ? 'Синхронизация ЧС…' : 'Синхронизировать ЧС TG → CRM' }}</span>
                 </button>
 
                 <div class="tg-dropdown__foot">
@@ -223,36 +213,56 @@
             <div class="tg-left-heading">
               <strong class="tg-left-title">Чаты</strong>
               <button
-                v-if="!isCollapsed && store.activeAccount"
+                v-if="isCollapsed && alertingDialogs.length > 0"
+                type="button"
+                class="tg-collapsed-alert-pill"
+                data-test="collapsed-alert-jump"
+                :title="`Новых сообщений: ${alertingDialogs.length} — нажмите, чтобы открыть`"
+                @click.stop="jumpToNextAlertDialog"
+              >
+                <i class="tg-collapsed-alert-pill__dot" />
+                <span>{{ alertingDialogs.length > 99 ? '99+' : alertingDialogs.length }}</span>
+              </button>
+              <button
+                v-else-if="!isCollapsed && store.activeAccount && store.accounts.length > 1"
                 type="button"
                 class="tg-account-chip"
-                :title="`${store.activeAccount.label || store.activeAccount.username || 'Telegram'} · ${store.activeAccount.connected && store.sseConnected ? 'онлайн' : 'переподключение'}`"
+                :title="`Переключить аккаунт · ${store.activeAccount.connected && store.sseConnected ? 'онлайн' : 'переподключение'}`"
                 @click.stop="toggleMenuDropdown"
               >
                 <i class="tg-account-chip__dot" :class="{ ok: store.activeAccount.connected && store.sseConnected }" />
                 <span>{{ store.activeAccount.username ? `@${store.activeAccount.username}` : (store.activeAccount.label || 'Telegram') }}</span>
+                <svg class="tg-account-chip__caret" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
               </button>
+              <span
+                v-else-if="!isCollapsed && store.activeAccount"
+                class="tg-account-status"
+                :title="`${store.activeAccount.label || store.activeAccount.username || 'Telegram'} · ${store.activeAccount.connected && store.sseConnected ? 'онлайн' : 'переподключение'}`"
+              >
+                <i class="tg-account-chip__dot" :class="{ ok: store.activeAccount.connected && store.sseConnected }" />
+                <span>{{ store.activeAccount.username ? `@${store.activeAccount.username}` : (store.activeAccount.label || 'Telegram') }}</span>
+              </span>
             </div>
           </div>
 
           <div class="tg-left-top__actions">
-            <!-- Кнопка переключения темы (Белая / Тёмная) прямо в шапке -->
+            <!-- Компактная иконка переключения темы (единая точка переключения без дубля в меню) -->
             <button
               v-if="!isCollapsed"
               type="button"
-              class="tg-theme-toggle"
+              class="tg-tool-btn tg-theme-toggle"
               data-test="messenger-theme-toggle"
-              :title="store.theme === 'light' ? 'Включить тёмную тему' : 'Включить белую тему'"
+              :title="store.theme === 'light' ? 'Включить тёмную тему' : 'Включить светлую тему'"
+              :aria-label="store.theme === 'light' ? 'Включить тёмную тему' : 'Включить светлую тему'"
               @click="store.toggleTheme()"
             >
-              <svg v-if="store.theme === 'dark'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <svg v-if="store.theme === 'dark'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="12" r="4" />
                 <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
               </svg>
-              <svg v-else width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
               </svg>
-              <span>{{ store.theme === 'dark' ? 'Белая' : 'Тёмная' }}</span>
             </button>
 
             <!-- Кнопка «Новый чат» в шапке -->
@@ -294,27 +304,21 @@
             <input
               ref="searchInputEl"
               v-model="store.searchQuery"
-              type="search"
+              type="text"
               class="tg-search-input"
               placeholder="Поиск чата или сообщения (Ctrl+K)"
               @input="debouncedFetchDialogs"
             />
             <button
-              v-if="store.accounts.length > 1"
+              v-if="store.searchQuery"
               type="button"
-              class="tg-acc-stack"
-              title="Переключить аккаунт"
-              @click.stop="menuOpen = !menuOpen"
+              class="tg-search-clear"
+              data-test="clear-chat-search"
+              title="Очистить поиск"
+              aria-label="Очистить поиск"
+              @click.stop="clearSearch"
             >
-              <span
-                v-for="acc in store.accounts.slice(0, 3)"
-                :key="acc.id"
-                class="tg-acc-stack__av"
-                :class="{ active: acc.id === store.activeAccountId }"
-                :style="{ background: avatarBg(acc.id) }"
-              >
-                {{ initials(acc.label || acc.username || 'T') }}
-              </span>
+              ✕
             </button>
           </div>
         </div>
@@ -326,7 +330,7 @@
           <button type="button" @click="reconnectAll">Обновить</button>
         </div>
 
-        <!-- Вкладки папок и CRM-фильтров с подчёркиванием (как All / папки в Telegram Web) -->
+        <!-- Вкладки папок и CRM-фильтров (без дубля Архива) -->
         <div v-if="!isCollapsed" class="tg-tabs">
           <button
             v-for="f in smartFilters"
@@ -338,8 +342,9 @@
           >
             <span>{{ f.label }}</span>
             <span
-              v-if="f.id === 'all' && store.totalUnreadCount > 0"
+              v-if="f.id === 'unread' && store.totalUnreadCount > 0"
               class="tg-tab__badge"
+              :class="{ 'tg-tab__badge--alert': alertingDialogs.length > 0 }"
             >
               {{ store.totalUnreadCount > 99 ? '99+' : store.totalUnreadCount }}
             </span>
@@ -357,19 +362,30 @@
           </button>
         </div>
 
-        <!-- Умный баннер напоминаний о непрочитанных (10:00–21:00) -->
-        <div v-if="!isCollapsed && store.waitingDialogs.length && store.reminderEnabled" class="tg-wait-banner">
+        <!-- Единая полоса быстрого перехода к новым/ждущим сообщениям (Alt+U) -->
+        <div
+          v-if="!isCollapsed && alertingDialogs.length > 0"
+          class="tg-alert-jump-bar"
+          data-test="unread-jump-bar"
+        >
           <button
             type="button"
-            class="tg-wait-banner__open"
-            @click="onDialogRowClick(store.waitingDialogs[0].dlg.peer_id)"
+            class="tg-alert-jump-bar__open"
+            title="Открыть следующий непрочитанный чат (Alt+U)"
+            @click="jumpToNextAlertDialog"
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15 14" /></svg>
-            <span>Ждут ответа: <strong>{{ store.waitingDialogs.length }}</strong> · до {{ store.waitingDialogs[0].waitMin }} мин</span>
+            <span class="tg-alert-jump-bar__dot" aria-hidden="true" />
+            <span v-if="store.waitingDialogs.length && store.reminderEnabled">
+              Новых: <strong>{{ alertingDialogs.length }}</strong> · ждут до {{ store.waitingDialogs[0].waitMin }} мин
+            </span>
+            <span v-else>
+              Новых сообщений: <strong>{{ alertingDialogs.length }}</strong> · Открыть →
+            </span>
           </button>
           <button
+            v-if="store.waitingDialogs.length && store.reminderEnabled"
             type="button"
-            class="tg-wait-banner__snooze"
+            class="tg-alert-jump-bar__snooze"
             title="Отложить напоминания на 15 минут"
             @click="store.snoozeReminders(15); showToast('Напоминания отложены на 15 мин')"
           >
@@ -457,7 +473,16 @@
             </div>
           </div>
           <div v-else-if="!store.dialogs.length" class="tg-empty-left">
-            Чаты не найдены
+            <span>{{ hasActiveListFilters ? 'По выбранному фильтру чатов нет' : 'Чаты не найдены' }}</span>
+            <button
+              v-if="hasActiveListFilters"
+              type="button"
+              class="tg-btn-ghost tg-empty-reset-btn"
+              data-test="reset-chat-filters"
+              @click="resetListFilters"
+            >
+              Сбросить фильтры
+            </button>
           </div>
 
           <div
@@ -467,6 +492,8 @@
             :class="{
               active: dlg.peer_id === store.activePeerId && dlg.account_id === store.activeAccountId,
               'preview-active': isPreview && dlg.peer_id === displayedPeerId && dlg.account_id === store.activeAccountId,
+              'tg-dialog-item--alert': isDialogAlerting(dlg),
+              'tg-dialog-item--alert-fresh': isDialogFreshAlert(dlg),
             }"
             :data-peer-id="dlg.peer_id"
             :title="isCollapsed ? dlg.title : undefined"
@@ -475,7 +502,7 @@
             @click.stop="onDialogRowClick(dlg.peer_id)"
             @contextmenu.prevent="openDialogContextMenu($event, dlg)"
           >
-            <div class="tg-avatar" :style="{ background: avatarBg(dlg.peer_id) }">
+            <div class="tg-avatar" :class="{ 'tg-avatar--alert': isDialogAlerting(dlg) }" :style="{ background: avatarBg(dlg.peer_id) }">
               <img
                 v-if="!failedAvatars[`${dlg.account_id}:${dlg.peer_id}`]"
                 :src="avatarUrl(dlg.account_id, dlg.peer_id)"
@@ -500,7 +527,7 @@
                   </svg>
                 </strong>
                 <div v-if="isCollapsed && dlg.unread_count > 0" class="tg-dialog-right1">
-                  <span class="tg-unread-pill">{{ dlg.unread_count > 99 ? '99+' : dlg.unread_count }}</span>
+                  <span class="tg-unread-pill" :class="{ 'tg-unread-pill--alert': isDialogAlerting(dlg) }">{{ dlg.unread_count > 99 ? '99+' : dlg.unread_count }}</span>
                 </div>
                 <div v-else-if="!isCollapsed" class="tg-dialog-right1">
                   <span
@@ -534,7 +561,7 @@
                   <svg v-if="dlg.is_pinned && !dlg.unread_count" class="tg-pin-svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-label="Закреплён">
                     <path d="M16 3a1 1 0 0 1 .7.3l4 4a1 1 0 0 1 0 1.4l-2.3 2.3.7 4.2a1 1 0 0 1-.28.87l-1.5 1.5a1 1 0 0 1-1.42 0L12 13.66l-5.3 5.3a1 1 0 0 1-1.4-1.42l5.3-5.3-3.9-3.9a1 1 0 0 1 0-1.42l1.5-1.5a1 1 0 0 1 .87-.28l4.2.7L15.3 3.3A1 1 0 0 1 16 3z" />
                   </svg>
-                  <span v-if="dlg.unread_count > 0" class="tg-unread-pill">{{ dlg.unread_count > 99 ? '99+' : dlg.unread_count }}</span>
+                  <span v-if="dlg.unread_count > 0" class="tg-unread-pill" :class="{ 'tg-unread-pill--alert': isDialogAlerting(dlg) }">{{ dlg.unread_count > 99 ? '99+' : dlg.unread_count }}</span>
                 </div>
               </div>
 
@@ -624,6 +651,7 @@
             </div>
             <div v-if="!isPreview" class="tg-empty-shortcuts">
               <span><kbd>Ctrl+K</kbd> Поиск</span>
+              <span><kbd>Alt+U</kbd> Новые</span>
               <span><kbd>Alt+↑↓</kbd> Чаты</span>
               <span><kbd>↑</kbd> Правка</span>
             </div>
@@ -676,6 +704,18 @@
             </div>
 
             <div class="tg-chat-header__right">
+              <button
+                v-if="!isPreview && headerActiveOrder"
+                type="button"
+                class="tg-header-order-pill"
+                data-test="chat-header-order-pill"
+                title="Активный заказ клиента — нажмите, чтобы открыть карточку"
+                @click="toggleClientPanel"
+              >
+                <strong>#{{ headerActiveOrder.order_number }}</strong>
+                <span v-if="headerActiveOrder.status">{{ orderStatusShort(headerActiveOrder.status) }}</span>
+                <b v-if="headerActiveOrder.final_amount != null">{{ headerActiveOrder.final_amount }} BYN</b>
+              </button>
               <span v-if="!isPreview && store.syncingActiveChat" class="tg-sync-pill" title="Синхронизация с Telegram">
                 <span class="tg-sync-spinner" />
               </span>
@@ -1528,6 +1568,16 @@
       :style="{ left: `${dialogCtxMenu.x}px`, top: `${dialogCtxMenu.y}px` }"
       @click.stop
     >
+      <button
+        v-if="dialogCtxMenu.dlg.unread_count > 0 || store.hasChatAlert(dialogCtxMenu.dlg.account_id, dialogCtxMenu.dlg.peer_id)"
+        type="button"
+        class="tg-ctx-item"
+        data-test="ctx-mark-read"
+        @click="markDialogReadFromCtx"
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 12 6 17 16 7" /><polyline points="9 12 14 17 23 7" /></svg>
+        <span>Отметить прочитанным</span>
+      </button>
       <button type="button" class="tg-ctx-item" @click="togglePinFromCtx">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5" /><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></svg>
         <span>{{ dialogCtxMenu.dlg.is_pinned ? 'Открепить чат' : 'Закрепить чат' }}</span>
@@ -1844,7 +1894,7 @@ function updateMenuDropdownPosition() {
   if (typeof window === 'undefined' || !menuBtnEl.value) return;
   const rect = menuBtnEl.value.getBoundingClientRect();
   const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - 294));
-  const top = Math.min(rect.bottom + 6, Math.max(12, window.innerHeight - 280));
+  const top = Math.min(rect.bottom + 6, Math.max(12, window.innerHeight - 440));
   menuDropdownStyle.value = { left: `${left}px`, top: `${top}px` };
 }
 
@@ -1970,6 +2020,14 @@ async function submitNewChat() {
   }
 }
 
+async function markDialogReadFromCtx() {
+  if (!dialogCtxMenu.value) return;
+  const dlg = dialogCtxMenu.value.dlg;
+  dialogCtxMenu.value = null;
+  await store.markDialogRead(dlg.peer_id, dlg.account_id);
+  showToast('Чат отмечен прочитанным');
+}
+
 async function toggleArchiveFromCtx() {
   if (!dialogCtxMenu.value) return;
   const dlg = dialogCtxMenu.value.dlg;
@@ -1988,9 +2046,22 @@ function toggleDnd() {
   }
 }
 
+const browserNotifStatus = ref<'granted' | 'denied' | 'default' | 'unsupported'>(
+  typeof window === 'undefined' || !('Notification' in window)
+    ? 'unsupported'
+    : (Notification.permission as 'granted' | 'denied' | 'default'),
+);
+const browserNotifLabel = computed(() => {
+  if (browserNotifStatus.value === 'granted') return 'Вкл';
+  if (browserNotifStatus.value === 'denied') return 'Блок';
+  if (browserNotifStatus.value === 'unsupported') return '—';
+  return 'Выкл';
+});
+
 async function enableBrowserNotifications() {
   menuOpen.value = false;
   const perm = await store.requestBrowserNotifications();
+  browserNotifStatus.value = perm as 'granted' | 'denied' | 'default' | 'unsupported';
   if (perm === 'granted') showToast('Пуш-уведомления браузера включены');
   else if (perm === 'denied') showToast('Уведомления заблокированы в браузере');
   else showToast('Браузер не поддерживает уведомления');
@@ -2130,6 +2201,12 @@ function onGlobalKeydown(ev: KeyboardEvent) {
     if (ev.key === 'ArrowRight') { ev.preventDefault(); stepLightbox(1); return; }
     if (ev.key === 'Escape') { closeLightbox(); return; }
   }
+  // Alt + U — мгновенный переход к следующему непрочитанному / мигающему чату
+  if (ev.altKey && ev.key.toLowerCase() === 'u' && alertingDialogs.value.length) {
+    ev.preventDefault();
+    jumpToNextAlertDialog();
+    return;
+  }
   // Alt + ↑ / ↓ — быстрое переключение между диалогами (только в активных чатах)
   if (
     (props.workspaceMode === 'standalone' || isExpanded.value)
@@ -2170,8 +2247,16 @@ function onGlobalKeydown(ev: KeyboardEvent) {
 }
 
 onMounted(() => window.addEventListener('keydown', onGlobalKeydown));
+const QUICK_REPLIES_STORAGE_KEY = 'navalivay_messenger_show_quick_replies';
 const showRightPanel = ref(true);
-const showQuickReplies = ref(true);
+const showQuickReplies = ref(
+  typeof localStorage === 'undefined' ? true : localStorage.getItem(QUICK_REPLIES_STORAGE_KEY) !== '0',
+);
+watch(showQuickReplies, (val) => {
+  try {
+    localStorage.setItem(QUICK_REPLIES_STORAGE_KEY, val ? '1' : '0');
+  } catch { /* ignore */ }
+});
 const mobileView = ref<'list' | 'chat' | 'client'>('list');
 const feedEl = ref<HTMLElement | null>(null);
 const inputEl = ref<HTMLTextAreaElement | null>(null);
@@ -2287,8 +2372,85 @@ const smartFilters = [
   { id: 'active_order', label: 'Заказ' },
   { id: 'delivery', label: 'Доставка' },
   { id: 'waiting_reply', label: 'Ждут' },
-  { id: 'archived', label: 'Архив' },
 ] as const;
+
+function isDialogFreshAlert(dlg: MessengerDialog): boolean {
+  return store.hasChatAlert(dlg.account_id, dlg.peer_id);
+}
+
+function isDialogAlerting(dlg: MessengerDialog): boolean {
+  if (isDialogFreshAlert(dlg)) return true;
+  return dlg.unread_count > 0 && !dlg.last_message_out && !dlg.is_muted && !dlg.is_archived;
+}
+
+const alertingDialogs = computed(() =>
+  store.dialogs
+    .filter((d) => isDialogAlerting(d))
+    .sort((a, b) => {
+      const aFresh = isDialogFreshAlert(a) ? 1 : 0;
+      const bFresh = isDialogFreshAlert(b) ? 1 : 0;
+      if (aFresh !== bFresh) return bFresh - aFresh;
+      return String(b.last_message_at || '').localeCompare(String(a.last_message_at || ''));
+    }),
+);
+
+function jumpToNextAlertDialog() {
+  const list = alertingDialogs.value;
+  if (!list.length) return;
+  const target = list.find((d) => d.peer_id !== store.activePeerId) || list[0];
+  onDialogRowClick(target.peer_id);
+}
+
+const hasActiveListFilters = computed(() =>
+  store.filter !== 'all'
+  || store.activeFolderId !== null
+  || Boolean(store.activeTagId)
+  || Boolean(store.searchQuery.trim()),
+);
+
+function clearSearch() {
+  store.searchQuery = '';
+  globalResults.value = [];
+  void store.fetchDialogs();
+  searchInputEl.value?.focus();
+}
+
+function resetListFilters() {
+  store.filter = 'all';
+  store.activeFolderId = null;
+  store.activeTagId = '';
+  store.searchQuery = '';
+  globalResults.value = [];
+  void store.fetchDialogs();
+}
+
+const headerActiveOrder = computed<{ order_number: number; status?: string; final_amount?: number } | null>(() => {
+  if (displayedPeerId.value && displayedPeerId.value === store.activePeerId) {
+    const first = store.activeCustomerContext?.active_orders?.[0];
+    if (first) {
+      return {
+        order_number: first.order_number,
+        status: first.status,
+        final_amount: first.final_amount,
+      };
+    }
+  }
+  if (displayedDialog.value?.active_order_number) {
+    return { order_number: displayedDialog.value.active_order_number };
+  }
+  return null;
+});
+
+function orderStatusShort(status: string): string {
+  const map: Record<string, string> = {
+    new: 'Новый',
+    in_progress: 'Сборка',
+    completed: 'Собран',
+    delivered: 'Выдан',
+    cancelled: 'Отменён',
+  };
+  return map[status] || status;
+}
 
 // Фирменные спокойные градиенты аватаров в палитре NAVALIVAY CRM
 const AVATAR_GRADIENTS = [
@@ -2601,7 +2763,7 @@ async function switchAccount(accountId: string) {
   await Promise.all([store.fetchDialogs(), store.fetchQuickReplies()]);
 }
 
-function selectSmartFilter(id: typeof smartFilters[number]['id']) {
+function selectSmartFilter(id: 'all' | 'unread' | 'active_order' | 'delivery' | 'waiting_reply' | 'archived') {
   store.filter = id;
   store.activeFolderId = null;
   store.activeTagId = '';
@@ -3400,11 +3562,12 @@ onBeforeUnmount(() => {
   color: var(--tg-ink);
   line-height: 1;
 }
-.tg-account-chip {
+.tg-account-chip,
+.tg-account-status {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  max-width: 132px;
+  max-width: 138px;
   padding: 4px 9px;
   border-radius: 999px;
   border: 1px solid var(--tg-border);
@@ -3412,6 +3575,8 @@ onBeforeUnmount(() => {
   color: var(--tg-ink-secondary);
   font-size: 11.5px;
   font-weight: 600;
+}
+.tg-account-chip {
   cursor: pointer;
   transition: border-color 140ms ease, color 140ms ease;
 }
@@ -3419,7 +3584,12 @@ onBeforeUnmount(() => {
   border-color: var(--tg-accent);
   color: var(--tg-ink);
 }
-.tg-account-chip span {
+.tg-account-chip__caret {
+  opacity: 0.65;
+  flex-shrink: 0;
+}
+.tg-account-chip span,
+.tg-account-status span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3435,6 +3605,28 @@ onBeforeUnmount(() => {
   background: var(--tg-success);
   animation: tg-live-pulse 2.2s infinite;
 }
+.tg-collapsed-alert-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 0;
+  background: linear-gradient(115deg, #ff5252, #e11d48);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(225, 29, 72, 0.38);
+  animation: tg-alert-badge-pulse 1.25s ease-in-out infinite;
+}
+.tg-collapsed-alert-pill__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffffff;
+}
 
 .tg-left-top__actions {
   display: flex;
@@ -3443,26 +3635,12 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 .tg-theme-toggle {
+  width: 36px;
   height: 36px;
-  padding: 0 11px;
-  border-radius: 10px;
-  border: 1px solid var(--tg-border-strong);
-  background: var(--tg-btn-gray-bg);
-  color: var(--tg-btn-gray-ink);
-  font-size: 12px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  transition: border-color 140ms ease, color 140ms ease, transform 110ms ease;
-}
-.tg-theme-toggle:hover {
-  border-color: var(--tg-accent);
-  color: var(--tg-accent);
+  padding: 0;
 }
 .tg-theme-toggle:active {
-  transform: scale(0.98);
+  transform: scale(0.96);
 }
 
 .tg-new-chat-btn {
@@ -3579,36 +3757,22 @@ onBeforeUnmount(() => {
   gap: 2px;
   animation: tg-pop 120ms ease-out;
 }
-.tg-theme-seg {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 3px;
-  margin: 2px 4px 4px;
-  padding: 3px;
-  border-radius: 11px;
-  background: var(--tg-surface-muted);
-  border: 1px solid var(--tg-border);
-}
-.tg-theme-seg button {
-  border: 0;
-  border-radius: 8px;
-  padding: 6px 8px;
-  background: transparent;
-  color: var(--tg-ink-secondary);
-  font-size: 12.5px;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  cursor: pointer;
-  transition: background-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
-}
-.tg-theme-seg button.active {
-  background: var(--tg-surface);
-  color: var(--tg-accent);
+.tg-dropdown__status {
+  margin-left: auto;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
   font-weight: 700;
-  box-shadow: 0 2px 8px rgba(8, 27, 75, 0.08);
+  background: var(--tg-surface-muted);
+  color: var(--tg-ink-muted);
+}
+.tg-dropdown__status--granted {
+  background: rgba(22, 163, 74, 0.14);
+  color: var(--tg-success);
+}
+.tg-dropdown__status--denied {
+  background: rgba(225, 29, 72, 0.12);
+  color: var(--tg-danger-solid);
 }
 .tg-dropdown__section {
   padding: 6px 10px 4px;
@@ -3781,33 +3945,24 @@ onBeforeUnmount(() => {
 .tg-search-input::placeholder {
   color: var(--tg-ink-muted);
 }
-.tg-acc-stack {
-  display: inline-flex;
-  align-items: center;
-  border: 0;
-  background: transparent;
-  padding: 2px;
-  cursor: pointer;
-}
-.tg-acc-stack__av {
-  position: relative;
-  width: 24px;
-  height: 24px;
+.tg-search-clear {
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
-  color: #fff;
-  font-size: 10.5px;
+  border: 0;
+  background: var(--tg-surface-muted);
+  color: var(--tg-ink-secondary);
+  font-size: 11px;
   font-weight: 700;
   display: grid;
   place-items: center;
-  margin-left: -6px;
-  border: 2px solid var(--tg-surface);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease;
 }
-.tg-acc-stack__av:first-child {
-  margin-left: 0;
-}
-.tg-acc-stack__av.active {
-  border-color: var(--tg-accent);
-  z-index: 2;
+.tg-search-clear:hover {
+  background: var(--tg-border-strong);
+  color: var(--tg-ink);
 }
 
 /* Баннеры соединения и ожидания (контрастные на белом и тёмном фоне) */
@@ -3912,8 +4067,13 @@ onBeforeUnmount(() => {
   display: inline-grid;
   place-items: center;
 }
+.tg-tab__badge--alert {
+  background: linear-gradient(115deg, #ff5252, #e11d48);
+  box-shadow: 0 2px 8px rgba(225, 29, 72, 0.35);
+  animation: tg-alert-badge-pulse 1.3s ease-in-out infinite;
+}
 
-.tg-wait-banner {
+.tg-alert-jump-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3921,40 +4081,55 @@ onBeforeUnmount(() => {
   margin: 0 12px 6px;
   padding: 6px 10px;
   border-radius: 11px;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  color: #b45309;
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #be123c;
   font-size: 12px;
   font-weight: 600;
   flex-shrink: 0;
 }
-.tg-crm[data-theme="dark"] .tg-wait-banner {
-  background: rgba(245, 158, 11, 0.14);
-  border-color: rgba(245, 158, 11, 0.3);
-  color: #fbbf24;
+.tg-crm[data-theme="dark"] .tg-alert-jump-bar {
+  background: rgba(244, 63, 94, 0.16);
+  border-color: rgba(251, 113, 133, 0.42);
+  color: #fda4af;
 }
-.tg-wait-banner__open {
+.tg-alert-jump-bar__open {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   border: 0;
   background: transparent;
   color: inherit;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 650;
   cursor: pointer;
   padding: 0;
   text-align: left;
+  flex: 1;
+  min-width: 0;
 }
-.tg-wait-banner__snooze {
+.tg-alert-jump-bar__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ef4444;
+  flex-shrink: 0;
+  animation: tg-alert-dot-ring 1.2s ease-out infinite;
+}
+.tg-alert-jump-bar__snooze {
   border: 0;
   border-radius: 7px;
   padding: 2px 7px;
-  background: rgba(245, 158, 11, 0.2);
+  background: rgba(239, 68, 68, 0.16);
   color: inherit;
   font-size: 11px;
   font-weight: 700;
   cursor: pointer;
+  flex-shrink: 0;
+}
+.tg-empty-reset-btn {
+  padding: 6px 12px;
+  font-size: 12px;
 }
 .tg-mini-pill--wait-amber {
   background: #fef3c7;
@@ -4162,6 +4337,113 @@ onBeforeUnmount(() => {
   font-weight: 700;
 }
 
+/* Автоматическое красное мигание и пульсация чата при входящем сообщении */
+.tg-dialog-item--alert {
+  border-color: rgba(239, 68, 68, 0.5);
+  background: rgba(239, 68, 68, 0.1);
+  animation: tg-dialog-alert-pulse 1.5s ease-in-out infinite;
+}
+.tg-dialog-item--alert-fresh {
+  animation-duration: 1.05s;
+}
+.tg-dialog-item--alert::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3.5px;
+  border-radius: 0 4px 4px 0;
+  background: linear-gradient(180deg, #ff5252 0%, #e11d48 100%);
+}
+.tg-dialog-item--alert .tg-dialog-title {
+  color: #be123c;
+  font-weight: 750;
+}
+.tg-dialog-item--alert .tg-dialog-time {
+  color: #e11d48;
+  font-weight: 700;
+}
+.tg-crm[data-theme="dark"] .tg-dialog-item--alert {
+  border-color: rgba(251, 113, 133, 0.55);
+  background: rgba(244, 63, 94, 0.16);
+  animation: tg-dialog-alert-pulse-dark 1.5s ease-in-out infinite;
+}
+.tg-crm[data-theme="dark"] .tg-dialog-item--alert-fresh {
+  animation-duration: 1.05s;
+}
+.tg-crm[data-theme="dark"] .tg-dialog-item--alert .tg-dialog-title {
+  color: #fda4af;
+}
+.tg-crm[data-theme="dark"] .tg-dialog-item--alert .tg-dialog-time {
+  color: #fb7185;
+}
+.tg-avatar--alert {
+  box-shadow: 0 0 0 2px #ef4444, 0 0 0 4px rgba(239, 68, 68, 0.24);
+  animation: tg-avatar-alert-ring 1.3s ease-out infinite;
+}
+
+@keyframes tg-dialog-alert-pulse {
+  0%, 100% {
+    background-color: rgba(239, 68, 68, 0.08);
+    border-color: rgba(239, 68, 68, 0.42);
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.24);
+  }
+  50% {
+    background-color: rgba(239, 68, 68, 0.24);
+    border-color: #ef4444;
+    box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.18), 0 4px 14px rgba(225, 29, 72, 0.18);
+  }
+}
+
+@keyframes tg-dialog-alert-pulse-dark {
+  0%, 100% {
+    background-color: rgba(244, 63, 94, 0.13);
+    border-color: rgba(251, 113, 133, 0.45);
+    box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.26);
+  }
+  50% {
+    background-color: rgba(244, 63, 94, 0.32);
+    border-color: #fb7185;
+    box-shadow: 0 0 0 3px rgba(244, 63, 94, 0.22), 0 4px 16px rgba(244, 63, 94, 0.28);
+  }
+}
+
+@keyframes tg-avatar-alert-ring {
+  0% {
+    box-shadow: 0 0 0 2px #ef4444, 0 0 0 2px rgba(239, 68, 68, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 2px #ef4444, 0 0 0 8px rgba(239, 68, 68, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 2px #ef4444, 0 0 0 2px rgba(239, 68, 68, 0);
+  }
+}
+
+@keyframes tg-alert-badge-pulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.65);
+  }
+  50% {
+    transform: scale(1.09);
+    box-shadow: 0 0 0 6px rgba(239, 68, 68, 0);
+  }
+}
+
+@keyframes tg-alert-dot-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.72);
+  }
+  70% {
+    box-shadow: 0 0 0 7px rgba(239, 68, 68, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
+  }
+}
+
 .tg-avatar {
   position: relative;
   width: 46px;
@@ -4314,6 +4596,11 @@ onBeforeUnmount(() => {
   font-weight: 700;
   display: inline-grid;
   place-items: center;
+}
+.tg-unread-pill--alert {
+  background: linear-gradient(115deg, #ff5252, #e11d48);
+  box-shadow: 0 3px 10px rgba(225, 29, 72, 0.42);
+  animation: tg-alert-badge-pulse 1.25s ease-in-out infinite;
 }
 .tg-dialog-meta {
   display: flex;
@@ -4522,6 +4809,37 @@ onBeforeUnmount(() => {
   background: rgba(245, 158, 11, 0.16);
   border-color: rgba(245, 158, 11, 0.3);
   color: #fbbf24;
+}
+.tg-header-order-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--tg-dialog-active-border);
+  background: var(--tg-accent-soft);
+  color: var(--tg-accent);
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: filter 120ms ease, transform 110ms ease;
+}
+.tg-header-order-pill:hover {
+  filter: brightness(0.97);
+  transform: translateY(-1px);
+}
+.tg-header-order-pill strong {
+  font-weight: 800;
+}
+.tg-header-order-pill span {
+  opacity: 0.85;
+  font-size: 11px;
+}
+.tg-header-order-pill b {
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Поиск внутри чата */
@@ -6246,6 +6564,18 @@ onBeforeUnmount(() => {
   overflow-y: auto;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .tg-dialog-item--alert,
+  .tg-dialog-item--alert-fresh,
+  .tg-avatar--alert,
+  .tg-unread-pill--alert,
+  .tg-tab__badge--alert,
+  .tg-collapsed-alert-pill,
+  .tg-alert-jump-bar__dot {
+    animation: none !important;
+  }
+}
+
 @media (max-width: 768px) {
   .tg-left,
   .tg-center {
@@ -6259,7 +6589,9 @@ onBeforeUnmount(() => {
   .tg-mobile-back {
     display: grid;
   }
-  .tg-presence-pill {
+  .tg-presence-pill,
+  .tg-header-order-pill span,
+  .tg-header-order-pill b {
     display: none;
   }
   .tg-bottom-wrap {

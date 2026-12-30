@@ -303,6 +303,13 @@ async function openCustomerChatFromOrders(opts: OpenCustomerChatPayload) {
   workspace.expandChats();
   if (!messengerStore.accounts.length) {
     await messengerStore.init().catch(() => {});
+  } else if (
+    opts.accountId
+    && messengerStore.accounts.some((a) => a.id === opts.accountId)
+    && messengerStore.activeAccountId !== opts.accountId
+  ) {
+    messengerStore.activeAccountId = opts.accountId;
+    await messengerStore.fetchDialogs().catch(() => {});
   } else if (!messengerStore.dialogs.length && messengerStore.activeAccountId) {
     await messengerStore.fetchDialogs().catch(() => {});
   }

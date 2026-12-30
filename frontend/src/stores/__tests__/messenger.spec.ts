@@ -264,4 +264,124 @@ describe('useMessengerStore & CRM quick reply interpolation', () => {
       { emoticon: '🔥', documentId: null, count: 1, chosen: true },
     ]);
   });
+
+  it('tracks red alert state and incoming toast notifications on SSE incoming messages and clears them on read/open', async () => {
+    const listeners = new Map<string, (ev: MessageEvent) => void>();
+    class FakeEventSource {
+      onerror: (() => void) | null = null;
+      addEventListener(type: string, cb: (ev: MessageEvent) => void) {
+        listeners.set(type, cb);
+      }
+      close() {}
+    }
+    vi.stubGlobal('EventSource', FakeEventSource as any);
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ ok: true, ticket: 't1', messages: [], has_more: false, matched: false, tags: [] }),
+    })));
+
+    const store = useMessengerStore();
+    store.accounts = [
+      {
+        id: 'acc_1', label: 'Main', telegram_user_id: '1', username: 'main', first_name: 'Main',
+        last_name: null, phone: null, avatar_path: null, status: 'connected', connected: true,
+        last_error: null, is_default: true, unread_total: 0,
+      },
+    ];
+    store.activeAccountId = 'acc_1';
+    store.activePeerId = 'peer_other';
+    store.dialogs = [
+      {
+        account_id: 'acc_1', peer_id: 'peer_alert', customer_id: 'c1', title: 'Иван', username: 'ivan',
+        has_avatar: false, unread_count: 0, is_pinned: false, is_archived: false, is_muted: false,
+        folder_ids: [], last_message_id: 1, last_message_text: '', last_message_media_type: null,
+        last_message_out: false, last_message_at: '2026-12-29 10:00:00', last_read_inbox_max_id: 1,
+        last_read_outbox_max_id: 1, online_status: 'online', last_seen_at: null,
+        active_orders_count: 1, active_delivery_count: 0, active_order_number: 22100,
+        customer_total_orders: 2, tags: [], viewers: [],
+      },
+      {
+        account_id: 'acc_1', peer_id: 'peer_muted', customer_id: null, title: 'Muted', username: null,
+        has_avatar: false, unread_count: 0, is_pinned: false, is_archived: false, is_muted: true,
+        folder_ids: [], last_message_id: 1, last_message_text: '', last_message_media_type: null,
+        last_message_out: false, last_message_at: '2026-12-29 09:00:00', last_read_inbox_max_id: 1,
+        last_read_outbox_max_id: 1, online_status: 'offline', last_seen_at: null,
+        active_orders_count: 0, active_delivery_count: 0, active_order_number: null,
+        customer_total_orders: 0, tags: [], viewers: [],
+      },
+    ];
+
+    await store.connectSse();
+
+    // Incoming message on unmuted non-active chat triggers red alert + toast
+    listeners.get('message:new')?.({
+      data: JSON.stringify({
+        accountId: 'acc_1',
+        peerId: 'peer_alert',
+        unreadCount: 1,
+        message: {
+          account_id: 'acc_1', peer_id: 'peer_alert', telegram_msg_id: 50, direction: 'in',
+          sender_id: 'peer_alert', text: 'Подскажите по заказу!', entities: [], reply_to_msg_id: null,
+          media_type: null, media_meta: null, reactions: [], is_edited: false, is_deleted: false,
+          sent_by_employee_id: null, created_at: '2026-12-29 10:05:00',
+        },
+      }),
+    } as MessageEvent);
+
+    expect(store.hasChatAlert('acc_1', 'peer_alert')).toBe(true);
+    expect(store.incomingToasts).toHaveLength(1);
+    expect(store.incomingToasts[0].title).toBe('Иван');
+    expect(store.incomingToasts[0].orderNumber).toBe(22100);
+    expect(store.incomingToasts[0].text).toBe('Подскажите по заказу!');
+
+    // Second message from same peer updates existing toast instead of duplicating
+    listeners.get('message:new')?.({
+      data: JSON.stringify({
+        accountId: 'acc_1',
+        peerId: 'peer_alert',
+        unreadCount: 2,
+        message: {
+          account_id: 'acc_1', peer_id: 'peer_alert', telegram_msg_id: 51, direction: 'in',
+          sender_id: 'peer_alert', text: 'Жду ответ', entities: [], reply_to_msg_id: null,
+          media_type: null, media_meta: null, reactions: [], is_edited: false, is_deleted: false,
+          sent_by_employee_id: null, created_at: '2026-12-29 10:06:00',
+        },
+      }),
+    } as MessageEvent);
+    expect(store.incomingToasts).toHaveLength(1);
+    expect(store.incomingToasts[0].text).toBe('Жду ответ');
+
+    // Muted chat does NOT trigger alert or toast
+    listeners.get('message:new')?.({
+      data: JSON.stringify({
+        accountId: 'acc_1',
+        peerId: 'peer_muted',
+        unreadCount: 1,
+        message: {
+          account_id: 'acc_1', peer_id: 'peer_muted', telegram_msg_id: 60, direction: 'in',
+          sender_id: 'peer_muted', text: 'Тихое сообщение', entities: [], reply_to_msg_id: null,
+          media_type: null, media_meta: null, reactions: [], is_edited: false, is_deleted: false,
+          sent_by_employee_id: null, created_at: '2026-12-29 10:07:00',
+        },
+      }),
+    } as MessageEvent);
+    expect(store.hasChatAlert('acc_1', 'peer_muted')).toBe(false);
+    expect(store.incomingToasts).toHaveLength(1);
+
+    // Marking dialog read clears alert, toast, and unread_count
+    await store.markDialogRead('peer_alert', 'acc_1');
+    expect(store.hasChatAlert('acc_1', 'peer_alert')).toBe(false);
+    expect(store.incomingToasts).toHaveLength(0);
+    expect(store.dialogs.find((d) => d.peer_id === 'peer_alert')?.unread_count).toBe(0);
+
+    // Re-trigger alert and verify dialog:read_inbox SSE clears it
+    store.markChatAlert('acc_1', 'peer_alert');
+    expect(store.hasChatAlert('acc_1', 'peer_alert')).toBe(true);
+    listeners.get('dialog:read_inbox')?.({
+      data: JSON.stringify({ accountId: 'acc_1', peerId: 'peer_alert', unreadCount: 0 }),
+    } as MessageEvent);
+    expect(store.hasChatAlert('acc_1', 'peer_alert')).toBe(false);
+
+    store.disconnectSse();
+  });
 });
