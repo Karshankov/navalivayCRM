@@ -781,4 +781,48 @@ describe('ClientContextPanel race safety & openOrder', () => {
     orderEl.remove();
     vi.useRealTimers();
   });
+
+  it('displays calm account restrictions directly under avatar/name when present and opens full profile on click', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ ok: true, notes: [] }) })));
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }],
+    });
+    await router.push('/admin/crm/messages');
+    await router.isReady();
+
+    const messenger = useMessengerStore();
+    messenger.activeAccountId = 'acc_1';
+    messenger.activePeerId = 'peer_1';
+    messenger.customerContextByChat['acc_1:peer_1'] = {
+      matched: true,
+      customer: {
+        id: 'c1', first_name: 'Иван', last_name: null, telegram_id: 'peer_1', telegram_username: 'ivan',
+        phone: null, client_number: 10, orders_count: 1, total_spent_byn: 25, discount_blocked_until: '2027-01-15 20:59:59',
+      },
+      cashback: { level: 1, rate: 3, balance_byn: 2, lifetime_spent_byn: 25, frozen: true },
+      active_block: { id: 'b1', reason: 'Спам', block_until: '2027-01-20 00:00:00' },
+      invite_ban: { id: 'ib1', reason: 'Фейки' },
+      discount_block: { blocked: true, until: '2027-01-15 20:59:59', comment: 'Нарушение' },
+      card_payment_blocked: true,
+      tags: [],
+    };
+
+    const panel = mount(ClientContextPanel, {
+      props: { closable: true },
+      global: { plugins: [router] },
+    });
+    await flushPromises();
+
+    const box = panel.find('[data-test="cp-account-restrictions"]');
+    expect(box.exists()).toBe(true);
+    expect(box.text()).toContain('Заблокирован в CRM');
+    expect(box.text()).toContain('Кэшбэк заморожен');
+    expect(box.text()).toContain('Запрещено приглашать');
+    expect(box.text()).toContain('Оплата картой запрещена');
+
+    await box.find('[data-restriction="crm_block"]').trigger('click');
+    expect(panel.emitted('openProfile')).toHaveLength(1);
+    panel.unmount();
+  });
 });

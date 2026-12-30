@@ -152,6 +152,8 @@ export interface MessengerCustomerContext {
   active_block?: { id: string; reason?: string; block_until?: string | null } | null;
   is_tg_blocked?: boolean;
   invite_ban?: { id: string; reason?: string | null; created_at?: string | null } | null;
+  discount_block?: { blocked: boolean; until?: string | null; comment?: string | null } | null;
+  card_payment_blocked?: boolean;
   referrals?: Array<{
     id: string;
     first_name: string | null;

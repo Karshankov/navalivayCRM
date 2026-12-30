@@ -10,6 +10,8 @@ import { db } from '../db.js';
 import { authMiddleware } from '../auth.js';
 import { getCustomerCashbackSummary } from '../utils/cashback-service.js';
 import { createBlock, getActiveBlockForCustomerId, unblockCustomerBlock } from '../utils/customer-blocks.js';
+import { getDiscountBlockStatus } from '../utils/customer-discount-block.js';
+import { getCardCustomerSnapshot } from '../utils/card-payment-service.js';
 import { pickupBarcode } from '../utils/pickup-barcode.js';
 import { renderBarcodePhoto } from '../utils/barcode-image.js';
 import {
@@ -1138,6 +1140,19 @@ crmMessengerRouter.get('/api/admin/crm/messenger/customer-context/:accountId/:pe
       `).get(customer.id) || null;
     } catch { inviteBan = null; }
 
+    let discountBlock = { blocked: false, until: null, comment: null };
+    try {
+      discountBlock = getDiscountBlockStatus(customer);
+    } catch { discountBlock = { blocked: false, until: null, comment: null }; }
+
+    let cardPaymentBlocked = false;
+    try {
+      if (customer.telegram_id || customer.telegram_username) {
+        const cardSnap = getCardCustomerSnapshot(customer.telegram_id || '', customer.telegram_username || '');
+        cardPaymentBlocked = Boolean(cardSnap && cardSnap.enabled === false);
+      }
+    } catch { cardPaymentBlocked = false; }
+
     res.json({
       ok: true,
       matched: true,
@@ -1172,6 +1187,8 @@ crmMessengerRouter.get('/api/admin/crm/messenger/customer-context/:accountId/:pe
       active_block: activeBlock || null,
       is_tg_blocked: Number(dialog?.is_tg_blocked || 0) === 1,
       invite_ban: inviteBan,
+      discount_block: discountBlock,
+      card_payment_blocked: cardPaymentBlocked,
       referrals,
       referrals_count: referrals.length,
       active_orders: activeOrders,

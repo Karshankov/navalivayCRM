@@ -412,13 +412,45 @@
             </div>
           </div>
 
+          <!-- Ограничения на аккаунте (сразу под аватаркой и именем, спокойно и без визуального шума) -->
+          <div
+            v-if="accountRestrictions.length"
+            class="tg-client-restrictions"
+            data-test="cp-account-restrictions"
+          >
+            <button
+              v-for="item in accountRestrictions"
+              :key="item.id"
+              type="button"
+              class="tg-client-restriction-row"
+              :data-restriction="item.id"
+              :title="item.title"
+              @click="emitOpenFullProfile"
+            >
+              <span
+                class="tg-client-restriction-ico"
+                :class="item.severity === 'hard' ? 'tg-client-restriction-ico--hard' : 'tg-client-restriction-ico--soft'"
+                aria-hidden="true"
+              >
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="12" y1="7" x2="12" y2="13" />
+                  <circle cx="12" cy="17.5" r="0.8" fill="currentColor" />
+                </svg>
+              </span>
+              <span class="tg-client-restriction-text">
+                <strong>{{ item.label }}</strong>
+                <small v-if="item.detail">{{ item.detail }}</small>
+              </span>
+              <span class="tg-client-restriction-chev" aria-hidden="true">›</span>
+            </button>
+          </div>
+
           <!-- Спокойная строка кэшбэка внутри карточки профиля (красный % без «Ур.») + карандашик -->
           <div class="tg-client-cashback-row" data-test="cp-cashback-row">
             <div class="tg-client-cashback-row__info">
               <span class="tg-client-cashback-row__label">Кэшбэк</span>
               <span v-if="ctx.cashback" class="tg-client-cashback-row__rate" data-test="cp-cashback-rate">{{ ctx.cashback.rate }}%</span>
               <strong class="tg-client-cashback-row__val">{{ formatMoney(ctx.cashback?.balance_byn ?? 0) }} BYN</strong>
-              <span v-if="ctx.cashback?.frozen" class="tg-client-cashback-row__meta">· заморожен</span>
             </div>
             <button
               type="button"
@@ -449,15 +481,6 @@
               {{ tag.name }}
             </button>
           </div>
-        </div>
-
-        <div v-if="ctx.is_tg_blocked || store.activeDialog?.is_tg_blocked" class="tg-client-blocked-banner">
-          Заблокирован в Telegram
-          <small>Переписка недоступна, пока не разблокируете</small>
-        </div>
-        <div v-else-if="ctx.active_block" class="tg-client-blocked-banner">
-          Клиент заблокирован в CRM
-          <small v-if="ctx.active_block.reason">{{ ctx.active_block.reason }}</small>
         </div>
 
         <!-- Активные заказы: фирменный красный градиент CRM, без серого заголовка сверху -->
@@ -748,13 +771,81 @@ const subViewTitle = computed(() => {
   return '';
 });
 
-const activeRestrictionsCount = computed(() => {
-  let count = 0;
-  if (ctx.value?.is_tg_blocked || store.activeDialog?.is_tg_blocked) count += 1;
-  if (ctx.value?.active_block) count += 1;
-  if (ctx.value?.invite_ban) count += 1;
-  return count;
+const accountRestrictions = computed<Array<{
+  id: string;
+  severity: 'hard' | 'soft';
+  label: string;
+  detail: string;
+  title: string;
+}>>(() => {
+  const list: Array<{
+    id: string;
+    severity: 'hard' | 'soft';
+    label: string;
+    detail: string;
+    title: string;
+  }> = [];
+
+  if (ctx.value?.is_tg_blocked || store.activeDialog?.is_tg_blocked) {
+    list.push({
+      id: 'tg_block',
+      severity: 'hard',
+      label: 'Заблокирован в Telegram',
+      detail: '',
+      title: 'Пользователь заблокирован в Telegram — нажмите, чтобы открыть профиль',
+    });
+  }
+  if (ctx.value?.active_block) {
+    const until = ctx.value.active_block.block_until
+      ? `до ${formatShortDate(ctx.value.active_block.block_until)}`
+      : '';
+    list.push({
+      id: 'crm_block',
+      severity: 'hard',
+      label: 'Заблокирован в CRM',
+      detail: until,
+      title: ctx.value.active_block.reason
+        ? `Заблокирован в CRM: ${ctx.value.active_block.reason}`
+        : 'Клиент заблокирован в CRM — нажмите, чтобы управлять',
+    });
+  }
+  const discountUntil = ctx.value?.discount_block?.until || ctx.value?.customer?.discount_blocked_until || null;
+  const cashbackFrozen = Boolean(ctx.value?.discount_block?.blocked || ctx.value?.cashback?.frozen);
+  if (cashbackFrozen) {
+    list.push({
+      id: 'cashback_frozen',
+      severity: 'soft',
+      label: 'Кэшбэк заморожен',
+      detail: discountUntil ? `до ${formatShortDate(discountUntil)}` : '',
+      title: ctx.value?.discount_block?.comment
+        ? `Кэшбэк заморожен: ${ctx.value.discount_block.comment}`
+        : 'Кэшбэк не начисляется и не списывается — нажмите, чтобы открыть профиль',
+    });
+  }
+  if (ctx.value?.invite_ban) {
+    list.push({
+      id: 'invite_ban',
+      severity: 'soft',
+      label: 'Запрещено приглашать',
+      detail: '',
+      title: ctx.value.invite_ban.reason
+        ? `Запрет приглашений: ${ctx.value.invite_ban.reason}`
+        : 'Клиенту запрещено приглашать новых пользователей',
+    });
+  }
+  if (ctx.value?.card_payment_blocked) {
+    list.push({
+      id: 'card_blocked',
+      severity: 'soft',
+      label: 'Оплата картой запрещена',
+      detail: '',
+      title: 'Оплата картой отключена для этого клиента — нажмите, чтобы открыть профиль',
+    });
+  }
+  return list;
 });
+
+const activeRestrictionsCount = computed(() => accountRestrictions.value.length);
 const hasActiveRestrictions = computed(() => activeRestrictionsCount.value > 0);
 
 const purchaseStats = computed(() => {
@@ -1620,6 +1711,83 @@ async function linkCustomer(customerId: string) {
   height: 1px;
   background: var(--tg-border);
   margin: 4px 6px;
+}
+
+/* Спокойный блок ограничений прямо под аватаркой и именем */
+.tg-client-restrictions {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 9px;
+  border-top: 1px solid var(--tg-border);
+}
+.tg-client-restriction-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  margin: 0 -6px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--tg-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.tg-client-restriction-row:hover {
+  background: var(--tg-surface-hover);
+}
+.tg-client-restriction-ico {
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.tg-client-restriction-ico--hard {
+  background: var(--tg-danger-gradient, linear-gradient(115deg, #ff685a, #fa104f));
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(250, 16, 79, 0.24);
+}
+.tg-client-restriction-ico--soft {
+  background: rgba(250, 16, 79, 0.11);
+  color: #e11d48;
+}
+:global(.tg-crm[data-theme="dark"]) .tg-client-restriction-ico--soft {
+  background: rgba(251, 113, 133, 0.16);
+  color: #fb7185;
+}
+.tg-client-restriction-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.tg-client-restriction-text strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tg-ink);
+  line-height: 1.3;
+}
+.tg-client-restriction-text small {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--tg-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+.tg-client-restriction-chev {
+  color: var(--tg-ink-muted);
+  font-size: 14px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.tg-client-restriction-row:hover .tg-client-restriction-chev {
+  opacity: 1;
 }
 
 /* Спокойная строка кэшбэка внутри карточки клиента (без ярких цветов) */
