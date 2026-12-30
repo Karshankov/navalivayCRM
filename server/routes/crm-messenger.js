@@ -262,24 +262,7 @@ crmMessengerRouter.get('/api/admin/crm/messenger/dialogs', authMiddleware, (req,
         c.first_name AS customer_first_name,
         c.last_name AS customer_last_name,
         c.telegram_username AS customer_username,
-        c.total_orders AS customer_total_orders,
-        (
-          SELECT COUNT(*) FROM orders o
-          WHERE o.customer_id = COALESCE(d.customer_id, c.id)
-            AND o.status IN ('new', 'in_progress', 'completed')
-        ) AS active_orders_count,
-        (
-          SELECT COUNT(*) FROM orders o
-          WHERE o.customer_id = COALESCE(d.customer_id, c.id)
-            AND o.status IN ('new', 'in_progress', 'completed')
-            AND o.delivery_type = 'delivery'
-        ) AS active_delivery_count,
-        (
-          SELECT o.order_number FROM orders o
-          WHERE o.customer_id = COALESCE(d.customer_id, c.id)
-            AND o.status IN ('new', 'in_progress', 'completed')
-          ORDER BY o.created_at DESC LIMIT 1
-        ) AS active_order_number
+        c.total_orders AS customer_total_orders
       FROM tg_dialogs d
       LEFT JOIN customers c ON (
         (d.customer_id IS NOT NULL AND c.id = d.customer_id)
@@ -288,6 +271,32 @@ crmMessengerRouter.get('/api/admin/crm/messenger/dialogs', authMiddleware, (req,
       WHERE d.account_id = ?
       ORDER BY d.is_pinned DESC, d.last_message_at DESC
     `).all(accountId);
+
+    // Активные заказы клиентов одним запросом вместо 3 коррелированных подзапросов на каждый диалог
+    const activeOrderRows = db.prepare(`
+      SELECT customer_id, order_number, delivery_type
+      FROM orders
+      WHERE status IN ('new', 'in_progress', 'completed')
+        AND customer_id IS NOT NULL
+      ORDER BY created_at DESC
+    `).all();
+    const activeOrdersByCustomer = new Map();
+    for (const o of activeOrderRows) {
+      const key = String(o.customer_id);
+      let stat = activeOrdersByCustomer.get(key);
+      if (!stat) {
+        stat = {
+          count: 0,
+          deliveryCount: 0,
+          latestOrderNumber: o.order_number || null,
+        };
+        activeOrdersByCustomer.set(key, stat);
+      }
+      stat.count += 1;
+      if (o.delivery_type === 'delivery') {
+        stat.deliveryCount += 1;
+      }
+    }
 
     // Теги диалогов одним запросом
     const tagRows = db.prepare(`
@@ -311,6 +320,7 @@ crmMessengerRouter.get('/api/admin/crm/messenger/dialogs', authMiddleware, (req,
         })();
         const tags = tagsByPeer.get(r.peer_id) || [];
         const customerId = r.customer_id || r.matched_customer_id || null;
+        const activeStat = customerId ? activeOrdersByCustomer.get(String(customerId)) : null;
         return {
           account_id: r.account_id,
           peer_id: r.peer_id,
@@ -335,9 +345,9 @@ crmMessengerRouter.get('/api/admin/crm/messenger/dialogs', authMiddleware, (req,
           last_read_outbox_max_id: Number(r.last_read_outbox_max_id || 0),
           online_status: r.online_status || 'offline',
           last_seen_at: r.last_seen_at || null,
-          active_orders_count: Number(r.active_orders_count || 0),
-          active_delivery_count: Number(r.active_delivery_count || 0),
-          active_order_number: r.active_order_number || null,
+          active_orders_count: activeStat ? activeStat.count : 0,
+          active_delivery_count: activeStat ? activeStat.deliveryCount : 0,
+          active_order_number: activeStat ? activeStat.latestOrderNumber : null,
           customer_total_orders: Number(r.customer_total_orders || 0),
           tags,
           viewers: getPresenceSnapshot(r.account_id, r.peer_id),
