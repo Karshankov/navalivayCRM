@@ -1388,6 +1388,7 @@
                     </button>
 
                     <button
+                      v-if="compact"
                       type="button"
                       class="tg-composer-ico"
                       :class="{ active: showQuickReplies }"
@@ -1444,9 +1445,9 @@
                 </button>
               </div>
 
-              <!-- Блоки быстрых ответов Telegram Business + CRM -->
+              <!-- В полном режиме быстрые ответы живут в карточке клиента справа; под чатом оставляем только для компактного drawer без правой колонки -->
               <QuickRepliesBar
-                v-if="showQuickReplies"
+                v-if="compact && showQuickReplies"
                 @select-business="onSelectBusinessReply"
                 @select-crm="onSelectCrmReply"
               />
@@ -1467,6 +1468,9 @@
               @open-profile="openFullCustomerHub"
               @create-order="openNativeCreateOrder"
               @open-cashback="openNativeCashbackModal"
+              @select-business="onSelectBusinessReplyFromPanel"
+              @select-crm="onSelectCrmReplyFromPanel"
+              @qr-modal-open-change="qrTemplateModalOpen = $event"
             />
           </div>
         </div>
@@ -1482,6 +1486,9 @@
         @open-profile="openFullCustomerHub"
         @create-order="openNativeCreateOrder"
         @open-cashback="openNativeCashbackModal"
+        @select-business="onSelectBusinessReplyFromPanel"
+        @select-crm="onSelectCrmReplyFromPanel"
+        @qr-modal-open-change="qrTemplateModalOpen = $event"
       />
     </div>
 
@@ -1902,6 +1909,7 @@ const authModalOpen = ref(false);
 const accountManagerOpen = ref(false);
 const analyticsModalOpen = ref(false);
 const automationsModalOpen = ref(false);
+const qrTemplateModalOpen = ref(false);
 const deletingDialog = ref<MessengerDialog | null>(null);
 const newChatModalOpen = ref(false);
 const newChatQuery = ref('');
@@ -3224,6 +3232,18 @@ async function onSelectCrmReply(tpl: CrmQuickReply) {
   }
 }
 
+async function onSelectBusinessReplyFromPanel(item: TelegramQuickReply) {
+  if (props.clientCardMode === 'drawer') closeClientPanel();
+  if (mobileView.value === 'client') mobileView.value = 'chat';
+  await onSelectBusinessReply(item);
+}
+
+async function onSelectCrmReplyFromPanel(tpl: CrmQuickReply) {
+  if (props.clientCardMode === 'drawer') closeClientPanel();
+  if (mobileView.value === 'client') mobileView.value = 'chat';
+  await onSelectCrmReply(tpl);
+}
+
 async function applySlashSuggestion(s: { kind: 'business' | 'crm'; item: any }) {
   draftText.value = '';
   if (s.kind === 'business') await onSelectBusinessReply(s.item);
@@ -3457,7 +3477,8 @@ const hasAnyOverlay = computed(() => Boolean(
   || lightboxSrc.value
   || hubProfilePrefill.value
   || orderCreateOpen.value
-  || cashbackModalTarget.value,
+  || cashbackModalTarget.value
+  || qrTemplateModalOpen.value,
 ));
 
 watch(hasAnyOverlay, (val) => {

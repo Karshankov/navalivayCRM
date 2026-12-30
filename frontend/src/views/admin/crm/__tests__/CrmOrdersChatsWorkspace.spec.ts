@@ -483,6 +483,7 @@ describe('CrmOrdersChatsWorkspace integration', () => {
     expect(messenger.incomingToasts).toHaveLength(0);
     expect(workspace.mode).toBe('expanded');
     expect(messenger.activePeerId).toBe('peer_2');
+    expect(wrapper.find('.tg-qr-bar').exists()).toBe(false);
   });
 });
 
@@ -828,6 +829,131 @@ describe('ClientContextPanel race safety & openOrder', () => {
 
     await box.find('[data-restriction="crm_block"]').trigger('click');
     expect(panel.emitted('openProfile')).toHaveLength(1);
+    panel.unmount();
+  });
+
+  it('renders single-row quick replies inside ClientContextPanel with CRM/Business switch, create/edit modal and delete confirmation', async () => {
+    localStorage.removeItem('navalivay_messenger_cp_qr_tab');
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/quick-replies/acc_1')) {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            crm_templates: [
+              { id: 'tpl_1', title: 'Приветствие', shortcut: 'hello', body: 'Здравствуйте, {имя}!', category: 'general' },
+              { id: 'tpl_2', title: 'Заказ готовится', shortcut: null, body: 'Ваш заказ {заказ} в сборке', category: 'general' },
+              { id: 'tpl_3', title: 'Баланс кэшбэка', shortcut: 'bal', body: 'На балансе {баланс} BYN', category: 'general' },
+            ],
+            telegram_business: [
+              { id: 101, name: 'addr', count: 1, topMessage: 1, text: 'Минск, ул. Примерная 1' },
+            ],
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({ ok: true, notes: [] }) };
+    }));
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }],
+    });
+    await router.push('/admin/crm/messages');
+    await router.isReady();
+
+    const messenger = useMessengerStore();
+    messenger.activeAccountId = 'acc_1';
+    messenger.activePeerId = 'peer_1';
+    await messenger.fetchQuickReplies();
+    messenger.customerContextByChat['acc_1:peer_1'] = {
+      matched: true,
+      customer: {
+        id: 'c1', first_name: 'Анна', last_name: null, telegram_id: 'peer_1', telegram_username: 'anna',
+        phone: null, client_number: 12, orders_count: 2, total_spent_byn: 80, discount_blocked_until: null,
+      },
+      cashback: { level: 1, rate: 3, balance_byn: 4.5, lifetime_spent_byn: 80, frozen: false },
+      tags: [],
+    };
+    const saveSpy = vi.spyOn(messenger, 'saveCrmTemplate').mockResolvedValue(undefined as any);
+    const deleteSpy = vi.spyOn(messenger, 'deleteCrmTemplate').mockResolvedValue(undefined as any);
+
+    const panel = mount(ClientContextPanel, {
+      props: { closable: true },
+      global: { plugins: [router] },
+      attachTo: document.body,
+    });
+    await flushPromises();
+
+    // Карточка быстрых ответов находится справа в карточке клиента и показывает 3 однострочные CRM-плашки
+    const qrCard = panel.find('[data-test="cp-quick-replies-card"]');
+    expect(qrCard.exists()).toBe(true);
+    const rows = qrCard.findAll('[data-test="cp-qr-crm-row"]');
+    expect(rows).toHaveLength(3);
+    expect(rows[0].text()).toContain('Приветствие');
+    expect(rows[1].text()).toContain('Заказ готовится');
+    expect(rows[2].text()).toContain('Баланс кэшбэка');
+
+    // Клик по плашке прокидывает selectCrm
+    await rows[0].find('[data-test="cp-qr-crm-select"]').trigger('click');
+    expect(panel.emitted('selectCrm')?.[0]?.[0]).toMatchObject({ id: 'tpl_1', title: 'Приветствие' });
+
+    // Кнопка «Создать шаблон» открывает модалку и сохраняет шаблон
+    await qrCard.find('[data-test="cp-qr-create-btn"]').trigger('click');
+    await flushPromises();
+    expect(panel.emitted('qrModalOpenChange')?.at(-1)).toEqual([true]);
+    const titleInput = document.body.querySelector('[data-test="qr-modal-title"]') as HTMLInputElement;
+    const bodyInput = document.body.querySelector('[data-test="qr-modal-body"]') as HTMLTextAreaElement;
+    expect(titleInput).toBeTruthy();
+    titleInput.value = 'Спасибо';
+    titleInput.dispatchEvent(new Event('input'));
+    bodyInput.value = 'Спасибо за покупку, {имя}!';
+    bodyInput.dispatchEvent(new Event('input'));
+    await flushPromises();
+    const saveBtn = document.body.querySelector('[data-test="qr-modal-save"]') as HTMLButtonElement;
+    saveBtn.click();
+    await flushPromises();
+    expect(saveSpy).toHaveBeenCalledWith({
+      id: undefined,
+      title: 'Спасибо',
+      shortcut: undefined,
+      body: 'Спасибо за покупку, {имя}!',
+    });
+
+    // Редактирование существующего шаблона открывает модалку с предзаполненными данными
+    await rows[1].find('[data-test="cp-qr-edit-btn"]').trigger('click');
+    await flushPromises();
+    const editTitle = document.body.querySelector('[data-test="qr-modal-title"]') as HTMLInputElement;
+    expect(editTitle.value).toBe('Заказ готовится');
+    editTitle.value = 'Заказ в сборке';
+    editTitle.dispatchEvent(new Event('input'));
+    await flushPromises();
+    (document.body.querySelector('[data-test="qr-modal-save"]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(saveSpy).toHaveBeenLastCalledWith({
+      id: 'tpl_2',
+      title: 'Заказ в сборке',
+      shortcut: undefined,
+      body: 'Ваш заказ {заказ} в сборке',
+    });
+
+    // Удаление через двухшаговое подтверждение в строке
+    await rows[2].find('[data-test="cp-qr-delete-btn"]').trigger('click');
+    await flushPromises();
+    expect(deleteSpy).not.toHaveBeenCalled();
+    await qrCard.find('[data-test="cp-qr-delete-confirm"]').trigger('click');
+    await flushPromises();
+    expect(deleteSpy).toHaveBeenCalledWith('tpl_3');
+
+    // Переключение на Telegram Business
+    await qrCard.find('[data-test="cp-qr-tab-business"]').trigger('click');
+    await flushPromises();
+    expect(qrCard.find('[data-test="cp-qr-create-btn"]').exists()).toBe(false);
+    const bizBtn = qrCard.find('[data-test="cp-qr-business-select"]');
+    expect(bizBtn.exists()).toBe(true);
+    expect(bizBtn.text()).toContain('/addr');
+    await bizBtn.trigger('click');
+    expect(panel.emitted('selectBusiness')?.[0]?.[0]).toMatchObject({ id: 101, name: 'addr' });
+
     panel.unmount();
   });
 });

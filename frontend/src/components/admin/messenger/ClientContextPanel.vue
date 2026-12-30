@@ -579,6 +579,13 @@
             <span v-if="purchaseStats.cancelledCount > 0">Отменено: {{ purchaseStats.cancelledCount }}</span>
           </div>
         </div>
+
+        <!-- Быстрые ответы (Шаблоны CRM / Telegram Business) -->
+        <ClientQuickRepliesCard
+          @select-business="$emit('selectBusiness', $event)"
+          @select-crm="$emit('selectCrm', $event)"
+          @modal-open-change="$emit('qrModalOpenChange', $event)"
+        />
       </div>
 
       <!-- Контакт НЕ найден в базе CRM -->
@@ -735,6 +742,13 @@
             </button>
           </div>
         </div>
+
+        <!-- Быстрые ответы доступны и для непривязанных контактов -->
+        <ClientQuickRepliesCard
+          @select-business="$emit('selectBusiness', $event)"
+          @select-crm="$emit('selectCrm', $event)"
+          @modal-open-change="$emit('qrModalOpenChange', $event)"
+        />
       </div>
     </template>
   </aside>
@@ -743,10 +757,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { useMessengerStore } from '@/stores/messenger';
+import { useMessengerStore, type CrmQuickReply, type TelegramQuickReply } from '@/stores/messenger';
 import { useCrmStore } from '@/stores/crm';
 import { useAdminStore } from '@/stores/admin';
 import { useOrdersChatsWorkspaceStore } from '@/stores/ordersChatsWorkspace';
+import ClientQuickRepliesCard from './ClientQuickRepliesCard.vue';
 
 defineProps<{ closable?: boolean }>();
 const emit = defineEmits<{
@@ -759,6 +774,9 @@ const emit = defineEmits<{
   }];
   createOrder: [payload: { username: string | null }];
   openCashback: [payload: { customerId: string; username: string | null }];
+  selectBusiness: [item: TelegramQuickReply];
+  selectCrm: [item: CrmQuickReply];
+  qrModalOpenChange: [open: boolean];
 }>();
 
 const store = useMessengerStore();
