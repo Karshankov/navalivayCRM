@@ -78,7 +78,7 @@ export function migrateProductReviews() {
           key TEXT PRIMARY KEY,
           value TEXT NOT NULL
         );
-        INSERT OR IGNORE INTO review_settings (key, value) VALUES ('cooldown_days', '90');
+        INSERT OR IGNORE INTO review_settings (key, value) VALUES ('cooldown_days', '30');
         INSERT OR IGNORE INTO review_settings (key, value) VALUES ('lottery_hint_text', 'В конце месяца разыгрываем 5 подарков среди оставивших отзывы');
         INSERT OR IGNORE INTO review_settings (key, value) VALUES ('dev_test_mode', '0');
         INSERT OR IGNORE INTO review_settings (key, value) VALUES ('qa_active', '0');

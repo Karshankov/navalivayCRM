@@ -206,8 +206,14 @@ console.log('\n--- R-API4: настройки отзывов ---');
   const get = await requestJson('/api/admin/crm/review-settings', { headers: authHeaders() });
   ok(get.data.dev_test_mode === true, 'settings get matches');
   ok(typeof get.data.manager_avatar_url === 'string', 'manager avatar url in settings');
-  // Задержка между отзывами убрана: всегда ноль, настройкой не меняется.
-  ok(get.data.cooldown_days === 0, 'задержка всегда нулевая');
+  ok(get.data.cooldown_days === 30, 'дефолтная задержка 30 дней');
+
+  const patchCooldown = await requestJson('/api/admin/crm/review-settings', {
+    method: 'PATCH',
+    headers: authHeaders(),
+    body: JSON.stringify({ cooldown_days: 45 }),
+  });
+  ok(patchCooldown.response.status === 200 && patchCooldown.data.cooldown_days === 45, 'cooldown_days сохраняется');
 }
 
 console.log('\n--- A-API6: reject pending review ---');

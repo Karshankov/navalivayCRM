@@ -175,6 +175,9 @@ const unavailableCopy = computed(() => {
   if (effectiveLine.value.eligibility.reason === "not_purchased") {
     return "Отзыв можно оставить только на купленные товары.";
   }
+  if (effectiveLine.value.eligibility.reason === "order_too_old") {
+    return "Отзыв можно оставить только на покупки с 10 декабря.";
+  }
   return "Сейчас нельзя оставить отзыв на эту позицию.";
 });
 

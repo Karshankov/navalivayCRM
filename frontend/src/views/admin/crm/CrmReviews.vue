@@ -21,6 +21,47 @@
       </header>
 
       <section
+        aria-label="Настройки отзывов"
+        class="crm-reviews-panel crm-reviews-settings"
+        data-test="review-cooldown-settings"
+      >
+        <div class="crm-reviews-settings-copy">
+          <h2 class="crm-reviews-settings-title">Пауза на повторный отзыв</h2>
+          <p class="crm-reviews-settings-desc">
+            Через сколько дней клиент сможет снова оставить отзыв на тот же вкус или вариант товара.
+            Отзывы принимаются за покупки с 10 декабря.
+          </p>
+        </div>
+
+        <form class="crm-reviews-settings-form" @submit.prevent="saveCooldownDays">
+          <label class="crm-reviews-settings-field" for="review-cooldown-days">
+            <span class="sr-only">Пауза в днях</span>
+            <input
+              id="review-cooldown-days"
+              v-model.number="cooldownDaysInput"
+              type="number"
+              min="1"
+              max="365"
+              step="1"
+              inputmode="numeric"
+              class="crm-reviews-settings-input"
+              data-test="review-cooldown-input"
+              :disabled="savingCooldown"
+            />
+            <span class="crm-reviews-settings-unit">дн.</span>
+          </label>
+          <button
+            type="submit"
+            class="crm-reviews-settings-save"
+            data-test="review-cooldown-save"
+            :disabled="savingCooldown || !isCooldownDirty || !isCooldownValid"
+          >
+            {{ savingCooldown ? "Сохраняем…" : "Сохранить" }}
+          </button>
+        </form>
+      </section>
+
+      <section
         id="reviews-panel-moderation"
         aria-label="Отзывы на модерации"
         class="crm-reviews-panel"
@@ -261,6 +302,15 @@ const crmStore = useCrmStore();
 
 const loading = ref(false);
 const moderatingId = ref<string | null>(null);
+const cooldownDaysSaved = ref<number>(30);
+const cooldownDaysInput = ref<number>(30);
+const savingCooldown = ref(false);
+
+const isCooldownValid = computed(() => {
+  const n = Number(cooldownDaysInput.value);
+  return Number.isInteger(n) && n >= 1 && n <= 365;
+});
+const isCooldownDirty = computed(() => Number(cooldownDaysInput.value) !== cooldownDaysSaved.value);
 
 const pendingCount = ref(0);
 const pendingReviews = ref<ReviewItem[]>([]);
@@ -299,6 +349,7 @@ const API_ERROR_MESSAGES: Record<string, string> = {
   not_found: "Запись не найдена. Обновите список.",
   missing_fields: "Не все поля заполнены.",
   invalid_star_rating: "Оценка должна быть от 1 до 5.",
+  invalid_cooldown_days: "Укажите целое число дней от 1 до 365.",
   failed: "Не удалось выполнить операцию. Попробуйте ещё раз.",
 };
 
@@ -400,9 +451,47 @@ async function moderateConfirmed() {
 }
 
 
+async function loadReviewSettings() {
+  try {
+    const res = await fetch("/api/admin/crm/review-settings", { headers: authHeaders() });
+    if (!res.ok) return;
+    const data = await res.json();
+    const parsed = Number(data?.cooldown_days);
+    if (Number.isInteger(parsed) && parsed >= 1) {
+      cooldownDaysSaved.value = parsed;
+      cooldownDaysInput.value = parsed;
+    }
+  } catch {
+    // Non-critical: keep default 30 days
+  }
+}
+
+async function saveCooldownDays() {
+  if (!isCooldownValid.value || savingCooldown.value) return;
+  const days = Math.floor(Number(cooldownDaysInput.value));
+  savingCooldown.value = true;
+  try {
+    const response = await fetch("/api/admin/crm/review-settings", {
+      method: "PATCH",
+      headers: authHeaders(),
+      body: JSON.stringify({ cooldown_days: days }),
+    });
+    if (!response.ok) {
+      showToast("error", await parseApiError(response, "Не удалось сохранить паузу между отзывами."));
+      return;
+    }
+    const data = await response.json().catch(() => null);
+    const saved = Number(data?.cooldown_days ?? days);
+    cooldownDaysSaved.value = Number.isInteger(saved) && saved >= 1 ? saved : days;
+    cooldownDaysInput.value = cooldownDaysSaved.value;
+    showToast("success", `Пауза на повторный отзыв обновлена: ${cooldownDaysSaved.value} дн.`);
+  } finally {
+    savingCooldown.value = false;
+  }
+}
+
 onMounted(async () => {
-  // Раздел один: грузим очередь модерации и счётчик.
-  await loadReviews();
+  await Promise.all([loadReviews(), loadReviewSettings()]);
 });
 
 onUnmounted(() => {
@@ -511,6 +600,94 @@ onUnmounted(() => {
   border-radius: 19px;
   background: #ffffff;
   box-shadow: 0 12px 35px #20386908;
+}
+
+.crm-reviews-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 24px;
+  margin-bottom: 18px;
+}
+
+.crm-reviews-settings-copy {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.crm-reviews-settings-title {
+  margin: 0;
+  color: #081b4b;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.crm-reviews-settings-desc {
+  margin: 5px 0 0;
+  color: #7584a7;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.crm-reviews-settings-form {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.crm-reviews-settings-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border: 1px solid #dce8fa;
+  border-radius: 11px;
+  background: #f7fbff;
+}
+
+.crm-reviews-settings-input {
+  width: 68px;
+  border: 0;
+  background: transparent;
+  color: #081b4b;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+.crm-reviews-settings-unit {
+  color: #64799e;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.crm-reviews-settings-save {
+  min-height: 40px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--crm-reference-primary);
+  color: #ffffff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 8px 16px #148cff28;
+  transition: filter 0.15s ease, opacity 0.15s ease;
+}
+
+.crm-reviews-settings-save:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+.crm-reviews-settings-save:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
 }
 
 .crm-reviews-panel-head {

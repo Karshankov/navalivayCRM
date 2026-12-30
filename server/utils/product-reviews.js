@@ -26,6 +26,15 @@ export const CUSTOMER_ORDER_HISTORY_LAUNCH = Object.freeze({
   day: 22,
 });
 
+/** Earliest purchase date eligible for leaving new product reviews (Europe/Minsk). */
+export const REVIEW_ELIGIBLE_ORDER_SINCE = Object.freeze({
+  year: 2026,
+  month: 12,
+  day: 10,
+});
+
+export const DEFAULT_REVIEW_COOLDOWN_DAYS = 30;
+
 export function getCustomerOrderHistoryLaunchIso() {
   const override = getReviewSetting('customer_history_since', '');
   if (override) {
@@ -43,6 +52,26 @@ export function getCustomerOrderHistoryLaunchIso() {
     CUSTOMER_ORDER_HISTORY_LAUNCH.year,
     CUSTOMER_ORDER_HISTORY_LAUNCH.month,
     CUSTOMER_ORDER_HISTORY_LAUNCH.day,
+  ).toISOString();
+}
+
+export function getReviewEligibleSinceIso() {
+  const override = getReviewSetting('review_eligible_since', '');
+  if (override) {
+    const match = String(override).trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (match) {
+      return getUtcDateForTimeZoneLocalTime(
+        Number(match[1]),
+        Number(match[2]),
+        Number(match[3]),
+      ).toISOString();
+    }
+  }
+
+  return getUtcDateForTimeZoneLocalTime(
+    REVIEW_ELIGIBLE_ORDER_SINCE.year,
+    REVIEW_ELIGIBLE_ORDER_SINCE.month,
+    REVIEW_ELIGIBLE_ORDER_SINCE.day,
   ).toISOString();
 }
 
@@ -65,11 +94,26 @@ function customerHistoryTimestampSqlExpr(alias) {
 }
 
 function buildCustomerHistoryVisibilityClause(alias = 'o') {
-  const launchParam = getCustomerOrderHistoryLaunchIso().replace('T', ' ').replace('Z', '');
+  const launchParam = getCustomerOrderHistoryLaunchIso()
+    .replace('T', ' ')
+    .replace('Z', '')
+    .replace(/\.000$/, '');
 
   return {
     sql: `${customerHistoryTimestampSqlExpr(alias)} >= ?`,
     param: launchParam,
+  };
+}
+
+function buildReviewEligibilitySinceClause(alias = 'o') {
+  const sinceParam = getReviewEligibleSinceIso()
+    .replace('T', ' ')
+    .replace('Z', '')
+    .replace(/\.000$/, '');
+
+  return {
+    sql: `${customerHistoryTimestampSqlExpr(alias)} >= ?`,
+    param: sinceParam,
   };
 }
 
@@ -131,9 +175,11 @@ export { MIN_REVIEW_BODY_LENGTH, MAX_REVIEW_BODY_LENGTH };
 
 export const REVIEW_ERROR_MESSAGES = Object.freeze({
   pending_moderation:
-    'Вы уже отправили отзыв на эту линейку. Мы проверим его и опубликуем после одобрения.',
-  // cooldown больше не наступает: задержки между отзывами нет.
-  cooldown: 'Отзыв на эту линейку уже оставлен.',
+    'Вы уже отправили отзыв на этот товар. Мы проверим его и опубликуем после одобрения.',
+  cooldown:
+    'Недавно вы уже оставляли отзыв на этот товар. Подождите, прежде чем писать снова.',
+  already_reviewed: 'Вы уже оставили отзыв на эту покупку.',
+  order_too_old: 'Отзыв можно оставить только на покупки с 10 декабря.',
   not_purchased: 'Отзыв можно оставить только на товары, которые вы уже покупали.',
   order_not_reviewable: 'Отзыв можно оставить только после выдачи заказа.',
   review_body_too_short: 'Напишите отзыв подробнее - минимум 20 символов.',
@@ -278,11 +324,9 @@ export function setReviewSetting(key, value) {
   ).run(key, String(value));
 }
 
-/* Задержка между отзывами убрана: раньше здесь читался
-   cooldown_days, но теперь купил позицию — можно её оценить.
-   Функция оставлена, чтобы не трогать зависимый код. */
 export function getCooldownDays() {
-  return 0;
+  const raw = Number(getReviewSetting('cooldown_days', String(DEFAULT_REVIEW_COOLDOWN_DAYS)));
+  return Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : DEFAULT_REVIEW_COOLDOWN_DAYS;
 }
 
 export function isDevTestModeEnabled() {
@@ -506,16 +550,117 @@ function getLatestReviewForGroup(customerId, groupId) {
   `).get(customerId, groupId);
 }
 
+function resolveFlavorIdentity(item, groupId, groupName = null) {
+  const productId = item?.product_id ? String(item.product_id) : null;
+  const variantId = item?.variant_id ? String(item.variant_id) : '';
+  const variantName = resolvePurchasedVariantFromOrderItem(item, groupName);
+  const normalizedVariantName = normalizePurchasedVariantToken(variantName);
+  const dedupeKey = productId
+    ? `prod:${productId}:${variantId}`
+    : normalizedVariantName
+      ? `group:${groupId}:var:${normalizedVariantName}`
+      : `group:${groupId}`;
+  return {
+    productId,
+    variantId,
+    variantName,
+    normalizedVariantName,
+    dedupeKey,
+  };
+}
+
+/**
+ * Находит последний отзыв клиента на тот же конкретный вкус/вариант товара
+ * (в пределах линейки `groupId`) среди указанных статусов.
+ * Разные вкусы или сопротивления одной линейки (разные `product_id` или
+ * `variant_id`) не блокируют друг друга.
+ */
+function findLatestFlavorReview({
+  customerId,
+  groupId,
+  productId = null,
+  variantId = '',
+  normalizedVariantName = '',
+  statuses = [REVIEW_STATUSES.PENDING, REVIEW_STATUSES.APPROVED],
+}) {
+  if (!statuses.length) return null;
+  const statusPlaceholders = statuses.map(() => '?').join(', ');
+
+  if (productId) {
+    return db.prepare(`
+      SELECT pr.*
+      FROM product_reviews pr
+      LEFT JOIN order_items oi ON oi.id = pr.order_item_id
+      WHERE pr.customer_id = ?
+        AND pr.group_id = ?
+        AND pr.status IN (${statusPlaceholders})
+        AND (
+          (oi.product_id = ? AND COALESCE(oi.variant_id, '') = ?)
+          OR (
+            oi.id IS NULL
+            AND (
+              (? != '' AND COALESCE(pr.purchased_variant_id, '') = ?)
+              OR (? != '' AND LOWER(TRIM(COALESCE(pr.purchased_variant_name, ''))) = ?)
+              OR (COALESCE(pr.purchased_variant_id, '') = '' AND COALESCE(TRIM(pr.purchased_variant_name), '') = '')
+            )
+          )
+        )
+      ORDER BY pr.created_at DESC, pr.rowid DESC
+      LIMIT 1
+    `).get(
+      customerId,
+      groupId,
+      ...statuses,
+      productId,
+      variantId,
+      variantId,
+      variantId,
+      normalizedVariantName,
+      normalizedVariantName,
+    );
+  }
+
+  if (normalizedVariantName) {
+    return db.prepare(`
+      SELECT pr.*
+      FROM product_reviews pr
+      WHERE pr.customer_id = ?
+        AND pr.group_id = ?
+        AND pr.status IN (${statusPlaceholders})
+        AND (
+          LOWER(TRIM(COALESCE(pr.purchased_variant_name, ''))) = ?
+          OR COALESCE(TRIM(pr.purchased_variant_name), '') = ''
+        )
+      ORDER BY pr.created_at DESC, pr.rowid DESC
+      LIMIT 1
+    `).get(customerId, groupId, ...statuses, normalizedVariantName);
+  }
+
+  return db.prepare(`
+    SELECT pr.*
+    FROM product_reviews pr
+    WHERE pr.customer_id = ?
+      AND pr.group_id = ?
+      AND pr.status IN (${statusPlaceholders})
+    ORDER BY pr.created_at DESC, pr.rowid DESC
+    LIMIT 1
+  `).get(customerId, groupId, ...statuses);
+}
+
+function getLatestReviewForOrderItem(customerId, orderItemId) {
+  if (!orderItemId) return null;
+  return db.prepare(`
+    SELECT *
+    FROM product_reviews
+    WHERE customer_id = ? AND order_item_id = ? AND status != ?
+    ORDER BY created_at DESC, rowid DESC
+    LIMIT 1
+  `).get(customerId, orderItemId, REVIEW_STATUSES.REJECTED);
+}
+
 function resolvePendingModerationBlock({ customerId, groupId, orderId = null, orderItemId = null }) {
   if (orderItemId) {
-    const itemReview = db.prepare(`
-      SELECT *
-      FROM product_reviews
-      WHERE customer_id = ? AND order_item_id = ? AND status != ?
-      ORDER BY created_at DESC
-      LIMIT 1
-    `).get(customerId, orderItemId, REVIEW_STATUSES.REJECTED);
-
+    const itemReview = getLatestReviewForOrderItem(customerId, orderItemId);
     if (itemReview) {
       return {
         canReview: false,
@@ -532,7 +677,7 @@ function resolvePendingModerationBlock({ customerId, groupId, orderId = null, or
       SELECT *
       FROM product_reviews
       WHERE customer_id = ? AND group_id = ? AND order_id = ? AND status = ?
-      ORDER BY created_at DESC
+      ORDER BY created_at DESC, rowid DESC
       LIMIT 1
     `).get(customerId, groupId, orderId, REVIEW_STATUSES.PENDING);
 
@@ -559,6 +704,39 @@ function resolvePendingModerationBlock({ customerId, groupId, orderId = null, or
   return null;
 }
 
+function resolveScopedOrderItem(orderId, groupId, orderItemId = null) {
+  if (!orderId) return null;
+  return orderItemId
+    ? db.prepare(`
+        SELECT
+          oi.id,
+          oi.product_id,
+          oi.variant_id,
+          oi.variant_name,
+          oi.product_title,
+          oi.group_name,
+          oi.base_product_title
+        FROM order_items oi
+        INNER JOIN products p ON p.id = oi.product_id
+        WHERE oi.id = ? AND oi.order_id = ? AND p.groupId = ?
+      `).get(orderItemId, orderId, groupId)
+    : db.prepare(`
+        SELECT
+          oi.id,
+          oi.product_id,
+          oi.variant_id,
+          oi.variant_name,
+          oi.product_title,
+          oi.group_name,
+          oi.base_product_title
+        FROM order_items oi
+        INNER JOIN products p ON p.id = oi.product_id
+        WHERE oi.order_id = ? AND p.groupId = ?
+        ORDER BY oi.rowid ASC
+        LIMIT 1
+      `).get(orderId, groupId);
+}
+
 function resolveDevBypassEligibility({
   customerId,
   groupId,
@@ -569,38 +747,13 @@ function resolveDevBypassEligibility({
   let scopedItem = null;
 
   if (orderId) {
-    scopedItem = orderItemId
-      ? db.prepare(`
-          SELECT
-            oi.id,
-            oi.variant_id,
-            oi.variant_name,
-            oi.product_title,
-            oi.group_name,
-            oi.base_product_title
-          FROM order_items oi
-          INNER JOIN products p ON p.id = oi.product_id
-          WHERE oi.id = ? AND oi.order_id = ? AND p.groupId = ?
-        `).get(orderItemId, orderId, groupId)
-      : db.prepare(`
-          SELECT
-            oi.id,
-            oi.variant_id,
-            oi.variant_name,
-            oi.product_title,
-            oi.group_name,
-            oi.base_product_title
-          FROM order_items oi
-          INNER JOIN products p ON p.id = oi.product_id
-          WHERE oi.order_id = ? AND p.groupId = ?
-          ORDER BY oi.rowid ASC
-          LIMIT 1
-        `).get(orderId, groupId);
+    scopedItem = resolveScopedOrderItem(orderId, groupId, orderItemId);
   } else {
     const purchase = db.prepare(`
       SELECT
         oi.id AS order_item_id,
         oi.order_id,
+        oi.product_id,
         oi.variant_id,
         oi.variant_name,
         oi.product_title,
@@ -619,6 +772,7 @@ function resolveDevBypassEligibility({
       scopedOrderId = purchase.order_id;
       scopedItem = {
         id: purchase.order_item_id,
+        product_id: purchase.product_id,
         variant_id: purchase.variant_id,
         variant_name: purchase.variant_name,
         product_title: purchase.product_title,
@@ -651,85 +805,165 @@ export function getGroupReviewEligibility({
     return { canReview: false, reason: 'missing_context' };
   }
 
-  const pendingBlock = resolvePendingModerationBlock({ customerId, groupId, orderId, orderItemId });
-  if (pendingBlock) return pendingBlock;
+  // 1) Конкретная строка заказа уже оценена (pending или approved) —
+  //    проверяем первой, чтобы старые уже оценённые заказы показывали свой отзыв.
+  if (orderItemId) {
+    const exactItemBlock = resolvePendingModerationBlock({ customerId, groupId, orderId, orderItemId });
+    if (exactItemBlock) return exactItemBlock;
+  }
 
   if (devBypass) {
+    if (!orderItemId) {
+      const pendingBlock = resolvePendingModerationBlock({ customerId, groupId, orderId });
+      if (pendingBlock) return pendingBlock;
+    }
     return resolveDevBypassEligibility({ customerId, groupId, orderId, orderItemId });
   }
 
-  const purchaseVisibility = buildCustomerHistoryVisibilityClause('o');
-  const purchase = db.prepare(`
-    SELECT
-      oi.id AS order_item_id,
-      oi.order_id,
-      oi.variant_id,
-      oi.variant_name,
-      oi.product_title,
-      oi.group_name,
-      oi.base_product_title,
-      o.id AS order_id_ref,
-      o.status,
-      o.completed_at,
-      o.created_at
-    FROM order_items oi
-    INNER JOIN orders o ON o.id = oi.order_id
-    INNER JOIN products p ON p.id = oi.product_id
-    WHERE o.customer_id = ?
-      AND p.groupId = ?
-      AND o.status IN ('delivered', 'completed')
-      AND ${purchaseVisibility.sql}
-    ORDER BY COALESCE(o.completed_at, o.updated_at, o.created_at) DESC
-    LIMIT 1
-  `).get(customerId, groupId, purchaseVisibility.param);
+  const reviewSince = buildReviewEligibilitySinceClause('o');
+  let scopedOrderId = orderId;
+  let scopedItem = null;
 
-  if (!purchase) {
-    return { canReview: false, reason: 'not_purchased' };
+  if (orderId) {
+    const targetOrder = db.prepare(`
+      SELECT
+        o.id,
+        o.customer_id,
+        o.status,
+        CASE WHEN ${reviewSince.sql} THEN 1 ELSE 0 END AS within_review_window
+      FROM orders o
+      WHERE o.id = ?
+    `).get(reviewSince.param, orderId);
+
+    if (!targetOrder || targetOrder.customer_id !== customerId || !COMPLETED_ORDER_STATUSES.has(targetOrder.status)) {
+      return { canReview: false, reason: 'not_purchased' };
+    }
+
+    scopedItem = resolveScopedOrderItem(orderId, groupId, orderItemId);
+    if (!scopedItem) {
+      return { canReview: false, reason: 'not_purchased' };
+    }
+
+    if (!Number(targetOrder.within_review_window)) {
+      return { canReview: false, reason: 'order_too_old' };
+    }
+  } else {
+    const purchase = db.prepare(`
+      SELECT
+        oi.id AS order_item_id,
+        oi.order_id,
+        oi.product_id,
+        oi.variant_id,
+        oi.variant_name,
+        oi.product_title,
+        oi.group_name,
+        oi.base_product_title
+      FROM order_items oi
+      INNER JOIN orders o ON o.id = oi.order_id
+      INNER JOIN products p ON p.id = oi.product_id
+      WHERE o.customer_id = ?
+        AND p.groupId = ?
+        AND o.status IN ('delivered', 'completed')
+        AND ${reviewSince.sql}
+      ORDER BY ${customerHistoryTimestampSqlExpr('o')} DESC, oi.rowid ASC
+      LIMIT 1
+    `).get(customerId, groupId, reviewSince.param);
+
+    if (!purchase) {
+      const olderPurchase = db.prepare(`
+        SELECT 1
+        FROM order_items oi
+        INNER JOIN orders o ON o.id = oi.order_id
+        INNER JOIN products p ON p.id = oi.product_id
+        WHERE o.customer_id = ?
+          AND p.groupId = ?
+          AND o.status IN ('delivered', 'completed')
+        LIMIT 1
+      `).get(customerId, groupId);
+      return { canReview: false, reason: olderPurchase ? 'order_too_old' : 'not_purchased' };
+    }
+
+    scopedOrderId = purchase.order_id;
+    scopedItem = {
+      id: purchase.order_item_id,
+      product_id: purchase.product_id,
+      variant_id: purchase.variant_id,
+      variant_name: purchase.variant_name,
+      product_title: purchase.product_title,
+      group_name: purchase.group_name,
+      base_product_title: purchase.base_product_title,
+    };
   }
 
-  /* Задержки между отзывами нет: купил позицию — можешь её оценить.
-     От повторной отправки по одной покупке защищает проверка
-     pending_moderation выше: пока отзыв не проверен, второй не уйдёт. */
+  // Если orderItemId не передавали явно, проверяем найденную позицию на уже оставленный отзыв.
+  if (!orderItemId && scopedItem?.id) {
+    const exactItemReview = getLatestReviewForOrderItem(customerId, scopedItem.id);
+    if (exactItemReview) {
+      return {
+        canReview: false,
+        reason: exactItemReview.status === REVIEW_STATUSES.PENDING ? 'pending_moderation' : 'already_reviewed',
+        reviewId: exactItemReview.id,
+        existingReview: exactItemReview,
+      };
+    }
+  }
 
-  const scopedOrderId = orderId || purchase.order_id;
-  const scopedItem = orderItemId
-    ? db.prepare(`
-        SELECT
-          oi.id,
-          oi.variant_id,
-          oi.variant_name,
-          oi.product_title,
-          oi.group_name,
-          oi.base_product_title
-        FROM order_items oi
-        INNER JOIN products p ON p.id = oi.product_id
-        WHERE oi.id = ? AND oi.order_id = ? AND p.groupId = ?
-      `).get(orderItemId, scopedOrderId, groupId)
-    : db.prepare(`
-        SELECT
-          oi.id,
-          oi.variant_id,
-          oi.variant_name,
-          oi.product_title,
-          oi.group_name,
-          oi.base_product_title
-        FROM order_items oi
-        INNER JOIN products p ON p.id = oi.product_id
-        WHERE oi.order_id = ? AND p.groupId = ?
-        ORDER BY oi.rowid ASC
-        LIMIT 1
-      `).get(scopedOrderId, groupId);
-
-  const itemForVariant = scopedItem || purchase;
   const groupName = db.prepare('SELECT name FROM category_groups WHERE id = ?').get(groupId)?.name || null;
+  const flavor = resolveFlavorIdentity(scopedItem, groupId, groupName);
+
+  // 2) Pending-отзыв на тот же вкус/вариант (даже из другого заказа) блокирует повторную отправку.
+  const pendingFlavorReview = findLatestFlavorReview({
+    customerId,
+    groupId,
+    productId: flavor.productId,
+    variantId: flavor.variantId,
+    normalizedVariantName: flavor.normalizedVariantName,
+    statuses: [REVIEW_STATUSES.PENDING],
+  });
+  if (pendingFlavorReview) {
+    return {
+      canReview: false,
+      reason: 'pending_moderation',
+      reviewId: pendingFlavorReview.id,
+      existingReview: pendingFlavorReview,
+    };
+  }
+
+  // 3) Одобренный отзыв на тот же вкус/вариант включает паузу cooldown_days (по умолчанию 30 дней).
+  const cooldownDays = getCooldownDays();
+  if (cooldownDays > 0) {
+    const latestApproved = findLatestFlavorReview({
+      customerId,
+      groupId,
+      productId: flavor.productId,
+      variantId: flavor.variantId,
+      normalizedVariantName: flavor.normalizedVariantName,
+      statuses: [REVIEW_STATUSES.APPROVED],
+    });
+    if (latestApproved) {
+      const createdAt = new Date(latestApproved.created_at);
+      if (!Number.isNaN(createdAt.getTime())) {
+        const cooldownEnds = new Date(createdAt.getTime() + cooldownDays * 24 * 60 * 60 * 1000);
+        if (Date.now() < cooldownEnds.getTime()) {
+          return {
+            canReview: false,
+            reason: 'cooldown',
+            cooldownEndsAt: cooldownEnds.toISOString(),
+            reviewId: latestApproved.id,
+            existingReview: latestApproved,
+          };
+        }
+      }
+    }
+  }
 
   return {
     canReview: true,
     reason: 'eligible',
     orderId: scopedOrderId,
-    orderItemId: scopedItem?.id || purchase.order_item_id,
-    purchasedVariantId: scopedItem?.variant_id || purchase.variant_id || null,
-    purchasedVariantName: resolvePurchasedVariantFromOrderItem(itemForVariant, groupName),
+    orderItemId: scopedItem?.id || null,
+    purchasedVariantId: scopedItem?.variant_id || null,
+    purchasedVariantName: flavor.variantName,
   };
 }
 
@@ -924,11 +1158,21 @@ export function buildOrderLineIconsFromGroups(groups, maxVisible = 4) {
   };
 }
 
-/* Подсказка в истории заказов появлялась только при задержке между
-   отзывами. Задержки больше нет — купил позицию, значит можешь её
-   оценить, поэтому подсказка не нужна. */
-function buildOrderHistoryReviewHint(_order, _customerId, _options = {}) {
-  return null;
+function buildOrderHistoryReviewHint(order, customerId, { devBypass = false } = {}) {
+  if (!customerId || !['delivered', 'completed'].includes(order.status)) {
+    return null;
+  }
+
+  const lines = buildReviewableLinesForOrder(order, customerId, { devBypass });
+  if (!lines.length) return null;
+
+  const hasReviewable = lines.some((line) => line.eligibility.canReview);
+  if (hasReviewable) return null;
+
+  const hasCooldown = lines.some((line) => line.eligibility.reason === 'cooldown');
+  if (!hasCooldown) return null;
+
+  return 'Отзыв на этот товар уже оставлен';
 }
 
 export function serializeOrderHistoryCard(order, customerId = null, { devBypass = false } = {}) {
@@ -1158,12 +1402,19 @@ export function getReviewPromptForCustomer(customer, { devBypass = false } = {})
   /* Позиции собираем со ВСЕХ заказов, а не с первого попавшегося:
      иначе счётчик показывал «ждёт 1», даже когда на оценку ждут
      несколько покупок из разных заказов. Порядок — от свежих заказов
-     к старым, поэтому первым в очереди идёт последний полученный. */
+     к старым, поэтому первым в очереди идёт последний полученный.
+     Одинаковый вкус/вариант из разных заказов дедуплицируем — один
+     товар не должен появляться в очереди дважды подряд. */
   const queue = [];
+  const seenFlavorKeys = new Set();
   for (const order of orders) {
     const lines = buildReviewableLinesForOrder(order, customer.id, { devBypass });
     for (const line of lines) {
       if (!line.eligibility.canReview) continue;
+      const primaryItem = line.items?.[0] || null;
+      const { dedupeKey } = resolveFlavorIdentity(primaryItem, line.group_id, line.group_name);
+      if (seenFlavorKeys.has(dedupeKey)) continue;
+      seenFlavorKeys.add(dedupeKey);
       queue.push({ order, line });
     }
   }
@@ -1258,79 +1509,85 @@ export function createProductReview({
     throw err;
   }
 
-  const eligibility = getGroupReviewEligibility({
-    customerId,
-    groupId,
-    orderId,
-    orderItemId,
-    devBypass,
-  });
-
-  if (!eligibility.canReview) {
-    throw createReviewError(eligibility.reason || 'not_eligible', eligibility);
-  }
-
-  const groupMeta = db.prepare(`
-    SELECT g.id, g.categoryId AS category_id, c.slug, c.storefront_filters_profile
-    FROM category_groups g
-    LEFT JOIN categories c ON c.id = g.categoryId
-    WHERE g.id = ?
-  `).get(groupId);
-
-  if (!groupMeta) {
-    const err = new Error('group_not_found');
-    err.code = 'group_not_found';
-    throw err;
-  }
-
-  const tagIds = Array.isArray(quickTagIds) ? [...new Set(quickTagIds.map(String))] : [];
-  if (tagIds.length > 0) {
-    const expectedCategoryKey = resolveReviewCategoryKey({
-      slug: groupMeta.slug,
-      storefrontFiltersProfile: groupMeta.storefront_filters_profile,
-    });
-    const placeholders = tagIds.map(() => '?').join(', ');
-    const found = db.prepare(
-      `SELECT id FROM review_quick_tags
-       WHERE id IN (${placeholders}) AND is_active = 1
-         AND category_key = ? AND star_rating = ?`,
-    ).all(...tagIds, expectedCategoryKey, normalizedRating);
-    if (found.length !== tagIds.length) {
-      const err = new Error('invalid_quick_tags');
-      err.code = 'invalid_quick_tags';
-      throw err;
-    }
-  }
-
   const reviewId = randomUUID();
   const now = new Date().toISOString();
 
-  db.prepare(`
-    INSERT INTO product_reviews (
-      id, customer_id, order_id, order_item_id, group_id, category_id,
-      purchased_variant_id, purchased_variant_name,
-      rating, body_text, quick_tag_ids, status, is_anonymous,
-      created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    reviewId,
-    customerId,
-    orderId,
-    eligibility.orderItemId || orderItemId || null,
-    groupId,
-    groupMeta.category_id || null,
-    eligibility.purchasedVariantId || null,
-    eligibility.purchasedVariantName || null,
-    normalizedRating,
-    trimmedBody,
-    JSON.stringify(tagIds),
-    REVIEW_STATUSES.PENDING,
-    isAnonymous ? 1 : 0,
-    now,
-    now,
-  );
+  // Проверяем eligibility и вставляем отзыв в одной IMMEDIATE-транзакции,
+  // чтобы два одновременных клика не смогли обойти паузу/модерацию.
+  const insertReview = db.transaction(() => {
+    const eligibility = getGroupReviewEligibility({
+      customerId,
+      groupId,
+      orderId,
+      orderItemId,
+      devBypass,
+    });
 
-  return db.prepare('SELECT * FROM product_reviews WHERE id = ?').get(reviewId);
+    if (!eligibility.canReview) {
+      throw createReviewError(eligibility.reason || 'not_eligible', eligibility);
+    }
+
+    const groupMeta = db.prepare(`
+      SELECT g.id, g.categoryId AS category_id, c.slug, c.storefront_filters_profile
+      FROM category_groups g
+      LEFT JOIN categories c ON c.id = g.categoryId
+      WHERE g.id = ?
+    `).get(groupId);
+
+    if (!groupMeta) {
+      const err = new Error('group_not_found');
+      err.code = 'group_not_found';
+      throw err;
+    }
+
+    const tagIds = Array.isArray(quickTagIds) ? [...new Set(quickTagIds.map(String))] : [];
+    if (tagIds.length > 0) {
+      const expectedCategoryKey = resolveReviewCategoryKey({
+        slug: groupMeta.slug,
+        storefrontFiltersProfile: groupMeta.storefront_filters_profile,
+      });
+      const placeholders = tagIds.map(() => '?').join(', ');
+      const found = db.prepare(
+        `SELECT id FROM review_quick_tags
+         WHERE id IN (${placeholders}) AND is_active = 1
+           AND category_key = ? AND star_rating = ?`,
+      ).all(...tagIds, expectedCategoryKey, normalizedRating);
+      if (found.length !== tagIds.length) {
+        const err = new Error('invalid_quick_tags');
+        err.code = 'invalid_quick_tags';
+        throw err;
+      }
+    }
+
+    db.prepare(`
+      INSERT INTO product_reviews (
+        id, customer_id, order_id, order_item_id, group_id, category_id,
+        purchased_variant_id, purchased_variant_name,
+        rating, body_text, quick_tag_ids, status, is_anonymous,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      reviewId,
+      customerId,
+      orderId,
+      eligibility.orderItemId || orderItemId || null,
+      groupId,
+      groupMeta.category_id || null,
+      eligibility.purchasedVariantId || null,
+      eligibility.purchasedVariantName || null,
+      normalizedRating,
+      trimmedBody,
+      JSON.stringify(tagIds),
+      REVIEW_STATUSES.PENDING,
+      isAnonymous ? 1 : 0,
+      now,
+      now,
+    );
+
+    return db.prepare('SELECT * FROM product_reviews WHERE id = ?').get(reviewId);
+  });
+
+  return insertReview.immediate();
 }
 
 /**

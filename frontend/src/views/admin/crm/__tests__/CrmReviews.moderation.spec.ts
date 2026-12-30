@@ -127,4 +127,37 @@ describe("CrmReviews: очередь модерации", () => {
     expect(/одобр/i.test(modalText)).toBe(true);
     w.unmount();
   });
+
+  it("загружает и сохраняет паузу на повторный отзыв (cooldown_days)", async () => {
+    const patches: Array<{ url: string; body: unknown }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, opts?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("review-settings") && opts?.method === "PATCH") {
+        const body = JSON.parse(String(opts.body || "{}"));
+        patches.push({ url: u, body });
+        return { ok: true, json: async () => ({ cooldown_days: body.cooldown_days }) };
+      }
+      if (u.includes("review-settings")) {
+        return { ok: true, json: async () => ({ cooldown_days: 30 }) };
+      }
+      if (u.includes("pending-count")) return { ok: true, json: async () => ({ count: 0 }) };
+      if (u.includes("product-reviews")) return { ok: true, json: async () => ({ items: [] }) };
+      return { ok: true, json: async () => ({ items: [] }) };
+    }));
+
+    const w = mountPage();
+    await flushPromises();
+
+    const input = q(w, '[data-test="review-cooldown-input"]');
+    expect((input.element as HTMLInputElement).value).toBe("30");
+
+    await input.setValue("45");
+    await q(w, '[data-test="review-cooldown-settings"] form').trigger("submit");
+    await flushPromises();
+
+    expect(patches).toHaveLength(1);
+    expect(patches[0].body).toEqual({ cooldown_days: 45 });
+    expect(w.text()).toContain("45 дн.");
+    w.unmount();
+  });
 });
