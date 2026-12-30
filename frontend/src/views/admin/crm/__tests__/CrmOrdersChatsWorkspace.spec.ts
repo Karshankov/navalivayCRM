@@ -391,8 +391,9 @@ describe('CrmOrdersChatsWorkspace integration', () => {
     expect(messenger.activePeerId).toBe('peer_1');
     expect(wrapper!.find('[data-peer-id="peer_1"]').classes()).not.toContain('tg-dialog-item--alert');
 
-    // No duplicate controls in expanded left sidebar: no .tg-acc-stack, no Archive tab in .tg-tabs
+    // No duplicate controls in expanded left sidebar: no .tg-acc-stack, no .tg-tag-strip, no Archive tab in .tg-tabs
     expect(wrapper!.find('.tg-acc-stack').exists()).toBe(false);
+    expect(wrapper!.find('.tg-tag-strip').exists()).toBe(false);
     const tabLabels = wrapper!.findAll('.tg-tab').map((t) => t.text());
     expect(tabLabels.some((l) => l.includes('Архив'))).toBe(false);
 

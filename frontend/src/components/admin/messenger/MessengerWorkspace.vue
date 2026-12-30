@@ -393,22 +393,6 @@
           </button>
         </div>
 
-        <!-- Компактная строка CRM-тегов (если есть) -->
-        <div v-if="!isCollapsed && store.tags.length" class="tg-tag-strip">
-          <button
-            v-for="tag in store.tags"
-            :key="tag.id"
-            type="button"
-            class="tg-tag-pill"
-            :class="{ active: store.activeTagId === tag.id }"
-            :style="store.activeTagId === tag.id ? { background: tag.color, color: '#fff', borderColor: tag.color } : {}"
-            @click="selectTag(tag.id)"
-          >
-            <i class="tg-tag-dot" :style="{ background: store.activeTagId === tag.id ? '#fff' : tag.color }" />
-            {{ tag.name }}
-          </button>
-        </div>
-
         <!-- Поисковые результаты по всем сообщениям -->
         <div v-if="!isCollapsed && store.searchQuery.trim().length >= 2 && globalResults.length" class="tg-global-results">
           <div class="tg-global-results__head">Сообщения ({{ globalResults.length }})</div>
@@ -2782,11 +2766,6 @@ function selectFolder(folderId: number) {
   void store.fetchDialogs();
 }
 
-function selectTag(tagId: string) {
-  store.activeTagId = store.activeTagId === tagId ? '' : tagId;
-  void store.fetchDialogs();
-}
-
 let searchDebounce: ReturnType<typeof setTimeout> | null = null;
 function debouncedFetchDialogs() {
   if (searchDebounce) clearTimeout(searchDebounce);
@@ -4171,44 +4150,6 @@ onBeforeUnmount(() => {
 .tg-crm[data-theme="dark"] .tg-mini-pill--wait-red {
   background: rgba(244, 63, 94, 0.22);
   color: #fb7185;
-}
-
-/* Полоса тегов CRM */
-.tg-tag-strip {
-  display: flex;
-  gap: 5px;
-  padding: 2px 12px 8px;
-  border-bottom: 1px solid var(--tg-border);
-  overflow-x: auto;
-  scrollbar-width: none;
-  flex-shrink: 0;
-}
-.tg-tag-strip::-webkit-scrollbar {
-  display: none;
-}
-.tg-tag-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--tg-border-strong);
-  background: var(--tg-surface-elevated);
-  color: var(--tg-ink-secondary);
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: border-color 120ms ease, background-color 120ms ease;
-}
-.tg-tag-pill:hover {
-  background: var(--tg-surface-hover);
-  border-color: var(--tg-accent);
-}
-.tg-tag-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
 }
 
 /* Список чатов */
