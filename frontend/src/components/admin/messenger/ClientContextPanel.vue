@@ -460,9 +460,8 @@
           <small v-if="ctx.active_block.reason">{{ ctx.active_block.reason }}</small>
         </div>
 
-        <!-- Активные заказы: фирменный красный градиент CRM + «Открыть» (с 1.5с spotlight) и «Отменить заказ» -->
+        <!-- Активные заказы: фирменный красный градиент CRM, без серого заголовка сверху -->
         <div v-if="ctx.active_orders?.length" class="tg-client-section">
-          <div class="tg-client-section__title">Активные заказы ({{ ctx.active_orders.length }})</div>
           <p v-if="orderError" class="tg-cp-error-note">{{ orderError }}</p>
           <div class="tg-client-orders">
             <div
@@ -471,10 +470,19 @@
               class="tg-client-order tg-client-order--active"
               data-test="cp-active-order-card"
             >
-              <div class="tg-client-order__top">
-                <strong>#{{ ord.order_number }}</strong>
-                <span class="tg-client-order__badge tg-client-order__badge--active" :data-status="ord.status">{{ statusLabel(ord.status) }}</span>
-                <b>{{ formatMoney(ord.final_amount) }} BYN</b>
+              <div class="tg-client-order__top tg-client-order__top--active">
+                <div class="tg-client-order__heading">
+                  <strong>#{{ ord.order_number }}</strong>
+                  <span class="tg-client-order__label">— Активный заказ</span>
+                </div>
+                <span
+                  class="tg-client-order__badge tg-client-order__badge--active"
+                  data-test="cp-active-order-status"
+                  :data-status="ord.status"
+                >{{ statusLabel(ord.status) }}</span>
+              </div>
+              <div class="tg-client-order__price-row" data-test="cp-active-order-price">
+                <strong class="tg-client-order__price">{{ formatMoney(ord.final_amount) }} BYN</strong>
               </div>
               <div class="tg-client-order__meta tg-client-order__meta--active">
                 {{ ord.delivery_type === 'delivery' ? 'Яндекс Доставка' : 'Самовывоз' }}
@@ -1975,47 +1983,6 @@ async function linkCustomer(customerId: string) {
   gap: 6px;
   transition: border-color 140ms ease, transform 140ms ease;
 }
-.tg-client-order--active {
-  padding: 13px;
-  border-radius: 15px;
-  border: 0;
-  background: var(--tg-danger-gradient, linear-gradient(115deg, #ff685a, #fa104f));
-  color: #ffffff;
-  box-shadow: 0 10px 24px rgba(250, 16, 79, 0.24);
-  gap: 8px;
-}
-.tg-client-order--active .tg-client-order__top strong,
-.tg-client-order--active .tg-client-order__top b {
-  color: #ffffff;
-}
-.tg-client-order__badge--active {
-  background: rgba(255, 255, 255, 0.22);
-  color: #ffffff;
-  backdrop-filter: blur(4px);
-}
-.tg-client-order__meta--active {
-  color: rgba(255, 255, 255, 0.88);
-}
-.tg-client-order__btn--white {
-  border: 0;
-  background: #ffffff;
-  color: #e11d48;
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14);
-}
-.tg-client-order__btn--white:hover {
-  background: #fff5f6;
-  color: #be123c;
-}
-.tg-client-order__btn--ghost-light {
-  border: 1px solid rgba(255, 255, 255, 0.42);
-  background: rgba(255, 255, 255, 0.14);
-  color: #ffffff;
-}
-.tg-client-order__btn--ghost-light:hover {
-  border-color: rgba(255, 255, 255, 0.78);
-  background: rgba(255, 255, 255, 0.24);
-  color: #ffffff;
-}
 .tg-client-order--clickable:hover {
   border-color: var(--tg-accent);
   transform: translateY(-1px);
@@ -2053,11 +2020,92 @@ async function linkCustomer(customerId: string) {
   font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
-  transition: border-color 120ms ease, color 120ms ease;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
 }
 .tg-client-order__btn:hover {
   border-color: var(--tg-accent);
   color: var(--tg-accent);
+}
+/* Активный заказ — фирменный красный градиент CRM (идёт после базовых правил, чтобы гарантированно перекрывать цвета) */
+.tg-client-order--active {
+  padding: 13px;
+  border-radius: 15px;
+  border: 0;
+  background: var(--tg-danger-gradient, linear-gradient(115deg, #ff685a, #fa104f));
+  color: #ffffff;
+  box-shadow: 0 10px 24px rgba(250, 16, 79, 0.24);
+  gap: 7px;
+}
+.tg-client-order__top--active {
+  align-items: center;
+  gap: 8px;
+}
+.tg-client-order__heading {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.tg-client-order__heading strong {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+.tg-client-order__label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #ffffff;
+}
+.tg-client-order__badge--active {
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 11px;
+  font-weight: 750;
+  padding: 3px 9px;
+  flex-shrink: 0;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+}
+.tg-client-order__price-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-start;
+}
+.tg-client-order__price {
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.tg-client-order__meta--active {
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+}
+.tg-client-order__btn--white {
+  border: 0;
+  background: #ffffff;
+  color: #0f172a;
+  padding: 8px 10px;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14);
+}
+.tg-client-order__btn--white:hover {
+  background: #fff5f6;
+  color: #be123c;
+}
+.tg-client-order__btn--ghost-light {
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  padding: 8px 10px;
+}
+.tg-client-order__btn--ghost-light:hover {
+  border-color: #ffffff;
+  background: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
 }
 .tg-client-avatar__img {
   width: 100%;

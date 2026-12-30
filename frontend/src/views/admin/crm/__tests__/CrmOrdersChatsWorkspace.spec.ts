@@ -717,9 +717,14 @@ describe('ClientContextPanel race safety & openOrder', () => {
     expect(purchasesCard.text()).toContain('в кассе: 2');
     expect(purchasesCard.text()).toContain('52,6 BYN');
 
-    // Active order card has red gradient class and ONLY Open + Cancel Order buttons
+    // Active order card has red gradient class, no grey header above it, "— Активный заказ", white status pill, left-aligned price, and ONLY Open + Cancel Order buttons
+    expect(panel.text()).not.toContain('Активные заказы (1)');
     const activeCard = panel.find('[data-test="cp-active-order-card"]');
     expect(activeCard.classes()).toContain('tg-client-order--active');
+    expect(activeCard.text()).toContain('#21198');
+    expect(activeCard.text()).toContain('— Активный заказ');
+    expect(activeCard.find('[data-test="cp-active-order-status"]').text().trim()).toBe('Новый');
+    expect(activeCard.find('[data-test="cp-active-order-price"]').text().trim()).toBe('18 BYN');
     expect(activeCard.find('[data-test="cp-active-order-open"]').text().trim()).toBe('Открыть');
     expect(activeCard.find('[data-test="cp-active-order-cancel"]').text().trim()).toBe('Отменить заказ');
 
