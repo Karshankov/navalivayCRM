@@ -814,11 +814,15 @@ describe('ClientContextPanel race safety & openOrder', () => {
     });
     await flushPromises();
 
+    expect(panel.findAll('[data-test="cp-account-restrictions"]')).toHaveLength(1);
     const box = panel.find('[data-test="cp-account-restrictions"]');
     expect(box.exists()).toBe(true);
     expect(box.text()).toContain('Заблокирован в CRM');
+    expect(box.text()).toContain('Спам');
     expect(box.text()).toContain('Кэшбэк заморожен');
+    expect(box.text()).toContain('Нарушение');
     expect(box.text()).toContain('Запрещено приглашать');
+    expect(box.text()).toContain('Фейки');
     expect(box.text()).toContain('Оплата картой запрещена');
 
     await box.find('[data-restriction="crm_block"]').trigger('click');

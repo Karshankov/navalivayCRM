@@ -9,7 +9,12 @@ import express from 'express';
 import { db } from '../db.js';
 import { authMiddleware } from '../auth.js';
 import { getCustomerCashbackSummary } from '../utils/cashback-service.js';
-import { createBlock, getActiveBlockForCustomerId, unblockCustomerBlock } from '../utils/customer-blocks.js';
+import {
+  createBlock,
+  getActiveBlockForCustomerId,
+  getPendingBanForUsername,
+  unblockCustomerBlock,
+} from '../utils/customer-blocks.js';
 import { getDiscountBlockStatus } from '../utils/customer-discount-block.js';
 import { getCardCustomerSnapshot } from '../utils/card-payment-service.js';
 import { pickupBarcode } from '../utils/pickup-barcode.js';
@@ -1038,6 +1043,24 @@ crmMessengerRouter.get('/api/admin/crm/messenger/customer-context/:accountId/:pe
     `).all(accountId, peerId);
 
     if (!customer) {
+      const peerUsername = dialog?.username || '';
+      let pendingBlock = null;
+      try {
+        if (peerUsername) pendingBlock = getPendingBanForUsername(peerUsername);
+      } catch { pendingBlock = null; }
+
+      let pendingInviteBan = null;
+      try {
+        if (peerUsername) {
+          pendingInviteBan = db.prepare(`
+            SELECT id, reason, created_at
+            FROM pending_customer_invite_bans
+            WHERE telegram_username = ? COLLATE NOCASE
+            LIMIT 1
+          `).get(peerUsername) || null;
+        }
+      } catch { pendingInviteBan = null; }
+
       return res.json({
         ok: true,
         matched: false,
@@ -1048,13 +1071,18 @@ crmMessengerRouter.get('/api/admin/crm/messenger/customer-context/:accountId/:pe
           phone: dialog?.phone || null,
           is_tg_blocked: Number(dialog?.is_tg_blocked || 0) === 1,
         },
+        active_block: pendingBlock || null,
+        invite_ban: pendingInviteBan,
         is_tg_blocked: Number(dialog?.is_tg_blocked || 0) === 1,
         tags,
       });
     }
 
     const cashback = getCustomerCashbackSummary(customer.id);
-    const activeBlock = getActiveBlockForCustomerId(customer.id);
+    const activeBlock = getActiveBlockForCustomerId(customer.id)
+      || (customer.telegram_username || dialog?.username
+        ? getPendingBanForUsername(customer.telegram_username || dialog?.username || '')
+        : null);
     const activeOrders = db.prepare(`
       SELECT id, order_number, status, delivery_type, delivery_address,
              COALESCE(final_amount, total_amount) AS final_amount,
@@ -1133,11 +1161,19 @@ crmMessengerRouter.get('/api/admin/crm/messenger/customer-context/:accountId/:pe
     let inviteBan = null;
     try {
       inviteBan = db.prepare(`
-        SELECT id, reason, created_at
-        FROM invite_bans
-        WHERE customer_id = ? AND revoked_at IS NULL
-        ORDER BY created_at DESC LIMIT 1
+        SELECT id, reason, banned_at AS created_at
+        FROM customer_invite_bans
+        WHERE customer_id = ? AND active = 1
+        ORDER BY banned_at DESC LIMIT 1
       `).get(customer.id) || null;
+      if (!inviteBan && (customer.telegram_username || dialog?.username)) {
+        inviteBan = db.prepare(`
+          SELECT id, reason, created_at
+          FROM pending_customer_invite_bans
+          WHERE telegram_username = ? COLLATE NOCASE
+          LIMIT 1
+        `).get(customer.telegram_username || dialog?.username) || null;
+      }
     } catch { inviteBan = null; }
 
     let discountBlock = { blocked: false, until: null, comment: null };

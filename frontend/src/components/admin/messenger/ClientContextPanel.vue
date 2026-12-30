@@ -412,7 +412,7 @@
             </div>
           </div>
 
-          <!-- Ограничения на аккаунте (сразу под аватаркой и именем, спокойно и без визуального шума) -->
+          <!-- Ограничения на аккаунте (ровно по левой линейке под аватаркой и именем) -->
           <div
             v-if="accountRestrictions.length"
             class="tg-client-restrictions"
@@ -432,16 +432,18 @@
                 :class="item.severity === 'hard' ? 'tg-client-restriction-ico--hard' : 'tg-client-restriction-ico--soft'"
                 aria-hidden="true"
               >
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
-                  <line x1="12" y1="7" x2="12" y2="13" />
-                  <circle cx="12" cy="17.5" r="0.8" fill="currentColor" />
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="12" y1="6.5" x2="12" y2="13.5" />
+                  <circle cx="12" cy="17.8" r="0.9" fill="currentColor" />
                 </svg>
               </span>
-              <span class="tg-client-restriction-text">
-                <strong>{{ item.label }}</strong>
-                <small v-if="item.detail">{{ item.detail }}</small>
+              <span class="tg-client-restriction-body">
+                <span class="tg-client-restriction-head">
+                  <strong class="tg-client-restriction-label">{{ item.label }}</strong>
+                  <small v-if="item.until" class="tg-client-restriction-until">{{ item.until }}</small>
+                </span>
+                <span v-if="item.reason" class="tg-client-restriction-reason">{{ item.reason }}</span>
               </span>
-              <span class="tg-client-restriction-chev" aria-hidden="true">›</span>
             </button>
           </div>
 
@@ -650,6 +652,40 @@
             </div>
           </div>
 
+          <div
+            v-if="accountRestrictions.length"
+            class="tg-client-restrictions"
+            data-test="cp-account-restrictions"
+          >
+            <button
+              v-for="item in accountRestrictions"
+              :key="item.id"
+              type="button"
+              class="tg-client-restriction-row"
+              :data-restriction="item.id"
+              :title="item.title"
+              @click="emitOpenFullProfile"
+            >
+              <span
+                class="tg-client-restriction-ico"
+                :class="item.severity === 'hard' ? 'tg-client-restriction-ico--hard' : 'tg-client-restriction-ico--soft'"
+                aria-hidden="true"
+              >
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="12" y1="6.5" x2="12" y2="13.5" />
+                  <circle cx="12" cy="17.8" r="0.9" fill="currentColor" />
+                </svg>
+              </span>
+              <span class="tg-client-restriction-body">
+                <span class="tg-client-restriction-head">
+                  <strong class="tg-client-restriction-label">{{ item.label }}</strong>
+                  <small v-if="item.until" class="tg-client-restriction-until">{{ item.until }}</small>
+                </span>
+                <span v-if="item.reason" class="tg-client-restriction-reason">{{ item.reason }}</span>
+              </span>
+            </button>
+          </div>
+
           <div v-if="ctx.tags?.length" class="tg-client-assigned-tags">
             <button
               v-for="tag in ctx.tags"
@@ -775,14 +811,16 @@ const accountRestrictions = computed<Array<{
   id: string;
   severity: 'hard' | 'soft';
   label: string;
-  detail: string;
+  until: string;
+  reason: string;
   title: string;
 }>>(() => {
   const list: Array<{
     id: string;
     severity: 'hard' | 'soft';
     label: string;
-    detail: string;
+    until: string;
+    reason: string;
     title: string;
   }> = [];
 
@@ -791,7 +829,8 @@ const accountRestrictions = computed<Array<{
       id: 'tg_block',
       severity: 'hard',
       label: 'Заблокирован в Telegram',
-      detail: '',
+      until: '',
+      reason: 'Переписка недоступна',
       title: 'Пользователь заблокирован в Telegram — нажмите, чтобы открыть профиль',
     });
   }
@@ -799,37 +838,43 @@ const accountRestrictions = computed<Array<{
     const until = ctx.value.active_block.block_until
       ? `до ${formatShortDate(ctx.value.active_block.block_until)}`
       : '';
+    const reason = String(ctx.value.active_block.reason || '').trim();
     list.push({
       id: 'crm_block',
       severity: 'hard',
       label: 'Заблокирован в CRM',
-      detail: until,
-      title: ctx.value.active_block.reason
-        ? `Заблокирован в CRM: ${ctx.value.active_block.reason}`
+      until,
+      reason,
+      title: reason
+        ? `Заблокирован в CRM: ${reason}`
         : 'Клиент заблокирован в CRM — нажмите, чтобы управлять',
     });
   }
   const discountUntil = ctx.value?.discount_block?.until || ctx.value?.customer?.discount_blocked_until || null;
   const cashbackFrozen = Boolean(ctx.value?.discount_block?.blocked || ctx.value?.cashback?.frozen);
   if (cashbackFrozen) {
+    const reason = String(ctx.value?.discount_block?.comment || '').trim();
     list.push({
       id: 'cashback_frozen',
       severity: 'soft',
       label: 'Кэшбэк заморожен',
-      detail: discountUntil ? `до ${formatShortDate(discountUntil)}` : '',
-      title: ctx.value?.discount_block?.comment
-        ? `Кэшбэк заморожен: ${ctx.value.discount_block.comment}`
+      until: discountUntil ? `до ${formatShortDate(discountUntil)}` : '',
+      reason,
+      title: reason
+        ? `Кэшбэк заморожен: ${reason}`
         : 'Кэшбэк не начисляется и не списывается — нажмите, чтобы открыть профиль',
     });
   }
   if (ctx.value?.invite_ban) {
+    const reason = String(ctx.value.invite_ban.reason || '').trim();
     list.push({
       id: 'invite_ban',
       severity: 'soft',
       label: 'Запрещено приглашать',
-      detail: '',
-      title: ctx.value.invite_ban.reason
-        ? `Запрет приглашений: ${ctx.value.invite_ban.reason}`
+      until: '',
+      reason,
+      title: reason
+        ? `Запрет приглашений: ${reason}`
         : 'Клиенту запрещено приглашать новых пользователей',
     });
   }
@@ -838,7 +883,8 @@ const accountRestrictions = computed<Array<{
       id: 'card_blocked',
       severity: 'soft',
       label: 'Оплата картой запрещена',
-      detail: '',
+      until: '',
+      reason: '',
       title: 'Оплата картой отключена для этого клиента — нажмите, чтобы открыть профиль',
     });
   }
@@ -1713,35 +1759,37 @@ async function linkCustomer(customerId: string) {
   margin: 4px 6px;
 }
 
-/* Спокойный блок ограничений прямо под аватаркой и именем */
+/* Спокойный блок ограничений строго по левой линейке карточки */
 .tg-client-restrictions {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding-top: 9px;
+  gap: 8px;
+  padding-top: 10px;
   border-top: 1px solid var(--tg-border);
 }
 .tg-client-restriction-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: start;
+  column-gap: 9px;
   width: 100%;
-  padding: 4px 6px;
-  margin: 0 -6px;
+  padding: 2px 0;
+  margin: 0;
   border: 0;
-  border-radius: 9px;
+  border-radius: 8px;
   background: transparent;
   color: var(--tg-ink);
   text-align: left;
   cursor: pointer;
-  transition: background-color 120ms ease;
+  transition: opacity 120ms ease;
 }
 .tg-client-restriction-row:hover {
-  background: var(--tg-surface-hover);
+  opacity: 0.78;
 }
 .tg-client-restriction-ico {
-  width: 19px;
-  height: 19px;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
   border-radius: 50%;
   display: inline-grid;
   place-items: center;
@@ -1750,44 +1798,53 @@ async function linkCustomer(customerId: string) {
 .tg-client-restriction-ico--hard {
   background: var(--tg-danger-gradient, linear-gradient(115deg, #ff685a, #fa104f));
   color: #ffffff;
-  box-shadow: 0 2px 6px rgba(250, 16, 79, 0.24);
+  box-shadow: 0 2px 6px rgba(250, 16, 79, 0.22);
 }
 .tg-client-restriction-ico--soft {
-  background: rgba(250, 16, 79, 0.11);
+  background: rgba(250, 16, 79, 0.1);
+  border: 1px solid rgba(250, 16, 79, 0.26);
   color: #e11d48;
 }
 :global(.tg-crm[data-theme="dark"]) .tg-client-restriction-ico--soft {
-  background: rgba(251, 113, 133, 0.16);
+  background: rgba(251, 113, 133, 0.14);
+  border-color: rgba(251, 113, 133, 0.32);
   color: #fb7185;
 }
-.tg-client-restriction-text {
-  flex: 1;
+.tg-client-restriction-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
   min-width: 0;
+  text-align: left;
+}
+.tg-client-restriction-head {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
   gap: 5px;
+  width: 100%;
 }
-.tg-client-restriction-text strong {
+.tg-client-restriction-label {
+  font-family: 'Montserrat', Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: -0.015em;
   color: var(--tg-ink);
   line-height: 1.3;
 }
-.tg-client-restriction-text small {
+.tg-client-restriction-until {
   font-size: 11px;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--tg-ink-muted);
   font-variant-numeric: tabular-nums;
 }
-.tg-client-restriction-chev {
-  color: var(--tg-ink-muted);
-  font-size: 14px;
-  opacity: 0;
-  transition: opacity 120ms ease;
-}
-.tg-client-restriction-row:hover .tg-client-restriction-chev {
-  opacity: 1;
+.tg-client-restriction-reason {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--tg-ink-secondary);
+  line-height: 1.35;
+  word-break: break-word;
 }
 
 /* Спокойная строка кэшбэка внутри карточки клиента (без ярких цветов) */
