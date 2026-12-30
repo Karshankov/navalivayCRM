@@ -213,7 +213,9 @@ function splitConsumablePositionLabel(title, variantName) {
   return { name: cleanTitle, spec: '' };
 }
 
-function computeGroupSales7d(db) {
+function computeGroupSales(db, { windowDays = 7, source = 'all' } = {}) {
+  const days = Math.min(Math.max(Math.floor(toNumber(windowDays, 7)), 1), 365);
+  const windowModifier = `-${days} days`;
   const salesByGroup = new Map();
   const add = (groupId, qty) => {
     if (!groupId) return;
@@ -221,24 +223,26 @@ function computeGroupSales7d(db) {
     salesByGroup.set(key, (salesByGroup.get(key) || 0) + toNumber(qty));
   };
 
-  try {
-    const orderSales = db.prepare(`
-      SELECT
-        p.groupId AS groupId,
-        COALESCE(SUM(COALESCE(oi.quantity, 0)), 0) AS qty
-      FROM orders o
-      JOIN order_items oi ON oi.order_id = o.id
-      JOIN products p ON p.id = COALESCE(oi.base_product_id, oi.product_id)
-      WHERE o.status = 'delivered'
-        AND p.groupId IS NOT NULL
-        AND DATETIME(COALESCE(o.completed_at, o.issued_at, o.created_at)) >= DATETIME('now', '-7 days')
-      GROUP BY p.groupId
-    `).all();
-    for (const row of orderSales) {
-      add(row.groupId, row.qty);
+  if (source !== 'pos_only') {
+    try {
+      const orderSales = db.prepare(`
+        SELECT
+          p.groupId AS groupId,
+          COALESCE(SUM(COALESCE(oi.quantity, 0)), 0) AS qty
+        FROM orders o
+        JOIN order_items oi ON oi.order_id = o.id
+        JOIN products p ON p.id = COALESCE(oi.base_product_id, oi.product_id)
+        WHERE o.status = 'delivered'
+          AND p.groupId IS NOT NULL
+          AND DATETIME(COALESCE(o.completed_at, o.issued_at, o.created_at)) >= DATETIME('now', ?)
+        GROUP BY p.groupId
+      `).all(windowModifier);
+      for (const row of orderSales) {
+        add(row.groupId, row.qty);
+      }
+    } catch {
+      // Таблицы orders/order_items могут отсутствовать в минимальной тестовой БД
     }
-  } catch {
-    // Таблицы orders/order_items могут отсутствовать в минимальной тестовой БД
   }
 
   try {
@@ -252,9 +256,9 @@ function computeGroupSales7d(db) {
       WHERE ps.status = 'completed'
         AND psi.source = 'catalog'
         AND p.groupId IS NOT NULL
-        AND DATETIME(COALESCE(ps.completed_at, ps.created_at)) >= DATETIME('now', '-7 days')
+        AND DATETIME(COALESCE(ps.completed_at, ps.created_at)) >= DATETIME('now', ?)
       GROUP BY p.groupId
-    `).all();
+    `).all(windowModifier);
     for (const row of posSales) {
       add(row.groupId, row.qty);
     }
@@ -265,7 +269,265 @@ function computeGroupSales7d(db) {
   return salesByGroup;
 }
 
-function computePositionStats(db, discounts) {
+const CATALOG_V2_REST_SETTINGS_KEY = 'catalog_v2_rest_settings';
+
+export const DEFAULT_CATALOG_V2_REST_SETTINGS = Object.freeze({
+  salesWindowDays: 7,
+  salesSource: 'all',
+  buyDaysLimit: 4,
+  buyVariantsPct: 50,
+  soonDaysHorizon: 14,
+  moveRetailMax: 1,
+  zeroHideAfterDays: 15,
+  calcDefaultDays: 14,
+  calcDayOptions: [7, 14, 21, 30],
+});
+
+function parseBoundedInt(value, { min, max, fallback, strict, code, label }) {
+  if (value === undefined || value === null || value === '') {
+    return fallback;
+  }
+  const num = Number(value);
+  if (!Number.isFinite(num) || !Number.isInteger(num) || num < min || num > max) {
+    if (strict) {
+      throw createCatalogV2Error(400, code, `${label}: укажите целое число от ${min} до ${max}`);
+    }
+    return fallback;
+  }
+  return num;
+}
+
+function normalizeRestSettings(raw = {}, { strict = false } = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+
+  const salesWindowDays = parseBoundedInt(src.salesWindowDays, {
+    min: 1,
+    max: 90,
+    fallback: DEFAULT_CATALOG_V2_REST_SETTINGS.salesWindowDays,
+    strict,
+    code: 'invalid_sales_window_days',
+    label: 'Период расчёта продаж',
+  });
+
+  let salesSource = DEFAULT_CATALOG_V2_REST_SETTINGS.salesSource;
+  if (src.salesSource !== undefined && src.salesSource !== null && src.salesSource !== '') {
+    if (src.salesSource === 'all' || src.salesSource === 'pos_only') {
+      salesSource = src.salesSource;
+    } else if (strict) {
+      throw createCatalogV2Error(400, 'invalid_sales_source', 'Некорректный источник продаж');
+    }
+  }
+
+  const buyDaysLimit = parseBoundedInt(src.buyDaysLimit, {
+    min: 0,
+    max: 90,
+    fallback: DEFAULT_CATALOG_V2_REST_SETTINGS.buyDaysLimit,
+    strict,
+    code: 'invalid_buy_days_limit',
+    label: 'Порог дней запаса',
+  });
+
+  const buyVariantsPct = parseBoundedInt(src.buyVariantsPct, {
+    min: 0,
+    max: 100,
+    fallback: DEFAULT_CATALOG_V2_REST_SETTINGS.buyVariantsPct,
+    strict,
+    code: 'invalid_buy_variants_pct',
+    label: 'Порог % вариантов в наличии',
+  });
+
+  const soonDaysHorizon = parseBoundedInt(src.soonDaysHorizon, {
+    min: 1,
+    max: 180,
+    fallback: DEFAULT_CATALOG_V2_REST_SETTINGS.soonDaysHorizon,
+    strict,
+    code: 'invalid_soon_days_horizon',
+    label: 'Горизонт «Скоро закончатся»',
+  });
+
+  const moveRetailMax = parseBoundedInt(src.moveRetailMax, {
+    min: 0,
+    max: 50,
+    fallback: DEFAULT_CATALOG_V2_REST_SETTINGS.moveRetailMax,
+    strict,
+    code: 'invalid_move_retail_max',
+    label: 'Порог «Довезти» на точке',
+  });
+
+  const zeroHideAfterDays = parseBoundedInt(src.zeroHideAfterDays, {
+    min: 1,
+    max: 365,
+    fallback: DEFAULT_CATALOG_V2_REST_SETTINGS.zeroHideAfterDays,
+    strict,
+    code: 'invalid_zero_hide_after_days',
+    label: 'Срок скрытия пустых линеек',
+  });
+
+  const calcDefaultDays = parseBoundedInt(src.calcDefaultDays, {
+    min: 1,
+    max: 180,
+    fallback: DEFAULT_CATALOG_V2_REST_SETTINGS.calcDefaultDays,
+    strict,
+    code: 'invalid_calc_default_days',
+    label: 'Срок запаса по умолчанию в калькуляторе',
+  });
+
+  let calcDayOptions = [...DEFAULT_CATALOG_V2_REST_SETTINGS.calcDayOptions];
+  if (src.calcDayOptions !== undefined) {
+    if (!Array.isArray(src.calcDayOptions)) {
+      if (strict) {
+        throw createCatalogV2Error(400, 'invalid_calc_day_options', 'Укажите список горизонтов калькулятора');
+      }
+    } else {
+      const cleaned = [];
+      const seen = new Set();
+      for (const item of src.calcDayOptions) {
+        const val = Number(item);
+        if (!Number.isFinite(val) || !Number.isInteger(val) || val < 1 || val > 180) {
+          if (strict) {
+            throw createCatalogV2Error(
+              400,
+              'invalid_calc_day_options',
+              'Горизонты калькулятора должны быть целыми числами от 1 до 180',
+            );
+          }
+          continue;
+        }
+        if (!seen.has(val)) {
+          seen.add(val);
+          cleaned.push(val);
+        }
+      }
+      if (cleaned.length === 0 || cleaned.length > 8) {
+        if (strict) {
+          throw createCatalogV2Error(
+            400,
+            'invalid_calc_day_options',
+            'Укажите от 1 до 8 горизонтов для калькулятора',
+          );
+        }
+      } else {
+        cleaned.sort((a, b) => a - b);
+        calcDayOptions = cleaned;
+      }
+    }
+  }
+
+  return {
+    salesWindowDays,
+    salesSource,
+    buyDaysLimit,
+    buyVariantsPct,
+    soonDaysHorizon,
+    moveRetailMax,
+    zeroHideAfterDays,
+    calcDefaultDays,
+    calcDayOptions,
+  };
+}
+
+export function getCatalogV2RestSettings(db) {
+  try {
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(CATALOG_V2_REST_SETTINGS_KEY);
+    if (!row || !row.value) {
+      return normalizeRestSettings({}, { strict: false });
+    }
+    const parsed = JSON.parse(String(row.value));
+    return normalizeRestSettings(parsed, { strict: false });
+  } catch {
+    return normalizeRestSettings({}, { strict: false });
+  }
+}
+
+export function saveCatalogV2RestSettings(db, payload = {}) {
+  const normalized = normalizeRestSettings(payload, { strict: true });
+  db.prepare(`
+    INSERT INTO settings (key, value)
+    VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+  `).run(CATALOG_V2_REST_SETTINGS_KEY, JSON.stringify(normalized));
+  return normalized;
+}
+
+export function updateCatalogV2GroupRestThresholds(db, groupId, payload = {}) {
+  const id = String(groupId || '').trim();
+  if (!id) {
+    throw createCatalogV2Error(400, 'group_id_required', 'Укажите линейку');
+  }
+  const existing = db.prepare(`
+    SELECT
+      id,
+      min_stock_threshold AS minStockThreshold,
+      rest_days_limit AS restDaysLimit,
+      rest_variants_pct AS restVariantsPct
+    FROM category_groups
+    WHERE id = ?
+  `).get(id);
+  if (!existing) {
+    throw createCatalogV2Error(404, 'group_not_found', 'Линейка не найдена');
+  }
+
+  let minStockThreshold = existing.minStockThreshold ?? null;
+  if ('minStockThreshold' in payload) {
+    const raw = payload.minStockThreshold;
+    if (raw === null || raw === '' || raw === undefined) {
+      minStockThreshold = null;
+    } else {
+      const val = Number(raw);
+      if (!Number.isFinite(val) || !Number.isInteger(val) || val < 0 || val > 100000) {
+        throw createCatalogV2Error(400, 'invalid_min_stock_threshold', 'Минимальный остаток должен быть целым числом ≥ 0');
+      }
+      minStockThreshold = val > 0 ? val : null;
+    }
+  }
+
+  let restDaysLimit = existing.restDaysLimit ?? null;
+  if ('restDaysLimit' in payload) {
+    const raw = payload.restDaysLimit;
+    if (raw === null || raw === '' || raw === undefined) {
+      restDaysLimit = null;
+    } else {
+      const val = Number(raw);
+      if (!Number.isFinite(val) || !Number.isInteger(val) || val < 0 || val > 90) {
+        throw createCatalogV2Error(400, 'invalid_rest_days_limit', 'Порог дней запаса должен быть целым числом от 0 до 90');
+      }
+      restDaysLimit = val;
+    }
+  }
+
+  let restVariantsPct = existing.restVariantsPct ?? null;
+  if ('restVariantsPct' in payload) {
+    const raw = payload.restVariantsPct;
+    if (raw === null || raw === '' || raw === undefined) {
+      restVariantsPct = null;
+    } else {
+      const val = Number(raw);
+      if (!Number.isFinite(val) || !Number.isInteger(val) || val < 0 || val > 100) {
+        throw createCatalogV2Error(400, 'invalid_rest_variants_pct', 'Процент вариантов в наличии должен быть целым числом от 0 до 100');
+      }
+      restVariantsPct = val;
+    }
+  }
+
+  db.prepare(`
+    UPDATE category_groups
+    SET min_stock_threshold = ?,
+        rest_days_limit = ?,
+        rest_variants_pct = ?,
+        updatedAt = datetime('now')
+    WHERE id = ?
+  `).run(minStockThreshold, restDaysLimit, restVariantsPct, id);
+
+  return {
+    ok: true,
+    id,
+    minStockThreshold,
+    restDaysLimit,
+    restVariantsPct,
+  };
+}
+
+function computePositionStats(db, discounts, { moveRetailMax = 1 } = {}) {
   const simpleRows = db.prepare(`
     SELECT
       p.id AS productId,
@@ -316,6 +578,8 @@ function computePositionStats(db, discounts) {
       firstEmptyName: null,
       movePositionCount: 0,
       firstMoveName: null,
+      restMovePositionCount: 0,
+      searchTerms: new Set(),
       positions: [],
       priceStats: createPriceStats(),
     };
@@ -351,6 +615,11 @@ function computePositionStats(db, discounts) {
       cur.movePositionCount += 1;
       if (!cur.firstMoveName) cur.firstMoveName = displayLabel;
     }
+    if (retail <= moveRetailMax && warehouse > 0) {
+      cur.restMovePositionCount += 1;
+    }
+    if (pos.title) cur.searchTerms.add(String(pos.title).toLowerCase());
+    if (pos.variantName) cur.searchTerms.add(String(pos.variantName).toLowerCase());
 
     const bestDiscount = resolveBestDiscount(pos.productId, pos.variantId, pos.groupId);
     const baseRetailPrice = toNumber(pos.baseRetailPrice, 0);
@@ -522,6 +791,9 @@ export function buildCatalogV2Tree(db) {
       g.meta_label AS metaLabel,
       g.meta_value AS metaValue,
       g.min_stock_threshold AS minStockThreshold,
+      g.rest_days_limit AS restDaysLimit,
+      g.rest_variants_pct AS restVariantsPct,
+      g.empty_since AS emptySince,
       g.total_control AS totalControl,
       g.new_since AS newSince,
       g.new_until AS newUntil,
@@ -540,12 +812,22 @@ export function buildCatalogV2Tree(db) {
 
   const groupsWithPos = attachPosPublications('group', groupRows);
   const groupIds = groupsWithPos.map((g) => String(g.id));
+  const restSettings = getCatalogV2RestSettings(db);
   const discounts = loadDiscountRecords();
   const wholesaleMap = getBulkGroupWholesalePrices(groupIds);
   const avgCostMap = getBulkGroupAverageCostStats(groupIds);
   const linePriceMap = getBulkGroupLinePrices(groupIds);
-  const sales7dByGroup = computeGroupSales7d(db);
-  const { bucketByGroup, ungroupedByCategory } = computePositionStats(db, discounts);
+  const sales7dByGroup = computeGroupSales(db, { windowDays: 7, source: 'all' });
+  const salesWindowByGroup =
+    restSettings.salesWindowDays === 7 && restSettings.salesSource === 'all'
+      ? sales7dByGroup
+      : computeGroupSales(db, {
+          windowDays: restSettings.salesWindowDays,
+          source: restSettings.salesSource,
+        });
+  const { bucketByGroup, ungroupedByCategory } = computePositionStats(db, discounts, {
+    moveRetailMax: restSettings.moveRetailMax,
+  });
 
   const nodesById = new Map();
   const childrenByParent = new Map();
@@ -564,6 +846,8 @@ export function buildCatalogV2Tree(db) {
       firstEmptyName: null,
       movePositionCount: 0,
       firstMoveName: null,
+      restMovePositionCount: 0,
+      searchTerms: new Set(),
       positions: [],
       priceStats: createPriceStats(),
     };
@@ -572,6 +856,7 @@ export function buildCatalogV2Tree(db) {
     const avgCost = avgCostMap.get(id);
     const categoryId = String(row.categoryId);
     const directSales7d = sales7dByGroup.get(id) || 0;
+    const directSalesWindowQty = salesWindowByGroup.get(id) || 0;
     const isNewActive = Boolean(row.isNew);
     const node = {
       id,
@@ -591,6 +876,10 @@ export function buildCatalogV2Tree(db) {
       metaLabel: row.metaLabel ?? null,
       metaValue: row.metaValue ?? null,
       minStockThreshold: row.minStockThreshold ?? null,
+      restDaysLimit: row.restDaysLimit != null ? toNumber(row.restDaysLimit) : null,
+      restVariantsPct: row.restVariantsPct != null ? toNumber(row.restVariantsPct) : null,
+      emptySince: row.emptySince ?? null,
+      emptyAgeDays: 0,
       totalControl: Boolean(row.totalControl),
       isNew: isNewActive,
       newSince: row.newSince ?? null,
@@ -634,10 +923,15 @@ export function buildCatalogV2Tree(db) {
       totalStock: direct.retailStock + direct.warehouseStock,
       inStockCount: direct.inStockCount,
       sales7d: directSales7d,
+      salesWindowQty: directSalesWindowQty,
+      dailySalesRate: 0,
+      restDaysLeft: null,
       emptyPositionCount: direct.emptyPositionCount,
       firstEmptyName: direct.firstEmptyName,
       movePositionCount: direct.movePositionCount,
       firstMoveName: direct.firstMoveName,
+      restMovePositionCount: direct.restMovePositionCount,
+      restSearchText: Array.from(direct.searchTerms).join(' '),
       daysLeft: null,
       daysWord: '—',
       controlRank: 4,
@@ -656,6 +950,11 @@ export function buildCatalogV2Tree(db) {
     childrenByParent.set(parentKey, list);
   }
 
+  const nowDate = new Date();
+  const nowIso = nowDate.toISOString();
+  const nowMs = nowDate.getTime();
+  const emptySinceUpdates = [];
+
   function aggregateGroup(node, visited = new Set()) {
     if (visited.has(node.id)) {
       return {
@@ -665,10 +964,12 @@ export function buildCatalogV2Tree(db) {
         warehouseStock: 0,
         inStockCount: 0,
         sales7d: 0,
+        salesWindowQty: 0,
         emptyPositionCount: 0,
         firstEmptyName: null,
         movePositionCount: 0,
         firstMoveName: null,
+        restMovePositionCount: 0,
         allPositions: [],
         priceStats: createPriceStats(),
       };
@@ -683,10 +984,12 @@ export function buildCatalogV2Tree(db) {
     let warehouseStock = node.directWarehouseStock;
     let inStockCount = node.directInStockCount;
     let sales7d = node.sales7d;
+    let salesWindowQty = node.salesWindowQty;
     let emptyPositionCount = node.emptyPositionCount;
     let firstEmptyName = node.firstEmptyName;
     let movePositionCount = node.movePositionCount;
     let firstMoveName = node.firstMoveName;
+    let restMovePositionCount = node.restMovePositionCount;
     const allPositions = [...(directPositionsByGroup.get(node.id) || [])];
     const priceStats = mergePriceStats(createPriceStats(), directPriceStatsByGroup.get(node.id));
 
@@ -698,10 +1001,12 @@ export function buildCatalogV2Tree(db) {
       warehouseStock += sub.warehouseStock;
       inStockCount += sub.inStockCount;
       sales7d += sub.sales7d;
+      salesWindowQty += sub.salesWindowQty;
       emptyPositionCount += sub.emptyPositionCount;
       if (!firstEmptyName && sub.firstEmptyName) firstEmptyName = sub.firstEmptyName;
       movePositionCount += sub.movePositionCount;
       if (!firstMoveName && sub.firstMoveName) firstMoveName = sub.firstMoveName;
+      restMovePositionCount += sub.restMovePositionCount;
       mergePriceStats(priceStats, sub.priceStats);
       if (node.isConsumableCategory && sub.allPositions.length > 0) {
         allPositions.push(...sub.allPositions);
@@ -717,10 +1022,40 @@ export function buildCatalogV2Tree(db) {
     node.totalStock = retailStock + warehouseStock;
     node.inStockCount = inStockCount;
     node.sales7d = sales7d;
+    node.salesWindowQty = salesWindowQty;
+    node.dailySalesRate =
+      salesWindowQty > 0
+        ? Math.round((salesWindowQty / restSettings.salesWindowDays) * 10000) / 10000
+        : 0;
+    const restDaysRaw =
+      node.totalStock <= 0
+        ? 0
+        : node.dailySalesRate > 0
+          ? node.totalStock / node.dailySalesRate
+          : null;
+    node.restDaysLeft = restDaysRaw === null ? null : Math.round(restDaysRaw * 10) / 10;
     node.emptyPositionCount = emptyPositionCount;
     node.firstEmptyName = firstEmptyName;
     node.movePositionCount = movePositionCount;
     node.firstMoveName = firstMoveName;
+    node.restMovePositionCount = restMovePositionCount;
+
+    if (node.totalStock === 0 && !node.emptySince) {
+      node.emptySince = nowIso;
+      emptySinceUpdates.push({ id: node.id, value: nowIso });
+    } else if (node.totalStock > 0 && node.emptySince) {
+      node.emptySince = null;
+      emptySinceUpdates.push({ id: node.id, value: null });
+    }
+
+    if (node.totalStock === 0 && node.emptySince) {
+      const emptyDt = parseSqliteUtcToDate(node.emptySince);
+      node.emptyAgeDays = emptyDt
+        ? Math.max(0, Math.floor((nowMs - emptyDt.getTime()) / 86400000))
+        : 0;
+    } else {
+      node.emptyAgeDays = 0;
+    }
 
     node.costMin = priceStats.costMin != null ? roundMoney(priceStats.costMin) : null;
     node.costMax = priceStats.costMax != null ? roundMoney(priceStats.costMax) : null;
@@ -774,10 +1109,12 @@ export function buildCatalogV2Tree(db) {
       warehouseStock,
       inStockCount,
       sales7d,
+      salesWindowQty,
       emptyPositionCount,
       firstEmptyName,
       movePositionCount,
       firstMoveName,
+      restMovePositionCount,
       allPositions: node.isConsumableCategory ? allPositions : [],
       priceStats,
     };
@@ -855,6 +1192,20 @@ export function buildCatalogV2Tree(db) {
     };
   });
 
+  if (emptySinceUpdates.length > 0) {
+    try {
+      const updateEmptyStmt = db.prepare('UPDATE category_groups SET empty_since = ? WHERE id = ?');
+      const syncTx = db.transaction((items) => {
+        for (const item of items) {
+          updateEmptyStmt.run(item.value, item.id);
+        }
+      });
+      syncTx(emptySinceUpdates);
+    } catch {
+      // Игнорируем в read-only контексте
+    }
+  }
+
   const summary = categories.reduce(
     (acc, cat) => {
       acc.categoriesCount += 1;
@@ -886,6 +1237,7 @@ export function buildCatalogV2Tree(db) {
     incompleteSummary: getIncompleteGroupsSummary(),
     wholesaleTiers: getActiveWholesaleTiers(),
     significanceMarks: listSignificanceMarks({ includeInactive: false }),
+    restSettings,
   };
 }
 

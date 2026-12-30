@@ -99,6 +99,7 @@ import { migrateCustomReminders } from './migrations/add_custom_reminders.js';
 import { migrateRevenueTriggers } from './migrations/add_revenue_triggers.js';
 import { migrateCategoryGroupCoverLayout } from './migrations/add_cover_layout_to_category_groups.js';
 import { migrateCategoryGroupCoverOffset } from './migrations/add_cover_offset_y_to_category_groups.js';
+import { migrateCatalogV2RestThresholds } from './migrations/add_catalog_v2_rest_thresholds.js';
 import { migrateRemovePromoAndWheel } from './migrations/remove_promo_and_wheel.js';
 import { assertFinancialCloseDatabaseReady } from './utils/financial-close-activation.js';
 
@@ -308,6 +309,7 @@ export function initDb() {
   migrateRevenueTriggers(db);
   migrateCategoryGroupCoverLayout();
   migrateCategoryGroupCoverOffset();
+  migrateCatalogV2RestThresholds();
   // Промокоды и рулетка удалены из проекта — сносим их таблицы и колонки.
   migrateRemovePromoAndWheel();
   migrateBetaAccess(db);

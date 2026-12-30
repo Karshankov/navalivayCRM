@@ -18,9 +18,12 @@ const {
   bulkMoveProductsToGroup,
   bulkSetCatalogV2Discounts,
   bulkUpdateCatalogPrices,
+  getCatalogV2RestSettings,
   queryCatalogV2Items,
+  saveCatalogV2RestSettings,
   setCatalogV2GroupNewBadge,
   setCatalogV2GroupTotalControl,
+  updateCatalogV2GroupRestThresholds,
 } = await import('../utils/catalog-v2.js');
 
 try {
@@ -238,6 +241,126 @@ try {
   assert.throws(
     () => bulkSetCatalogV2Discounts(db, { items: [{ productId: 'prod_1' }], price: 25 }),
     (err) => err.status === 400 && err.code === 'discount_not_lower',
+  );
+
+  // 9. Rest tab (v28): global settings, sales window/source, per-group thresholds, empty_since sync & moveRetailMax
+  const defRest = getCatalogV2RestSettings(db);
+  assert.equal(defRest.salesWindowDays, 7);
+  assert.equal(defRest.salesSource, 'all');
+  assert.equal(defRest.buyDaysLimit, 4);
+  assert.equal(defRest.buyVariantsPct, 50);
+  assert.equal(defRest.soonDaysHorizon, 14);
+  assert.equal(defRest.moveRetailMax, 1);
+  assert.equal(defRest.zeroHideAfterDays, 15);
+  assert.deepEqual(defRest.calcDayOptions, [7, 14, 21, 30]);
+
+  // Seed a recent POS sale (2 days ago, qty 7) and an older delivered online order (10 days ago, qty 14) for prod_1 (grp_leaf)
+  db.prepare(`
+    INSERT INTO pos_sales (id, sale_number, product_name, price, cost_price, profit, status, created_at, completed_at)
+    VALUES ('pos_sale_1', 1001, 'Вишня Лайм', 126, 38.5, 87.5, 'completed', datetime('now', '-2 days'), datetime('now', '-2 days'))
+  `).run();
+  db.prepare(`
+    INSERT INTO pos_sale_items (id, sale_id, source, product_id, title, unit_price, cost_price, quantity, discount_amount, line_total, line_cost)
+    VALUES ('psi_1', 'pos_sale_1', 'catalog', 'prod_1', 'Вишня Лайм', 18, 5.5, 7, 0, 126, 38.5)
+  `).run();
+
+  db.prepare(`
+    INSERT INTO orders (id, order_number, status, delivery_type, total_amount, discount_amount, discount_percent, final_amount, profit, created_at, updated_at, completed_at)
+    VALUES ('ord_1', 2001, 'delivered', 'pickup', 252, 0, 0, 252, 175, datetime('now', '-10 days'), datetime('now', '-10 days'), datetime('now', '-10 days'))
+  `).run();
+  db.prepare(`
+    INSERT INTO order_items (id, order_id, product_id, base_product_id, product_title, quantity, price_per_unit, cost_per_unit, discount_amount, total_price, total_cost)
+    VALUES ('oi_1', 'ord_1', 'prod_1', 'prod_1', 'Вишня Лайм', 14, 18, 5.5, 0, 252, 77)
+  `).run();
+
+  // Seed two zero-stock groups: one already empty 20 days ago, one with NULL empty_since
+  db.prepare(`
+    INSERT INTO category_groups (id, categoryId, slug, name, [order], hide_empty, parent_group_id, empty_since)
+    VALUES
+      ('grp_zero_old', 'cat_liq', 'zero-old', 'OLD ZERO', 10, 1, NULL, datetime('now', '-20 days')),
+      ('grp_zero_new', 'cat_liq', 'zero-new', 'NEW ZERO', 11, 1, NULL, NULL)
+  `).run();
+  db.prepare(`
+    INSERT INTO products (id, categoryId, groupId, title, priceRub, cost_price, stock, warehouse_stock, has_variants, createdAt)
+    VALUES
+      ('prod_z_old', 'cat_liq', 'grp_zero_old', 'Мята', 15, 5, 0, 0, 0, datetime('now')),
+      ('prod_z_new', 'cat_liq', 'grp_zero_new', 'Кола', 15, 5, 0, 0, 0, datetime('now'))
+  `).run();
+
+  // Default 7d / all: only pos_sale_1 (7 шт.) falls into 7d window -> rate 1/day, stock 14 -> 14 days
+  const treeRest7 = buildCatalogV2Tree(db);
+  const leaf7 = treeRest7.groups.find((g) => g.id === 'grp_leaf');
+  assert.equal(leaf7.salesWindowQty, 7);
+  assert.equal(leaf7.dailySalesRate, 1);
+  assert.equal(leaf7.restDaysLeft, 14);
+  assert.ok(leaf7.restSearchText.includes('вишня лайм'));
+
+  const zeroOld = treeRest7.groups.find((g) => g.id === 'grp_zero_old');
+  const zeroNew = treeRest7.groups.find((g) => g.id === 'grp_zero_new');
+  assert.ok(zeroOld.emptyAgeDays >= 19);
+  assert.equal(zeroNew.emptyAgeDays, 0);
+  assert.ok(db.prepare('SELECT empty_since FROM category_groups WHERE id = ?').get('grp_zero_new').empty_since);
+
+  // Switch to 30d / all and moveRetailMax=3 (so var_black retail=3 warehouse=5 also triggers move)
+  const saved30All = saveCatalogV2RestSettings(db, {
+    ...defRest,
+    salesWindowDays: 30,
+    salesSource: 'all',
+    moveRetailMax: 3,
+    calcDayOptions: [5, 10, 20],
+  });
+  assert.equal(saved30All.salesWindowDays, 30);
+  assert.deepEqual(saved30All.calcDayOptions, [5, 10, 20]);
+
+  const treeRest30All = buildCatalogV2Tree(db);
+  const leaf30All = treeRest30All.groups.find((g) => g.id === 'grp_leaf');
+  assert.equal(leaf30All.salesWindowQty, 21); // 7 POS + 14 order
+  const dev30 = treeRest30All.groups.find((g) => g.id === 'grp_dev');
+  assert.equal(dev30.restMovePositionCount, 2); // var_black (3/5) + var_blue (0/2)
+
+  // Switch to 30d / pos_only -> excludes delivered online order
+  saveCatalogV2RestSettings(db, { ...saved30All, salesSource: 'pos_only' });
+  const treeRestPosOnly = buildCatalogV2Tree(db);
+  const leafPosOnly = treeRestPosOnly.groups.find((g) => g.id === 'grp_leaf');
+  assert.equal(leafPosOnly.salesWindowQty, 7);
+
+  // Per-group threshold overrides and reset to global (null)
+  const thrRes = updateCatalogV2GroupRestThresholds(db, 'grp_leaf', {
+    restDaysLimit: 6,
+    restVariantsPct: 75,
+    minStockThreshold: 25,
+  });
+  assert.equal(thrRes.restDaysLimit, 6);
+  assert.equal(thrRes.restVariantsPct, 75);
+  assert.equal(thrRes.minStockThreshold, 25);
+
+  const treeWithThr = buildCatalogV2Tree(db);
+  const leafThr = treeWithThr.groups.find((g) => g.id === 'grp_leaf');
+  assert.equal(leafThr.restDaysLimit, 6);
+  assert.equal(leafThr.restVariantsPct, 75);
+  assert.equal(leafThr.minStockThreshold, 25);
+
+  const thrReset = updateCatalogV2GroupRestThresholds(db, 'grp_leaf', {
+    restDaysLimit: null,
+    restVariantsPct: null,
+    minStockThreshold: 0,
+  });
+  assert.equal(thrReset.restDaysLimit, null);
+  assert.equal(thrReset.restVariantsPct, null);
+  assert.equal(thrReset.minStockThreshold, null);
+
+  // Rest settings & threshold validation errors
+  assert.throws(
+    () => saveCatalogV2RestSettings(db, { salesWindowDays: 0 }),
+    (err) => err.status === 400 && err.code === 'invalid_sales_window_days',
+  );
+  assert.throws(
+    () => saveCatalogV2RestSettings(db, { salesSource: 'invalid' }),
+    (err) => err.status === 400 && err.code === 'invalid_sales_source',
+  );
+  assert.throws(
+    () => updateCatalogV2GroupRestThresholds(db, 'grp_leaf', { restVariantsPct: 150 }),
+    (err) => err.status === 400 && err.code === 'invalid_rest_variants_pct',
   );
 
   console.log('catalog-v2 tests passed');

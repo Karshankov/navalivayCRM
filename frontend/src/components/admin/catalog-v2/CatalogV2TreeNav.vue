@@ -1,7 +1,18 @@
 <template>
   <nav class="cv2-nav" aria-label="Дерево каталога">
     <!-- Разделы верхнего уровня -->
-    <div v-if="!reorderingCategories" class="cv2-routes" data-test="catalog-v2-routes">
+    <div v-if="!reorderingCategories && !reorderingLineups" class="cv2-routes" data-test="catalog-v2-routes">
+      <button
+        type="button"
+        class="cv2-nav-item"
+        :class="target.type === 'rest' ? 'is-current' : ''"
+        data-test="catalog-v2-route-rest"
+        @click="$emit('select-rest')"
+      >
+        <Square3Stack3DIcon class="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span class="cv2-nav-item-label">Остатки</span>
+      </button>
+
       <button
         type="button"
         class="cv2-nav-item"
@@ -43,11 +54,30 @@
       </button>
     </div>
 
-    <div class="cv2-nav-head">
-      <b class="text-[14px] text-[#12254b]">
-        {{ reorderingCategories ? 'Порядок категорий' : 'Категории' }}
-      </b>
-      <div v-if="reorderingCategories" class="flex items-center gap-1">
+    <div
+      class="cv2-nav-head"
+      :class="{ 'is-sticky-reorder': reorderingLineups || reorderingCategories }"
+      :data-test="reorderingLineups ? 'catalog-v2-reorder-bar' : undefined"
+    >
+      <div class="min-w-0">
+        <b class="block text-[14px] text-[#12254b]">
+          {{
+            reorderingCategories
+              ? 'Порядок категорий'
+              : reorderingLineups
+                ? 'Порядок линеек'
+                : 'Категории'
+          }}
+        </b>
+        <span
+          v-if="reorderingLineups"
+          class="block text-[11px] font-normal text-[#5b7191] leading-tight mt-0.5"
+        >
+          Дочерние двигаются внутри родительской
+        </span>
+      </div>
+
+      <div v-if="reorderingCategories" class="flex items-center gap-1 shrink-0">
         <button
           type="button"
           class="cv2-btn cv2-btn--flat !px-2 !py-1 !text-xs"
@@ -66,16 +96,61 @@
           Готово
         </button>
       </div>
-      <button
-        v-else
-        type="button"
-        class="cv2-btn cv2-btn--flat !p-1.5"
-        title="Действия с категориями"
-        aria-label="Действия с категориями"
-        @click="$emit('open-category-options')"
-      >
-        <EllipsisHorizontalIcon class="h-4 w-4" />
-      </button>
+
+      <div v-else-if="reorderingLineups" class="flex items-center gap-1.5 shrink-0">
+        <span
+          v-if="orderSaveStatus === 'saving'"
+          class="cv2-reorder-status is-saving !text-[11px] !px-2 !py-0.5"
+          data-test="catalog-v2-order-status"
+        >
+          Сохраняем…
+        </span>
+        <span
+          v-else-if="orderSaveStatus === 'saved'"
+          class="cv2-reorder-status is-saved !text-[11px] !px-2 !py-0.5"
+          data-test="catalog-v2-order-status"
+        >
+          ✓ Сохранено
+        </span>
+        <span
+          v-else-if="orderSaveStatus === 'error'"
+          class="cv2-reorder-status is-error !text-[11px] !px-2 !py-0.5"
+          data-test="catalog-v2-order-status"
+        >
+          Ошибка
+        </span>
+        <button
+          type="button"
+          class="cv2-btn cv2-btn--primary !px-2.5 !py-1 !text-xs"
+          data-test="catalog-v2-order-done"
+          @click="$emit('done-lineup-order')"
+        >
+          Готово
+        </button>
+      </div>
+
+      <div v-else class="flex items-center gap-0.5 shrink-0">
+        <button
+          v-if="canStartLineupOrder"
+          type="button"
+          class="cv2-btn cv2-btn--flat !p-1.5"
+          title="Изменить порядок линеек"
+          aria-label="Изменить порядок линеек"
+          data-test="catalog-v2-tree-order-btn"
+          @click="$emit('start-lineup-order')"
+        >
+          <ArrowsUpDownIcon class="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          class="cv2-btn cv2-btn--flat !p-1.5"
+          title="Действия с категориями"
+          aria-label="Действия с категориями"
+          @click="$emit('open-category-options')"
+        >
+          <EllipsisHorizontalIcon class="h-4 w-4" />
+        </button>
+      </div>
     </div>
 
     <!-- Режим inline drag-and-drop порядка категорий -->
@@ -138,9 +213,67 @@
       </div>
     </div>
 
+    <!-- Режим inline drag-and-drop порядка линеек прямо в боковом меню -->
+    <template v-else-if="reorderingLineups">
+      <label
+        class="cv2-stockfilter"
+        :class="{ 'is-checked': onlyStock }"
+        data-test="catalog-v2-only-stock"
+      >
+        <input
+          type="checkbox"
+          :checked="onlyStock"
+          data-test="catalog-v2-only-stock-input"
+          @change="$emit('update:onlyStock', ($event.target as HTMLInputElement).checked)"
+        />
+        <span>Только в наличии</span>
+      </label>
+
+      <div class="space-y-1.5" data-test="catalog-v2-sidebar-reorder-tree">
+        <div
+          v-for="cat in categories"
+          :key="cat.id"
+          class="space-y-1"
+        >
+          <button
+            type="button"
+            class="cv2-nav-item is-category"
+            :class="reorderExpandedCats.has(cat.id) ? 'is-current' : ''"
+            :data-test="`catalog-v2-reorder-cat-${cat.id}`"
+            @click="toggleReorderCategory(cat.id)"
+          >
+            <span class="cv2-mini" aria-hidden="true">
+              <img v-if="cat.coverUrl" :src="cat.coverUrl" alt="" loading="lazy" />
+              <FolderIcon v-else class="h-4 w-4" />
+            </span>
+            <span class="min-w-0 flex-1 truncate">{{ cat.name }}</span>
+            <component
+              :is="reorderExpandedCats.has(cat.id) ? ChevronDownIcon : ChevronRightIcon"
+              class="cv2-nav-arrow"
+              aria-hidden="true"
+            />
+          </button>
+
+          <CatalogV2ReorderBranch
+            v-if="reorderExpandedCats.has(cat.id)"
+            :groups="groups"
+            :category-id="cat.id"
+            :parent-id="null"
+            :depth="0"
+            :only-stock="onlyStock"
+            :compact="true"
+            :order-overrides="lineupOrderOverrides"
+            :day-tick="dayTick"
+            @reorder-siblings="(pId, ids) => handleLineupReorderSiblings(cat.id, pId, ids)"
+          />
+        </div>
+      </div>
+    </template>
+
     <!-- Обычное дерево -->
     <template v-else>
       <label
+        v-if="target.type !== 'rest'"
         class="cv2-stockfilter"
         :class="{ 'is-checked': onlyStock }"
         data-test="catalog-v2-only-stock"
@@ -307,8 +440,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import {
+  ArrowsUpDownIcon,
   CameraIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -318,8 +452,10 @@ import {
   FolderIcon,
   MinusIcon,
   PhotoIcon,
+  Square3Stack3DIcon,
   TruckIcon,
 } from '@heroicons/vue/24/outline'
+import CatalogV2ReorderBranch from './CatalogV2ReorderBranch.vue'
 import type { CatalogV2Category, CatalogV2Group, CatalogV2Target } from './types'
 
 interface TreeRow {
@@ -352,6 +488,10 @@ const props = defineProps<{
   controlAlertCount: number
   onlyStock: boolean
   reorderingCategories?: boolean
+  reorderingLineups?: boolean
+  reorderCategoryId?: string | null
+  orderSaveStatus?: 'idle' | 'saving' | 'saved' | 'error'
+  canStartLineupOrder?: boolean
   savingOrder?: boolean
   dayTick?: number
 }>()
@@ -360,6 +500,7 @@ const emit = defineEmits<{
   (e: 'select-category', id: string): void
   (e: 'select-group', id: string): void
   (e: 'toggle-expand', key: string): void
+  (e: 'select-rest'): void
   (e: 'select-overview'): void
   (e: 'select-control'): void
   (e: 'select-buying'): void
@@ -368,6 +509,9 @@ const emit = defineEmits<{
   (e: 'open-photo', groupId: string): void
   (e: 'save-category-order', reordered: Array<{ id: string; order: number }>): void
   (e: 'cancel-category-order'): void
+  (e: 'start-lineup-order'): void
+  (e: 'auto-save-lineup-order', reordered: Array<{ id: string; order: number }>): void
+  (e: 'done-lineup-order'): void
 }>()
 
 const groupsByParent = computed(() => {
@@ -582,5 +726,75 @@ function saveCategoryOrder() {
     'save-category-order',
     localCategories.value.map((cat, index) => ({ id: cat.id, order: index })),
   )
+}
+
+// Inline drag-and-drop порядка линеек прямо в боковом меню
+const reorderExpandedCats = ref<Set<string>>(new Set())
+const lineupOrderOverrides = reactive<Record<string, number>>({})
+
+watch(
+  () => [props.reorderingLineups, props.reorderCategoryId] as const,
+  ([active, catId]) => {
+    if (!active) {
+      for (const key of Object.keys(lineupOrderOverrides)) {
+        delete lineupOrderOverrides[key]
+      }
+      return
+    }
+    const targetCatId = catId || props.categories[0]?.id
+    const next = new Set<string>()
+    if (targetCatId) next.add(targetCatId)
+    reorderExpandedCats.value = next
+  },
+  { immediate: true },
+)
+
+function toggleReorderCategory(catId: string) {
+  const next = new Set(reorderExpandedCats.value)
+  if (next.has(catId)) next.delete(catId)
+  else next.add(catId)
+  reorderExpandedCats.value = next
+}
+
+function effectiveGroupOrder(group: CatalogV2Group): number {
+  const ov = lineupOrderOverrides[group.id]
+  return ov !== undefined ? ov : group.order
+}
+
+function handleLineupReorderSiblings(categoryId: string, parentId: string | null, orderedIds: string[]) {
+  if (orderedIds.length < 2) return
+
+  const allSiblings = props.groups
+    .filter((g) => g.categoryId === categoryId && (g.parentId || null) === parentId)
+    .sort((a, b) => (effectiveGroupOrder(a) - effectiveGroupOrder(b)) || a.name.localeCompare(b.name, 'ru'))
+
+  const visibleIdSet = new Set(orderedIds)
+  const visibleSiblings = allSiblings.filter((g) => visibleIdSet.has(g.id))
+  if (visibleSiblings.length !== orderedIds.length) return
+
+  // Переиспользуем слоты видимых линеек, чтобы скрытые нулевые не трогать в базе (ни order, ни parked_order)
+  const existingOrders = visibleSiblings.map(effectiveGroupOrder).sort((a, b) => a - b)
+  const hasDistinctExisting = new Set(existingOrders).size === existingOrders.length
+
+  let targetSlots: number[]
+  if (hasDistinctExisting) {
+    targetSlots = existingOrders
+  } else {
+    targetSlots = []
+    allSiblings.forEach((g, idx) => {
+      if (visibleIdSet.has(g.id)) targetSlots.push(idx)
+    })
+  }
+
+  const payload = orderedIds.map((id, idx) => ({
+    id,
+    order: targetSlots[idx] ?? idx,
+  }))
+
+  for (const item of payload) {
+    lineupOrderOverrides[item.id] = item.order
+  }
+
+  emit('auto-save-lineup-order', payload)
 }
 </script>

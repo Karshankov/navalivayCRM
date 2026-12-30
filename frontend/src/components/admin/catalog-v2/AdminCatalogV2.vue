@@ -9,7 +9,7 @@
         <input
           v-model="searchQuery"
           type="search"
-          placeholder="Найти категорию, линейку или товар"
+          :placeholder="isRestView ? 'Найти линейку или вкус' : 'Найти категорию, линейку или товар'"
           aria-label="Поиск по каталогу"
           data-test="catalog-v2-search"
         />
@@ -29,6 +29,7 @@
           Инструменты
         </button>
         <button
+          v-if="!isRestView"
           type="button"
           class="cv2-btn cv2-btn--primary"
           data-test="catalog-v2-create-btn"
@@ -77,11 +78,16 @@
         :control-alert-count="controlAlertCount"
         :only-stock="onlyStock"
         :reordering-categories="reorderingCategories"
+        :reordering-lineups="reorderingLineups"
+        :reorder-category-id="reorderCategoryId"
+        :order-save-status="orderSaveStatus"
+        :can-start-lineup-order="canStartAnyLineupOrder"
         :saving-order="savingOrder"
         :day-tick="dayTick"
         @select-category="goToCategory"
         @select-group="goToGroup"
         @toggle-expand="toggleExpand"
+        @select-rest="goToRest"
         @select-overview="goToOverview(0)"
         @select-control="goToControl"
         @select-buying="goToBuying"
@@ -90,11 +96,25 @@
         @open-photo="openPhotoModal"
         @save-category-order="saveCategoryOrder"
         @cancel-category-order="reorderingCategories = false"
+        @start-lineup-order="startSidebarLineupOrder"
+        @auto-save-lineup-order="autoSaveLineupOrder"
+        @done-lineup-order="finishInlineLineupOrder"
       />
 
       <div class="min-w-0">
+        <!-- 0. Остатки (v28) -->
+        <CatalogV2RestView
+          v-if="isRestView"
+          :categories="categories"
+          :groups="groups"
+          :settings="restSettings"
+          :search-query="searchQuery"
+          @open-detail="openRestDetailModal"
+          @open-settings="restSettingsModalOpen = true"
+        />
+
         <!-- 1. Глобальный поиск -->
-        <template v-if="isSearching">
+        <template v-else-if="isSearching">
           <div class="cv2-main-head">
             <h2>Поиск по каталогу</h2>
           </div>
@@ -340,10 +360,8 @@
 
             <CatalogV2NodeRows
               v-if="nodeTab === 0"
-              :rows="reorderingLineups ? childNodeRows : visibleChildNodeRows"
-              :only-stock-empty="!reorderingLineups && onlyStock && childNodeRows.length > 0 && visibleChildNodeRows.length === 0"
-              :reordering="reorderingLineups"
-              :saving-order="savingOrder"
+              :rows="visibleChildNodeRows"
+              :only-stock-empty="onlyStock && childNodeRows.length > 0 && visibleChildNodeRows.length === 0"
               :day-tick="dayTick"
               empty-text="В этом разделе пока нет линеек"
               @open="openRowItem"
@@ -351,8 +369,6 @@
               @open-photo="openRowPhoto"
               @toggle-watch="toggleRowWatch"
               @show-all-stock="setOnlyStock(false)"
-              @save-order="saveLineupOrder"
-              @cancel-order="reorderingLineups = false"
             />
 
             <CatalogV2ProductsTable
@@ -408,10 +424,8 @@
 
             <CatalogV2NodeRows
               v-if="nodeTab === 0"
-              :rows="reorderingLineups ? childNodeRows : visibleChildNodeRows"
-              :only-stock-empty="!reorderingLineups && onlyStock && childNodeRows.length > 0 && visibleChildNodeRows.length === 0"
-              :reordering="reorderingLineups"
-              :saving-order="savingOrder"
+              :rows="visibleChildNodeRows"
+              :only-stock-empty="onlyStock && childNodeRows.length > 0 && visibleChildNodeRows.length === 0"
               :day-tick="dayTick"
               empty-text="В этом разделе пока нет линеек"
               @open="openRowItem"
@@ -419,8 +433,6 @@
               @open-photo="openRowPhoto"
               @toggle-watch="toggleRowWatch"
               @show-all-stock="setOnlyStock(false)"
-              @save-order="saveLineupOrder"
-              @cancel-order="reorderingLineups = false"
             />
 
             <CatalogV2ProductsTable
@@ -526,13 +538,13 @@
           Добавить категорию
         </button>
         <button
-          v-if="canReorderCurrentCategoryLineups"
+          v-if="canStartAnyLineupOrder"
           type="button"
           class="cv2-btn w-full !justify-start"
           data-test="catalog-v2-cat-menu-order-lineups"
-          @click="categoryOptionsOpen = false; startCurrentCategoryLineupOrder()"
+          @click="categoryOptionsOpen = false; startSidebarLineupOrder()"
         >
-          Порядок линеек в «{{ currentCategory?.name }}»
+          {{ currentCategory && canReorderCurrentCategoryLineups ? `Порядок линеек в «${currentCategory.name}»` : 'Порядок линеек' }}
         </button>
         <button
           v-if="categories.length >= 2"
@@ -694,6 +706,31 @@
       @quick-move="openQuickMove"
     />
 
+    <!-- Детальная карточка линейки в разделе «Остатки» -->
+    <CatalogV2RestDetailModal
+      :is-open="restDetailGroupId !== null"
+      :group="restDetailGroup"
+      :settings="restSettings"
+      :from-mode="restDetailFromMode"
+      :draft-qty="restDetailGroupId ? (buyingDraft[restDetailGroupId] || 0) : 0"
+      :auth-headers="getAdminAuthHeaders()"
+      :refresh-tick="restDetailRefreshTick"
+      @close="restDetailGroupId = null"
+      @open-group="openGroupFromRestDetail"
+      @thresholds-saved="handleDataMutated"
+      @quick-move="openQuickMoveFromRest"
+      @update-draft="updateBuyingDraft"
+    />
+
+    <!-- Глобальные настройки раздела «Остатки» -->
+    <CatalogV2RestSettingsModal
+      :is-open="restSettingsModalOpen"
+      :settings="restSettings"
+      :auth-headers="getAdminAuthHeaders()"
+      @close="restSettingsModalOpen = false"
+      @saved="handleRestSettingsSaved"
+    />
+
     <!-- Массовые операции -->
     <CatalogV2BulkModal
       :is-open="bulkModalOpen"
@@ -813,12 +850,17 @@ import CatalogV2CrossSellModal from './CatalogV2CrossSellModal.vue'
 import CatalogV2TotalControlView from './CatalogV2TotalControlView.vue'
 import CatalogV2BuyingView from './CatalogV2BuyingView.vue'
 import CatalogV2InspectModal from './CatalogV2InspectModal.vue'
+import CatalogV2RestView from './CatalogV2RestView.vue'
+import CatalogV2RestDetailModal from './CatalogV2RestDetailModal.vue'
+import CatalogV2RestSettingsModal from './CatalogV2RestSettingsModal.vue'
+import { resolveRestSettings, type CatalogV2RestMode } from './restUtils'
 import type {
   CatalogV2BulkMode,
   CatalogV2Category,
   CatalogV2Group,
   CatalogV2Item,
   CatalogV2ItemsResponse,
+  CatalogV2RestSettings,
   CatalogV2SortKey,
   CatalogV2Target,
   CatalogV2TreeResponse,
@@ -861,6 +903,11 @@ const debouncedSearch = ref('')
 const checkedKeys = ref<Set<string>>(new Set())
 const buyingDraft = ref<Record<string, number>>(loadInitialBuyingDraft())
 const inspectGroupId = ref<string | null>(null)
+const restDetailGroupId = ref<string | null>(null)
+const restDetailFromMode = ref<CatalogV2RestMode>('all')
+const restDetailRefreshTick = ref(0)
+const restReturnGroupId = ref<string | null>(null)
+const restSettingsModalOpen = ref(false)
 const bulkOverrideItems = ref<CatalogV2Item[] | null>(null)
 const lineupSettingsGroupId = ref<string | null>(null)
 const newBadgeGroupId = ref<string | null>(null)
@@ -870,7 +917,11 @@ const dayTick = ref(0)
 
 const reorderingCategories = ref(false)
 const reorderingLineups = ref(false)
+const reorderCategoryId = ref<string | null>(null)
 const savingOrder = ref(false)
+const orderSaveStatus = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
+let orderSaveChain: Promise<void> = Promise.resolve()
+let pendingOrderSaves = 0
 
 const itemsLoading = ref(false)
 const itemsState = reactive<CatalogV2ItemsResponse>({
@@ -933,7 +984,9 @@ const groups = computed(() => tree.value?.groups || [])
 const incompleteGroups = computed(() => tree.value?.incompleteGroups || [])
 const wholesaleTiers = computed(() => tree.value?.wholesaleTiers || [])
 const significanceMarks = computed(() => tree.value?.significanceMarks || [])
-const isSearching = computed(() => debouncedSearch.value.length > 0)
+const restSettings = computed<CatalogV2RestSettings>(() => resolveRestSettings(tree.value?.restSettings))
+const isRestView = computed(() => target.value.type === 'rest')
+const isSearching = computed(() => !isRestView.value && debouncedSearch.value.length > 0)
 
 const categoryMap = computed(() => new Map(categories.value.map((c) => [c.id, c])))
 const groupMap = computed(() => new Map(groups.value.map((g) => [g.id, g])))
@@ -998,6 +1051,10 @@ const inspectTargetGroup = computed(() => (
   inspectGroupId.value ? groupMap.value.get(inspectGroupId.value) || null : null
 ))
 
+const restDetailGroup = computed(() => (
+  restDetailGroupId.value ? groupMap.value.get(restDetailGroupId.value) || null : null
+))
+
 const lineupSettingsGroup = computed(() => (
   lineupSettingsGroupId.value ? groupMap.value.get(lineupSettingsGroupId.value) || null : null
 ))
@@ -1017,7 +1074,7 @@ const rootCatalogTarget = computed<CatalogV2Target>(() => (
 ))
 
 const breadcrumbs = computed(() => {
-  if (target.value.type === 'overview') return []
+  if (target.value.type === 'overview' || target.value.type === 'rest') return []
   const list: Array<{ key: string; label: string; target: CatalogV2Target }> = [
     { key: 'root', label: 'Каталог', target: rootCatalogTarget.value },
   ]
@@ -1056,6 +1113,7 @@ const currentTitle = computed(() => {
   if (target.value.type === 'group') return currentGroup.value?.name || 'Линейка'
   if (target.value.type === 'control') return 'Тотальный контроль'
   if (target.value.type === 'buying') return 'Закупки'
+  if (target.value.type === 'rest') return 'Остатки'
   return 'Все товары'
 })
 
@@ -1183,27 +1241,63 @@ function getReorderContainerForMenu(info: {
     : { kind: 'category', id: grp.categoryId }
 }
 
-function countSortableLineups(container: ReorderContainer | null): number {
-  if (!container) return 0
-  if (container.kind === 'category') {
-    return groups.value.filter((g) => g.categoryId === container.id && !g.parentId).length
+function hasAnySortableScope(categoryId: string, rootParentId: string | null): boolean {
+  const countsByParent = new Map<string, number>()
+  const includedIds = new Set<string>()
+  if (rootParentId) includedIds.add(rootParentId)
+
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const g of groups.value) {
+      if (g.categoryId !== categoryId) continue
+      if (onlyStock.value && g.totalStock <= 0) continue
+      const pid = g.parentId || null
+      const inSubtree = rootParentId === null || (pid !== null && includedIds.has(pid))
+      if (inSubtree && !includedIds.has(g.id)) {
+        includedIds.add(g.id)
+        changed = true
+        const scopeKey = pid || 'root'
+        countsByParent.set(scopeKey, (countsByParent.get(scopeKey) || 0) + 1)
+      }
+    }
   }
-  return groups.value.filter((g) => g.parentId === container.id).length
+
+  for (const count of countsByParent.values()) {
+    if (count >= 2) return true
+  }
+  return false
+}
+
+function canReorderContainer(container: ReorderContainer | null): boolean {
+  if (!container) return false
+  if (container.kind === 'category') {
+    return hasAnySortableScope(container.id, null)
+  }
+  const grp = groupMap.value.get(container.id)
+  if (!grp) return false
+  return hasAnySortableScope(grp.categoryId, grp.id)
 }
 
 const canReorderMenuTarget = computed(() => (
-  Boolean(nodeMenuTarget.value && countSortableLineups(getReorderContainerForMenu(nodeMenuTarget.value)) >= 2)
+  Boolean(nodeMenuTarget.value && canReorderContainer(getReorderContainerForMenu(nodeMenuTarget.value)))
 ))
 
 const canReorderCurrentCategoryLineups = computed(() => (
-  Boolean(currentCategory.value && countSortableLineups({ kind: 'category', id: currentCategory.value.id }) >= 2)
+  Boolean(currentCategory.value && hasAnySortableScope(currentCategory.value.id, null))
+))
+
+const canStartAnyLineupOrder = computed(() => (
+  categories.value.some((cat) => hasAnySortableScope(cat.id, null))
 ))
 
 const canReorderCurrentChildren = computed(() => {
-  const sortableCount = childNodeRows.value.filter((r) => r.nodeType === 'group').length
-  if (sortableCount < 2) return false
-  if (target.value.type === 'category') return true
-  if (target.value.type === 'group' && currentGroup.value?.hasChildren) return true
+  if (target.value.type === 'category') {
+    return hasAnySortableScope(target.value.id, null)
+  }
+  if (target.value.type === 'group' && currentGroup.value?.hasChildren) {
+    return hasAnySortableScope(currentGroup.value.categoryId, currentGroup.value.id)
+  }
   return false
 })
 
@@ -1344,6 +1438,7 @@ async function fetchTree() {
 }
 
 async function fetchItems(page = 1, append = false) {
+  if (isRestView.value) return
   const q = debouncedSearch.value
   const isParent = target.value.type === 'group' && Boolean(currentGroup.value?.hasChildren)
   const shouldLoadItems =
@@ -1465,6 +1560,15 @@ function goToOverview(tab: 0 | 1) {
   clearSelection()
 }
 
+function goToRest() {
+  target.value = { type: 'rest' }
+  resetSearchImmediate()
+  resetTableSort()
+  reorderingLineups.value = false
+  reorderingCategories.value = false
+  clearSelection()
+}
+
 function goToControl() {
   target.value = { type: 'control' }
   resetSearchImmediate()
@@ -1498,7 +1602,8 @@ function onToggleIncludeZero(next: boolean) {
 }
 
 function navigateToTarget(nextTarget: CatalogV2Target) {
-  if (nextTarget.type === 'overview') goToOverview(0)
+  if (nextTarget.type === 'rest') goToRest()
+  else if (nextTarget.type === 'overview') goToOverview(0)
   else if (nextTarget.type === 'control') goToControl()
   else if (nextTarget.type === 'buying') goToBuying()
   else if (nextTarget.type === 'category') goToCategory(nextTarget.id)
@@ -1620,21 +1725,20 @@ function openRowPhoto(row: CatalogV2RowItem) {
   openPhotoModal(row.id)
 }
 
-function startInlineLineupOrder() {
+function startSidebarLineupOrder(categoryId?: string | null) {
   reorderingCategories.value = false
-  if (target.value.type === 'group' && currentGroup.value?.hasChildren) {
-    nodeTab.value = 0
-  } else if (target.value.type === 'category') {
-    nodeTab.value = 0
-  }
+  orderSaveStatus.value = 'idle'
+  reorderCategoryId.value = categoryId || currentCategory.value?.id || categories.value[0]?.id || null
   reorderingLineups.value = true
+}
+
+function startInlineLineupOrder() {
+  startSidebarLineupOrder(currentCategory.value?.id)
 }
 
 function startCurrentCategoryLineupOrder() {
   if (!currentCategory.value) return
-  goToCategory(currentCategory.value.id)
-  reorderingCategories.value = false
-  reorderingLineups.value = true
+  startSidebarLineupOrder(currentCategory.value.id)
 }
 
 function startCategoryOrder() {
@@ -1644,16 +1748,11 @@ function startCategoryOrder() {
 
 function startInlineOrderFromMenu(info: { nodeType: 'category' | 'group'; id: string; source: 'header' | 'row' }) {
   const container = getReorderContainerForMenu(info)
-  if (!container || countSortableLineups(container) < 2) return
-  reorderingCategories.value = false
-  if (container.kind === 'category') {
-    goToCategory(container.id)
-    nodeTab.value = 0
-  } else {
-    goToGroup(container.id)
-    nodeTab.value = 0
-  }
-  reorderingLineups.value = true
+  if (!container || !canReorderContainer(container)) return
+  const catId = container.kind === 'category'
+    ? container.id
+    : (groupMap.value.get(container.id)?.categoryId || currentCategory.value?.id || null)
+  startSidebarLineupOrder(catId)
 }
 
 async function saveCategoryOrder(reordered: Array<{ id: string; order: number }>) {
@@ -1667,15 +1766,49 @@ async function saveCategoryOrder(reordered: Array<{ id: string; order: number }>
   }
 }
 
-async function saveLineupOrder(reordered: Array<{ id: string; order: number }>) {
-  savingOrder.value = true
-  try {
-    await adminStore.reorderCategoryGroups(reordered)
-    reorderingLineups.value = false
-    await handleDataMutated('Порядок линеек обновлён')
-  } finally {
-    savingOrder.value = false
+function applyOptimisticGroupOrder(reordered: Array<{ id: string; order: number }>) {
+  if (!tree.value) return
+  const map = new Map(reordered.map((item) => [item.id, item.order]))
+  for (const g of tree.value.groups) {
+    const nextOrder = map.get(g.id)
+    if (nextOrder !== undefined) g.order = nextOrder
   }
+  tree.value.groups.sort((a, b) => (a.order - b.order) || a.name.localeCompare(b.name, 'ru'))
+}
+
+function autoSaveLineupOrder(reordered: Array<{ id: string; order: number }>) {
+  if (!reordered.length) return
+  applyOptimisticGroupOrder(reordered)
+  pendingOrderSaves += 1
+  orderSaveStatus.value = 'saving'
+  savingOrder.value = true
+
+  orderSaveChain = orderSaveChain
+    .then(async () => {
+      await adminStore.reorderCategoryGroups(reordered)
+    })
+    .then(() => {
+      pendingOrderSaves = Math.max(0, pendingOrderSaves - 1)
+      if (pendingOrderSaves === 0) {
+        savingOrder.value = false
+        orderSaveStatus.value = 'saved'
+      }
+    })
+    .catch(async (err) => {
+      console.error('[catalog-v2] Auto-save lineup order failed:', err)
+      pendingOrderSaves = Math.max(0, pendingOrderSaves - 1)
+      savingOrder.value = false
+      orderSaveStatus.value = 'error'
+      showToast('Не удалось сохранить порядок линеек')
+      await fetchTree()
+    })
+}
+
+async function finishInlineLineupOrder() {
+  reorderingLineups.value = false
+  orderSaveStatus.value = 'idle'
+  await orderSaveChain
+  await fetchTree()
 }
 
 function onCreateClick() {
@@ -1721,9 +1854,34 @@ function openGroupFromInspect(groupId: string) {
 
 function openQuickMove(item: CatalogV2Item) {
   inspectGroupId.value = null
+  restReturnGroupId.value = null
   bulkOverrideItems.value = [item]
   bulkMode.value = 'transfer'
   bulkModalOpen.value = true
+}
+
+function openRestDetailModal(groupId: string, fromMode: CatalogV2RestMode) {
+  restDetailFromMode.value = fromMode
+  restDetailGroupId.value = groupId
+}
+
+function openGroupFromRestDetail(groupId: string) {
+  restDetailGroupId.value = null
+  restReturnGroupId.value = null
+  goToGroup(groupId)
+}
+
+function openQuickMoveFromRest(item: CatalogV2Item) {
+  restReturnGroupId.value = restDetailGroupId.value
+  restDetailGroupId.value = null
+  bulkOverrideItems.value = [item]
+  bulkMode.value = 'transfer'
+  bulkModalOpen.value = true
+}
+
+async function handleRestSettingsSaved() {
+  restSettingsModalOpen.value = false
+  await handleDataMutated('Настройки остатков сохранены')
 }
 
 function persistBuyingDraft(next: Record<string, number>) {
@@ -1899,6 +2057,10 @@ async function handleDiscountDone(message: string) {
 function closeBulkModal() {
   bulkModalOpen.value = false
   bulkOverrideItems.value = null
+  if (restReturnGroupId.value) {
+    restDetailGroupId.value = restReturnGroupId.value
+    restReturnGroupId.value = null
+  }
 }
 
 function loadMoreItems() {
@@ -1923,6 +2085,11 @@ async function handleBulkDone(message: string) {
   bulkOverrideItems.value = null
   clearSelection()
   await handleDataMutated(message)
+  if (restReturnGroupId.value) {
+    restDetailGroupId.value = restReturnGroupId.value
+    restReturnGroupId.value = null
+    restDetailRefreshTick.value += 1
+  }
 }
 
 async function handleDataMutated(message: string) {

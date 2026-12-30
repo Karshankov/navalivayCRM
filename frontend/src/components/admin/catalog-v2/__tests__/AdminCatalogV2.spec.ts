@@ -262,10 +262,19 @@ const mockTree = {
       totalStock: 17,
       inStockCount: 2,
       sales7d: 35,
+      salesWindowQty: 35,
+      dailySalesRate: 5,
+      restDaysLeft: 3.4,
       emptyPositionCount: 0,
       firstEmptyName: null,
       movePositionCount: 0,
       firstMoveName: null,
+      restMovePositionCount: 1,
+      restDaysLimit: null,
+      restVariantsPct: null,
+      emptySince: null,
+      emptyAgeDays: 0,
+      restSearchText: 'вишня лайм арбуз мята',
       daysLeft: 3.4,
       daysWord: '3 дн.',
       controlRank: 1,
@@ -405,6 +414,112 @@ const mockTree = {
       childGroupCount: 0,
       hasChildren: false,
     },
+    {
+      id: 'grp_third',
+      categoryId: 'cat_liq',
+      slug: 'freeze',
+      name: 'FREEZE',
+      order: 2,
+      parentId: null,
+      hasCoverImage: false,
+      coverUrl: null,
+      coverZoom: 100,
+      coverShift: 0,
+      coverOffsetY: 0,
+      coverManual: false,
+      hideEmpty: true,
+      metaLabel: null,
+      metaValue: null,
+      minStockThreshold: null,
+      totalControl: false,
+      isNew: false,
+      newSince: null,
+      newUntil: null,
+      newUntilDate: null,
+      newDaysTotal: null,
+      newDaysLeft: null,
+      waiveDescription: false,
+      waiveMinStock: false,
+      waiveWholesale: false,
+      waiveStrengthTier: false,
+      strengthTier: null,
+      significanceMarkId: null,
+      posPublication: null,
+      discount: null,
+      wholesalePrices: {},
+      averageCostAuto: null,
+      productsWithCostCount: 0,
+      linePrice: null,
+      directProductCount: 1,
+      directPositionCount: 1,
+      directRetailStock: 8,
+      directWarehouseStock: 0,
+      directInStockCount: 1,
+      totalProductCount: 1,
+      totalPositionCount: 1,
+      totalRetailStock: 8,
+      totalWarehouseStock: 0,
+      totalStock: 8,
+      inStockCount: 1,
+      sales7d: 7,
+      salesWindowQty: 7,
+      dailySalesRate: 1,
+      restDaysLeft: 8,
+      restMovePositionCount: 0,
+      restSearchText: 'холодный манго',
+      childGroupCount: 0,
+      hasChildren: false,
+    },
+    {
+      id: 'grp_leaf_3',
+      categoryId: 'cat_liq',
+      slug: 'podonki-vintage',
+      name: 'PODONKI VINTAGE',
+      order: 2,
+      parentId: 'grp_parent',
+      hasCoverImage: false,
+      coverUrl: null,
+      coverZoom: 100,
+      coverShift: 0,
+      coverOffsetY: 0,
+      coverManual: false,
+      hideEmpty: true,
+      metaLabel: null,
+      metaValue: null,
+      minStockThreshold: null,
+      totalControl: false,
+      isNew: false,
+      newSince: null,
+      newUntil: null,
+      newUntilDate: null,
+      newDaysTotal: null,
+      newDaysLeft: null,
+      waiveDescription: false,
+      waiveMinStock: false,
+      waiveWholesale: false,
+      waiveStrengthTier: false,
+      strengthTier: null,
+      significanceMarkId: null,
+      posPublication: null,
+      discount: null,
+      wholesalePrices: {},
+      averageCostAuto: null,
+      productsWithCostCount: 0,
+      linePrice: null,
+      directProductCount: 1,
+      directPositionCount: 1,
+      directRetailStock: 6,
+      directWarehouseStock: 0,
+      directInStockCount: 1,
+      totalProductCount: 1,
+      totalPositionCount: 1,
+      totalRetailStock: 6,
+      totalWarehouseStock: 0,
+      totalStock: 6,
+      inStockCount: 1,
+      childGroupCount: 0,
+      hasChildren: false,
+    },
   ],
   summary: {
     categoriesCount: 1,
@@ -424,6 +539,17 @@ const mockTree = {
   significanceMarks: [
     { id: 'sigm_1', title: 'Помогаем хвостикам!', isActive: true, sortOrder: 0, color: null, icon: null },
   ],
+  restSettings: {
+    salesWindowDays: 7,
+    salesSource: 'all',
+    buyDaysLimit: 4,
+    buyVariantsPct: 50,
+    soonDaysHorizon: 14,
+    moveRetailMax: 1,
+    zeroHideAfterDays: 15,
+    calcDefaultDays: 14,
+    calcDayOptions: [7, 14, 21, 30],
+  },
 }
 
 const mockItems = [
@@ -515,6 +641,12 @@ describe('AdminCatalogV2', () => {
       if (url.includes('/total-control')) {
         return Promise.resolve({ ok: true, totalControl: Boolean(opts?.body?.totalControl) })
       }
+      if (url === '/api/admin/catalog-v2/rest-settings') {
+        return Promise.resolve({ ...mockTree.restSettings, ...(opts?.body || {}) })
+      }
+      if (url.includes('/rest-thresholds')) {
+        return Promise.resolve({ ok: true, ...(opts?.body || {}) })
+      }
       return Promise.resolve({ ok: true })
     })
   })
@@ -581,7 +713,7 @@ describe('AdminCatalogV2', () => {
     expect(wrapper.find('[data-test="catalog-v2-tree-group-grp_parent"]').exists()).toBe(true)
   })
 
-  it('opens inline drag-and-drop reorder mode without a modal and saves order', async () => {
+  it('auto-expands all child lineups in inline reorder mode, auto-saves parent & child order without touching 0-stock slots, and collapses parent while dragging', async () => {
     const adminStore = useAdminStore()
     const reorderSpy = vi.spyOn(adminStore, 'reorderCategoryGroups').mockResolvedValue()
 
@@ -590,17 +722,56 @@ describe('AdminCatalogV2', () => {
     })
     await flushPromises()
 
-    await wrapper.find('[data-test="catalog-v2-inline-order-btn"]').trigger('click')
+    await wrapper.find('[data-test="catalog-v2-tree-order-btn"]').trigger('click')
     await flushPromises()
 
     expect(wrapper.find('[data-test="catalog-v2-reorder-bar"]').exists()).toBe(true)
-    await wrapper.find('[data-test="catalog-v2-save-order"]').trigger('click')
+    expect(wrapper.find('[data-test="catalog-v2-sidebar-reorder-tree"]').exists()).toBe(true)
+
+    // With onlyStock=true, 0-stock lineups (grp_other, grp_leaf_2) are hidden; child lineups of grp_parent are auto-expanded!
+    expect(wrapper.find('[data-test="catalog-v2-reorder-item-grp_parent"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-reorder-item-grp_third"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-reorder-item-grp_other"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="catalog-v2-reorder-scope-grp_parent"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-reorder-item-grp_leaf"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-reorder-item-grp_leaf_3"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-reorder-item-grp_leaf_2"]').exists()).toBe(false)
+
+    // Moving child lineup grp_leaf down auto-saves immediately, preserving 0-stock slot (order=1) untouched
+    await wrapper.find('[data-test="catalog-v2-reorder-down-grp_leaf"]').trigger('click')
     await flushPromises()
 
     expect(reorderSpy).toHaveBeenCalledWith([
-      { id: 'grp_parent', order: 0 },
-      { id: 'grp_other', order: 1 },
+      { id: 'grp_leaf_3', order: 0 },
+      { id: 'grp_leaf', order: 2 },
     ])
+    expect(wrapper.find('[data-test="catalog-v2-order-status"]').text()).toContain('Сохранено')
+
+    // Moving parent lineup grp_parent down auto-saves immediately, preserving 0-stock grp_other (order=1) untouched
+    reorderSpy.mockClear()
+    await wrapper.find('[data-test="catalog-v2-reorder-down-grp_parent"]').trigger('click')
+    await flushPromises()
+
+    expect(reorderSpy).toHaveBeenCalledWith([
+      { id: 'grp_third', order: 0 },
+      { id: 'grp_parent', order: 2 },
+    ])
+
+    // Starting drag on parent lineup temporarily collapses its child list, releasing expands it back
+    const parentHead = wrapper.find('[data-test="catalog-v2-reorder-item-grp_parent"] > .cv2-reorder-item-head')
+    await parentHead.trigger('pointerdown', { pointerType: 'mouse', button: 0, clientY: 100, pointerId: 1 })
+    await flushPromises()
+    expect(wrapper.find('[data-test="catalog-v2-reorder-collapsed-grp_parent"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-reorder-scope-grp_parent"]').exists()).toBe(false)
+
+    await parentHead.trigger('pointerup', { pointerType: 'mouse', clientY: 100, pointerId: 1 })
+    await flushPromises()
+    expect(wrapper.find('[data-test="catalog-v2-reorder-scope-grp_parent"]').exists()).toBe(true)
+
+    // Clicking "Готово" exits reorder mode
+    await wrapper.find('[data-test="catalog-v2-order-done"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="catalog-v2-reorder-bar"]').exists()).toBe(false)
   })
 
   it('starts lineup reorder (not category reorder) from category header menu', async () => {
@@ -623,12 +794,12 @@ describe('AdminCatalogV2', () => {
     expect(wrapper.find('[data-test="catalog-v2-reorder-bar"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="catalog-v2-cat-reorder-list"]').exists()).toBe(false)
 
-    await wrapper.find('[data-test="catalog-v2-save-order"]').trigger('click')
+    await wrapper.find('[data-test="catalog-v2-reorder-down-grp_parent"]').trigger('click')
     await flushPromises()
 
     expect(reorderSpy).toHaveBeenCalledWith([
-      { id: 'grp_parent', order: 0 },
-      { id: 'grp_other', order: 1 },
+      { id: 'grp_third', order: 0 },
+      { id: 'grp_parent', order: 2 },
     ])
   })
 
@@ -655,12 +826,12 @@ describe('AdminCatalogV2', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-test="catalog-v2-reorder-bar"]').exists()).toBe(true)
-    await wrapper.find('[data-test="catalog-v2-save-order"]').trigger('click')
+    await wrapper.find('[data-test="catalog-v2-reorder-down-grp_leaf"]').trigger('click')
     await flushPromises()
 
     expect(reorderSpy).toHaveBeenCalledWith([
-      { id: 'grp_leaf', order: 0 },
-      { id: 'grp_leaf_2', order: 1 },
+      { id: 'grp_leaf_3', order: 0 },
+      { id: 'grp_leaf', order: 2 },
     ])
   })
 
@@ -916,5 +1087,181 @@ describe('AdminCatalogV2', () => {
     expect(updateProdSpy).toHaveBeenCalledTimes(1)
     const prodPatch = updateProdSpy.mock.calls[0][1] as Record<string, unknown>
     expect('costPrice' in prodPatch).toBe(false)
+  })
+
+  it('opens Rest tab (v28) from first sidebar route, filters cards/search/sort, calculates purchase plan, updates draft, thresholds & global settings', async () => {
+    const customTree = JSON.parse(JSON.stringify(mockTree))
+    // Add a recent zero-stock lineup (age 4d) and an old hidden zero-stock lineup (age 20d)
+    customTree.groups.push(
+      {
+        ...customTree.groups.find((g: any) => g.id === 'grp_third'),
+        id: 'grp_zero_recent',
+        name: 'RECENT ZERO',
+        slug: 'recent-zero',
+        totalProductCount: 2,
+        totalPositionCount: 2,
+        totalRetailStock: 0,
+        totalWarehouseStock: 0,
+        totalStock: 0,
+        inStockCount: 0,
+        dailySalesRate: 0,
+        restDaysLeft: 0,
+        emptyAgeDays: 4,
+        restMovePositionCount: 0,
+        restSearchText: 'клубника банан',
+      },
+      {
+        ...customTree.groups.find((g: any) => g.id === 'grp_third'),
+        id: 'grp_zero_hidden',
+        name: 'OLD HIDDEN',
+        slug: 'old-hidden',
+        totalProductCount: 2,
+        totalPositionCount: 2,
+        totalRetailStock: 0,
+        totalWarehouseStock: 0,
+        totalStock: 0,
+        inStockCount: 0,
+        dailySalesRate: 0,
+        restDaysLeft: 0,
+        emptyAgeDays: 20,
+        restMovePositionCount: 0,
+        restSearchText: 'дыня',
+      },
+    )
+
+    const customItems = [
+      { ...mockItems[0], retailStock: 1, warehouseStock: 12, totalStock: 13 },
+      { ...mockItems[1] },
+    ]
+
+    fetchMock.mockImplementation((url: string, opts?: any) => {
+      if (url === '/api/admin/catalog-v2/tree') return Promise.resolve(JSON.parse(JSON.stringify(customTree)))
+      if (url.startsWith('/api/admin/catalog-v2/items')) {
+        return Promise.resolve({
+          items: customItems,
+          stats: { totalStock: 13, retailStock: 1, warehouseStock: 12, inStockCount: 1, totalPositions: 2, zeroStockCount: 1 },
+          matchedNodes: [],
+          pagination: { page: 1, limit: 500, total: customItems.length, totalPages: 1, hasMore: false },
+        })
+      }
+      if (url === '/api/admin/catalog-v2/rest-settings') {
+        return Promise.resolve({ ...customTree.restSettings, ...(opts?.body || {}) })
+      }
+      if (url.includes('/rest-thresholds')) {
+        return Promise.resolve({ ok: true, ...(opts?.body || {}) })
+      }
+      return Promise.resolve({ ok: true })
+    })
+
+    const wrapper = mount(AdminCatalogV2, {
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+
+    // Initial landing stays on first category ("Жидкости"), while "Остатки" is the first top route
+    expect(wrapper.find('[data-test="catalog-v2-rest"]').exists()).toBe(false)
+    const routes = wrapper.findAll('[data-test="catalog-v2-routes"] > button')
+    expect(routes[0].attributes('data-test')).toBe('catalog-v2-route-rest')
+
+    // Click "Остатки"
+    await wrapper.find('[data-test="catalog-v2-route-rest"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="catalog-v2-rest"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-create-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="catalog-v2-only-stock"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="catalog-v2-search"]').attributes('placeholder')).toBe('Найти линейку или вкус')
+
+    // Verify 4 dark cards counts:
+    // Soon: grp_third (8 days <= 14, not buy) -> 1
+    // Buy: grp_leaf (3.4 days <= 4 & 17 < 20) -> 1
+    // Move: grp_leaf (restMovePositionCount = 1) -> 1
+    // Zero: grp_zero_recent (age 4 < 15) -> 1 (grp_zero_hidden age 20 is hidden!)
+    expect(wrapper.find('[data-test="catalog-v2-rest-card-soon"]').text()).toContain('1')
+    expect(wrapper.find('[data-test="catalog-v2-rest-card-buy"]').text()).toContain('1')
+    expect(wrapper.find('[data-test="catalog-v2-rest-card-move"]').text()).toContain('1')
+    expect(wrapper.find('[data-test="catalog-v2-rest-card-zero"]').text()).toContain('1')
+
+    // Switch to "Закончились" -> shows grp_zero_recent and collapsible "Скрытые · 1" containing grp_zero_hidden
+    await wrapper.find('[data-test="catalog-v2-rest-card-zero"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="catalog-v2-rest-row-grp_zero_recent"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-rest-hidden-details"]').text()).toContain('Скрытые · 1')
+    expect(wrapper.find('[data-test="catalog-v2-rest-hidden-row-grp_zero_hidden"]').exists()).toBe(true)
+
+    // Toggle back to all via "Показать все линейки" and search by flavor ("манго")
+    await wrapper.find('[data-test="catalog-v2-rest-all-btn"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="catalog-v2-search"]').setValue('манго')
+    await flushPromises()
+    expect(wrapper.find('[data-test="catalog-v2-rest-row-grp_third"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-rest-row-grp_leaf"]').exists()).toBe(false)
+
+    // Clear search, switch to "Закупить", open grp_leaf detail modal
+    await wrapper.find('[data-test="catalog-v2-search"]').setValue('')
+    await wrapper.find('[data-test="catalog-v2-rest-card-buy"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="catalog-v2-rest-row-grp_leaf"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="catalog-v2-rest-detail-modal"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="catalog-v2-rest-detail-alert"]').text()).toContain('Ниже минимума')
+
+    // Purchase calculator: dailyRate=5, totalStock=17, default 14d -> ceil(14*5)-17 = 53 шт.
+    expect(wrapper.find('[data-test="catalog-v2-rest-calc-output"]').text()).toContain('Докупить 53 шт.')
+
+    // Switch calculator to custom 10 days -> ceil(10*5)-17 = 33 шт.
+    await wrapper.find('[data-test="catalog-v2-rest-calc-select"]').setValue('custom')
+    await wrapper.find('[data-test="catalog-v2-rest-calc-custom"]').setValue(10)
+    await flushPromises()
+    expect(wrapper.find('[data-test="catalog-v2-rest-calc-output"]').text()).toContain('Докупить 33 шт.')
+
+    // Add calculated qty to buying draft
+    await wrapper.find('[data-test="catalog-v2-rest-add-draft"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="catalog-v2-rest-draft-pill"]').text()).toContain('33 шт.')
+
+    // Quick move button appears for prod_1 (retail=1 <= 1, warehouse=12 > 0)
+    expect(wrapper.find('[data-test="catalog-v2-rest-move-prod_1"]').exists()).toBe(true)
+
+    // Save per-lineup notification thresholds
+    await wrapper.find('[data-test="catalog-v2-rest-threshold-days"]').setValue(6)
+    await wrapper.find('[data-test="catalog-v2-rest-threshold-pct"]').setValue(60)
+    await wrapper.find('[data-test="catalog-v2-rest-threshold-min"]').setValue(30)
+    await wrapper.find('[data-test="catalog-v2-rest-thresholds-details"] form').trigger('submit.prevent')
+    await flushPromises()
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/admin/catalog-v2/groups/grp_leaf/rest-thresholds',
+      expect.objectContaining({
+        method: 'PATCH',
+        body: { restDaysLimit: 6, restVariantsPct: 60, minStockThreshold: 30 },
+      }),
+    )
+
+    // Close detail modal and open global Rest settings modal
+    await wrapper.find('[data-test="catalog-v2-rest-detail-done"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.find('[data-test="catalog-v2-rest-settings-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="catalog-v2-rest-settings-form"]').exists()).toBe(true)
+
+    await wrapper.find('[data-test="catalog-v2-rest-window-14"]').trigger('click')
+    await wrapper.find('[data-test="catalog-v2-rest-source-pos"]').setValue(true)
+    await wrapper.find('[data-test="catalog-v2-rest-move-max"]').setValue(2)
+    await wrapper.find('[data-test="catalog-v2-rest-settings-form"]').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/admin/catalog-v2/rest-settings',
+      expect.objectContaining({
+        method: 'PUT',
+        body: expect.objectContaining({
+          salesWindowDays: 14,
+          salesSource: 'pos_only',
+          moveRetailMax: 2,
+        }),
+      }),
+    )
   })
 })

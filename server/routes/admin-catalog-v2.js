@@ -7,10 +7,13 @@ import {
   bulkMoveProductsToGroup,
   bulkSetCatalogV2Discounts,
   bulkUpdateCatalogPrices,
+  getCatalogV2RestSettings,
   queryCatalogV2Items,
   resolveCatalogV2CoverRedirect,
+  saveCatalogV2RestSettings,
   setCatalogV2GroupNewBadge,
   setCatalogV2GroupTotalControl,
+  updateCatalogV2GroupRestThresholds,
 } from '../utils/catalog-v2.js';
 
 export const adminCatalogV2Router = express.Router();
@@ -119,5 +122,31 @@ adminCatalogV2Router.post('/api/admin/catalog-v2/bulk/discount', authMiddleware,
     res.json(result);
   } catch (error) {
     handleError(res, error, '[catalog-v2] Bulk discount error:');
+  }
+});
+
+adminCatalogV2Router.get('/api/admin/catalog-v2/rest-settings', authMiddleware, (_req, res) => {
+  try {
+    res.json(getCatalogV2RestSettings(db));
+  } catch (error) {
+    handleError(res, error, '[catalog-v2] Get rest settings error:');
+  }
+});
+
+adminCatalogV2Router.put('/api/admin/catalog-v2/rest-settings', authMiddleware, (req, res) => {
+  try {
+    const result = saveCatalogV2RestSettings(db, req.body || {});
+    res.json(result);
+  } catch (error) {
+    handleError(res, error, '[catalog-v2] Save rest settings error:');
+  }
+});
+
+adminCatalogV2Router.patch('/api/admin/catalog-v2/groups/:id/rest-thresholds', authMiddleware, (req, res) => {
+  try {
+    const result = updateCatalogV2GroupRestThresholds(db, req.params.id, req.body || {});
+    res.json(result);
+  } catch (error) {
+    handleError(res, error, '[catalog-v2] Update group rest thresholds error:');
   }
 });

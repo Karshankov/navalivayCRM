@@ -45,6 +45,18 @@ export interface CatalogV2Discount {
   active: boolean
 }
 
+export interface CatalogV2RestSettings {
+  salesWindowDays: number
+  salesSource: 'all' | 'pos_only'
+  buyDaysLimit: number
+  buyVariantsPct: number
+  soonDaysHorizon: number
+  moveRetailMax: number
+  zeroHideAfterDays: number
+  calcDefaultDays: number
+  calcDayOptions: number[]
+}
+
 export interface CatalogV2Group {
   id: string
   categoryId: string
@@ -63,6 +75,10 @@ export interface CatalogV2Group {
   metaLabel: string | null
   metaValue: string | null
   minStockThreshold: number | null
+  restDaysLimit?: number | null
+  restVariantsPct?: number | null
+  emptySince?: string | null
+  emptyAgeDays?: number
   totalControl: boolean
   isNew: boolean
   newSince: string | null
@@ -106,10 +122,15 @@ export interface CatalogV2Group {
   totalStock: number
   inStockCount: number
   sales7d?: number
+  salesWindowQty?: number
+  dailySalesRate?: number
+  restDaysLeft?: number | null
   emptyPositionCount?: number
   firstEmptyName?: string | null
   movePositionCount?: number
   firstMoveName?: string | null
+  restMovePositionCount?: number
+  restSearchText?: string
   daysLeft?: number | null
   daysWord?: string
   controlRank?: 0 | 1 | 2 | 3 | 4
@@ -138,6 +159,7 @@ export interface CatalogV2TreeResponse {
   incompleteSummary: { hasAny: boolean; count: number }
   wholesaleTiers: WholesaleTier[]
   significanceMarks: SignificanceMark[]
+  restSettings?: CatalogV2RestSettings
 }
 
 export interface CatalogV2Item {
@@ -198,6 +220,7 @@ export interface CatalogV2ItemsResponse {
 }
 
 export type CatalogV2Target =
+  | { type: 'rest' }
   | { type: 'overview' }
   | { type: 'control' }
   | { type: 'buying' }

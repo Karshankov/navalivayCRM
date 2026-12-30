@@ -2772,6 +2772,7 @@ adminRouter.patch('/api/admin/categories/reorder', authMiddleware, (req, res) =>
     })
     
     tx(categories)
+    bumpCatalogRevision(db, 'categories reorder')
     console.log('🔥 [server] Categories reordered successfully!')
     res.json({ success: true, message: 'Categories reordered' })
   } catch (error) {
@@ -3900,6 +3901,7 @@ adminRouter.patch('/api/admin/category-groups/reorder', authMiddleware, (req, re
       }
     });
     tx(groups);
+    bumpCatalogRevision(db, 'category groups reorder');
     res.json({ ok: true, repositionedParked });
   } catch (error) {
     console.error('[admin] reorder groups failed:', error);
