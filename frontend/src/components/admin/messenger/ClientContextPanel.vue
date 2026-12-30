@@ -266,10 +266,16 @@
 
       <!-- Клиент найден в CRM: спокойная чистая карточка -->
       <div v-else-if="ctx.matched && ctx.customer" class="tg-client-panel__body">
-        <!-- Единая карточка профиля клиента (аватар + инфо + ⋯ + спокойный кэшбэк с карандашиком) -->
+        <!-- Единая карточка профиля клиента (клик по аватарке или имени открывает профиль клиента с баном/настройками) -->
         <div class="tg-client-profile-card">
           <div class="tg-client-hero">
-            <div class="tg-client-avatar">
+            <button
+              type="button"
+              class="tg-client-avatar tg-client-avatar--btn"
+              data-test="cp-avatar-profile-btn"
+              title="Открыть профиль клиента (блокировки, настройки, кэшбэк)"
+              @click="emitOpenFullProfile"
+            >
               <img
                 v-if="avatarSrc && !avatarBroken"
                 :src="avatarSrc"
@@ -278,15 +284,23 @@
                 @error="avatarBroken = true"
               />
               <span v-else>{{ initials(ctx.customer.first_name || ctx.customer.telegram_username || '?') }}</span>
-            </div>
+            </button>
             <div class="tg-client-hero__info">
-              <strong>{{ fullName }}</strong>
+              <button
+                type="button"
+                class="tg-client-name-btn"
+                data-test="cp-name-profile-btn"
+                title="Открыть профиль клиента (блокировки, настройки, кэшбэк)"
+                @click="emitOpenFullProfile"
+              >
+                <strong>{{ fullName }}</strong>
+              </button>
               <button
                 v-if="ctx.customer.telegram_username"
                 type="button"
                 class="tg-client-copy-btn"
                 title="Нажмите, чтобы скопировать @username"
-                @click="copyText(`@${ctx.customer.telegram_username}`, 'username')"
+                @click.stop="copyText(`@${ctx.customer.telegram_username}`, 'username')"
               >
                 @{{ ctx.customer.telegram_username }}
                 <small v-if="copiedField === 'username'" class="tg-client-copied">✓</small>
@@ -296,7 +310,7 @@
                 type="button"
                 class="tg-client-copy-btn tg-client-copy-btn--phone"
                 title="Нажмите, чтобы скопировать номер телефона"
-                @click="copyText(ctx.customer.phone, 'phone')"
+                @click.stop="copyText(ctx.customer.phone, 'phone')"
               >
                 {{ ctx.customer.phone }}
                 <small v-if="copiedField === 'phone'" class="tg-client-copied">✓</small>
@@ -398,14 +412,12 @@
             </div>
           </div>
 
-          <!-- Спокойная строка кэшбэка внутри карточки профиля + карандашик -->
+          <!-- Спокойная строка кэшбэка внутри карточки профиля (красный % без «Ур.») + карандашик -->
           <div class="tg-client-cashback-row" data-test="cp-cashback-row">
             <div class="tg-client-cashback-row__info">
               <span class="tg-client-cashback-row__label">Кэшбэк</span>
+              <span v-if="ctx.cashback" class="tg-client-cashback-row__rate" data-test="cp-cashback-rate">{{ ctx.cashback.rate }}%</span>
               <strong class="tg-client-cashback-row__val">{{ formatMoney(ctx.cashback?.balance_byn ?? 0) }} BYN</strong>
-              <span v-if="ctx.cashback" class="tg-client-cashback-row__meta">
-                Ур. {{ ctx.cashback.level }} · {{ ctx.cashback.rate }}%
-              </span>
               <span v-if="ctx.cashback?.frozen" class="tg-client-cashback-row__meta">· заморожен</span>
             </div>
             <button
@@ -448,27 +460,50 @@
           <small v-if="ctx.active_block.reason">{{ ctx.active_block.reason }}</small>
         </div>
 
-        <!-- Главные быстрые действия -->
-        <div class="tg-client-cta-row">
-          <button
-            type="button"
-            class="tg-client-btn-primary tg-client-cta-main"
-            data-test="cp-create-order"
-            @click="$emit('createOrder', { username: ctx.customer.telegram_username || ctx.peer?.username || null })"
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
-            Создать заказ
-          </button>
-          <button
-            type="button"
-            class="tg-client-btn-secondary"
-            data-test="cp-open-profile"
-            title="Полная карточка и настройки клиента"
-            @click="$emit('openProfile', ctx.customer.id)"
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>
-            Профиль
-          </button>
+        <!-- Активные заказы: фирменный красный градиент CRM + «Открыть» (с 1.5с spotlight) и «Отменить заказ» -->
+        <div v-if="ctx.active_orders?.length" class="tg-client-section">
+          <div class="tg-client-section__title">Активные заказы ({{ ctx.active_orders.length }})</div>
+          <p v-if="orderError" class="tg-cp-error-note">{{ orderError }}</p>
+          <div class="tg-client-orders">
+            <div
+              v-for="ord in ctx.active_orders"
+              :key="ord.id"
+              class="tg-client-order tg-client-order--active"
+              data-test="cp-active-order-card"
+            >
+              <div class="tg-client-order__top">
+                <strong>#{{ ord.order_number }}</strong>
+                <span class="tg-client-order__badge tg-client-order__badge--active" :data-status="ord.status">{{ statusLabel(ord.status) }}</span>
+                <b>{{ formatMoney(ord.final_amount) }} BYN</b>
+              </div>
+              <div class="tg-client-order__meta tg-client-order__meta--active">
+                {{ ord.delivery_type === 'delivery' ? 'Яндекс Доставка' : 'Самовывоз' }}
+                <template v-if="ord.delivery_type === 'delivery' && ord.delivery_address">
+                  · {{ ord.delivery_address }}
+                </template>
+              </div>
+              <div class="tg-client-order__actions">
+                <button
+                  type="button"
+                  class="tg-client-order__btn tg-client-order__btn--white"
+                  data-test="cp-active-order-open"
+                  :disabled="orderBusyId === ord.id"
+                  @click="openActiveOrderOnBoard(ord)"
+                >
+                  Открыть
+                </button>
+                <button
+                  type="button"
+                  class="tg-client-order__btn tg-client-order__btn--ghost-light"
+                  data-test="cp-active-order-cancel"
+                  :disabled="orderBusyId === ord.id"
+                  @click="cancelActiveOrder(ord)"
+                >
+                  {{ orderBusyId === ord.id ? 'Отменяем…' : 'Отменить заказ' }}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- Пересобранная спокойная карточка «Покупки» -->
@@ -511,78 +546,37 @@
             <span v-if="purchaseStats.cancelledCount > 0">Отменено: {{ purchaseStats.cancelledCount }}</span>
           </div>
         </div>
-
-        <!-- Активные заказы с быстрыми действиями -->
-        <div v-if="ctx.active_orders?.length" class="tg-client-section">
-          <div class="tg-client-section__title">Активные заказы ({{ ctx.active_orders.length }})</div>
-          <p v-if="orderError" class="tg-cp-error-note">{{ orderError }}</p>
-          <div class="tg-client-orders">
-            <div v-for="ord in ctx.active_orders" :key="ord.id" class="tg-client-order">
-              <div class="tg-client-order__top">
-                <strong>#{{ ord.order_number }}</strong>
-                <span class="tg-client-order__badge" :data-status="ord.status">{{ statusLabel(ord.status) }}</span>
-                <b>{{ formatMoney(ord.final_amount) }} BYN</b>
-              </div>
-              <div class="tg-client-order__meta">
-                {{ ord.delivery_type === 'delivery' ? 'Яндекс Доставка' : 'Самовывоз' }}
-                <template v-if="ord.delivery_type === 'delivery' && ord.delivery_address">
-                  · {{ ord.delivery_address }}
-                </template>
-              </div>
-              <div class="tg-client-order__actions">
-                <button
-                  v-if="ord.status === 'new' || ord.status === 'in_progress'"
-                  type="button"
-                  class="tg-client-order__btn tg-client-order__btn--primary"
-                  :disabled="orderBusyId === ord.id"
-                  @click="markAssembled(ord.id)"
-                >
-                  Собрать
-                </button>
-                <button
-                  v-else-if="ord.status === 'completed'"
-                  type="button"
-                  class="tg-client-order__btn tg-client-order__btn--success"
-                  :disabled="orderBusyId === ord.id"
-                  @click="markDelivered(ord.id)"
-                >
-                  Выдать
-                </button>
-                <button
-                  type="button"
-                  class="tg-client-order__btn"
-                  :disabled="orderBusyId === ord.id"
-                  :title="ord.delivery_type === 'delivery' ? 'Отправить сводку заказа в чат' : 'Отправить штрих-код получения в чат'"
-                  @click="sendOrderBarcodeToChat(ord.id)"
-                >
-                  {{ ord.delivery_type === 'delivery' ? 'Чек' : 'Штрихкод' }}
-                </button>
-                <button
-                  type="button"
-                  class="tg-client-order__btn"
-                  @click="openOrder(ord.id)"
-                >
-                  Открыть →
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
       </div>
 
       <!-- Контакт НЕ найден в базе CRM -->
       <div v-else class="tg-client-panel__body">
         <div class="tg-client-profile-card">
           <div class="tg-client-hero">
-            <div class="tg-client-avatar">{{ initials(ctx.peer?.title || '?') }}</div>
+            <button
+              type="button"
+              class="tg-client-avatar tg-client-avatar--btn"
+              data-test="cp-avatar-profile-btn"
+              title="Открыть профиль контакта в CRM"
+              @click="emitOpenFullProfile"
+            >
+              {{ initials(ctx.peer?.title || '?') }}
+            </button>
             <div class="tg-client-hero__info">
-              <strong>{{ ctx.peer?.title || 'Контакт Telegram' }}</strong>
+              <button
+                type="button"
+                class="tg-client-name-btn"
+                data-test="cp-name-profile-btn"
+                title="Открыть профиль контакта в CRM"
+                @click="emitOpenFullProfile"
+              >
+                <strong>{{ ctx.peer?.title || 'Контакт Telegram' }}</strong>
+              </button>
               <button
                 v-if="ctx.peer?.username"
                 type="button"
                 class="tg-client-copy-btn"
                 title="Нажмите, чтобы скопировать @username"
-                @click="copyText(`@${ctx.peer.username}`, 'username')"
+                @click.stop="copyText(`@${ctx.peer.username}`, 'username')"
               >
                 @{{ ctx.peer.username }}
                 <small v-if="copiedField === 'username'" class="tg-client-copied">✓</small>
@@ -653,15 +647,6 @@
           >
             {{ creatingCustomer ? 'Создаём…' : '+ Создать клиента в CRM' }}
           </button>
-
-          <button
-            type="button"
-            class="tg-client-btn-secondary"
-            @click="$emit('createOrder', { username: ctx.peer?.username || null })"
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
-            Создать заказ
-          </button>
         </div>
 
         <div class="tg-client-link-search">
@@ -697,9 +682,14 @@ import { useAdminStore } from '@/stores/admin';
 import { useOrdersChatsWorkspaceStore } from '@/stores/ordersChatsWorkspace';
 
 defineProps<{ closable?: boolean }>();
-defineEmits<{
+const emit = defineEmits<{
   close: [];
-  openProfile: [customerId: string];
+  openProfile: [payload: {
+    customerId: string | null;
+    username: string | null;
+    telegramId: string | null;
+    customerName: string | null;
+  }];
   createOrder: [payload: { username: string | null }];
   openCashback: [payload: { customerId: string; username: string | null }];
 }>();
@@ -1039,35 +1029,44 @@ async function submitNewTag() {
   }
 }
 
-async function markAssembled(orderId: string) {
-  orderBusyId.value = orderId;
+function emitOpenFullProfile() {
+  const c = ctx.value?.customer;
+  const p = ctx.value?.peer;
+  const username = c?.telegram_username || p?.username || store.activeDialog?.username || null;
+  const telegramId = c?.telegram_id || p?.peer_id || store.activePeerId || null;
+  const customerName = fullName.value || p?.title || store.activeDialog?.title || null;
+  emit('openProfile', {
+    customerId: c?.id || null,
+    username,
+    telegramId,
+    customerName,
+  });
+}
+
+async function cancelActiveOrder(ord: { id: string; order_number: number }) {
+  if (!window.confirm(`Отменить заказ #${ord.order_number}?`)) return;
+  orderBusyId.value = ord.id;
   orderError.value = '';
   try {
-    await crmStore.updateOrder(orderId, { status: 'completed' });
+    await crmStore.updateOrder(ord.id, { status: 'cancelled' });
     if (store.activeAccountId && store.activePeerId) {
       await store.fetchCustomerContext(store.activeAccountId, store.activePeerId);
     }
   } catch (err: any) {
-    orderError.value = err?.message || 'Не удалось обновить статус заказа';
+    orderError.value = err?.message || 'Не удалось отменить заказ';
   } finally {
     orderBusyId.value = null;
   }
 }
 
-async function markDelivered(orderId: string) {
-  if (!window.confirm('Отметить заказ как выданный?')) return;
-  orderBusyId.value = orderId;
-  orderError.value = '';
-  try {
-    await crmStore.updateOrder(orderId, { status: 'delivered' });
-    if (store.activeAccountId && store.activePeerId) {
-      await store.fetchCustomerContext(store.activeAccountId, store.activePeerId);
-    }
-  } catch (err: any) {
-    orderError.value = err?.message || 'Не удалось отметить заказ выданным';
-  } finally {
-    orderBusyId.value = null;
+function openActiveOrderOnBoard(ord: { id: string; order_number: number }) {
+  store.closeDrawer();
+  if (workspaceStore.isWorkspaceMounted) {
+    workspaceStore.collapseToOrders({ suppressHover: true });
+    workspaceStore.highlightOrderOnBoard({ orderId: ord.id, orderNumber: ord.order_number });
+    return;
   }
+  void router.push(`/admin/crm/orders/${ord.id}`);
 }
 
 function openOrder(orderId: string) {
@@ -1430,6 +1429,16 @@ async function linkCustomer(customerId: string) {
   flex-shrink: 0;
   box-shadow: 0 5px 12px rgba(24, 93, 255, 0.16);
 }
+.tg-client-avatar--btn {
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  transition: transform 130ms ease, box-shadow 140ms ease;
+}
+.tg-client-avatar--btn:hover {
+  transform: scale(1.04);
+  box-shadow: 0 6px 16px rgba(24, 93, 255, 0.28);
+}
 .tg-client-hero__info {
   flex: 1;
   display: flex;
@@ -1437,7 +1446,18 @@ async function linkCustomer(customerId: string) {
   min-width: 0;
   gap: 1px;
 }
-.tg-client-hero__info strong {
+.tg-client-name-btn {
+  align-self: flex-start;
+  max-width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+}
+.tg-client-name-btn strong {
   font-size: 14.5px;
   font-weight: 750;
   letter-spacing: -0.01em;
@@ -1445,6 +1465,10 @@ async function linkCustomer(customerId: string) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: color 120ms ease;
+}
+.tg-client-name-btn:hover strong {
+  color: var(--tg-accent);
 }
 .tg-client-hero__info span {
   font-size: 12px;
@@ -1610,6 +1634,15 @@ async function linkCustomer(customerId: string) {
   font-size: 12px;
   font-weight: 500;
   color: var(--tg-ink-muted);
+}
+.tg-client-cashback-row__rate {
+  font-size: 12px;
+  font-weight: 750;
+  color: #fa104f;
+  font-variant-numeric: tabular-nums;
+}
+:global(.tg-crm[data-theme="dark"]) .tg-client-cashback-row__rate {
+  color: #fb7185;
 }
 .tg-client-cashback-row__val {
   font-size: 13.5px;
@@ -1941,6 +1974,47 @@ async function linkCustomer(customerId: string) {
   flex-direction: column;
   gap: 6px;
   transition: border-color 140ms ease, transform 140ms ease;
+}
+.tg-client-order--active {
+  padding: 13px;
+  border-radius: 15px;
+  border: 0;
+  background: var(--tg-danger-gradient, linear-gradient(115deg, #ff685a, #fa104f));
+  color: #ffffff;
+  box-shadow: 0 10px 24px rgba(250, 16, 79, 0.24);
+  gap: 8px;
+}
+.tg-client-order--active .tg-client-order__top strong,
+.tg-client-order--active .tg-client-order__top b {
+  color: #ffffff;
+}
+.tg-client-order__badge--active {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  backdrop-filter: blur(4px);
+}
+.tg-client-order__meta--active {
+  color: rgba(255, 255, 255, 0.88);
+}
+.tg-client-order__btn--white {
+  border: 0;
+  background: #ffffff;
+  color: #e11d48;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14);
+}
+.tg-client-order__btn--white:hover {
+  background: #fff5f6;
+  color: #be123c;
+}
+.tg-client-order__btn--ghost-light {
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+.tg-client-order__btn--ghost-light:hover {
+  border-color: rgba(255, 255, 255, 0.78);
+  background: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
 }
 .tg-client-order--clickable:hover {
   border-color: var(--tg-accent);

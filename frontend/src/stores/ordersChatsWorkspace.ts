@@ -17,6 +17,19 @@ export interface OpenCustomerChatPayload {
   username?: string | null;
 }
 
+export interface OpenCustomerProfilePayload {
+  username?: string | null;
+  telegramId?: string | null;
+  customerId?: string | null;
+  customerName?: string | null;
+}
+
+export interface OrderBoardSpotlightTarget {
+  orderId: string;
+  orderNumber?: number | null;
+  triggeredAt: number;
+}
+
 export const useOrdersChatsWorkspaceStore = defineStore('ordersChatsWorkspace', () => {
   const mode = ref<WorkspaceChatsMode>('collapsed');
   const previousMode = ref<WorkspaceChatsMode>('collapsed');
@@ -26,6 +39,32 @@ export const useOrdersChatsWorkspaceStore = defineStore('ordersChatsWorkspace', 
   const narrowClientDrawerOpen = ref<boolean>(false);
   const isWorkspaceMounted = ref<boolean>(false);
   const hoverHoldReasons = ref<Set<string>>(new Set());
+  const spotlightOrder = ref<OrderBoardSpotlightTarget | null>(null);
+
+  let customerProfileOpener: ((payload: OpenCustomerProfilePayload) => void) | null = null;
+
+  function registerCustomerProfileOpener(handler: ((payload: OpenCustomerProfilePayload) => void) | null) {
+    customerProfileOpener = handler;
+  }
+
+  function openCustomerProfile(payload: OpenCustomerProfilePayload): boolean {
+    if (!customerProfileOpener) return false;
+    customerProfileOpener(payload);
+    return true;
+  }
+
+  function highlightOrderOnBoard(payload: { orderId: string; orderNumber?: number | null }) {
+    if (!payload.orderId) return;
+    spotlightOrder.value = {
+      orderId: payload.orderId,
+      orderNumber: payload.orderNumber ?? null,
+      triggeredAt: Date.now(),
+    };
+  }
+
+  function clearOrderSpotlight() {
+    spotlightOrder.value = null;
+  }
 
   let openTimer: ReturnType<typeof setTimeout> | null = null;
   let switchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -193,6 +232,11 @@ export const useOrdersChatsWorkspaceStore = defineStore('ordersChatsWorkspace', 
     isWorkspaceMounted,
     hoverHoldReasons,
     transitionDurationMs,
+    spotlightOrder,
+    registerCustomerProfileOpener,
+    openCustomerProfile,
+    highlightOrderOnBoard,
+    clearOrderSpotlight,
     clearAllTimers,
     setModeFromRoute,
     setHoverHold,

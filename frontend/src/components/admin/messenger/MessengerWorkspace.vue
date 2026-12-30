@@ -1743,12 +1743,12 @@
     <!-- Модалка автоматизаций Telegram -->
     <AutomationsModal :open="automationsModalOpen" @close="automationsModalOpen = false" />
 
-    <!-- Полная карточка клиента (переиспользуем существующий CustomerHubModal) -->
+    <!-- Полная карточка клиента (fallback когда вне единого рабочего пространства) -->
     <CustomerHubModal
-      v-if="hubCustomerId"
-      :is-open="Boolean(hubCustomerId)"
-      :prefill="{ customerId: hubCustomerId }"
-      @close="hubCustomerId = null; refreshActiveClientContext()"
+      v-if="hubProfilePrefill"
+      :is-open="Boolean(hubProfilePrefill)"
+      :prefill="hubProfilePrefill"
+      @close="hubProfilePrefill = null; refreshActiveClientContext()"
       @action="handleHubAction"
     />
 
@@ -1784,6 +1784,7 @@ import {
   type TelegramQuickReply,
 } from '@/stores/messenger';
 import { useAdminStore } from '@/stores/admin';
+import { useOrdersChatsWorkspaceStore } from '@/stores/ordersChatsWorkspace';
 import { prepareOutgoingFormattedText, renderTelegramEntitiesHtml } from '@/utils/telegramFormat';
 import AccountAuthModal from './AccountAuthModal.vue';
 import AccountManagerModal from './AccountManagerModal.vue';
@@ -1827,6 +1828,7 @@ const emit = defineEmits<{
 
 const store = useMessengerStore();
 const adminStore = useAdminStore();
+const workspaceStore = useOrdersChatsWorkspaceStore();
 
 const isUnified = computed(() => props.workspaceMode !== 'standalone');
 const isCollapsed = computed(() => props.workspaceMode === 'collapsed');
@@ -2275,7 +2277,11 @@ const photoRetries = ref<Record<string, number>>({});
 const isDraggingFile = ref(false);
 const lightboxSrc = ref('');
 const lightboxMsgId = ref<number | null>(null);
-const hubCustomerId = ref<string | null>(null);
+const hubProfilePrefill = ref<{
+  username?: string | null;
+  customerId?: string | null;
+  customerName?: string | null;
+} | null>(null);
 
 const chatPhotos = computed(() =>
   displayedMessages.value.filter((m) => m.media_type === 'photo' && m.telegram_msg_id > 0),
@@ -3338,8 +3344,27 @@ function refreshActiveClientContext() {
   }
 }
 
-function openFullCustomerHub(customerId: string) {
-  hubCustomerId.value = customerId;
+function openFullCustomerHub(payload: {
+  customerId: string | null;
+  username: string | null;
+  telegramId: string | null;
+  customerName: string | null;
+}) {
+  const prefill = {
+    username: payload.username || payload.telegramId || null,
+    telegramId: payload.telegramId || null,
+    customerId: payload.customerId || null,
+    customerName: payload.customerName || null,
+  };
+  // В едином рабочем пространстве открываем полный CustomerHubModal из CrmOrders (со всеми банами/настройками)
+  if (workspaceStore.openCustomerProfile(prefill)) {
+    return;
+  }
+  hubProfilePrefill.value = {
+    username: prefill.username,
+    customerId: prefill.customerId,
+    customerName: prefill.customerName,
+  };
 }
 
 function openNativeCreateOrder(payload: { username: string | null }) {
@@ -3362,7 +3387,7 @@ function handleNativeOrderCreated(order: Order) {
 
 function handleHubAction(action: string, context: { customerId?: string | null; username?: string | null }) {
   if (action === 'cashback' && context?.customerId) {
-    hubCustomerId.value = null;
+    hubProfilePrefill.value = null;
     openNativeCashbackModal({
       customerId: context.customerId,
       username: context.username || null,
@@ -3451,7 +3476,7 @@ const hasAnyOverlay = computed(() => Boolean(
   || newChatModalOpen.value
   || forwardingMsg.value
   || lightboxSrc.value
-  || hubCustomerId.value
+  || hubProfilePrefill.value
   || orderCreateOpen.value
   || cashbackModalTarget.value,
 ));

@@ -695,6 +695,7 @@
               <article
                 v-for="order in column.orders"
                 :key="order.id"
+                :data-order-id="order.id"
                 class="order-card cursor-grab border border-gray-200 bg-white transition active:cursor-grabbing"
                 :class="[
                   order.delivery_type === 'delivery'
@@ -1407,6 +1408,11 @@
       @open-card-settings="openCardSettingsFromCustomerHub"
     />
 
+    <OrderBoardSpotlight
+      :has-active-search="Boolean(searchQuery.trim())"
+      @clear-search="searchQuery = ''"
+    />
+
     <!-- Блокировка клиента -->
     <CustomerBlockModal
       :is-open="showBlockModal"
@@ -1822,6 +1828,8 @@ import DiscountBlockModal from "@/components/admin/DiscountBlockModal.vue";
 import CustomerCashbackModal from "@/components/admin/CustomerCashbackModal.vue";
 import { copyText } from '@/utils/copyText';
 import CustomerHubModal, { type CustomerHubAction, type CustomerHubActionContext, type CustomerHubInviter, type HubInviterAction } from "@/components/admin/crm/CustomerHubModal.vue";
+import OrderBoardSpotlight from "@/components/admin/crm/OrderBoardSpotlight.vue";
+import { useOrdersChatsWorkspaceStore } from "@/stores/ordersChatsWorkspace";
 import FindInviterModal, { type InviterAction } from "@/components/admin/crm/FindInviterModal.vue";
 import FinancialDayCloseModal from "@/components/admin/crm/FinancialDayCloseModal.vue";
 import { lookupCrmInviter, type InviterLookupResult } from "@/utils/crmInviterLookup";
@@ -1847,6 +1855,7 @@ function deferClick(fn: () => void | Promise<void>) {
 
 const crmStore = useCrmStore();
 const messengerStore = useMessengerStore();
+const workspaceStore = useOrdersChatsWorkspaceStore();
 const {
   orders,
   loadingOrders,
@@ -1991,6 +2000,7 @@ async function runLookupInviterAction() {
   }
 }
 onUnmounted(() => {
+  workspaceStore.registerCustomerProfileOpener(null);
   if (minskTodayTimer) {
     clearInterval(minskTodayTimer);
     minskTodayTimer = null;
@@ -2025,19 +2035,21 @@ const customerHubContactOrderId = ref<string | null>(null);
 
 function openCustomerHub(prefill: {
   username?: string | null;
+  telegramId?: string | null;
   customerId?: string | null;
   customerName?: string | null;
   orderId?: string | null;
 } | null = null) {
   if (showCustomerHubModal.value || showFindInviterModal.value || lookupActionBusy.value || pendingLookupAction.value) return;
+  const resolvedUsername = prefill?.username || prefill?.telegramId || null;
   // Без username хаб открывается в режиме поиска, но заказ помнит: после
   // поиска появится «Написать клиенту» именно по этому заказу.
-  customerHubPrefill.value = prefill?.username || prefill?.orderId
+  customerHubPrefill.value = resolvedUsername || prefill?.customerId || prefill?.orderId
     ? {
-        username: prefill.username ?? null,
-        customerId: prefill.customerId ?? null,
-        customerName: prefill.customerName ?? null,
-        orderId: prefill.orderId ?? null,
+        username: resolvedUsername,
+        customerId: prefill?.customerId ?? null,
+        customerName: prefill?.customerName ?? null,
+        orderId: prefill?.orderId ?? null,
       }
     : null;
   customerHubReturnAfterAction.value = false;
@@ -2049,6 +2061,9 @@ function closeCustomerHub() {
   showCustomerHubModal.value = false;
   customerHubReturnAfterAction.value = false;
   customerHubContactOrderId.value = null;
+  if (messengerStore.activeAccountId && messengerStore.activePeerId) {
+    void messengerStore.fetchCustomerContext(messengerStore.activeAccountId, messengerStore.activePeerId);
+  }
 }
 
 // Хаб открыт для этой карточки: из неё (prefill с orderId) или после возврата
@@ -3925,6 +3940,9 @@ async function toggleNoChange(event: Event) {
 }
 
 onMounted(async () => {
+  workspaceStore.registerCustomerProfileOpener((payload) => {
+    openCustomerHub(payload);
+  });
   // Сканер штрихкода сразу готов к работе (USB-сканер «печатает» в поле).
   if (!props.inactive) {
     await nextTick(() => clientCodeInputRef.value?.focus());
@@ -3972,6 +3990,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  workspaceStore.registerCustomerProfileOpener(null);
   if (minskTodayTimer) {
     clearInterval(minskTodayTimer);
     minskTodayTimer = null;

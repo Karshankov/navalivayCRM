@@ -5,6 +5,7 @@ import { createMemoryHistory, createRouter } from 'vue-router';
 import CrmOrdersChatsWorkspace from '@/views/admin/crm/CrmOrdersChatsWorkspace.vue';
 import ClientContextPanel from '@/components/admin/messenger/ClientContextPanel.vue';
 import MessengerIncomingToasts from '@/components/admin/messenger/MessengerIncomingToasts.vue';
+import OrderBoardSpotlight from '@/components/admin/crm/OrderBoardSpotlight.vue';
 import { useMessengerStore } from '@/stores/messenger';
 import { useCrmStore } from '@/stores/crm';
 import { useOrdersChatsWorkspaceStore } from '@/stores/ordersChatsWorkspace';
@@ -565,17 +566,18 @@ describe('ClientContextPanel race safety & openOrder', () => {
     expect(panel.text()).toContain('Заметка peer_2');
     expect(panel.text()).not.toContain('Устаревшая заметка peer_1');
 
-    // Switch back to peer_1 and open active order
+    // Switch back to peer_1 and open active order -> collapses chats & highlights order on Orders board
     messenger.activePeerId = 'peer_1';
     await flushPromises();
     await panel.findAll('.tg-cp-tabs button')[0]!.trigger('click');
     await flushPromises();
-    const openBtn = panel.findAll('button').find((b) => b.text().includes('Открыть'));
-    await openBtn!.trigger('click');
+    const openBtn = panel.find('[data-test="cp-active-order-open"]');
+    await openBtn.trigger('click');
     await flushPromises();
 
     expect(workspace.mode).toBe('collapsed');
-    expect(router.currentRoute.value.path).toBe('/admin/crm/orders/ord_77');
+    expect(workspace.spotlightOrder?.orderId).toBe('ord_77');
+    expect(workspace.spotlightOrder?.orderNumber).toBe(77);
     panel.unmount();
   });
 
@@ -630,7 +632,7 @@ describe('ClientContextPanel race safety & openOrder', () => {
     panel.unmount();
   });
 
-  it('renders calm profile card with cashback pencil, purchases summary card, and moves tags/history/notes/restrictions into ⋯ menu', async () => {
+  it('opens full profile from avatar/name, hides create-order button, shows red cashback rate, red active order with open/cancel, and 1.5s board spotlight', async () => {
     const mockCtx = {
       matched: true,
       customer: {
@@ -656,6 +658,8 @@ describe('ClientContextPanel race safety & openOrder', () => {
       }
       return { ok: true, json: async () => ({ ok: true, notes: [] }) };
     }));
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }],
@@ -665,7 +669,10 @@ describe('ClientContextPanel race safety & openOrder', () => {
 
     const messenger = useMessengerStore();
     const crmStore = useCrmStore();
-    const updateOrderSpy = vi.spyOn(crmStore, 'updateOrder').mockResolvedValue({ id: 'ord_1', status: 'completed' } as any);
+    const workspace = useOrdersChatsWorkspaceStore();
+    workspace.isWorkspaceMounted = true;
+    workspace.expandChats();
+    const updateOrderSpy = vi.spyOn(crmStore, 'updateOrder').mockResolvedValue({ id: 'ord_1', status: 'cancelled' } as any);
 
     messenger.activeAccountId = 'acc_1';
     messenger.activePeerId = 'peer_1';
@@ -678,57 +685,95 @@ describe('ClientContextPanel race safety & openOrder', () => {
     });
     await flushPromises();
 
-    // Main screen: calm cashback inside profile card with pencil icon, redesigned purchases card, active orders
-    expect(panel.find('[data-test="cp-cashback-row"]').text()).toContain('7,11 BYN');
-    expect(panel.find('[data-test="cp-cashback-row"]').text()).toContain('Ур. 1 · 3%');
-    expect(panel.findAll('[data-test="cp-cashback-edit"]')).toHaveLength(1);
-    expect(panel.find('[data-test="cp-create-order"]').exists()).toBe(true);
-    expect(panel.find('[data-test="cp-open-profile"]').exists()).toBe(true);
+    // Create Order & separate Profile buttons are removed
+    expect(panel.find('[data-test="cp-create-order"]').exists()).toBe(false);
+    expect(panel.find('[data-test="cp-open-profile"]').exists()).toBe(false);
 
+    // Avatar & Name open full customer profile modal with prefilled username/id
+    await panel.find('[data-test="cp-avatar-profile-btn"]').trigger('click');
+    await panel.find('[data-test="cp-name-profile-btn"]').trigger('click');
+    const profileEmits = panel.emitted('openProfile');
+    expect(profileEmits).toHaveLength(2);
+    expect(profileEmits?.[0]?.[0]).toEqual({
+      customerId: 'c1',
+      username: 'pavel',
+      telegramId: 'peer_1',
+      customerName: 'Павел',
+    });
+
+    // Cashback row shows "Кэшбэк" + red "3%" (NO "Ур. 1") + balance + pencil edit
+    const cbRow = panel.find('[data-test="cp-cashback-row"]');
+    expect(cbRow.text()).toContain('7,11 BYN');
+    expect(cbRow.text()).not.toContain('Ур.');
+    expect(panel.find('[data-test="cp-cashback-rate"]').text()).toBe('3%');
+    await panel.find('[data-test="cp-cashback-edit"]').trigger('click');
+    expect(panel.emitted('openCashback')).toHaveLength(1);
+
+    // Purchases summary card
     const purchasesCard = panel.find('[data-test="cp-purchases-card"]');
-    expect(purchasesCard.exists()).toBe(true);
     expect(purchasesCard.text()).toContain('263 BYN');
     expect(purchasesCard.text()).toContain('Заказов');
     expect(purchasesCard.text()).toContain('Покупок');
     expect(purchasesCard.text()).toContain('в кассе: 2');
     expect(purchasesCard.text()).toContain('52,6 BYN');
 
-    // Tags editor, order history, and restrictions are NOT shown directly on main view
-    expect(panel.find('[data-test="cp-subview-tags"]').exists()).toBe(false);
-    expect(panel.find('[data-test="cp-subview-history"]').exists()).toBe(false);
-    expect(panel.text()).not.toContain('Заблокировать только в CRM');
+    // Active order card has red gradient class and ONLY Open + Cancel Order buttons
+    const activeCard = panel.find('[data-test="cp-active-order-card"]');
+    expect(activeCard.classes()).toContain('tg-client-order--active');
+    expect(activeCard.find('[data-test="cp-active-order-open"]').text().trim()).toBe('Открыть');
+    expect(activeCard.find('[data-test="cp-active-order-cancel"]').text().trim()).toBe('Отменить заказ');
 
-    // Clicking cashback pencil emits openCashback
-    await panel.find('[data-test="cp-cashback-edit"]').trigger('click');
-    expect(panel.emitted('openCashback')).toHaveLength(1);
-
-    // Clicking "Собрать" calls crmStore.updateOrder(orderId, { status: 'completed' })
-    const assembleBtn = panel.findAll('button').find((b) => b.text().trim() === 'Собрать');
-    await assembleBtn!.trigger('click');
+    // Clicking "Отменить заказ" calls crmStore.updateOrder(id, { status: 'cancelled' })
+    await activeCard.find('[data-test="cp-active-order-cancel"]').trigger('click');
     await flushPromises();
-    expect(updateOrderSpy).toHaveBeenCalledWith('ord_1', { status: 'completed' });
+    expect(updateOrderSpy).toHaveBeenCalledWith('ord_1', { status: 'cancelled' });
 
-    // Open ⋯ menu opposite avatar -> open Tags subview -> go back
+    // Open ⋯ menu opposite avatar -> open Tags / Order History / Restrictions subviews
     await panel.find('[data-test="cp-more-btn"]').trigger('click');
-    expect(panel.find('[data-test="cp-more-menu"]').exists()).toBe(true);
     await panel.find('[data-test="cp-more-tags"]').trigger('click');
-    expect(panel.find('[data-test="cp-subview-tags"]').exists()).toBe(true);
     expect(panel.find('[data-test="cp-subview-tags"]').text()).toContain('VIP');
     await panel.find('[data-test="cp-subview-back"]').trigger('click');
 
-    // Open ⋯ menu -> open Order History subview -> go back
     await panel.find('[data-test="cp-more-btn"]').trigger('click');
     await panel.find('[data-test="cp-more-history"]').trigger('click');
-    expect(panel.find('[data-test="cp-subview-history"]').exists()).toBe(true);
     expect(panel.find('[data-test="cp-subview-history"]').text()).toContain('#21000');
     await panel.find('[data-test="cp-subview-back"]').trigger('click');
 
-    // Open ⋯ menu -> open Restrictions subview
     await panel.find('[data-test="cp-more-btn"]').trigger('click');
     await panel.find('[data-test="cp-more-restrictions"]').trigger('click');
-    expect(panel.find('[data-test="cp-subview-restrictions"]').exists()).toBe(true);
-    expect(panel.text()).toContain('Заблокировать только в CRM');
+    expect(panel.find('[data-test="cp-subview-restrictions"]').text()).toContain('Заблокировать только в CRM');
 
     panel.unmount();
+
+    // Verify OrderBoardSpotlight shows for 1.5s and auto-clears
+    vi.useFakeTimers();
+    const orderEl = document.createElement('article');
+    orderEl.setAttribute('data-order-id', 'ord_1');
+    orderEl.getBoundingClientRect = () => ({
+      left: 260, top: 180, width: 300, height: 140, right: 560, bottom: 320, x: 260, y: 180, toJSON: () => ({}),
+    });
+    orderEl.scrollIntoView = vi.fn();
+    document.body.appendChild(orderEl);
+
+    const spotWrapper = mount(OrderBoardSpotlight, {
+      global: { plugins: [router] },
+    });
+    workspace.highlightOrderOnBoard({ orderId: 'ord_1', orderNumber: 21198 });
+    await flushPromises();
+
+    vi.advanceTimersByTime(250);
+    await flushPromises();
+    const spotOverlay = document.body.querySelector('[data-test="order-board-spotlight"]');
+    expect(spotOverlay).not.toBeNull();
+    expect(spotOverlay?.textContent).toContain('Заказ #21198');
+
+    vi.advanceTimersByTime(1550);
+    await flushPromises();
+    expect(document.body.querySelector('[data-test="order-board-spotlight"]')).toBeNull();
+    expect(workspace.spotlightOrder).toBeNull();
+
+    spotWrapper.unmount();
+    orderEl.remove();
+    vi.useRealTimers();
   });
 });
