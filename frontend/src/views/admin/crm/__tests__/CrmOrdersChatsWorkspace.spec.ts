@@ -630,11 +630,32 @@ describe('ClientContextPanel race safety & openOrder', () => {
     panel.unmount();
   });
 
-  it('renders deduplicated ClientContextPanel controls, collapsible restrictions, and calls crmStore.updateOrder on assemble', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({
-      ok: true,
-      json: async () => ({ ok: true, notes: [], matched: true, tags: [] }),
-    })));
+  it('renders calm profile card with cashback pencil, purchases summary card, and moves tags/history/notes/restrictions into ⋯ menu', async () => {
+    const mockCtx = {
+      matched: true,
+      customer: {
+        id: 'c1', first_name: 'Павел', last_name: null, telegram_id: 'peer_1', telegram_username: 'pavel',
+        phone: '+375291234567', client_number: 2550, orders_count: 3, pos_sales_count: 2,
+        purchases_count: 5, total_spent_byn: 263, avg_check_byn: 52.6,
+        last_purchase_at: '2026-12-20 15:00:00', discount_blocked_until: null,
+      },
+      cashback: { level: 1, rate: 3, balance_byn: 7.11, lifetime_spent_byn: 263, frozen: false },
+      active_orders: [{
+        id: 'ord_1', order_number: 21198, status: 'new', delivery_type: 'pickup',
+        delivery_address: null, final_amount: 18, payment_type: null, created_at: '2026-12-29',
+      }],
+      recent_orders: [{
+        id: 'ord_0', order_number: 21000, status: 'delivered', delivery_type: 'pickup',
+        final_amount: 50, created_at: '2026-12-20',
+      }],
+      tags: [],
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('/customer-context/')) {
+        return { ok: true, json: async () => ({ ok: true, ...mockCtx }) };
+      }
+      return { ok: true, json: async () => ({ ok: true, notes: [] }) };
+    }));
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }],
@@ -648,23 +669,8 @@ describe('ClientContextPanel race safety & openOrder', () => {
 
     messenger.activeAccountId = 'acc_1';
     messenger.activePeerId = 'peer_1';
-    messenger.customerContextByChat['acc_1:peer_1'] = {
-      matched: true,
-      customer: {
-        id: 'c1', first_name: 'Павел', last_name: null, telegram_id: 'peer_1', telegram_username: 'pavel',
-        phone: '+375291234567', client_number: 2550, orders_count: 3, total_spent_byn: 263, discount_blocked_until: null,
-      },
-      cashback: { level: 1, rate: 3, balance_byn: 7.11, lifetime_spent_byn: 263, frozen: false },
-      active_orders: [{
-        id: 'ord_1', order_number: 21198, status: 'new', delivery_type: 'pickup',
-        delivery_address: null, final_amount: 18, payment_type: null, created_at: '2026-12-29',
-      }],
-      recent_orders: [{
-        id: 'ord_0', order_number: 21000, status: 'delivered', delivery_type: 'pickup',
-        final_amount: 50, created_at: '2026-12-20',
-      }],
-      tags: [],
-    };
+    messenger.tags = [{ id: 'tag_vip', name: 'VIP', color: '#f59e0b' }];
+    messenger.customerContextByChat['acc_1:peer_1'] = mockCtx;
 
     const panel = mount(ClientContextPanel, {
       props: { closable: true },
@@ -672,22 +678,28 @@ describe('ClientContextPanel race safety & openOrder', () => {
     });
     await flushPromises();
 
-    // Exactly 1 cashback trigger, 1 history toggle, primary CTAs present, restrictions collapsed by default
-    expect(panel.findAll('[data-test="cp-cashback-card"]')).toHaveLength(1);
-    expect(panel.text()).not.toContain('Начислить / изменить кэшбэк');
-    expect(panel.text()).not.toContain('± Изменить');
-    expect(panel.findAll('[data-test="cp-history-toggle"]')).toHaveLength(1);
-    expect(panel.text()).not.toContain('История заказов клиента');
+    // Main screen: calm cashback inside profile card with pencil icon, redesigned purchases card, active orders
+    expect(panel.find('[data-test="cp-cashback-row"]').text()).toContain('7,11 BYN');
+    expect(panel.find('[data-test="cp-cashback-row"]').text()).toContain('Ур. 1 · 3%');
+    expect(panel.findAll('[data-test="cp-cashback-edit"]')).toHaveLength(1);
     expect(panel.find('[data-test="cp-create-order"]').exists()).toBe(true);
     expect(panel.find('[data-test="cp-open-profile"]').exists()).toBe(true);
+
+    const purchasesCard = panel.find('[data-test="cp-purchases-card"]');
+    expect(purchasesCard.exists()).toBe(true);
+    expect(purchasesCard.text()).toContain('263 BYN');
+    expect(purchasesCard.text()).toContain('Заказов');
+    expect(purchasesCard.text()).toContain('Покупок');
+    expect(purchasesCard.text()).toContain('в кассе: 2');
+    expect(purchasesCard.text()).toContain('52,6 BYN');
+
+    // Tags editor, order history, and restrictions are NOT shown directly on main view
+    expect(panel.find('[data-test="cp-subview-tags"]').exists()).toBe(false);
+    expect(panel.find('[data-test="cp-subview-history"]').exists()).toBe(false);
     expect(panel.text()).not.toContain('Заблокировать только в CRM');
 
-    // Expanding restrictions reveals block actions
-    await panel.find('[data-test="cp-restrictions-toggle"]').trigger('click');
-    expect(panel.text()).toContain('Заблокировать только в CRM');
-
-    // Clicking Cashback card emits openCashback once
-    await panel.find('[data-test="cp-cashback-card"]').trigger('click');
+    // Clicking cashback pencil emits openCashback
+    await panel.find('[data-test="cp-cashback-edit"]').trigger('click');
     expect(panel.emitted('openCashback')).toHaveLength(1);
 
     // Clicking "Собрать" calls crmStore.updateOrder(orderId, { status: 'completed' })
@@ -695,6 +707,27 @@ describe('ClientContextPanel race safety & openOrder', () => {
     await assembleBtn!.trigger('click');
     await flushPromises();
     expect(updateOrderSpy).toHaveBeenCalledWith('ord_1', { status: 'completed' });
+
+    // Open ⋯ menu opposite avatar -> open Tags subview -> go back
+    await panel.find('[data-test="cp-more-btn"]').trigger('click');
+    expect(panel.find('[data-test="cp-more-menu"]').exists()).toBe(true);
+    await panel.find('[data-test="cp-more-tags"]').trigger('click');
+    expect(panel.find('[data-test="cp-subview-tags"]').exists()).toBe(true);
+    expect(panel.find('[data-test="cp-subview-tags"]').text()).toContain('VIP');
+    await panel.find('[data-test="cp-subview-back"]').trigger('click');
+
+    // Open ⋯ menu -> open Order History subview -> go back
+    await panel.find('[data-test="cp-more-btn"]').trigger('click');
+    await panel.find('[data-test="cp-more-history"]').trigger('click');
+    expect(panel.find('[data-test="cp-subview-history"]').exists()).toBe(true);
+    expect(panel.find('[data-test="cp-subview-history"]').text()).toContain('#21000');
+    await panel.find('[data-test="cp-subview-back"]').trigger('click');
+
+    // Open ⋯ menu -> open Restrictions subview
+    await panel.find('[data-test="cp-more-btn"]').trigger('click');
+    await panel.find('[data-test="cp-more-restrictions"]').trigger('click');
+    expect(panel.find('[data-test="cp-subview-restrictions"]').exists()).toBe(true);
+    expect(panel.text()).toContain('Заблокировать только в CRM');
 
     panel.unmount();
   });

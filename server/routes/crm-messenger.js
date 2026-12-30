@@ -1074,10 +1074,45 @@ crmMessengerRouter.get('/api/admin/crm/messenger/customer-context/:accountId/:pe
     const statsRow = db.prepare(`
       SELECT
         COUNT(*) AS orders_count,
-        COALESCE(SUM(COALESCE(final_amount, total_amount)), 0) AS total_spent
+        COALESCE(SUM(COALESCE(final_amount, total_amount)), 0) AS total_spent,
+        MAX(COALESCE(paid_at, created_at)) AS last_order_at
       FROM orders
       WHERE customer_id = ? AND status = 'delivered'
     `).get(customer.id);
+
+    let cancelledOrdersCount = 0;
+    try {
+      const cancelRow = db.prepare(`
+        SELECT COUNT(*) AS cnt FROM orders WHERE customer_id = ? AND status = 'cancelled'
+      `).get(customer.id);
+      cancelledOrdersCount = Number(cancelRow?.cnt || 0);
+    } catch { cancelledOrdersCount = 0; }
+
+    let posStatsRow = { pos_count: 0, pos_spent: 0, last_pos_at: null };
+    try {
+      posStatsRow = db.prepare(`
+        SELECT
+          COUNT(*) AS pos_count,
+          COALESCE(SUM(price), 0) AS pos_spent,
+          MAX(COALESCE(completed_at, created_at)) AS last_pos_at
+        FROM pos_sales
+        WHERE customer_id = ? AND status = 'completed'
+      `).get(customer.id) || posStatsRow;
+    } catch { /* pos_sales table or column might not exist in older fixtures */ }
+
+    const ordersCount = Number(statsRow?.orders_count || 0);
+    const ordersSpent = Number(statsRow?.total_spent || 0);
+    const posSalesCount = Number(posStatsRow?.pos_count || 0);
+    const posSalesSpent = Number(posStatsRow?.pos_spent || 0);
+    const purchasesCount = ordersCount + posSalesCount;
+    const combinedSpent = Math.round((ordersSpent + posSalesSpent) * 100) / 100;
+    const avgCheckByn = purchasesCount > 0 ? Math.round((combinedSpent / purchasesCount) * 100) / 100 : 0;
+    const lastOrderAt = statsRow?.last_order_at || null;
+    const lastPosAt = posStatsRow?.last_pos_at || null;
+    const lastPurchaseAt = [lastOrderAt, lastPosAt]
+      .filter(Boolean)
+      .sort()
+      .pop() || null;
 
     let referrals = [];
     try {
@@ -1114,8 +1149,15 @@ crmMessengerRouter.get('/api/admin/crm/messenger/customer-context/:accountId/:pe
         telegram_username: customer.telegram_username,
         phone: customer.phone,
         client_number: customer.client_number || null,
-        orders_count: Number(statsRow?.orders_count || 0),
-        total_spent_byn: Number(statsRow?.total_spent || 0),
+        orders_count: ordersCount,
+        pos_sales_count: posSalesCount,
+        purchases_count: purchasesCount,
+        cancelled_orders_count: cancelledOrdersCount,
+        orders_spent_byn: ordersSpent,
+        pos_sales_spent_byn: posSalesSpent,
+        total_spent_byn: combinedSpent,
+        avg_check_byn: avgCheckByn,
+        last_purchase_at: lastPurchaseAt,
         discount_blocked_until: customer.discount_blocked_until || null,
       },
       cashback: cashback

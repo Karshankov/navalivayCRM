@@ -132,7 +132,14 @@ export interface MessengerCustomerContext {
     phone: string | null;
     client_number: number | null;
     orders_count: number;
+    pos_sales_count?: number;
+    purchases_count?: number;
+    cancelled_orders_count?: number;
+    orders_spent_byn?: number;
+    pos_sales_spent_byn?: number;
     total_spent_byn: number;
+    avg_check_byn?: number;
+    last_purchase_at?: string | null;
     discount_blocked_until: string | null;
   };
   cashback?: {
