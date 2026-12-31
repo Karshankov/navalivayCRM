@@ -182,7 +182,10 @@
         <span v-if="item.text" class="tg-cp-qr-row__desc">{{ item.text }}</span>
       </button>
 
-      <p v-if="!tgItems.length" class="tg-cp-qr-empty">
+      <p v-if="store.loadingBusinessQuickReplies && !tgItems.length" class="tg-cp-qr-empty">
+        Загружаем ответы Telegram Business…
+      </p>
+      <p v-else-if="!tgItems.length" class="tg-cp-qr-empty">
         В Telegram Business этого аккаунта пока нет быстрых ответов (требуется Telegram Premium).
       </p>
     </div>
@@ -211,7 +214,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useMessengerStore, type CrmQuickReply, type TelegramQuickReply } from '@/stores/messenger';
 import QuickReplyTemplateModal from './QuickReplyTemplateModal.vue';
 
@@ -244,10 +247,28 @@ watch(modalOpen, (open) => {
   emit('modalOpenChange', open);
 });
 
+onMounted(() => {
+  if (tab.value === 'business' && store.activeAccountId) {
+    void store.fetchQuickReplies({ includeBusiness: true });
+  }
+});
+
+watch(
+  () => store.activeAccountId,
+  (accId) => {
+    if (accId && tab.value === 'business') {
+      void store.fetchQuickReplies({ includeBusiness: true });
+    }
+  },
+);
+
 function selectTab(next: 'crm' | 'business') {
   tab.value = next;
   manageMode.value = false;
   confirmingDeleteId.value = null;
+  if (next === 'business' && store.activeAccountId) {
+    void store.fetchQuickReplies({ includeBusiness: true });
+  }
   if (typeof localStorage !== 'undefined') {
     try {
       localStorage.setItem(TAB_STORAGE_KEY, next);
@@ -299,7 +320,7 @@ async function refreshBusinessReplies() {
   if (refreshingBusiness.value) return;
   refreshingBusiness.value = true;
   try {
-    await store.fetchQuickReplies(true);
+    await store.fetchQuickReplies({ includeBusiness: true, refresh: true });
   } finally {
     refreshingBusiness.value = false;
   }

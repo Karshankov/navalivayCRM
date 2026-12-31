@@ -459,6 +459,16 @@
           <div v-else-if="!store.dialogs.length" class="tg-empty-left">
             <span>{{ hasActiveListFilters ? 'По выбранному фильтру чатов нет' : 'Чаты не найдены' }}</span>
             <button
+              v-if="store.searchQuery.trim().length >= 3 && store.activeAccount?.connected"
+              type="button"
+              class="tg-btn-primary tg-empty-reset-btn"
+              data-test="search-in-telegram-btn"
+              :disabled="resolvingSearchQuery"
+              @click="findSearchQueryInTelegram"
+            >
+              {{ resolvingSearchQuery ? 'Ищем в Telegram…' : `Найти «${store.searchQuery.trim()}» в Telegram` }}
+            </button>
+            <button
               v-if="hasActiveListFilters"
               type="button"
               class="tg-btn-ghost tg-empty-reset-btn"
@@ -488,7 +498,7 @@
           >
             <div class="tg-avatar" :class="{ 'tg-avatar--alert': isDialogAlerting(dlg) }" :style="{ background: avatarBg(dlg.peer_id) }">
               <img
-                v-if="!failedAvatars[`${dlg.account_id}:${dlg.peer_id}`]"
+                v-if="dlg.has_photo !== false && !failedAvatars[`${dlg.account_id}:${dlg.peer_id}`]"
                 :src="avatarUrl(dlg.account_id, dlg.peer_id)"
                 :alt="dlg.title"
                 class="tg-avatar__img"
@@ -574,6 +584,32 @@
                 </span>
               </div>
             </div>
+          </div>
+
+          <!-- Пагинация списка диалогов: подгружаем по 30 штук по кнопке -->
+          <div v-if="store.canLoadMoreDialogs" class="tg-load-more-wrap">
+            <button
+              type="button"
+              class="tg-load-more-btn"
+              :class="{ 'tg-load-more-btn--compact': isCollapsed }"
+              data-test="load-more-dialogs-btn"
+              :disabled="store.loadingMoreDialogs"
+              :title="isCollapsed ? 'Загрузить ещё 30 чатов' : undefined"
+              @click.stop="store.loadMoreDialogs()"
+            >
+              <template v-if="store.loadingMoreDialogs">
+                {{ isCollapsed ? '…' : 'Загружаем ещё 30…' }}
+              </template>
+              <template v-else-if="isCollapsed">
+                +30 чатов
+              </template>
+              <template v-else>
+                <span>Загрузить ещё 30</span>
+                <small v-if="remainingCachedDialogs > 0" class="tg-load-more-btn__meta">
+                  ещё {{ remainingCachedDialogs }}
+                </small>
+              </template>
+            </button>
           </div>
         </div>
       </aside>
@@ -2758,7 +2794,7 @@ async function switchAccount(accountId: string) {
   store.activeAccountId = accountId;
   store.activePeerId = '';
   store.activeFolderId = null;
-  await Promise.all([store.fetchDialogs(), store.fetchQuickReplies()]);
+  await Promise.all([store.fetchDialogs({ reset: true }), store.fetchQuickReplies({ includeBusiness: false })]);
 }
 
 function selectSmartFilter(id: 'all' | 'unread' | 'active_order' | 'delivery' | 'waiting_reply' | 'archived') {
@@ -2806,20 +2842,58 @@ function jumpToDate() {
   }
 }
 
+const resolvingSearchQuery = ref(false);
+const remainingCachedDialogs = computed(() =>
+  Math.max(0, Number(store.dialogsTotal || 0) - store.dialogs.length),
+);
+
+async function findSearchQueryInTelegram() {
+  const q = store.searchQuery.trim();
+  if (!q || resolvingSearchQuery.value) return;
+  resolvingSearchQuery.value = true;
+  try {
+    const res = await store.startChatByQuery(q);
+    if (res?.peer_id) {
+      store.searchQuery = '';
+      globalResults.value = [];
+      showToast(`Чат открыт: ${res.title || q}`);
+    } else {
+      showToast('Контакт в Telegram не найден');
+    }
+  } catch (err: any) {
+    showToast(err?.message || 'Контакт в Telegram не найден');
+  } finally {
+    resolvingSearchQuery.value = false;
+  }
+}
+
 const scrollStateByChat = new Map<string, { top: number; atBottom: boolean }>();
+let prefetchHoverTimer: ReturnType<typeof setTimeout> | null = null;
+
+function schedulePrefetchChat(peerId: string) {
+  if (prefetchHoverTimer) clearTimeout(prefetchHoverTimer);
+  prefetchHoverTimer = setTimeout(() => {
+    prefetchHoverTimer = null;
+    store.prefetchChat(peerId);
+  }, 180);
+}
 
 function onDialogRowMouseEnter(dlg: MessengerDialog) {
   if (isUnified.value) {
     emit('dialogHover', dlg.peer_id);
     if (isExpanded.value) {
-      store.prefetchChat(dlg.peer_id);
+      schedulePrefetchChat(dlg.peer_id);
     }
     return;
   }
-  store.prefetchChat(dlg.peer_id);
+  schedulePrefetchChat(dlg.peer_id);
 }
 
 function onDialogRowMouseLeave(dlg: MessengerDialog) {
+  if (prefetchHoverTimer) {
+    clearTimeout(prefetchHoverTimer);
+    prefetchHoverTimer = null;
+  }
   if (isUnified.value) {
     emit('dialogHoverLeave', dlg.peer_id);
   }
@@ -2998,7 +3072,20 @@ async function loadOlderMessages() {
   const prevHeight = el?.scrollHeight || 0;
   const prevTop = el?.scrollTop || 0;
   const oldestId = store.activeMessages[0].telegram_msg_id;
-  await store.fetchMessages(store.activeAccountId, store.activePeerId, { beforeId: oldestId, sync: true });
+  // Сначала дочитываем более старые сообщения из локального SQLite, и только при нехватке идём в Telegram
+  const localRes = await store.fetchMessages(store.activeAccountId, store.activePeerId, {
+    beforeId: oldestId,
+    sync: false,
+    limit: 30,
+  });
+  if (localRes.count < 30) {
+    const nextOldestId = store.activeMessages[0]?.telegram_msg_id || oldestId;
+    await store.fetchMessages(store.activeAccountId, store.activePeerId, {
+      beforeId: nextOldestId,
+      sync: true,
+      limit: 30,
+    });
+  }
   void nextTick(() => {
     if (feedEl.value && prevHeight > 0) {
       feedEl.value.scrollTop = feedEl.value.scrollHeight - prevHeight + prevTop;
@@ -3339,7 +3426,7 @@ const cashbackModalTarget = ref<{ customerId: string; username: string | null } 
 
 function refreshActiveClientContext() {
   if (store.activeAccountId && store.activePeerId) {
-    void store.fetchCustomerContext(store.activeAccountId, store.activePeerId);
+    void store.fetchCustomerContext(store.activeAccountId, store.activePeerId, { force: true });
   }
 }
 
@@ -3502,6 +3589,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKeydown);
   if (recTimer) clearInterval(recTimer);
   if (searchDebounce) clearTimeout(searchDebounce);
+  if (prefetchHoverTimer) clearTimeout(prefetchHoverTimer);
   if (toastTimer) clearTimeout(toastTimer);
 });
 </script>
@@ -4178,6 +4266,50 @@ onBeforeUnmount(() => {
   flex: 1;
   overflow-y: auto;
   padding: 6px 8px 84px;
+}
+.tg-load-more-wrap {
+  padding: 8px 4px 4px;
+}
+.tg-load-more-btn {
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--tg-border-strong);
+  background: var(--tg-surface-elevated);
+  color: var(--tg-ink);
+  font-size: 12.5px;
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer;
+  transition: border-color 130ms ease, background-color 130ms ease, color 130ms ease;
+}
+.tg-load-more-btn:hover:not(:disabled) {
+  border-color: var(--tg-accent);
+  background: var(--tg-primary-soft);
+  color: var(--tg-accent);
+}
+.tg-load-more-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.tg-load-more-btn--compact {
+  min-height: 32px;
+  padding: 5px 8px;
+  font-size: 11.5px;
+  border-radius: 9px;
+}
+.tg-load-more-btn__meta {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tg-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+.tg-load-more-btn:hover:not(:disabled) .tg-load-more-btn__meta {
+  color: var(--tg-accent);
 }
 .tg-empty-left {
   margin: 12px 6px;

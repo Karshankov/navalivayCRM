@@ -313,7 +313,7 @@ async function openCustomerChatFromOrders(opts: OpenCustomerChatPayload) {
   } else if (!messengerStore.dialogs.length && messengerStore.activeAccountId) {
     await messengerStore.fetchDialogs().catch(() => {});
   }
-  const target = messengerStore.findDialogByTarget(opts);
+  const target = await messengerStore.lookupAndMergeDialog(opts);
   if (target) {
     await messengerRef.value?.openDialog(target.peer_id);
   } else if (opts.telegramId || opts.peerId) {

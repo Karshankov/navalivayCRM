@@ -975,4 +975,136 @@ describe('ClientContextPanel race safety & openOrder', () => {
 
     panel.unmount();
   });
+
+  it('renders load-more-30 button, skips avatar <img> when has_photo is false, and lazy-loads Telegram Business replies only on tab click', async () => {
+    localStorage.removeItem('navalivay_messenger_cp_qr_tab');
+    const calledUrls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calledUrls.push(url);
+      if (url.includes('/quick-replies/acc_1')) {
+        const incBiz = url.includes('includeBusiness=1');
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            crm_templates: [{ id: 'tpl_1', title: 'Привет', shortcut: null, description: '', body: 'Привет!', category: 'general' }],
+            telegram_business: incBiz ? [{ id: 7, name: 'hi', count: 1, topMessage: 1, text: 'Бизнес-ответ' }] : [],
+            business_loaded: incBiz,
+          }),
+        };
+      }
+      if (url.includes('/dialogs?')) {
+        const u = new URL(url, 'http://localhost');
+        const offset = Number(u.searchParams.get('offset') || 0);
+        if (offset === 0) {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              dialogs: [{
+                account_id: 'acc_1', peer_id: 'peer_nophoto', customer_id: null, title: 'Без фото', username: 'nophoto',
+                has_avatar: false, has_photo: false, unread_count: 0, is_pinned: false, is_archived: false,
+                folder_ids: [], last_message_id: 1, last_message_text: 'hi', last_message_media_type: null,
+                last_message_out: true, last_message_at: '2026-12-30 12:00:00', last_read_inbox_max_id: 0,
+                last_read_outbox_max_id: 0, online_status: 'offline', last_seen_at: null,
+                active_orders_count: 0, active_delivery_count: 0, active_order_number: null,
+                customer_total_orders: 0, tags: [], viewers: [],
+              }],
+              total: 35,
+              has_more: true,
+              folders: [],
+              total_unread: 0,
+            }),
+          };
+        }
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            dialogs: [{
+              account_id: 'acc_1', peer_id: 'peer_more', customer_id: null, title: 'Второй', username: 'second',
+              has_avatar: false, has_photo: true, unread_count: 0, is_pinned: false, is_archived: false,
+              folder_ids: [], last_message_id: 2, last_message_text: 'hello', last_message_media_type: null,
+              last_message_out: true, last_message_at: '2026-12-30 11:00:00', last_read_inbox_max_id: 0,
+              last_read_outbox_max_id: 0, online_status: 'offline', last_seen_at: null,
+              active_orders_count: 0, active_delivery_count: 0, active_order_number: null,
+              customer_total_orders: 0, tags: [], viewers: [],
+            }],
+            total: 35,
+            has_more: false,
+            folders: [],
+            total_unread: 0,
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({ ok: true, notes: [], tags: [], ticket: 't1', accounts: [] }) };
+    }));
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/admin/crm/orders', name: 'CrmOrders', component: CrmOrdersChatsWorkspace, meta: { workspaceKey: 'crm-orders-chats' } },
+        { path: '/admin/crm/messages', name: 'CrmMessages', component: CrmOrdersChatsWorkspace, meta: { workspaceKey: 'crm-orders-chats' } },
+      ],
+    });
+    await router.push('/admin/crm/messages');
+    await router.isReady();
+
+    const messenger = useMessengerStore();
+    messenger.accounts = [{
+      id: 'acc_1', label: 'Main', telegram_user_id: '1', username: 'main', first_name: 'Main',
+      last_name: null, phone: null, avatar_path: null, status: 'connected', connected: true,
+      last_error: null, is_default: true, unread_total: 0,
+    }];
+    messenger.activeAccountId = 'acc_1';
+
+    const ws = mount(CrmOrdersChatsWorkspace, {
+      global: {
+        plugins: [router],
+        stubs: {
+          CrmOrders: { template: '<div />' },
+          AccountAuthModal: true,
+          AccountManagerModal: true,
+          AnalyticsModal: true,
+          AutomationsModal: true,
+          CustomerHubModal: true,
+          OrderCreateModal: true,
+          CustomerCashbackModal: true,
+        },
+      },
+    });
+    await flushPromises();
+
+    // 1. Для контакта с has_photo=false не рендерится <img> аватарки (0 запросов в /avatar/)
+    const noPhotoRow = ws.find('[data-peer-id="peer_nophoto"]');
+    expect(noPhotoRow.exists()).toBe(true);
+    expect(noPhotoRow.find('img.tg-avatar__img').exists()).toBe(false);
+
+    // 2. Кнопка «Загрузить ещё 30» видна и подгружает следующую порцию
+    const loadMoreBtn = ws.find('[data-test="load-more-dialogs-btn"]');
+    expect(loadMoreBtn.exists()).toBe(true);
+    expect(loadMoreBtn.text()).toContain('Загрузить ещё 30');
+    await loadMoreBtn.trigger('click');
+    await flushPromises();
+    expect(ws.find('[data-peer-id="peer_more"]').exists()).toBe(true);
+
+    // 3. Telegram Business quick replies НЕ запрашивались до переключения вкладки
+    expect(calledUrls.some((u) => u.includes('includeBusiness=1'))).toBe(false);
+
+    // Выбираем чат и переключаемся на Telegram Business в карточке клиента → только теперь уходит includeBusiness=1
+    messenger.activePeerId = 'peer_nophoto';
+    messenger.customerContextByChat['acc_1:peer_nophoto'] = {
+      matched: false,
+      peer: { peer_id: 'peer_nophoto', title: 'Без фото', username: 'nophoto', phone: null },
+      tags: [],
+    };
+    await flushPromises();
+    await ws.find('[data-test="cp-qr-tab-business"]').trigger('click');
+    await flushPromises();
+    expect(calledUrls.some((u) => u.includes('includeBusiness=1'))).toBe(true);
+    expect(ws.find('[data-test="cp-qr-business-select"]').text()).toContain('/hi');
+
+    ws.unmount();
+  });
 });

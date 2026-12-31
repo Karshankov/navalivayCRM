@@ -241,8 +241,99 @@ crmMessengerRouter.delete('/api/admin/crm/messenger/accounts/:id', authMiddlewar
 });
 
 // ---------------------------------------------------------------------------
-// 4. Диалоги, папки, умные фильтры CRM, привязка клиента
+// 4. Диалоги, папки, умные фильтры CRM, пагинация по 30, привязка клиента
 // ---------------------------------------------------------------------------
+function enrichDialogRows(accountId, rows) {
+  if (!Array.isArray(rows) || !rows.length) return [];
+
+  const customerIds = [...new Set(
+    rows.map((r) => r.customer_id || r.matched_customer_id).filter(Boolean).map(String),
+  )];
+  const activeOrdersByCustomer = new Map();
+  if (customerIds.length) {
+    const ph = customerIds.map(() => '?').join(',');
+    const activeOrderRows = db.prepare(`
+      SELECT customer_id, order_number, delivery_type
+      FROM orders
+      WHERE status IN ('new', 'in_progress', 'completed')
+        AND customer_id IN (${ph})
+      ORDER BY created_at DESC
+    `).all(...customerIds);
+    for (const o of activeOrderRows) {
+      const key = String(o.customer_id);
+      let stat = activeOrdersByCustomer.get(key);
+      if (!stat) {
+        stat = { count: 0, deliveryCount: 0, latestOrderNumber: o.order_number || null };
+        activeOrdersByCustomer.set(key, stat);
+      }
+      stat.count += 1;
+      if (o.delivery_type === 'delivery') stat.deliveryCount += 1;
+    }
+  }
+
+  const peerIds = [...new Set(rows.map((r) => String(r.peer_id)))];
+  const tagsByPeer = new Map();
+  if (peerIds.length) {
+    const ph = peerIds.map(() => '?').join(',');
+    const tagRows = db.prepare(`
+      SELECT dt.peer_id, t.id, t.name, t.color
+      FROM tg_dialog_tags dt
+      JOIN tg_chat_tags t ON t.id = dt.tag_id
+      WHERE dt.account_id = ? AND dt.peer_id IN (${ph})
+      ORDER BY t.sort_order ASC
+    `).all(accountId, ...peerIds);
+    for (const tr of tagRows) {
+      const list = tagsByPeer.get(tr.peer_id) || [];
+      list.push({ id: tr.id, name: tr.name, color: tr.color });
+      tagsByPeer.set(tr.peer_id, list);
+    }
+  }
+
+  return rows.map((r) => {
+    const folders = (() => {
+      try { return JSON.parse(r.folder_ids_json || '[]'); } catch { return []; }
+    })();
+    const tags = tagsByPeer.get(r.peer_id) || [];
+    const customerId = r.customer_id || r.matched_customer_id || null;
+    const activeStat = customerId ? activeOrdersByCustomer.get(String(customerId)) : null;
+    const hasPhoto = r.has_photo === null || r.has_photo === undefined
+      ? true
+      : Number(r.has_photo) === 1;
+    return {
+      account_id: r.account_id,
+      peer_id: r.peer_id,
+      customer_id: customerId,
+      title: r.title || r.customer_first_name || (r.username ? `@${r.username}` : `ID ${r.peer_id}`),
+      username: r.username || r.customer_username || null,
+      has_avatar: Boolean(r.avatar_path),
+      has_photo: hasPhoto,
+      unread_count: Number(r.unread_count || 0),
+      is_pinned: Number(r.is_pinned) === 1,
+      is_archived: Number(r.is_archived) === 1,
+      is_muted: Number(r.is_muted) === 1,
+      is_tg_blocked: Number(r.is_tg_blocked) === 1,
+      pinned_msg_id: r.pinned_msg_id ? Number(r.pinned_msg_id) : null,
+      pinned_msg_text: r.pinned_msg_text || null,
+      folder_ids: folders,
+      last_message_id: r.last_message_id,
+      last_message_text: r.last_message_text || '',
+      last_message_media_type: r.last_message_media_type || null,
+      last_message_out: Number(r.last_message_out) === 1,
+      last_message_at: r.last_message_at,
+      last_read_inbox_max_id: Number(r.last_read_inbox_max_id || 0),
+      last_read_outbox_max_id: Number(r.last_read_outbox_max_id || 0),
+      online_status: r.online_status || 'offline',
+      last_seen_at: r.last_seen_at || null,
+      active_orders_count: activeStat ? activeStat.count : 0,
+      active_delivery_count: activeStat ? activeStat.deliveryCount : 0,
+      active_order_number: activeStat ? activeStat.latestOrderNumber : null,
+      customer_total_orders: Number(r.customer_total_orders || 0),
+      tags,
+      viewers: getPresenceSnapshot(r.account_id, r.peer_id),
+    };
+  });
+}
+
 crmMessengerRouter.get('/api/admin/crm/messenger/dialogs', authMiddleware, (req, res) => {
   try {
     const accountId = String(req.query.accountId || '').trim();
@@ -250,12 +341,207 @@ crmMessengerRouter.get('/api/admin/crm/messenger/dialogs', authMiddleware, (req,
     const folderId = req.query.folderId ? Number(req.query.folderId) : null;
     const tagId = String(req.query.tagId || '').trim();
     const search = String(req.query.search || '').trim().toLowerCase();
+    const limit = Math.min(Math.max(1, Number(req.query.limit || 30)), 100);
+    const offset = Math.max(0, Number(req.query.offset || 0));
 
     if (!accountId) {
-      return res.json({ ok: true, dialogs: [], folders: [], total_unread: 0 });
+      return res.json({
+        ok: true,
+        dialogs: [],
+        total: 0,
+        limit,
+        offset,
+        has_more: false,
+        folders: [],
+        total_unread: 0,
+        archived_count: 0,
+      });
     }
 
-    const rows = db.prepare(`
+    const where = ['d.account_id = ?'];
+    const params = [accountId];
+
+    if (filter === 'archived') {
+      where.push('d.is_archived = 1');
+    } else {
+      where.push('d.is_archived = 0');
+      if (filter === 'unread') {
+        where.push('d.unread_count > 0');
+      } else if (filter === 'waiting_reply') {
+        where.push('d.last_message_out = 0 AND d.last_message_id IS NOT NULL');
+      } else if (filter === 'active_order') {
+        where.push(`EXISTS (
+          SELECT 1 FROM orders o
+          WHERE o.status IN ('new', 'in_progress', 'completed')
+            AND o.customer_id = COALESCE(d.customer_id, c.id)
+        )`);
+      } else if (filter === 'delivery') {
+        where.push(`EXISTS (
+          SELECT 1 FROM orders o
+          WHERE o.status IN ('new', 'in_progress', 'completed')
+            AND o.delivery_type = 'delivery'
+            AND o.customer_id = COALESCE(d.customer_id, c.id)
+        )`);
+      }
+    }
+
+    if (tagId) {
+      where.push(`EXISTS (
+        SELECT 1 FROM tg_dialog_tags dt
+        WHERE dt.account_id = d.account_id AND dt.peer_id = d.peer_id AND dt.tag_id = ?
+      )`);
+      params.push(tagId);
+    }
+
+    const baseJoin = `
+      FROM tg_dialogs d
+      LEFT JOIN customers c ON (
+        (d.customer_id IS NOT NULL AND c.id = d.customer_id)
+        OR (d.customer_id IS NULL AND c.telegram_id = d.peer_id AND c.deleted_at IS NULL)
+      )
+    `;
+
+    let pageRows = [];
+    let total = 0;
+
+    if (!search && folderId == null) {
+      const whereSql = where.join(' AND ');
+      total = Number(
+        db.prepare(`SELECT COUNT(*) AS cnt ${baseJoin} WHERE ${whereSql}`).get(...params)?.cnt || 0,
+      );
+      pageRows = db.prepare(`
+        SELECT
+          d.*,
+          c.id AS matched_customer_id,
+          c.first_name AS customer_first_name,
+          c.last_name AS customer_last_name,
+          c.telegram_username AS customer_username,
+          c.total_orders AS customer_total_orders
+        ${baseJoin}
+        WHERE ${whereSql}
+        ORDER BY d.is_pinned DESC, d.last_message_at DESC
+        LIMIT ? OFFSET ?
+      `).all(...params, limit, offset);
+    } else {
+      // При поиске (поддержка кириллицы без учёта регистра + номер активного заказа) или фильтре папки
+      const whereSql = where.join(' AND ');
+      const candidates = db.prepare(`
+        SELECT
+          d.*,
+          c.id AS matched_customer_id,
+          c.first_name AS customer_first_name,
+          c.last_name AS customer_last_name,
+          c.telegram_username AS customer_username,
+          c.phone AS customer_phone,
+          c.total_orders AS customer_total_orders
+        ${baseJoin}
+        WHERE ${whereSql}
+        ORDER BY d.is_pinned DESC, d.last_message_at DESC
+      `).all(...params);
+
+      let orderNumbersByCustomer = null;
+      if (search && /#?\d/.test(search)) {
+        const orderRows = db.prepare(`
+          SELECT customer_id, order_number
+          FROM orders
+          WHERE status IN ('new', 'in_progress', 'completed') AND customer_id IS NOT NULL
+        `).all();
+        orderNumbersByCustomer = new Map();
+        for (const o of orderRows) {
+          const key = String(o.customer_id);
+          const list = orderNumbersByCustomer.get(key) || [];
+          list.push(`#${o.order_number}`);
+          orderNumbersByCustomer.set(key, list);
+        }
+      }
+
+      const filtered = candidates.filter((r) => {
+        if (folderId != null) {
+          let fids = [];
+          try { fids = JSON.parse(r.folder_ids_json || '[]'); } catch { fids = []; }
+          if (!fids.includes(folderId)) return false;
+        }
+        if (search) {
+          const cid = r.customer_id || r.matched_customer_id || null;
+          const orderNums = cid && orderNumbersByCustomer ? (orderNumbersByCustomer.get(String(cid)) || []) : [];
+          const hay = [
+            r.title || '',
+            r.customer_first_name || '',
+            r.customer_last_name || '',
+            r.username ? `@${r.username}` : '',
+            r.customer_username ? `@${r.customer_username}` : '',
+            r.phone || '',
+            r.customer_phone || '',
+            r.peer_id || '',
+            r.last_message_text || '',
+            ...orderNums,
+          ].join(' ').toLowerCase();
+          if (!hay.includes(search)) return false;
+        }
+        return true;
+      });
+      total = filtered.length;
+      pageRows = filtered.slice(offset, offset + limit);
+    }
+
+    const dialogs = enrichDialogRows(accountId, pageRows);
+
+    const folders = db
+      .prepare(`SELECT folder_id, title, emoticon FROM tg_folders WHERE account_id = ? ORDER BY sort_order ASC`)
+      .all(accountId);
+
+    const totalUnread = Number(
+      db.prepare(`SELECT COALESCE(SUM(unread_count), 0) AS cnt FROM tg_dialogs WHERE account_id = ? AND is_archived = 0`)
+        .get(accountId)?.cnt || 0,
+    );
+    const archivedCount = Number(
+      db.prepare(`SELECT COUNT(*) AS cnt FROM tg_dialogs WHERE account_id = ? AND is_archived = 1`)
+        .get(accountId)?.cnt || 0,
+    );
+
+    res.json({
+      ok: true,
+      dialogs,
+      total,
+      limit,
+      offset,
+      has_more: offset + dialogs.length < total,
+      folders,
+      total_unread: totalUnread,
+      archived_count: archivedCount,
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+crmMessengerRouter.get('/api/admin/crm/messenger/dialogs/lookup', authMiddleware, (req, res) => {
+  try {
+    const accountId = String(req.query.accountId || '').trim();
+    const peerId = String(req.query.peerId || req.query.telegramId || '').trim();
+    const customerId = String(req.query.customerId || '').trim();
+    const username = String(req.query.username || '').trim().replace(/^@/, '');
+
+    if (!accountId || (!peerId && !customerId && !username)) {
+      return res.json({ ok: true, dialog: null });
+    }
+
+    const conds = [];
+    const params = [accountId];
+    if (peerId) {
+      conds.push('d.peer_id = ?');
+      params.push(peerId);
+    }
+    if (customerId) {
+      conds.push('(d.customer_id = ? OR c.id = ?)');
+      params.push(customerId, customerId);
+    }
+    if (username) {
+      conds.push('(LOWER(d.username) = LOWER(?) OR LOWER(c.telegram_username) = LOWER(?))');
+      params.push(username, username);
+    }
+
+    const row = db.prepare(`
       SELECT
         d.*,
         c.id AS matched_customer_id,
@@ -268,123 +554,16 @@ crmMessengerRouter.get('/api/admin/crm/messenger/dialogs', authMiddleware, (req,
         (d.customer_id IS NOT NULL AND c.id = d.customer_id)
         OR (d.customer_id IS NULL AND c.telegram_id = d.peer_id AND c.deleted_at IS NULL)
       )
-      WHERE d.account_id = ?
-      ORDER BY d.is_pinned DESC, d.last_message_at DESC
-    `).all(accountId);
+      WHERE d.account_id = ? AND (${conds.join(' OR ')})
+      ORDER BY d.last_message_at DESC
+      LIMIT 1
+    `).get(...params);
 
-    // Активные заказы клиентов одним запросом вместо 3 коррелированных подзапросов на каждый диалог
-    const activeOrderRows = db.prepare(`
-      SELECT customer_id, order_number, delivery_type
-      FROM orders
-      WHERE status IN ('new', 'in_progress', 'completed')
-        AND customer_id IS NOT NULL
-      ORDER BY created_at DESC
-    `).all();
-    const activeOrdersByCustomer = new Map();
-    for (const o of activeOrderRows) {
-      const key = String(o.customer_id);
-      let stat = activeOrdersByCustomer.get(key);
-      if (!stat) {
-        stat = {
-          count: 0,
-          deliveryCount: 0,
-          latestOrderNumber: o.order_number || null,
-        };
-        activeOrdersByCustomer.set(key, stat);
-      }
-      stat.count += 1;
-      if (o.delivery_type === 'delivery') {
-        stat.deliveryCount += 1;
-      }
+    if (!row) {
+      return res.json({ ok: true, dialog: null });
     }
-
-    // Теги диалогов одним запросом
-    const tagRows = db.prepare(`
-      SELECT dt.peer_id, t.id, t.name, t.color
-      FROM tg_dialog_tags dt
-      JOIN tg_chat_tags t ON t.id = dt.tag_id
-      WHERE dt.account_id = ?
-      ORDER BY t.sort_order ASC
-    `).all(accountId);
-    const tagsByPeer = new Map();
-    for (const tr of tagRows) {
-      const list = tagsByPeer.get(tr.peer_id) || [];
-      list.push({ id: tr.id, name: tr.name, color: tr.color });
-      tagsByPeer.set(tr.peer_id, list);
-    }
-
-    const dialogs = rows
-      .map((r) => {
-        const folders = (() => {
-          try { return JSON.parse(r.folder_ids_json || '[]'); } catch { return []; }
-        })();
-        const tags = tagsByPeer.get(r.peer_id) || [];
-        const customerId = r.customer_id || r.matched_customer_id || null;
-        const activeStat = customerId ? activeOrdersByCustomer.get(String(customerId)) : null;
-        return {
-          account_id: r.account_id,
-          peer_id: r.peer_id,
-          customer_id: customerId,
-          title: r.title || r.customer_first_name || (r.username ? `@${r.username}` : `ID ${r.peer_id}`),
-          username: r.username || r.customer_username || null,
-          has_avatar: Boolean(r.avatar_path),
-          unread_count: Number(r.unread_count || 0),
-          is_pinned: Number(r.is_pinned) === 1,
-          is_archived: Number(r.is_archived) === 1,
-          is_muted: Number(r.is_muted) === 1,
-          is_tg_blocked: Number(r.is_tg_blocked) === 1,
-          pinned_msg_id: r.pinned_msg_id ? Number(r.pinned_msg_id) : null,
-          pinned_msg_text: r.pinned_msg_text || null,
-          folder_ids: folders,
-          last_message_id: r.last_message_id,
-          last_message_text: r.last_message_text || '',
-          last_message_media_type: r.last_message_media_type || null,
-          last_message_out: Number(r.last_message_out) === 1,
-          last_message_at: r.last_message_at,
-          last_read_inbox_max_id: Number(r.last_read_inbox_max_id || 0),
-          last_read_outbox_max_id: Number(r.last_read_outbox_max_id || 0),
-          online_status: r.online_status || 'offline',
-          last_seen_at: r.last_seen_at || null,
-          active_orders_count: activeStat ? activeStat.count : 0,
-          active_delivery_count: activeStat ? activeStat.deliveryCount : 0,
-          active_order_number: activeStat ? activeStat.latestOrderNumber : null,
-          customer_total_orders: Number(r.customer_total_orders || 0),
-          tags,
-          viewers: getPresenceSnapshot(r.account_id, r.peer_id),
-        };
-      })
-      .filter((d) => {
-        if (filter === 'archived') return d.is_archived;
-        if (d.is_archived) return false;
-        if (filter === 'unread' && d.unread_count <= 0) return false;
-        if (filter === 'active_order' && d.active_orders_count <= 0) return false;
-        if (filter === 'delivery' && d.active_delivery_count <= 0) return false;
-        if (filter === 'waiting_reply' && (d.last_message_out || !d.last_message_id)) return false;
-        if (folderId != null && !d.folder_ids.includes(folderId)) return false;
-        if (tagId && !d.tags.some((t) => t.id === tagId)) return false;
-        if (search) {
-          const hay = [
-            d.title,
-            d.username ? `@${d.username}` : '',
-            d.peer_id,
-            d.active_order_number ? `#${d.active_order_number}` : '',
-            d.last_message_text,
-          ].join(' ').toLowerCase();
-          if (!hay.includes(search)) return false;
-        }
-        return true;
-      });
-
-    const folders = db
-      .prepare(`SELECT folder_id, title, emoticon FROM tg_folders WHERE account_id = ? ORDER BY sort_order ASC`)
-      .all(accountId);
-
-    const totalUnread = rows
-      .filter((r) => Number(r.is_archived) === 0)
-      .reduce((acc, r) => acc + Number(r.unread_count || 0), 0);
-
-    const archivedCount = rows.filter((r) => Number(r.is_archived) === 1).length;
-    res.json({ ok: true, dialogs, folders, total_unread: totalUnread, archived_count: archivedCount });
+    const [dialog] = enrichDialogRows(accountId, [row]);
+    return res.json({ ok: true, dialog: dialog || null });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
@@ -393,6 +572,15 @@ crmMessengerRouter.get('/api/admin/crm/messenger/dialogs', authMiddleware, (req,
 crmMessengerRouter.post('/api/admin/crm/messenger/dialogs/sync', authMiddleware, async (req, res) => {
   try {
     const data = await callUserbot('/messenger/dialogs/sync', { method: 'POST', body: req.body || {}, timeoutMs: 45_000 });
+    res.json(data);
+  } catch (err) {
+    res.status(err.status || 500).json({ ok: false, error: err.message });
+  }
+});
+
+crmMessengerRouter.post('/api/admin/crm/messenger/dialogs/sync-more', authMiddleware, async (req, res) => {
+  try {
+    const data = await callUserbot('/messenger/dialogs/sync-more', { method: 'POST', body: req.body || {}, timeoutMs: 30_000 });
     res.json(data);
   } catch (err) {
     res.status(err.status || 500).json({ ok: false, error: err.message });
@@ -815,6 +1003,13 @@ crmMessengerRouter.get('/api/admin/crm/messenger/avatar/:accountId/:peerId', que
       res.setHeader('Cache-Control', 'private, max-age=86400');
       return res.sendFile(directPath);
     }
+    const dlgMeta = db
+      .prepare(`SELECT has_photo FROM tg_dialogs WHERE account_id = ? AND peer_id = ?`)
+      .get(req.params.accountId, req.params.peerId);
+    if (dlgMeta && dlgMeta.has_photo === 0) {
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      return res.status(404).end();
+    }
     const data = await callUserbot('/messenger/avatar/download', {
       method: 'POST',
       body: { account_id: req.params.accountId, peer_id: req.params.peerId },
@@ -924,23 +1119,38 @@ crmMessengerRouter.get('/api/admin/crm/messenger/gifs/:accountId', authMiddlewar
 });
 
 // ---------------------------------------------------------------------------
-// 6. Быстрые ответы (Telegram Business + CRM-шаблоны) и теги чатов
+// 6. Быстрые ответы (Telegram Business по запросу + CRM-шаблоны из SQLite) и теги чатов
 // ---------------------------------------------------------------------------
 crmMessengerRouter.get('/api/admin/crm/messenger/quick-replies/:accountId', authMiddleware, async (req, res) => {
   const crmTemplates = db
     .prepare(`SELECT * FROM tg_crm_quick_replies WHERE is_active = 1 ORDER BY sort_order ASC, created_at ASC`)
     .all();
+  const refresh = req.query.refresh === '1';
+  const includeBusiness = refresh || req.query.includeBusiness === '1';
+  if (!includeBusiness) {
+    return res.json({
+      ok: true,
+      telegram_business: [],
+      crm_templates: crmTemplates,
+      business_loaded: false,
+    });
+  }
   let telegramBusiness = [];
   try {
-    const refresh = req.query.refresh === '1' ? '&refresh=1' : '';
+    const refreshQs = refresh ? '&refresh=1' : '';
     const data = await callUserbot(
-      `/messenger/quick-replies?account_id=${encodeURIComponent(req.params.accountId)}${refresh}`,
+      `/messenger/quick-replies?account_id=${encodeURIComponent(req.params.accountId)}${refreshQs}`,
     );
     telegramBusiness = data.items || [];
   } catch {
     telegramBusiness = [];
   }
-  res.json({ ok: true, telegram_business: telegramBusiness, crm_templates: crmTemplates });
+  res.json({
+    ok: true,
+    telegram_business: telegramBusiness,
+    crm_templates: crmTemplates,
+    business_loaded: true,
+  });
 });
 
 crmMessengerRouter.post('/api/admin/crm/messenger/messages/:accountId/:peerId/quick-reply', authMiddleware, async (req, res) => {

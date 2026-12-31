@@ -51,6 +51,7 @@ export interface MessengerDialog {
   title: string;
   username: string | null;
   has_avatar: boolean;
+  has_photo?: boolean;
   unread_count: number;
   is_pinned: boolean;
   is_archived: boolean;
@@ -204,7 +205,10 @@ function loadSavedDrafts(): Record<string, string> {
   }
 }
 
+export const DIALOGS_PAGE_SIZE = 30;
 export const REMINDER_INTERVAL_MS = 5 * 60 * 1000;
+const HISTORY_SYNC_TTL_MS = 3 * 60 * 1000;
+const CUSTOMER_CTX_TTL_MS = 30 * 1000;
 
 /**
  * Рабочее окно умных напоминаний: 10:00–21:00 по Минску (круглогодично UTC+3).
@@ -326,6 +330,10 @@ export const useMessengerStore = defineStore('messenger', () => {
   const accounts = ref<MessengerAccount[]>([]);
   const activeAccountId = ref<string>('');
   const dialogs = ref<MessengerDialog[]>([]);
+  const dialogsTotal = ref(0);
+  const hasMoreDialogs = ref(false);
+  const remoteDialogsExhausted = ref(false);
+  const loadingMoreDialogs = ref(false);
   const archivedCount = ref(0);
   const folders = ref<MessengerFolder[]>([]);
   const tags = ref<ChatTag[]>([]);
@@ -334,6 +342,8 @@ export const useMessengerStore = defineStore('messenger', () => {
   const hasMoreByChat = ref<Record<string, boolean>>({});
   const customerContextByChat = ref<Record<string, MessengerCustomerContext>>({});
   const quickRepliesByAccount = ref<Record<string, { telegram_business: TelegramQuickReply[]; crm_templates: CrmQuickReply[] }>>({});
+  const businessQuickRepliesLoaded = ref<Record<string, boolean>>({});
+  const loadingBusinessQuickReplies = ref(false);
   const typingByChat = ref<Record<string, { action: string; expiresAt: number }>>({});
   const presenceByChat = ref<Record<string, ChatViewer[]>>({});
   const draftsByChat = ref<Record<string, string>>(loadSavedDrafts());
@@ -600,6 +610,18 @@ export const useMessengerStore = defineStore('messenger', () => {
     accounts.value.reduce((sum, a) => sum + Number(a.unread_total || 0), 0),
   );
 
+  const canLoadMoreDialogs = computed(() => {
+    if (!activeAccountId.value || !dialogs.value.length) return false;
+    if (hasMoreDialogs.value) return true;
+    const isSimpleFeed = !searchQuery.value.trim()
+      && activeFolderId.value === null
+      && !activeTagId.value
+      && (filter.value === 'all' || filter.value === 'archived');
+    return isSimpleFeed
+      && !remoteDialogsExhausted.value
+      && Boolean(activeAccount.value?.connected);
+  });
+
   const activeAccount = computed(() =>
     accounts.value.find((a) => a.id === activeAccountId.value) || null,
   );
@@ -692,17 +714,47 @@ export const useMessengerStore = defineStore('messenger', () => {
     } catch { /* ignore */ }
   }
 
-  async function fetchDialogs() {
+  let dialogsFetchSeq = 0;
+  let lastDialogsContextKey = '';
+
+  function dialogsContextKey() {
+    return `${activeAccountId.value}|${filter.value}|${activeFolderId.value ?? ''}|${activeTagId.value}|${searchQuery.value.trim()}`;
+  }
+
+  function clearStaleAlertsFromDialogs(list: MessengerDialog[]) {
+    for (const dlg of list) {
+      if ((dlg.unread_count <= 0 || dlg.is_muted || dlg.is_archived) && hasChatAlert(dlg.account_id, dlg.peer_id)) {
+        clearChatAlert(dlg.account_id, dlg.peer_id);
+      }
+    }
+  }
+
+  async function fetchDialogs(opts: { reset?: boolean; preserveCount?: boolean } = {}) {
+    const { preserveCount = false } = opts;
     if (!activeAccountId.value) {
       dialogs.value = [];
+      dialogsTotal.value = 0;
+      hasMoreDialogs.value = false;
+      remoteDialogsExhausted.value = false;
       folders.value = [];
       return;
     }
+    const ctxKey = dialogsContextKey();
+    if (ctxKey !== lastDialogsContextKey) {
+      lastDialogsContextKey = ctxKey;
+      remoteDialogsExhausted.value = false;
+    }
+    const seq = ++dialogsFetchSeq;
+    const limit = preserveCount
+      ? Math.min(100, Math.max(DIALOGS_PAGE_SIZE, dialogs.value.length))
+      : DIALOGS_PAGE_SIZE;
     loadingDialogs.value = true;
     try {
       const qs = new URLSearchParams({
         accountId: activeAccountId.value,
         filter: filter.value,
+        limit: String(limit),
+        offset: '0',
       });
       if (activeFolderId.value != null) qs.set('folderId', String(activeFolderId.value));
       if (activeTagId.value) qs.set('tagId', activeTagId.value);
@@ -711,24 +763,154 @@ export const useMessengerStore = defineStore('messenger', () => {
       const data = await apiFetch<{
         ok: boolean;
         dialogs: MessengerDialog[];
+        total?: number;
+        has_more?: boolean;
         folders: MessengerFolder[];
         total_unread: number;
         archived_count?: number;
       }>(`/dialogs?${qs.toString()}`);
 
-      dialogs.value = data.dialogs || [];
+      if (seq !== dialogsFetchSeq) return;
+
+      const list = data.dialogs || [];
+      dialogs.value = list;
+      dialogsTotal.value = data.total != null ? Number(data.total) : list.length;
+      hasMoreDialogs.value = data.has_more != null ? Boolean(data.has_more) : false;
       folders.value = data.folders || [];
       if (data.archived_count != null) archivedCount.value = Number(data.archived_count || 0);
       const acc = accounts.value.find((a) => a.id === activeAccountId.value);
       if (acc) acc.unread_total = Number(data.total_unread || 0);
-      // Сбрасываем устаревшие алерты для уже прочитанных, заглушённых или архивных чатов
-      for (const dlg of dialogs.value) {
-        if ((dlg.unread_count <= 0 || dlg.is_muted || dlg.is_archived) && hasChatAlert(dlg.account_id, dlg.peer_id)) {
-          clearChatAlert(dlg.account_id, dlg.peer_id);
+      clearStaleAlertsFromDialogs(list);
+    } finally {
+      if (seq === dialogsFetchSeq) loadingDialogs.value = false;
+    }
+  }
+
+  async function loadMoreDialogs() {
+    if (!activeAccountId.value || loadingMoreDialogs.value || loadingDialogs.value) return;
+    const ctxKey = dialogsContextKey();
+    loadingMoreDialogs.value = true;
+    try {
+      const appendPage = async (offset: number) => {
+        const qs = new URLSearchParams({
+          accountId: activeAccountId.value,
+          filter: filter.value,
+          limit: String(DIALOGS_PAGE_SIZE),
+          offset: String(offset),
+        });
+        if (activeFolderId.value != null) qs.set('folderId', String(activeFolderId.value));
+        if (activeTagId.value) qs.set('tagId', activeTagId.value);
+        if (searchQuery.value.trim()) qs.set('search', searchQuery.value.trim());
+
+        const data = await apiFetch<{
+          ok: boolean;
+          dialogs: MessengerDialog[];
+          total?: number;
+          has_more?: boolean;
+          total_unread?: number;
+          archived_count?: number;
+        }>(`/dialogs?${qs.toString()}`);
+        if (ctxKey !== dialogsContextKey()) return 0;
+
+        const incoming = data.dialogs || [];
+        const existingPeers = new Set(dialogs.value.map((d) => `${d.account_id}:${d.peer_id}`));
+        const fresh = incoming.filter((d) => !existingPeers.has(`${d.account_id}:${d.peer_id}`));
+        if (fresh.length) {
+          dialogs.value = [...dialogs.value, ...fresh];
+          clearStaleAlertsFromDialogs(fresh);
         }
+        dialogsTotal.value = data.total != null ? Number(data.total) : dialogs.value.length;
+        hasMoreDialogs.value = data.has_more != null ? Boolean(data.has_more) : false;
+        if (data.archived_count != null) archivedCount.value = Number(data.archived_count || 0);
+        if (data.total_unread != null) {
+          const acc = accounts.value.find((a) => a.id === activeAccountId.value);
+          if (acc) acc.unread_total = Number(data.total_unread || 0);
+        }
+        return fresh.length;
+      };
+
+      // 1. Сначала добираем следующую страницу из локального кэша SQLite (~5 мс)
+      if (hasMoreDialogs.value) {
+        await appendPage(dialogs.value.length);
+        return;
+      }
+
+      // 2. Если локальный кэш закончился — по кнопке догружаем следующие 30 старых чатов из Telegram
+      const isSimpleFeed = !searchQuery.value.trim()
+        && activeFolderId.value === null
+        && !activeTagId.value
+        && (filter.value === 'all' || filter.value === 'archived');
+      if (!isSimpleFeed || remoteDialogsExhausted.value) return;
+
+      const nonPinned = dialogs.value.filter((d) => !d.is_pinned);
+      const oldest = nonPinned.length ? nonPinned[nonPinned.length - 1] : dialogs.value[dialogs.value.length - 1];
+      let offsetDate = 0;
+      if (oldest?.last_message_at) {
+        const iso = oldest.last_message_at.includes('T')
+          ? oldest.last_message_at
+          : `${oldest.last_message_at.replace(' ', 'T')}Z`;
+        const ts = Math.floor(new Date(iso).getTime() / 1000);
+        if (Number.isFinite(ts) && ts > 0) offsetDate = ts;
+      }
+      const offsetId = Number(oldest?.last_message_id || 0);
+
+      const syncRes = await apiFetch<{ ok: boolean; synced?: number; remote_has_more?: boolean }>(
+        '/dialogs/sync-more',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            account_id: activeAccountId.value,
+            offset_date: offsetDate,
+            offset_id: offsetId,
+            archived: filter.value === 'archived',
+            limit: DIALOGS_PAGE_SIZE,
+          }),
+        },
+      );
+      if (ctxKey !== dialogsContextKey()) return;
+
+      const added = await appendPage(dialogs.value.length);
+      if (!syncRes.remote_has_more || (added === 0 && !hasMoreDialogs.value)) {
+        remoteDialogsExhausted.value = true;
       }
     } finally {
-      loadingDialogs.value = false;
+      loadingMoreDialogs.value = false;
+    }
+  }
+
+  async function lookupAndMergeDialog(opts: {
+    peerId?: string | null;
+    telegramId?: string | null;
+    customerId?: string | null;
+    username?: string | null;
+  } = {}): Promise<MessengerDialog | null> {
+    const existing = findDialogByTarget(opts);
+    if (existing) return existing;
+    if (!activeAccountId.value) return null;
+    const qs = new URLSearchParams({ accountId: activeAccountId.value });
+    if (opts.peerId) qs.set('peerId', String(opts.peerId));
+    if (opts.telegramId) qs.set('telegramId', String(opts.telegramId));
+    if (opts.customerId) qs.set('customerId', String(opts.customerId));
+    if (opts.username) qs.set('username', String(opts.username).replace(/^@/, ''));
+    try {
+      const data = await apiFetch<{ ok: boolean; dialog?: MessengerDialog | null }>(`/dialogs/lookup?${qs.toString()}`);
+      const dlg = data.dialog || null;
+      if (dlg) {
+        const idx = dialogs.value.findIndex((d) => d.account_id === dlg.account_id && d.peer_id === dlg.peer_id);
+        if (idx >= 0) {
+          const next = [...dialogs.value];
+          next[idx] = dlg;
+          dialogs.value = next;
+        } else {
+          dialogs.value = [dlg, ...dialogs.value].sort((a, b) => {
+            if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
+            return String(b.last_message_at || '').localeCompare(String(a.last_message_at || ''));
+          });
+        }
+      }
+      return dlg;
+    } catch {
+      return null;
     }
   }
 
@@ -738,35 +920,73 @@ export const useMessengerStore = defineStore('messenger', () => {
     try {
       await apiFetch('/dialogs/sync', {
         method: 'POST',
-        body: JSON.stringify({ account_id: activeAccountId.value }),
+        body: JSON.stringify({ account_id: activeAccountId.value, limit: 60, archived_limit: 20 }),
       });
-      await fetchDialogs();
+      remoteDialogsExhausted.value = false;
+      await fetchDialogs({ reset: true, preserveCount: true });
     } finally {
       syncingDialogs.value = false;
     }
   }
 
-  async function fetchQuickReplies(refresh = false) {
+  async function fetchQuickReplies(arg: boolean | { refresh?: boolean; includeBusiness?: boolean } = false) {
     if (!activeAccountId.value) return;
+    const accId = activeAccountId.value;
+    const opts = typeof arg === 'boolean'
+      ? { refresh: arg, includeBusiness: arg }
+      : { refresh: Boolean(arg.refresh), includeBusiness: Boolean(arg.includeBusiness || arg.refresh) };
+
+    if (opts.includeBusiness && !opts.refresh && businessQuickRepliesLoaded.value[accId]) {
+      return;
+    }
+
+    const qs = new URLSearchParams();
+    if (opts.includeBusiness) qs.set('includeBusiness', '1');
+    if (opts.refresh) qs.set('refresh', '1');
+    const queryStr = qs.toString() ? `?${qs.toString()}` : '';
+
+    if (opts.includeBusiness) loadingBusinessQuickReplies.value = true;
     try {
       const data = await apiFetch<{
         ok: boolean;
-        telegram_business: TelegramQuickReply[];
-        crm_templates: CrmQuickReply[];
-      }>(`/quick-replies/${encodeURIComponent(activeAccountId.value)}${refresh ? '?refresh=1' : ''}`);
-      quickRepliesByAccount.value[activeAccountId.value] = {
-        telegram_business: data.telegram_business || [],
+        telegram_business?: TelegramQuickReply[];
+        crm_templates?: CrmQuickReply[];
+        business_loaded?: boolean;
+      }>(`/quick-replies/${encodeURIComponent(accId)}${queryStr}`);
+      const prev = quickRepliesByAccount.value[accId];
+      const businessLoadedNow = opts.includeBusiness || data.business_loaded === true || (data.telegram_business?.length ?? 0) > 0;
+      quickRepliesByAccount.value[accId] = {
+        telegram_business: businessLoadedNow
+          ? (data.telegram_business || [])
+          : (prev?.telegram_business || []),
         crm_templates: data.crm_templates || [],
       };
-    } catch { /* ignore */ }
+      if (businessLoadedNow) {
+        businessQuickRepliesLoaded.value[accId] = true;
+      }
+    } catch { /* ignore */ } finally {
+      if (opts.includeBusiness) loadingBusinessQuickReplies.value = false;
+    }
   }
 
-  async function fetchCustomerContext(accountId: string, peerId: string) {
+  const lastCustomerCtxAt = new Map<string, number>();
+
+  async function fetchCustomerContext(accountId: string, peerId: string, opts: { force?: boolean } = {}) {
+    const key = chatKey(accountId, peerId);
+    const now = Date.now();
+    if (
+      !opts.force
+      && customerContextByChat.value[key]
+      && (now - (lastCustomerCtxAt.get(key) || 0) < CUSTOMER_CTX_TTL_MS)
+    ) {
+      return;
+    }
     try {
       const data = await apiFetch<MessengerCustomerContext & { ok: boolean }>(
         `/customer-context/${encodeURIComponent(accountId)}/${encodeURIComponent(peerId)}`,
       );
-      customerContextByChat.value[chatKey(accountId, peerId)] = data;
+      customerContextByChat.value[key] = data;
+      lastCustomerCtxAt.set(key, Date.now());
     } catch { /* ignore */ }
   }
 
@@ -775,22 +995,23 @@ export const useMessengerStore = defineStore('messenger', () => {
     peerId: string,
     {
       beforeId = 0,
-      sync = true,
+      sync = false,
+      limit = 30,
       silent = false,
       signal,
-    }: { beforeId?: number; sync?: boolean; silent?: boolean; signal?: AbortSignal } = {},
-  ) {
+    }: { beforeId?: number; sync?: boolean; limit?: number; silent?: boolean; signal?: AbortSignal } = {},
+  ): Promise<{ count: number; hasMore: boolean }> {
     const key = chatKey(accountId, peerId);
     if (!silent) loadingMessages.value = true;
     try {
-      const qs = new URLSearchParams({ limit: '40' });
+      const qs = new URLSearchParams({ limit: String(limit) });
       if (beforeId > 0) qs.set('beforeId', String(beforeId));
       if (sync) qs.set('sync', '1');
       const data = await apiFetch<{ ok: boolean; messages: MessengerMessage[]; has_more: boolean }>(
         `/messages/${encodeURIComponent(accountId)}/${encodeURIComponent(peerId)}?${qs.toString()}`,
         signal ? { signal } : {},
       );
-      if (signal?.aborted) return;
+      if (signal?.aborted) return { count: 0, hasMore: false };
       const incoming = data.messages || [];
       if (beforeId > 0) {
         const existing = messagesByChat.value[key] || [];
@@ -801,7 +1022,7 @@ export const useMessengerStore = defineStore('messenger', () => {
         // Сохраняем любые незавершённые оптимистичные сообщения (id < 0) в конце списка
         const existing = messagesByChat.value[key] || [];
         const pendingOptimistic = existing.filter((m) => m.telegram_msg_id < 0);
-        // Если уже были загружены более ранние сообщения (больше 40), мягко мерджим без потери прокрученной истории
+        // Если уже были загружены более ранние сообщения, мягко мерджим без потери прокрученной истории
         if (existing.length > incoming.length && incoming.length > 0) {
           const byId = new Map<number, MessengerMessage>();
           for (const m of existing) {
@@ -817,6 +1038,7 @@ export const useMessengerStore = defineStore('messenger', () => {
         }
       }
       hasMoreByChat.value[key] = Boolean(data.has_more);
+      return { count: incoming.length, hasMore: Boolean(data.has_more) };
     } finally {
       if (!silent) loadingMessages.value = false;
     }
@@ -829,12 +1051,10 @@ export const useMessengerStore = defineStore('messenger', () => {
     const key = chatKey(accId, peerId);
     if (prefetchedChats.has(key) || (messagesByChat.value[key]?.length ?? 0) > 0) return;
     prefetchedChats.add(key);
-    void fetchMessages(accId, peerId, { sync: false, silent: true }).catch(() => {
+    // Предзагружаем только лёгкий локальный кэш SQLite (без MTProto и без тяжёлого customer-context)
+    void fetchMessages(accId, peerId, { sync: false, limit: 30, silent: true }).catch(() => {
       prefetchedChats.delete(key);
     });
-    if (!customerContextByChat.value[key]) {
-      void fetchCustomerContext(accId, peerId).catch(() => {});
-    }
   }
 
   let previewFetchSeq = 0;
@@ -864,11 +1084,8 @@ export const useMessengerStore = defineStore('messenger', () => {
     const seq = ++previewFetchSeq;
     previewLoadingKey.value = key;
     try {
-      await fetchMessages(accountId, peerId, { sync: false, silent: true, signal: controller?.signal });
-      if (seq !== previewFetchSeq || controller?.signal.aborted) return;
-      if ((messagesByChat.value[key]?.length ?? 0) === 0) {
-        await fetchMessages(accountId, peerId, { sync: true, silent: true, signal: controller?.signal });
-      }
+      // Hover-превью читает ТОЛЬКО локальный кэш SQLite — никаких запросов к Telegram API при наведении мыши
+      await fetchMessages(accountId, peerId, { sync: false, limit: 20, silent: true, signal: controller?.signal });
     } catch {
       /* ignore cancelled or failed preview fetch */
     } finally {
@@ -890,6 +1107,7 @@ export const useMessengerStore = defineStore('messenger', () => {
     return data.messages || [];
   }
 
+  const lastHistorySyncAt = new Map<string, number>();
   let selectChatSeq = 0;
   async function selectChat(peerId: string) {
     if (!activeAccountId.value) return;
@@ -904,7 +1122,7 @@ export const useMessengerStore = defineStore('messenger', () => {
     // 1. Мгновенный рендер: если сообщений ещё нет в RAM — сначала читаем из SQLite (~5 мс)
     const fastTasks: Promise<unknown>[] = [fetchCustomerContext(accId, peerId)];
     if (!hasCachedMsgs) {
-      fastTasks.unshift(fetchMessages(accId, peerId, { sync: false, silent: false }));
+      fastTasks.unshift(fetchMessages(accId, peerId, { sync: false, limit: 30, silent: false }));
     }
     await Promise.all(fastTasks);
     if (seq !== selectChatSeq) return;
@@ -926,10 +1144,20 @@ export const useMessengerStore = defineStore('messenger', () => {
     };
     markReadIfNeeded();
 
-    // 2. Тихая фоновая досинхронизация свежих сообщений с Telegram без блокировки UI
+    // 2. Умная досинхронизация с Telegram: пропускаем MTProto GetHistory, если история уже свежая и SSE живой
+    const cachedRealCount = (messagesByChat.value[key] || []).filter((m) => m.telegram_msg_id > 0).length;
+    const lastSync = lastHistorySyncAt.get(key) || 0;
+    const isFresh = lastSync > 0 && (Date.now() - lastSync < HISTORY_SYNC_TTL_MS);
+    const needsRemoteSync = cachedRealCount < 15 || !sseConnected.value || !isFresh;
+    if (!needsRemoteSync) {
+      syncingActiveChat.value = false;
+      return;
+    }
+
     syncingActiveChat.value = true;
-    void fetchMessages(accId, peerId, { sync: true, silent: true })
+    void fetchMessages(accId, peerId, { sync: true, limit: 30, silent: true })
       .then(() => {
+        lastHistorySyncAt.set(key, Date.now());
         if (seq === selectChatSeq) markReadIfNeeded();
       })
       .catch(() => {})
@@ -1358,7 +1586,10 @@ export const useMessengerStore = defineStore('messenger', () => {
       `/dialogs/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(peerId)}/link-customer`,
       { method: 'POST', body: JSON.stringify({ customer_id: customerId }) },
     );
-    await Promise.all([fetchDialogs(), fetchCustomerContext(activeAccountId.value, peerId)]);
+    await Promise.all([
+      fetchDialogs({ preserveCount: true }),
+      fetchCustomerContext(activeAccountId.value, peerId, { force: true }),
+    ]);
   }
 
   async function createCustomerFromDialog(peerId: string, firstName?: string) {
@@ -1367,7 +1598,10 @@ export const useMessengerStore = defineStore('messenger', () => {
       `/dialogs/${encodeURIComponent(activeAccountId.value)}/${encodeURIComponent(peerId)}/create-customer`,
       { method: 'POST', body: JSON.stringify({ first_name: firstName }) },
     );
-    await Promise.all([fetchDialogs(), fetchCustomerContext(activeAccountId.value, peerId)]);
+    await Promise.all([
+      fetchDialogs({ preserveCount: true }),
+      fetchCustomerContext(activeAccountId.value, peerId, { force: true }),
+    ]);
   }
 
   async function blockPeer(peerId: string) {
@@ -1377,7 +1611,7 @@ export const useMessengerStore = defineStore('messenger', () => {
     });
     const dlg = dialogs.value.find((d) => d.account_id === activeAccountId.value && d.peer_id === peerId);
     if (dlg) dlg.is_tg_blocked = true;
-    await fetchCustomerContext(activeAccountId.value, peerId);
+    await fetchCustomerContext(activeAccountId.value, peerId, { force: true });
   }
 
   async function unblockPeer(peerId: string) {
@@ -1387,7 +1621,7 @@ export const useMessengerStore = defineStore('messenger', () => {
     });
     const dlg = dialogs.value.find((d) => d.account_id === activeAccountId.value && d.peer_id === peerId);
     if (dlg) dlg.is_tg_blocked = false;
-    await fetchCustomerContext(activeAccountId.value, peerId);
+    await fetchCustomerContext(activeAccountId.value, peerId, { force: true });
   }
 
   async function syncTelegramBlocks() {
@@ -1401,8 +1635,8 @@ export const useMessengerStore = defineStore('messenger', () => {
       method: 'POST',
       body: JSON.stringify({ account_id: activeAccountId.value }),
     });
-    await fetchDialogs();
-    if (activePeerId.value) await fetchCustomerContext(activeAccountId.value, activePeerId.value);
+    await fetchDialogs({ preserveCount: true });
+    if (activePeerId.value) await fetchCustomerContext(activeAccountId.value, activePeerId.value, { force: true });
     return data;
   }
 
@@ -1549,7 +1783,12 @@ export const useMessengerStore = defineStore('messenger', () => {
             });
             recomputeAccountUnread(accountId);
           } else if (accountId === activeAccountId.value) {
-            void fetchDialogs();
+            // Точечно подгружаем 1 новый/выпавший из топ-30 диалог вместо полной перезагрузки списка
+            if (fullInitDone) {
+              void lookupAndMergeDialog({ peerId }).then(() => recomputeAccountUnread(accountId));
+            } else {
+              void fetchAccounts();
+            }
           } else {
             void fetchAccounts();
           }
@@ -1645,10 +1884,17 @@ export const useMessengerStore = defineStore('messenger', () => {
         } catch { /* ignore */ }
       });
 
+      let dialogsSyncDebounce: ReturnType<typeof setTimeout> | null = null;
       es.addEventListener('dialogs:synced', (ev: MessageEvent) => {
         try {
           const { accountId } = JSON.parse(ev.data);
-          if (accountId === activeAccountId.value) void fetchDialogs();
+          if (accountId === activeAccountId.value && fullInitDone) {
+            if (dialogsSyncDebounce) clearTimeout(dialogsSyncDebounce);
+            dialogsSyncDebounce = setTimeout(() => {
+              dialogsSyncDebounce = null;
+              void fetchDialogs({ preserveCount: true });
+            }, 400);
+          }
         } catch { /* ignore */ }
       });
 
@@ -1684,12 +1930,12 @@ export const useMessengerStore = defineStore('messenger', () => {
     sendPresenceHeartbeat(false, true);
   }
 
-  async function init() {
-    await Promise.all([fetchAccounts(), fetchTags()]);
-    if (activeAccountId.value) {
-      await Promise.all([fetchDialogs(), fetchQuickReplies()]);
-    }
-    void connectSse();
+  let lightweightInitDone = false;
+  let fullInitDone = false;
+  let lightweightInitPromise: Promise<void> | null = null;
+  let fullInitPromise: Promise<void> | null = null;
+
+  function ensureBackgroundTimers() {
     if (!presenceTimer) {
       presenceTimer = setInterval(() => {
         if (isActiveChatVisible.value && activeAccountId.value && activePeerId.value) {
@@ -1708,6 +1954,54 @@ export const useMessengerStore = defineStore('messenger', () => {
     if (!reminderTimer) {
       reminderTimer = setInterval(checkAndSendUnreadReminders, 30_000);
     }
+  }
+
+  async function init(opts: { lightweight?: boolean; force?: boolean } = {}) {
+    const { lightweight = false, force = false } = opts;
+
+    if (lightweight) {
+      if (!force && (fullInitDone || lightweightInitDone)) return;
+      if (fullInitPromise) return fullInitPromise;
+      if (lightweightInitPromise) return lightweightInitPromise;
+      lightweightInitPromise = (async () => {
+        await fetchAccounts();
+        lightweightInitDone = true;
+        void connectSse();
+        ensureBackgroundTimers();
+      })().finally(() => {
+        lightweightInitPromise = null;
+      });
+      return lightweightInitPromise;
+    }
+
+    if (!force && fullInitDone) return;
+    if (fullInitPromise) return fullInitPromise;
+
+    fullInitPromise = (async () => {
+      // Если уже идёт lightweight init (из AdminLayout) — дожидаемся его, чтобы не дублировать /accounts
+      if (lightweightInitPromise) {
+        await lightweightInitPromise.catch(() => {});
+      }
+      const needAccounts = force || accounts.value.length === 0;
+      const tasks: Promise<unknown>[] = [];
+      if (needAccounts) tasks.push(fetchAccounts());
+      if (force || tags.value.length === 0) tasks.push(fetchTags());
+      if (tasks.length) await Promise.all(tasks);
+      if (activeAccountId.value) {
+        await Promise.all([
+          fetchDialogs({ reset: true }),
+          // При старте CRM грузим только CRM-шаблоны из SQLite — без MTProto Telegram Business!
+          fetchQuickReplies({ includeBusiness: false }),
+        ]);
+      }
+      lightweightInitDone = true;
+      fullInitDone = true;
+      void connectSse();
+      ensureBackgroundTimers();
+    })().finally(() => {
+      fullInitPromise = null;
+    });
+    return fullInitPromise;
   }
 
   function findDialogByTarget(opts: {
@@ -1761,7 +2055,7 @@ export const useMessengerStore = defineStore('messenger', () => {
     } else if (!dialogs.value.length && activeAccountId.value) {
       await fetchDialogs();
     }
-    const target = findDialogByTarget(opts);
+    const target = await lookupAndMergeDialog(opts);
     if (target) {
       await selectChat(target.peer_id);
     } else if (opts.peerId || opts.telegramId) {
@@ -1778,6 +2072,11 @@ export const useMessengerStore = defineStore('messenger', () => {
     activeAccountId,
     activeAccount,
     dialogs,
+    dialogsTotal,
+    hasMoreDialogs,
+    remoteDialogsExhausted,
+    loadingMoreDialogs,
+    canLoadMoreDialogs,
     archivedCount,
     folders,
     tags,
@@ -1787,6 +2086,8 @@ export const useMessengerStore = defineStore('messenger', () => {
     activeCustomerContext,
     customerContextByChat,
     activeQuickReplies,
+    businessQuickRepliesLoaded,
+    loadingBusinessQuickReplies,
     activePeerViewers,
     activePeerTyping,
     typingByChat,
@@ -1849,6 +2150,8 @@ export const useMessengerStore = defineStore('messenger', () => {
     disconnectSse,
     fetchAccounts,
     fetchDialogs,
+    loadMoreDialogs,
+    lookupAndMergeDialog,
     syncDialogs,
     fetchMessages,
     searchMessagesInChat,

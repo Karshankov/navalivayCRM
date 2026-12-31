@@ -49,6 +49,7 @@ import {
   attachMessengerListeners,
   registerMessengerBridgeRoutes,
   syncAccountDialogs,
+  syncAccountDialogsFromPrefetch,
 } from './messenger-bridge.js';
 
 assertEnvironmentIsolation();
@@ -251,13 +252,18 @@ async function prefetchDialogs(reason = 'startup') {
       // упирается в server-side cap (у Кости отдаёт ~500, реально клиентов
       // больше — каждый новый клиент добавится через NewMessage event).
       let mainCount = 0;
+      const topMessengerMain = [];
       for await (const dialog of client.iterDialogs({ limit: DIALOG_PREFETCH_LIMIT })) {
         mainCount += 1;
         if (dialog?.entity) {
           rememberEntity(dialog.entity, 'prefetch', dialog.message?.id);
+          if (reason === 'startup' && topMessengerMain.length < 30 && dialog.entity.className === 'User' && !dialog.entity.bot) {
+            topMessengerMain.push(dialog);
+          }
         }
       }
       let archivedCount = 0;
+      const topMessengerArchived = [];
       try {
         for await (const dialog of client.iterDialogs({
           limit: DIALOG_PREFETCH_LIMIT,
@@ -266,6 +272,9 @@ async function prefetchDialogs(reason = 'startup') {
           archivedCount += 1;
           if (dialog?.entity) {
             rememberEntity(dialog.entity, 'prefetch_archived', dialog.message?.id);
+            if (reason === 'startup' && topMessengerArchived.length < 15 && dialog.entity.className === 'User' && !dialog.entity.bot) {
+              topMessengerArchived.push(dialog);
+            }
           }
         }
       } catch (archErr) {
@@ -274,6 +283,9 @@ async function prefetchDialogs(reason = 'startup') {
           '[userbot] архивные диалоги не подтянулись:',
           redactSecrets(archErr?.message || archErr),
         );
+      }
+      if (reason === 'startup' && (topMessengerMain.length || topMessengerArchived.length)) {
+        startupMessengerTopDialogs = { main: topMessengerMain, archived: topMessengerArchived };
       }
       const total = mainCount + archivedCount;
       const elapsed = Date.now() - t0;
@@ -305,6 +317,10 @@ async function prefetchDialogs(reason = 'startup') {
   });
   return prefetchInFlight;
 }
+
+// Снимок топ-30 основных и 15 архивных диалогов из стартового prefetchDialogs,
+// чтобы acc_default не делал второй параллельный обход iterDialogs при старте.
+let startupMessengerTopDialogs = null;
 
 // fire-and-forget: HTTP listener стартует параллельно, первые
 // /send-message могут падать пока прогрев идёт — на такой фейл есть
@@ -727,7 +743,18 @@ const accountManager = createAccountManager({
   onAccountConnected: async (entry) => {
     attachMessengerListeners(entry);
     try {
-      await syncAccountDialogs(entry, { limit: 100 });
+      // Для acc_default не дублируем iterDialogs параллельно со стартовым prefetchDialogs:
+      // дожидаемся одного прохода и сохраняем топ-30 основных + 15 архивных в одной транзакции.
+      if (entry.external) {
+        await startupPrefetch.catch(() => {});
+        if (startupMessengerTopDialogs) {
+          const snap = startupMessengerTopDialogs;
+          startupMessengerTopDialogs = null;
+          await syncAccountDialogsFromPrefetch(entry, snap.main, snap.archived);
+          return;
+        }
+      }
+      await syncAccountDialogs(entry, { limit: 30, archivedLimit: 10 });
     } catch (err) {
       console.warn(`[messenger] syncAccountDialogs(${entry.id}):`, redactSecrets(err?.message || err));
     }

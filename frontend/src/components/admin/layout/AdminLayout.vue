@@ -288,7 +288,8 @@ const { totalUnreadCount: messengerUnreadCount, alertChatCount: messengerAlertCo
 const messengerHasAlert = computed(() => messengerAlertCount.value > 0)
 
 onMounted(() => {
-  void messengerStore.init().catch(() => {})
+  // На не-чат страницах админки делаем только лёгкую инициализацию (счётчик + SSE без диалогов и Telegram RPC)
+  void messengerStore.init({ lightweight: !isOrdersChatsWorkspace.value }).catch(() => {})
 })
 
 const innerValue = ref(props.modelValue)

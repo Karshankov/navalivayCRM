@@ -789,6 +789,7 @@ const ctx = computed(() => store.activeCustomerContext);
 const avatarBroken = ref(false);
 const avatarSrc = computed(() => {
   if (!store.activeAccountId || !store.activePeerId) return '';
+  if (store.activeDialog?.has_photo === false) return '';
   return `/api/admin/crm/messenger/avatar/${encodeURIComponent(store.activeAccountId)}/${encodeURIComponent(store.activePeerId)}?token=${encodeURIComponent(adminStore.token || '')}`;
 });
 let mediaFetchSeq = 0;
@@ -1085,7 +1086,7 @@ async function toggleInviteBan() {
       });
     }
     if (store.activeAccountId && store.activePeerId) {
-      await store.fetchCustomerContext(store.activeAccountId, store.activePeerId);
+      await store.fetchCustomerContext(store.activeAccountId, store.activePeerId, { force: true });
     }
   } finally {
     inviteBanBusy.value = false;
@@ -1120,7 +1121,7 @@ async function toggleNativeCrmBlock() {
       });
     }
     if (store.activeAccountId && store.activePeerId) {
-      await store.fetchCustomerContext(store.activeAccountId, store.activePeerId);
+      await store.fetchCustomerContext(store.activeAccountId, store.activePeerId, { force: true });
     }
   } finally {
     crmBlockBusy.value = false;
@@ -1213,7 +1214,7 @@ async function cancelActiveOrder(ord: { id: string; order_number: number }) {
   try {
     await crmStore.updateOrder(ord.id, { status: 'cancelled' });
     if (store.activeAccountId && store.activePeerId) {
-      await store.fetchCustomerContext(store.activeAccountId, store.activePeerId);
+      await store.fetchCustomerContext(store.activeAccountId, store.activePeerId, { force: true });
     }
   } catch (err: any) {
     orderError.value = err?.message || 'Не удалось отменить заказ';

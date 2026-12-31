@@ -283,6 +283,18 @@ export function migrateTelegramMessenger() {
   if (!dialogCols.some((c) => c.name === 'is_tg_blocked')) {
     db.exec(`ALTER TABLE tg_dialogs ADD COLUMN is_tg_blocked INTEGER NOT NULL DEFAULT 0`);
   }
+  // Флаг наличия фото профиля в Telegram (NULL = неизвестно, 1 = есть, 0 = нет — убирает шторм 404 в Telegram API)
+  if (!dialogCols.some((c) => c.name === 'has_photo')) {
+    db.exec(`ALTER TABLE tg_dialogs ADD COLUMN has_photo INTEGER`);
+  }
+
+  // Индексы для быстрого поиска диалогов/сообщений и lookup вне топ-30
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_tg_dialogs_username
+      ON tg_dialogs(account_id, username);
+    CREATE INDEX IF NOT EXISTS idx_tg_messages_account_created
+      ON tg_messages(account_id, is_deleted, created_at DESC);
+  `);
 
   // Описание шаблона для менеджера (видно только в CRM, не уходит клиенту)
   const qrCols = db.prepare(`PRAGMA table_info(tg_crm_quick_replies)`).all();

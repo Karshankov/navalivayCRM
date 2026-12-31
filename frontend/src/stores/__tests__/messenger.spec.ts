@@ -384,4 +384,194 @@ describe('useMessengerStore & CRM quick reply interpolation', () => {
 
     store.disconnectSse();
   });
+
+  it('deduplicates init(), skips dialogs/quick-replies in lightweight mode, and keeps Telegram Business lazy', async () => {
+    const calledUrls: string[] = [];
+    vi.stubGlobal('EventSource', class {
+      onerror: (() => void) | null = null;
+      addEventListener() {}
+      close() {}
+    } as any);
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calledUrls.push(url);
+      if (url.includes('/accounts')) {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            accounts: [{
+              id: 'acc_1', label: 'Main', telegram_user_id: '1', username: 'main', first_name: 'Main',
+              last_name: null, phone: null, avatar_path: null, status: 'connected', connected: true,
+              last_error: null, is_default: true, unread_total: 3,
+            }],
+          }),
+        };
+      }
+      if (url.includes('/dialogs?')) {
+        return { ok: true, json: async () => ({ ok: true, dialogs: [], total: 0, has_more: false, folders: [], total_unread: 3 }) };
+      }
+      if (url.includes('/quick-replies/')) {
+        return { ok: true, json: async () => ({ ok: true, crm_templates: [], telegram_business: [], business_loaded: url.includes('includeBusiness=1') }) };
+      }
+      return { ok: true, json: async () => ({ ok: true, tags: [], ticket: 't1' }) };
+    }));
+
+    const store = useMessengerStore();
+    // 1. Lightweight init (на страницах вне Заказов/Чатов): только /accounts + SSE, ноль /dialogs и /quick-replies
+    await Promise.all([store.init({ lightweight: true }), store.init({ lightweight: true })]);
+    expect(calledUrls.filter((u) => u.includes('/accounts'))).toHaveLength(1);
+    expect(calledUrls.some((u) => u.includes('/dialogs?'))).toBe(false);
+    expect(calledUrls.some((u) => u.includes('/quick-replies/'))).toBe(false);
+
+    // 2. Полный init (вход в Заказы/Чаты) с параллельным дублем: /accounts не дублируется, /dialogs ровно 1 раз с limit=30, quick-replies без includeBusiness=1
+    await Promise.all([store.init(), store.init()]);
+    expect(calledUrls.filter((u) => u.includes('/accounts'))).toHaveLength(1);
+    const dialogCalls = calledUrls.filter((u) => u.includes('/dialogs?'));
+    expect(dialogCalls).toHaveLength(1);
+    expect(dialogCalls[0]).toContain('limit=30');
+    expect(dialogCalls[0]).toContain('offset=0');
+    const qrCalls = calledUrls.filter((u) => u.includes('/quick-replies/'));
+    expect(qrCalls).toHaveLength(1);
+    expect(qrCalls[0]).not.toContain('includeBusiness=1');
+
+    // 3. Повторный full init без force не шлёт повторных запросов
+    const countBefore = calledUrls.length;
+    await store.init();
+    expect(calledUrls.length).toBe(countBefore);
+
+    store.disconnectSse();
+  });
+
+  it('paginates dialogs by 30, loads more from SQLite then Telegram sync-more, and avoids redundant GetHistory sync', async () => {
+    const calledUrls: string[] = [];
+    const makeDlg = (idx: number) => ({
+      account_id: 'acc_1',
+      peer_id: `peer_${idx}`,
+      customer_id: null,
+      title: `Клиент ${idx}`,
+      username: `user_${idx}`,
+      has_avatar: false,
+      has_photo: false,
+      unread_count: 0,
+      is_pinned: false,
+      is_archived: false,
+      folder_ids: [],
+      last_message_id: 1000 - idx,
+      last_message_text: `Сообщение ${idx}`,
+      last_message_media_type: null,
+      last_message_out: true,
+      last_message_at: '2026-12-30 12:00:00',
+      last_read_inbox_max_id: 0,
+      last_read_outbox_max_id: 0,
+      online_status: 'offline',
+      last_seen_at: null,
+      active_orders_count: 0,
+      active_delivery_count: 0,
+      active_order_number: null,
+      customer_total_orders: 0,
+      tags: [],
+      viewers: [],
+    });
+
+    const page1 = Array.from({ length: 30 }, (_, i) => makeDlg(i + 1));
+    const page2 = [makeDlg(31), makeDlg(32)];
+    let syncedRemote = false;
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calledUrls.push(url);
+      if (url.includes('/dialogs/sync-more')) {
+        syncedRemote = true;
+        return { ok: true, json: async () => ({ ok: true, synced: 1, remote_has_more: false }) };
+      }
+      if (url.includes('/dialogs/lookup')) {
+        return { ok: true, json: async () => ({ ok: true, dialog: makeDlg(99) }) };
+      }
+      if (url.includes('/dialogs?')) {
+        const u = new URL(url, 'http://localhost');
+        const offset = Number(u.searchParams.get('offset') || 0);
+        if (offset === 0) {
+          return { ok: true, json: async () => ({ ok: true, dialogs: page1, total: 32, has_more: true, folders: [], total_unread: 0 }) };
+        }
+        if (offset === 30) {
+          return { ok: true, json: async () => ({ ok: true, dialogs: page2, total: 32, has_more: false, folders: [], total_unread: 0 }) };
+        }
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            dialogs: syncedRemote ? [makeDlg(33)] : [],
+            total: syncedRemote ? 33 : 32,
+            has_more: false,
+            folders: [],
+            total_unread: 0,
+          }),
+        };
+      }
+      if (url.includes('/messages/acc_1/peer_1')) {
+        const msgs = Array.from({ length: 20 }, (_, i) => ({
+          account_id: 'acc_1', peer_id: 'peer_1', telegram_msg_id: i + 1, direction: 'in',
+          sender_id: 'peer_1', text: `Msg ${i + 1}`, entities: [], reply_to_msg_id: null,
+          media_type: null, media_meta: null, reactions: [], is_edited: false, is_deleted: false,
+          sent_by_employee_id: null, created_at: '2026-12-30 12:00:00',
+        }));
+        return { ok: true, json: async () => ({ ok: true, messages: msgs, has_more: false }) };
+      }
+      if (url.includes('/messages/acc_1/peer_2')) {
+        return { ok: true, json: async () => ({ ok: true, messages: [], has_more: false }) };
+      }
+      return { ok: true, json: async () => ({ ok: true, matched: false, tags: [] }) };
+    }));
+
+    const store = useMessengerStore();
+    store.accounts = [{
+      id: 'acc_1', label: 'Main', telegram_user_id: '1', username: 'main', first_name: 'Main',
+      last_name: null, phone: null, avatar_path: null, status: 'connected', connected: true,
+      last_error: null, is_default: true, unread_total: 0,
+    }];
+    store.activeAccountId = 'acc_1';
+    store.sseConnected = true;
+
+    // 1. Первая загрузка: ровно 30 диалогов, hasMoreDialogs = true
+    await store.fetchDialogs();
+    expect(store.dialogs).toHaveLength(30);
+    expect(store.hasMoreDialogs).toBe(true);
+    expect(store.canLoadMoreDialogs).toBe(true);
+
+    // 2. Первое нажатие «Загрузить ещё 30»: добирает из локального SQLite (без sync-more)
+    await store.loadMoreDialogs();
+    expect(store.dialogs).toHaveLength(32);
+    expect(store.hasMoreDialogs).toBe(false);
+    expect(calledUrls.some((u) => u.includes('/dialogs/sync-more'))).toBe(false);
+
+    // 3. Второе нажатие «Загрузить ещё 30»: SQLite исчерпан → идёт sync-more в Telegram, добавляет peer_33 и закрывает кнопку
+    await store.loadMoreDialogs();
+    expect(calledUrls.some((u) => u.includes('/dialogs/sync-more'))).toBe(true);
+    expect(store.dialogs).toHaveLength(33);
+    expect(store.remoteDialogsExhausted).toBe(true);
+    expect(store.canLoadMoreDialogs).toBe(false);
+
+    // 4. lookupAndMergeDialog подтягивает диалог вне загруженных 30 (например, при клике из карточки заказа)
+    const found = await store.lookupAndMergeDialog({ peerId: 'peer_99' });
+    expect(found?.peer_id).toBe('peer_99');
+    expect(store.dialogs.some((d) => d.peer_id === 'peer_99')).toBe(true);
+
+    // 5. loadPreviewMessages читает ТОЛЬКО SQLite (без sync=1)
+    await store.loadPreviewMessages('acc_1', 'peer_2');
+    const previewCalls = calledUrls.filter((u) => u.includes('/messages/acc_1/peer_2'));
+    expect(previewCalls).toHaveLength(1);
+    expect(previewCalls[0]).not.toContain('sync=1');
+
+    // 6. Повторный selectChat при живом SSE и >=15 свежих сообщениях не дёргает sync=1 повторно
+    await store.selectChat('peer_1');
+    await Promise.resolve();
+    const syncCallsFirst = calledUrls.filter((u) => u.includes('/messages/acc_1/peer_1') && u.includes('sync=1'));
+    expect(syncCallsFirst).toHaveLength(1);
+
+    await store.selectChat('peer_1');
+    await Promise.resolve();
+    const syncCallsSecond = calledUrls.filter((u) => u.includes('/messages/acc_1/peer_1') && u.includes('sync=1'));
+    expect(syncCallsSecond).toHaveLength(1);
+  });
 });

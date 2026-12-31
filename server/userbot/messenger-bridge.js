@@ -255,6 +255,41 @@ function pushEventToApi(eventType, payload) {
     });
 }
 
+// Простой семафор для ограничения параллельных MTProto-закачек (аватарки / фоновые медиа)
+function createConcurrencyLimiter(maxConcurrent = 2) {
+  let active = 0;
+  const queue = [];
+  const next = () => {
+    if (active >= maxConcurrent || !queue.length) return;
+    active += 1;
+    const { fn, resolve, reject } = queue.shift();
+    Promise.resolve()
+      .then(fn)
+      .then(resolve, reject)
+      .finally(() => {
+        active -= 1;
+        next();
+      });
+  };
+  return (fn) =>
+    new Promise((resolve, reject) => {
+      queue.push({ fn, resolve, reject });
+      next();
+    });
+}
+
+const avatarDownloadLimiter = createConcurrencyLimiter(2);
+const backgroundMediaLimiter = createConcurrencyLimiter(2);
+const inFlightAvatarDownloads = new Map(); // "accountId:peerId" -> Promise
+const inFlightHistoryFetches = new Map(); // "accountId:peerId:offsetId:limit" -> Promise
+const inFlightQuickReplies = new Map(); // accountId -> Promise
+
+function extractEntityHasPhoto(entity) {
+  if (!entity) return null;
+  if (!entity.photo || entity.photo.className === 'UserProfilePhotoEmpty') return 0;
+  return 1;
+}
+
 // ---------------------------------------------------------------------------
 // Prepared statements для tg_dialogs / tg_messages / tg_folders
 // ---------------------------------------------------------------------------
@@ -267,8 +302,8 @@ const stmtUpsertDialog = db.prepare(`
     account_id, peer_id, access_hash, customer_id, title, username, phone,
     unread_count, is_pinned, is_archived,
     last_message_id, last_message_text, last_message_media_type, last_message_out, last_message_at,
-    last_read_inbox_max_id, last_read_outbox_max_id, online_status, last_seen_at, updated_at
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, DATETIME('now'))
+    last_read_inbox_max_id, last_read_outbox_max_id, online_status, last_seen_at, has_photo, updated_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, DATETIME('now'))
   ON CONFLICT(account_id, peer_id) DO UPDATE SET
     access_hash = COALESCE(excluded.access_hash, tg_dialogs.access_hash),
     customer_id = COALESCE(tg_dialogs.customer_id, excluded.customer_id),
@@ -287,6 +322,7 @@ const stmtUpsertDialog = db.prepare(`
     last_read_outbox_max_id = MAX(tg_dialogs.last_read_outbox_max_id, excluded.last_read_outbox_max_id),
     online_status = COALESCE(excluded.online_status, tg_dialogs.online_status),
     last_seen_at = COALESCE(excluded.last_seen_at, tg_dialogs.last_seen_at),
+    has_photo = COALESCE(excluded.has_photo, tg_dialogs.has_photo),
     updated_at = DATETIME('now')
 `);
 
@@ -456,13 +492,11 @@ function resolvePeer(accountEntry, peerId) {
 // ---------------------------------------------------------------------------
 // Синхронизация диалогов и папок Telegram
 // ---------------------------------------------------------------------------
-export async function syncAccountDialogs(accountEntry, { limit = 120 } = {}) {
-  if (!accountEntry?.client?.connected) return { synced: 0 };
-  const client = accountEntry.client;
-  let synced = 0;
-
-  const processDialogs = async (archived) => {
-    for await (const dialog of client.iterDialogs({ limit, archived })) {
+function persistDialogBatch(accountId, items, archived) {
+  if (!Array.isArray(items) || !items.length) return 0;
+  let saved = 0;
+  const tx = db.transaction(() => {
+    for (const dialog of items) {
       const entity = dialog?.entity;
       if (!entity || entity.className !== 'User' || entity.bot) continue;
       const peerId = String(entity.id);
@@ -475,9 +509,10 @@ export async function syncAccountDialogs(accountEntry, { limit = 120 } = {}) {
       const topMsg = dialog.message;
       const { mediaType } = detectMediaInfo(topMsg);
       const rawDialog = dialog.dialog;
+      const hasPhoto = extractEntityHasPhoto(entity);
 
       stmtUpsertDialog.run(
-        accountEntry.id,
+        accountId,
         peerId,
         entity.accessHash ? String(entity.accessHash) : null,
         customer?.id || null,
@@ -496,23 +531,22 @@ export async function syncAccountDialogs(accountEntry, { limit = 120 } = {}) {
         Number(rawDialog?.readOutboxMaxId || 0),
         onlineStatus,
         lastSeenAt,
+        hasPhoto,
       );
 
       if (topMsg?.id) {
-        upsertGramJsMessage(accountEntry.id, peerId, topMsg);
+        upsertGramJsMessage(accountId, peerId, topMsg);
       }
-      synced += 1;
+      saved += 1;
     }
-  };
+  });
+  tx();
+  return saved;
+}
 
-  await processDialogs(false);
-  try {
-    await processDialogs(true);
-  } catch {
-    /* архив может быть пуст */
-  }
-
-  // Синхронизация папок Telegram (DialogFilters)
+async function syncAccountFolders(accountEntry) {
+  if (!accountEntry?.client?.connected) return;
+  const client = accountEntry.client;
   try {
     const filtersRes = await client.invoke(new Api.messages.GetDialogFilters());
     const filters = Array.isArray(filtersRes?.filters)
@@ -553,9 +587,63 @@ export async function syncAccountDialogs(accountEntry, { limit = 120 } = {}) {
   } catch (err) {
     console.warn(`[messenger] syncFolders(${accountEntry.id}):`, redactSecrets(err?.message || err));
   }
+}
 
+export async function syncAccountDialogsFromPrefetch(accountEntry, mainDialogs = [], archivedDialogs = []) {
+  if (!accountEntry?.id) return { synced: 0 };
+  const syncedMain = persistDialogBatch(accountEntry.id, mainDialogs, false);
+  const syncedArch = persistDialogBatch(accountEntry.id, archivedDialogs, true);
+  await syncAccountFolders(accountEntry);
+  const synced = syncedMain + syncedArch;
   pushEventToApi('dialogs:synced', { accountId: accountEntry.id, synced });
   return { synced };
+}
+
+export async function syncAccountDialogs(accountEntry, { limit = 30, archivedLimit = 15 } = {}) {
+  if (!accountEntry?.client?.connected) return { synced: 0 };
+  const client = accountEntry.client;
+  const mainBatch = [];
+  for await (const dialog of client.iterDialogs({ limit, archived: false })) {
+    mainBatch.push(dialog);
+  }
+  const archBatch = [];
+  if (archivedLimit > 0) {
+    try {
+      for await (const dialog of client.iterDialogs({ limit: archivedLimit, archived: true })) {
+        archBatch.push(dialog);
+      }
+    } catch {
+      /* архив может быть пуст */
+    }
+  }
+  const synced = persistDialogBatch(accountEntry.id, mainBatch, false)
+    + persistDialogBatch(accountEntry.id, archBatch, true);
+
+  await syncAccountFolders(accountEntry);
+  pushEventToApi('dialogs:synced', { accountId: accountEntry.id, synced });
+  return { synced };
+}
+
+export async function syncMoreAccountDialogs(accountEntry, { offsetDate = 0, offsetId = 0, archived = false, limit = 30 } = {}) {
+  if (!accountEntry?.client?.connected) return { synced: 0, remote_has_more: false };
+  const client = accountEntry.client;
+  const safeLimit = Math.min(Math.max(1, Number(limit || 30)), 60);
+  const batch = [];
+  const iterOpts = {
+    limit: safeLimit,
+    archived: Boolean(archived),
+    ...(offsetDate > 0 ? { offsetDate: Number(offsetDate) } : {}),
+    ...(offsetId > 0 ? { offsetId: Number(offsetId) } : {}),
+  };
+  for await (const dialog of client.iterDialogs(iterOpts)) {
+    batch.push(dialog);
+  }
+  const synced = persistDialogBatch(accountEntry.id, batch, Boolean(archived));
+  return {
+    synced,
+    fetched: batch.length,
+    remote_has_more: batch.length >= safeLimit,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -607,14 +695,17 @@ export function attachMessengerListeners(accountEntry) {
         Number(existing?.last_read_outbox_max_id || 0),
         null,
         null,
+        extractEntityHasPhoto(userEntity),
       );
 
       pushEventToApi('message:new', { accountId, peerId, message: saved, unreadCount: nextUnread });
 
-      // Проактивно скачиваем входящее медиа сразу в фоне, чтобы к моменту
-      // запроса из браузера файл уже качался или лежал на диске (без лишнего getMessages)
+      // Проактивно скачиваем входящее медиа в фоне через семафор (<= 2 параллельно),
+      // чтобы пачка фото от клиента не забивала MTProto-канал
       if (['photo', 'voice', 'sticker', 'gif', 'video_note'].includes(saved.media_type)) {
-        void downloadAndCacheMedia(accountEntry, peerId, saved.telegram_msg_id, msg).catch(() => {});
+        void backgroundMediaLimiter(() =>
+          downloadAndCacheMedia(accountEntry, peerId, saved.telegram_msg_id, msg),
+        ).catch(() => {});
       }
 
       // Если это новый диалог и entity не было в памяти GramJS (например UpdateShortMessage),
@@ -892,12 +983,32 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
     }
   });
 
-  // --- Диалоги: синк, pin, archive, markRead ---
+  // --- Диалоги: синк, догрузка, pin, archive, markRead ---
   app.post('/messenger/dialogs/sync', checkSecret, async (req, res) => {
     const acc = requireAcc(req, res);
     if (!acc) return;
     try {
-      const result = await syncAccountDialogs(acc, { limit: Math.min(Number(req.body?.limit || 120), 300) });
+      const limit = Math.min(Math.max(1, Number(req.body?.limit || 60)), 150);
+      const archivedLimit = req.body?.archived_limit != null
+        ? Math.min(Math.max(0, Number(req.body.archived_limit)), 60)
+        : 20;
+      const result = await syncAccountDialogs(acc, { limit, archivedLimit });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: redactSecrets(err?.message || err) });
+    }
+  });
+
+  app.post('/messenger/dialogs/sync-more', checkSecret, async (req, res) => {
+    const acc = requireAcc(req, res);
+    if (!acc) return;
+    try {
+      const result = await syncMoreAccountDialogs(acc, {
+        offsetDate: Number(req.body?.offset_date || 0),
+        offsetId: Number(req.body?.offset_id || 0),
+        archived: Boolean(req.body?.archived),
+        limit: Math.min(Math.max(1, Number(req.body?.limit || 30)), 60),
+      });
       res.json({ ok: true, ...result });
     } catch (err) {
       res.status(500).json({ ok: false, error: redactSecrets(err?.message || err) });
@@ -962,25 +1073,41 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
   app.post('/messenger/messages/history', checkSecret, async (req, res) => {
     const acc = requireAcc(req, res);
     if (!acc) return;
-    const { peer_id, offset_id = 0, limit = 40 } = req.body || {};
+    const { peer_id, offset_id = 0, limit = 30 } = req.body || {};
+    const safeLimit = Math.min(Math.max(1, Number(limit || 30)), 100);
+    const safeOffset = Number(offset_id || 0);
+    const key = `${acc.id}:${peer_id}:${safeOffset}:${safeLimit}`;
     try {
-      const peer = resolvePeer(acc, peer_id);
-      const history = await acc.client.invoke(
-        new Api.messages.GetHistory({
-          peer,
-          offsetId: Number(offset_id || 0),
-          limit: Math.min(Math.max(1, Number(limit || 40)), 100),
-        }),
-      );
-      const msgs = Array.isArray(history?.messages) ? history.messages : [];
-      const saved = [];
-      for (const m of msgs) {
-        if (m.className === 'Message') {
-          const s = upsertGramJsMessage(acc.id, String(peer_id), m);
-          if (s) saved.push(s);
-        }
+      let task = inFlightHistoryFetches.get(key);
+      if (!task) {
+        task = (async () => {
+          const peer = resolvePeer(acc, peer_id);
+          const history = await acc.client.invoke(
+            new Api.messages.GetHistory({
+              peer,
+              offsetId: safeOffset,
+              limit: safeLimit,
+            }),
+          );
+          const msgs = Array.isArray(history?.messages) ? history.messages : [];
+          let fetchedCount = 0;
+          const tx = db.transaction(() => {
+            for (const m of msgs) {
+              if (m.className === 'Message') {
+                const s = upsertGramJsMessage(acc.id, String(peer_id), m);
+                if (s) fetchedCount += 1;
+              }
+            }
+          });
+          tx();
+          return { ok: true, fetched: fetchedCount, has_more: msgs.length >= safeLimit };
+        })().finally(() => {
+          inFlightHistoryFetches.delete(key);
+        });
+        inFlightHistoryFetches.set(key, task);
       }
-      res.json({ ok: true, fetched: saved.length, has_more: msgs.length >= Math.min(Number(limit || 40), 100) });
+      const result = await task;
+      res.json(result);
     } catch (err) {
       res.status(500).json({ ok: false, error: redactSecrets(err?.message || err) });
     }
@@ -1283,6 +1410,7 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
         0,
         onlineStatus,
         lastSeenAt,
+        extractEntityHasPhoto(user),
       );
       pushEventToApi('dialogs:synced', { accountId: acc.id, peerId });
       res.json({
@@ -1528,23 +1656,33 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
     }
   });
 
-  // --- Быстрые ответы Telegram Business (per-account) ---
+  // --- Быстрые ответы Telegram Business (per-account, с дедупликацией и 15-мин кэшем) ---
   app.get('/messenger/quick-replies', checkSecret, async (req, res) => {
     const acc = requireAcc(req, res);
     if (!acc) return;
     const force = req.query.refresh === '1';
     if (!force && acc.quickRepliesCache.items && Date.now() < acc.quickRepliesCache.expiresAt) {
-      return res.json({ ok: true, items: acc.quickRepliesCache.items });
+      return res.json({ ok: true, items: acc.quickRepliesCache.items, cached: true });
     }
     try {
-      const list = await listQuickReplies(acc.client);
-      const enriched = [];
-      for (const item of list.slice(0, 40)) {
-        const text = await readQuickReplyText(acc.client, item.topMessage, item.id);
-        enriched.push({ ...item, text });
+      let task = !force ? inFlightQuickReplies.get(acc.id) : null;
+      if (!task) {
+        task = (async () => {
+          const list = await listQuickReplies(acc.client);
+          const enriched = [];
+          for (const item of list.slice(0, 40)) {
+            const text = await readQuickReplyText(acc.client, item.topMessage, item.id);
+            enriched.push({ ...item, text });
+          }
+          acc.quickRepliesCache = { items: enriched, expiresAt: Date.now() + 15 * 60 * 1000 };
+          return enriched;
+        })().finally(() => {
+          inFlightQuickReplies.delete(acc.id);
+        });
+        inFlightQuickReplies.set(acc.id, task);
       }
-      acc.quickRepliesCache = { items: enriched, expiresAt: Date.now() + 5 * 60 * 1000 };
-      res.json({ ok: true, items: enriched });
+      const items = await task;
+      res.json({ ok: true, items });
     } catch (err) {
       res.json({ ok: true, items: [], note: redactSecrets(err?.message || err) });
     }
@@ -1645,31 +1783,58 @@ export function registerMessengerBridgeRoutes(app, { accountManager, authFlow, c
   app.post('/messenger/avatar/download', checkSecret, async (req, res) => {
     const acc = requireAcc(req, res);
     if (!acc) return;
-    const { peer_id } = req.body || {};
-    const missKey = `${acc.id}:${peer_id}`;
+    const peerId = String(req.body?.peer_id || '').trim();
+    if (!peerId) return res.status(400).json({ ok: false, error: 'missing_peer_id' });
+    const missKey = `${acc.id}:${peerId}`;
     const missUntil = avatarMissCache.get(missKey) || 0;
     if (missUntil > Date.now()) {
       return res.status(404).json({ ok: false, error: 'no_avatar' });
     }
+
+    // Если в БД уже известно, что у контакта нет фото — не дёргаем Telegram API
+    const dlgMeta = db
+      .prepare(`SELECT has_photo, avatar_path FROM tg_dialogs WHERE account_id = ? AND peer_id = ?`)
+      .get(acc.id, peerId);
+    if (dlgMeta && dlgMeta.has_photo === 0) {
+      return res.status(404).json({ ok: false, error: 'no_avatar' });
+    }
+
+    const dir = path.join(MEDIA_ROOT, acc.id, 'avatars');
+    const filePath = path.join(dir, `${peerId.replace(/[^0-9a-z_-]/gi, '')}.jpg`);
+    if (fs.existsSync(filePath)) {
+      return res.json({ ok: true, file_path: filePath });
+    }
+
     try {
-      const dir = path.join(MEDIA_ROOT, acc.id, 'avatars');
-      fs.mkdirSync(dir, { recursive: true });
-      const filePath = path.join(dir, `${String(peer_id).replace(/[^0-9a-z_-]/gi, '')}.jpg`);
-      if (fs.existsSync(filePath)) {
-        return res.json({ ok: true, file_path: filePath });
+      let task = inFlightAvatarDownloads.get(missKey);
+      if (!task) {
+        task = avatarDownloadLimiter(async () => {
+          fs.mkdirSync(dir, { recursive: true });
+          if (fs.existsSync(filePath)) return filePath;
+          const peer = resolvePeer(acc, peerId);
+          const buf = await acc.client.downloadProfilePhoto(peer, { isBig: false });
+          if (!buf || !buf.length) {
+            avatarMissCache.set(missKey, Date.now() + 60 * 60 * 1000);
+            db.prepare(`UPDATE tg_dialogs SET has_photo = 0 WHERE account_id = ? AND peer_id = ?`)
+              .run(acc.id, peerId);
+            return null;
+          }
+          fs.writeFileSync(filePath, buf);
+          db.prepare(`UPDATE tg_dialogs SET avatar_path = ?, has_photo = 1 WHERE account_id = ? AND peer_id = ?`)
+            .run(filePath, acc.id, peerId);
+          return filePath;
+        }).finally(() => {
+          inFlightAvatarDownloads.delete(missKey);
+        });
+        inFlightAvatarDownloads.set(missKey, task);
       }
-      const peer = resolvePeer(acc, peer_id);
-      const buf = await acc.client.downloadProfilePhoto(peer, { isBig: false });
-      if (!buf || !buf.length) {
-        avatarMissCache.set(missKey, Date.now() + 10 * 60 * 1000);
+      const savedPath = await task;
+      if (!savedPath) {
         return res.status(404).json({ ok: false, error: 'no_avatar' });
       }
-      fs.writeFileSync(filePath, buf);
-      db.prepare(`UPDATE tg_dialogs SET avatar_path = ? WHERE account_id = ? AND peer_id = ?`)
-        .run(filePath, acc.id, String(peer_id));
-      res.json({ ok: true, file_path: filePath });
+      res.json({ ok: true, file_path: savedPath });
     } catch {
-      avatarMissCache.set(missKey, Date.now() + 10 * 60 * 1000);
+      avatarMissCache.set(missKey, Date.now() + 15 * 60 * 1000);
       res.status(404).json({ ok: false, error: 'no_avatar' });
     }
   });
